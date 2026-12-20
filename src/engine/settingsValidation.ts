@@ -1,5 +1,10 @@
 import { createDefaultPlayers } from './ai';
 import { getBotById } from './bots';
+import {
+  createEmptyPlayerMemory,
+  PlayerStyleMemory,
+  sanitizePlayerStyleMemory,
+} from './playerMemory';
 import { DEFAULT_HOUSE_RULES } from './rules';
 import {
   AIPersonality,
@@ -44,6 +49,7 @@ export interface ValidatedSettings {
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
   completedLessons: string[];
+  playerMemory: PlayerStyleMemory;
 }
 
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -64,6 +70,7 @@ export const VALID_AVATAR_IDS = new Set<AvatarId>([
   'bot-heidi',
   'bot-tim',
   'bot-karl',
+  'bot-liesl',
 ]);
 
 export const VALID_HUMAN_AVATAR_IDS = new Set<AvatarId>([
@@ -335,5 +342,8 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     autoAdvanceTricks,
     confirmSoloBury: typeof raw.confirmSoloBury === 'boolean' ? raw.confirmSoloBury : true,
     completedLessons,
+    playerMemory: raw.playerMemory
+      ? sanitizePlayerStyleMemory(raw.playerMemory)
+      : createEmptyPlayerMemory(),
   };
 }

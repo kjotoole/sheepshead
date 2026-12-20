@@ -34,7 +34,24 @@ import {
   decidePick,
   makePersonality,
 } from '../engine/ai';
-import { BotBanterEvent, getBotBanterLine, getPlayerAvatarId, getPlayerRating } from '../engine/bots';
+import {
+  BotBanterEvent,
+  getBotBanterLine,
+  getBotById,
+  getPlayerAvatarId,
+  getPlayerRating,
+} from '../engine/bots';
+import {
+  adaptPersonalityToPlayer,
+  analyzePlayerStyle,
+  createEmptyHandObservation,
+  HandStyleObservation,
+  PlayerHandHighlight,
+  recordBuryObservation,
+  recordCrackObservation,
+  recordPickDecisionObservation,
+  recordPlayObservation,
+} from '../engine/playerMemory';
 import { countPoints, formatCardShort, getCard } from '../engine/cards';
 import {
   formatContractStatusAction,
@@ -403,6 +420,7 @@ function PlayTable({
     toggleAutoAdvanceTricks,
     setConfirmSoloBury,
     recordHumanHandResult,
+    recordHandMemory,
   } = useGameSettings();
   const { saveActiveMatch, clearActiveMatch } = useActiveMatch();
   const isFocused = useIsFocused();
@@ -520,6 +538,7 @@ function PlayTable({
   );
   const isExitingRef = useRef(false);
   const banterCounterRef = useRef<number>(1);
+  const handStyleObsRef = useRef<HandStyleObservation>(createEmptyHandObservation(0));
   const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
   const hintRequested = hintTurnKey === currentTurnKey;
   const pendingHandoffSeat = transport.getPendingHandoffSeat();
@@ -623,29 +642,39 @@ function PlayTable({
     });
   }, [currentSnapshot, saveActiveMatch]);
 
-  // Auto-clear bot banter bubble after 2.6s
+  // Auto-clear bot banter bubble after 3.2s
   useEffect(() => {
     if (!botBanter) return;
-    const t = setTimeout(() => setBotBanter(null), 2600);
+    const t = setTimeout(() => setBotBanter(null), 3200);
     return () => clearTimeout(t);
   }, [botBanter]);
 
   const triggerBanter = useCallback(
-    (seat: number, event: BotBanterEvent, currentState: GameState) => {
+    (
+      seat: number,
+      event: BotBanterEvent,
+      currentState: GameState,
+      highlight?: PlayerHandHighlight | null,
+    ) => {
       if (!settings.showBotBanter) return;
       const p = currentState.players[seat];
       if (!p || p.isHuman) return;
+      const style = analyzePlayerStyle(settings.playerMemory);
       const line = getBotBanterLine(
         p,
         event,
         currentState.handNumber * 13 + currentState.completedTricks.length * 5 + banterCounterRef.current,
+        {
+          archetype: style.primary,
+          highlight: highlight ?? settings.playerMemory.lastHandHighlight,
+        },
       );
       if (line) {
         banterCounterRef.current++;
         setBotBanter({ seat, text: line, key: banterCounterRef.current });
       }
     },
-    [settings.showBotBanter],
+    [settings.showBotBanter, settings.playerMemory],
   );
 
   // Shuffle + staggered card deal sound whenever a new hand is dealt
@@ -661,13 +690,28 @@ function PlayTable({
 
     let greetingTimer: ReturnType<typeof setTimeout> | undefined;
     if (settings.showBotBanter) {
-      const firstBot = state.players.find((p) => !p.isHuman);
-      if (firstBot) {
-        const line = getBotBanterLine(firstBot, 'greeting', state.handNumber);
+      const adaptiveBot = state.players.find(
+        (p) => !p.isHuman && getBotById(p.botId)?.isAdaptive,
+      );
+      const speaker = adaptiveBot ?? state.players.find((p) => !p.isHuman);
+      if (speaker) {
+        const style = analyzePlayerStyle(settings.playerMemory);
+        const openingEvent: BotBanterEvent =
+          state.handNumber >= 2 && style.primary !== 'balanced' && state.handNumber % 3 === 0
+            ? 'styleCallout'
+            : state.handNumber >= 2 && state.handNumber % 4 === 0
+              ? 'strategyTip'
+              : 'greeting';
+        const line = getBotBanterLine(
+          speaker,
+          openingEvent,
+          state.handNumber * 17 + banterCounterRef.current,
+          { archetype: style.primary, highlight: settings.playerMemory.lastHandHighlight },
+        );
         if (line) {
           greetingTimer = setTimeout(() => {
             banterCounterRef.current++;
-            setBotBanter({ seat: firstBot.seat, text: line, key: banterCounterRef.current });
+            setBotBanter({ seat: speaker.seat, text: line, key: banterCounterRef.current });
           }, 350);
         }
       }
@@ -711,6 +755,40 @@ function PlayTable({
         setLastMoveReview(null);
         setRatingChange(null);
         setBotBanter(null);
+        handStyleObsRef.current = createEmptyHandObservation(transport.getViewerSeat());
+      }
+      if (
+        mode === 'solo-bots' &&
+        !autoPlay &&
+        action.type !== 'advance-trick' &&
+        action.type !== 'start-next-hand' &&
+        action.seat === transport.getViewerSeat() &&
+        before.players[action.seat]?.isHuman
+      ) {
+        if (action.type === 'pick') {
+          handStyleObsRef.current = recordPickDecisionObservation(
+            handStyleObsRef.current,
+            before,
+            action.pick,
+          );
+        } else if (action.type === 'bury') {
+          const buriedCards = action.cardIds.map(getCard);
+          handStyleObsRef.current = recordBuryObservation(
+            handStyleObsRef.current,
+            buriedCards,
+          );
+        } else if (action.type === 'crack') {
+          handStyleObsRef.current = recordCrackObservation(
+            handStyleObsRef.current,
+            action.crack,
+          );
+        } else if (action.type === 'play-card') {
+          handStyleObsRef.current = recordPlayObservation(
+            handStyleObsRef.current,
+            before,
+            getCard(action.cardId),
+          );
+        }
       }
       if (recordReview && transport.capabilities.supportsCoachLive && !autoPlay) {
         const entry = evaluateHumanDecision(before, action);
@@ -730,7 +808,8 @@ function PlayTable({
         setSuspectsState({ handNumber: next.handNumber, byViewer: {} });
       }
 
-      // Update Player Rating once when hand completes in solo-bots mode
+      // Update Player Rating & persistent style memory once when hand completes in solo-bots mode
+      let handHighlight: PlayerHandHighlight | null = null;
       if (
         mode === 'solo-bots' &&
         before.phase !== 'hand-over' &&
@@ -745,10 +824,35 @@ function PlayTable({
           ? Math.round(bots.reduce((acc, b) => acc + getPlayerRating(b), 0) / bots.length)
           : 1200;
         setRatingChange(recordHumanHandResult(delta, avgOpp));
+        if (!autoPlay) {
+          handHighlight = recordHandMemory(handStyleObsRef.current, next);
+        }
       }
 
       // Trigger contextual bot banter on notable events
-      if (action.type === 'pick' && action.pick && !before.players[action.seat]?.isHuman) {
+      const pickBotSpeaker = (preferredSeat?: number): number | null => {
+        if (preferredSeat !== undefined && !next.players[preferredSeat]?.isHuman) {
+          return preferredSeat;
+        }
+        const adaptive = next.players.find(
+          (pl) => !pl.isHuman && getBotById(pl.botId)?.isAdaptive,
+        );
+        if (adaptive) return adaptive.seat;
+        const sortedBots = next.players
+          .filter((pl) => !pl.isHuman)
+          .sort((a, b) => getPlayerRating(b) - getPlayerRating(a));
+        return sortedBots[0]?.seat ?? null;
+      };
+
+      if (
+        handHighlight === 'mauer-partner-win' ||
+        handHighlight === 'mauer-defender-win'
+      ) {
+        const speaker = pickBotSpeaker();
+        if (speaker !== null) {
+          triggerBanter(speaker, 'mauerCallout', next, handHighlight);
+        }
+      } else if (action.type === 'pick' && action.pick && !before.players[action.seat]?.isHuman) {
         triggerBanter(action.seat, 'pick', next);
       } else if (
         action.type === 'call' &&
@@ -771,6 +875,16 @@ function PlayTable({
         triggerBanter(action.seat, 'reveal', next);
       } else if (
         action.type === 'play-card' &&
+        !before.players[action.seat]?.isHuman &&
+        before.currentTrick.plays.length > 0 &&
+        getCard(action.cardId).points >= 10 &&
+        !getCard(action.cardId).isTrump &&
+        next.currentTrick.winnerSeat !== action.seat &&
+        next.currentTrick.plays.length > 1
+      ) {
+        triggerBanter(action.seat, 'schmear', next);
+      } else if (
+        action.type === 'play-card' &&
         next.phase === 'trick-over' &&
         next.currentTrick.points >= 15 &&
         next.currentTrick.winnerSeat !== null &&
@@ -781,7 +895,7 @@ function PlayTable({
 
       return next;
     },
-    [transport, autoPlay, triggerBanter, mode, recordHumanHandResult],
+    [transport, autoPlay, triggerBanter, mode, recordHumanHandResult, recordHandMemory],
   );
 
   const view = useMemo(() => createPlayerView(state, viewerSeat), [state, viewerSeat]);
@@ -933,7 +1047,11 @@ function PlayTable({
           }
         }
 
-        const persona = p.isHuman ? AUTO_COACH_PERSONALITY : p.personality;
+        const persona = p.isHuman
+          ? AUTO_COACH_PERSONALITY
+          : adaptPersonalityToPlayer(p.personality, settings.playerMemory, {
+              isAdaptive: Boolean(getBotById(p.botId)?.isAdaptive),
+            });
         if (cur.phase === 'picking') {
           const willPick = decidePick(cur, seat, persona);
           if (willPick) {
@@ -980,6 +1098,7 @@ function PlayTable({
     lastTrickModalVisible,
     soloBuryModalVisible,
     settings.animationSpeed,
+    settings.playerMemory,
     trickPolicy.shouldAutoAdvanceTrick,
     trickPolicy.trickDelayMs,
     transport,

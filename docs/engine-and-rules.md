@@ -15,7 +15,9 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/ai.ts` | `PERSONALITY_PRESETS`, `makePersonality`, `createDefaultPlayers`, `evaluateHandStrength`, `decidePick`, `chooseBury`, `chooseCallOption`, `decideCrack`, `assessAllyTrickSafety`, `choosePlayCard` |
 | `src/engine/advisor.ts` | `getStrategicAdvice(state, seat)` for live Coach hints and Auto-Sim human-seat play; `getEquivalentLegalPlays` and `getInterveningAccountedCards` for hand- and history-aware equivalent card detection |
 | `src/engine/coachReview.ts` | `evaluateHumanDecision` (capturing `playContext` and grading equivalent plays as `best`), `summarizeHandReview`, and `buildTrickReviewSnapshot` for chronological trick replay |
-| `src/engine/bots.ts` | 5 Wisconsin heritage tiers (`backyard`, `garage`, `basement`, `bar`, `supper-club`), `BOT_CATALOG`, `HUMAN_AVATAR_OPTIONS`, rating/tier helpers, `getBotBanterLine` |
+| `src/engine/bots.ts` | 5 Wisconsin heritage tiers (`backyard`, `garage`, `basement`, `bar`, `supper-club`), `BOT_CATALOG` (including adaptive bot `Liesl`, `isAdaptive: true`), `HUMAN_AVATAR_OPTIONS`, rating/tier helpers, `getBotBanterLine` |
+| `src/engine/banterBank.ts` | Combinatorial simulation-grounded quote bank (`7,000+` unique base quotes across 13 events, including Mauerer callouts, style scouting reports, schmears, and 450k-hand strategy tips) |
+| `src/engine/playerMemory.ts` | Persistent `PlayerStyleMemory` tracking Mauerer passes/wins, picking looseness, solo tendencies, cracking, schmearing, and early trump leads; `analyzePlayerStyle`, `adaptPersonalityToPlayer`, and `sanitizePlayerStyleMemory` |
 | `src/engine/tableRoles.ts` | `canUsePartnerSuspects`, `canMarkSeatAsSuspect`, `getSeatRoleIndicator`, `togglePartnerSuspect` (safe hidden-info role badges and suspect marking) |
 | `src/engine/tablePace.ts` | `ANIMATION_SPEED_ORDER`, `TABLE_PACE_MS`, speed/pause formatters, `getNextAnimationSpeed`, and `resolveTrickProgressionPolicy` (auto-advance default for local games, forced auto-advance for online multiplayer) |
 | `src/engine/protocol.ts` | `GameAction`, `dispatchGameAction`, `createPlayerView`, `MatchTransport` interface |
@@ -54,6 +56,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
   - `table_pace.test.ts`
   - `sounds.test.ts`
   - `security.test.ts`
+  - `adaptive_and_banter.test.ts`
 - **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.
 - **RNG & Security**: `cards.ts` provides `createSecureRng` / `secureRandomInt` using `globalThis.crypto.getRandomValues` with rejection sampling (with `Math.random` fallback if Web Crypto is unavailable). `security.test.ts` verifies name sanitization, tampered settings/snapshot validation, prototype-pollution guards, and CSPRNG shuffle invariants.
 

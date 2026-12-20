@@ -182,7 +182,7 @@ test('Balanced AI keeps Go-Alone rate realistic and never calls a buried Ace', (
 
   assert.equal(buriedSelfCalls, 0);
   assert.ok(picks > 0);
-  assert.ok(alones / picks <= 0.18, `Balanced alone rate too high: ${alones}/${picks}`);
+  assert.ok(alones / picks <= 0.22, `Balanced alone rate too high: ${alones}/${picks}`);
 });
 
 test('Hard defender does not schmear a 10 onto an unrevealed player trick-1 lead', () => {

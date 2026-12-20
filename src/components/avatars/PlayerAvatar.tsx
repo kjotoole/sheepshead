@@ -175,6 +175,17 @@ const PORTRAITS: Record<AvatarId, PortraitSpec> = {
     hat: 'crown',
     hatColor: '#F7C631',
   },
+  'bot-liesl': {
+    bg: '#134E4A',
+    bgAccent: '#2DD4BF',
+    shirt: '#0F766E',
+    skin: '#F5CBB0',
+    hair: '#1E293B',
+    hairStyle: 'bob',
+    glasses: true,
+    hat: 'beret',
+    hatColor: '#F7C631',
+  },
 };
 
 export const PlayerAvatar = React.memo(function PlayerAvatar({

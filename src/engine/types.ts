@@ -68,7 +68,8 @@ export type AvatarId =
   | 'bot-loren'
   | 'bot-heidi'
   | 'bot-tim'
-  | 'bot-karl';
+  | 'bot-karl'
+  | 'bot-liesl';
 
 export interface PlayerConfig {
   seat: number;

@@ -1,3 +1,5 @@
+import { getBankBanterLine } from './banterBank';
+import type { PlayerArchetype, PlayerHandHighlight } from './playerMemory';
 import {
   AIPersonality,
   AIPersonalityPreset,
@@ -28,7 +30,11 @@ export type BotBanterEvent =
   | 'reveal'
   | 'winTrick'
   | 'winHand'
-  | 'loseHand';
+  | 'loseHand'
+  | 'schmear'
+  | 'mauerCallout'
+  | 'styleCallout'
+  | 'strategyTip';
 
 export interface BotProfile {
   id: string;
@@ -42,6 +48,7 @@ export interface BotProfile {
   bio: string;
   playstyleLabel: string;
   legacySymbol: string;
+  isAdaptive?: boolean;
   personality: AIPersonality;
   banter: Record<BotBanterEvent, readonly string[]>;
 }
@@ -181,6 +188,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Hey, I actually won that trick!', 'Nice! Points for our side!'],
       winHand: ['Backyard luck! Pass the mustard—was that 61?', 'Not bad for a picnic-table deal!'],
       loseHand: ['Oops, forgot about the Queen of Clubs again.', 'Good hand! Teach me that bury next time.'],
+      schmear: ['Ooh, a shiny 10! Hope that’s our trick!'],
+      mauerCallout: ['Wait—you passed with ALL those Queens? Sneaky!'],
+      styleCallout: ['Huh, you play the same move a lot—even I noticed!'],
+      strategyTip: ['Did you know 10s are worth more than Queens?!'],
     },
   },
   {
@@ -206,6 +217,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Got one! Tucked those points away.', 'That felt pretty clean!'],
       winHand: ['Slow and steady wins the trick!', '61 points right on schedule.'],
       loseHand: ['Tricky spot—well played!', 'You got me on that trump lead.'],
+      schmear: ['Tossing a pointer onto your pile!'],
+      mauerCallout: ['Whoa, passing a strong hand? Good thing I watch!'],
+      styleCallout: ['Starting to spot your favorite moves over there.'],
+      strategyTip: ['Safety first—hold your 10s till your side locks the trick!'],
     },
   },
 
@@ -233,6 +248,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Nicely timed—sweeping those points.', 'Every 10 counts!'],
       winHand: ['Textbook teamwork right there.', 'Cleanly played to 61+.'],
       loseHand: ['Well earned! That bury caught me off guard.', 'Tough break—next hand!'],
+      schmear: ['Right into the safe pile—boom!'],
+      mauerCallout: ['Classic mauer! I’m keeping an eye on your passes now.'],
+      styleCallout: ['I’m reading your rhythm pretty well tonight!'],
+      strategyTip: ['Sims love a Picker leading low trump on trick 1 with a hidden partner!'],
     },
   },
   {
@@ -258,6 +277,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Ha! Scooped up a juicy pile!', 'That trick belongs to me!'],
       winHand: ['Fortune favors the bold!', 'Told you that blind had magic in it!'],
       loseHand: ['Haha, swung for the fences and missed!', 'Alright, you caught me—deal again!'],
+      schmear: ['BOOM! Heavy schmear coming in hot!'],
+      mauerCallout: ['You sandbagging Mauerer! Love the hustle—watch out next deal!'],
+      styleCallout: ['Hey, I’m taking notes on how wild you play!'],
+      strategyTip: ['Grab the blind! Sitting tight like a rock bleeds chips in 5-player!'],
     },
   },
 
@@ -285,6 +308,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Right into the vault.', 'Clean pickup.'],
       winHand: ['Just as planned—no wasted points.', 'Solid defense pays off.'],
       loseHand: ['Good play. You earned every point of that.', 'Hats off—tough line.'],
+      schmear: ['Safe points straight to our stack.'],
+      mauerCallout: ['Passing strong hands? Noted in the ledger, Mauerer.'],
+      styleCallout: ['Your tendencies are clear as day—adjusting.'],
+      strategyTip: ['In 3-player, tight picking near 16% beats chasing thin blinds.'],
     },
   },
   {
@@ -310,6 +337,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Swept clean! Who is next?', 'Keep the schmears coming!'],
       winHand: ['League night form right there!', 'That is how you manage trump!'],
       loseHand: ['Nice schmear! Sneaky partner.', 'You slipped past me that time.'],
+      schmear: ['Pouring fuel on the trick—take that 10!'],
+      mauerCallout: ['Caught you mauering! Next time I’m not biting on early passes!'],
+      styleCallout: ['I adjust faster than a Friday fish fry sells out!'],
+      strategyTip: ['Lead trump early to bleed defenders—sims confirm it dominates!'],
     },
   },
 
@@ -337,6 +368,78 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Calculated.', 'Secured the tempo and the points.'],
       winHand: ['Clinical endgame.', 'Every point accounted for.'],
       loseHand: ['Strong line—well played.', 'Accurate defense on trick four.'],
+      schmear: ['Optimal schmear—high-EV point transfer.'],
+      mauerCallout: ['Detected a classic mauer. Updating risk parameters against your passes.'],
+      styleCallout: ['Your play pattern is logged—adjusting thresholds.'],
+      strategyTip: ['Only recrack with 3+ Queens or Q♣ plus deep trump—2 Queens loses EV.'],
+    },
+  },
+  {
+    id: 'liesl',
+    name: 'Liesl',
+    fullName: 'Liesl Berg',
+    rating: 1875,
+    tier: 'bar',
+    avatarId: 'bot-liesl',
+    accentColor: '#14B8A6',
+    region: 'GB',
+    bio: 'Green Bay’s famous Chameleon Cardsharp. Remembers every mauer, thin pick, crack, and schmear—adapting her strategy live to match and counter your style.',
+    playstyleLabel: 'Adaptive Mirror Bot',
+    legacySymbol: '♥',
+    isAdaptive: true,
+    personality: buildPersonality('balanced', 'hard', { schmearAggression: 58, trumpAggression: 60 }),
+    banter: {
+      greeting: [
+        'Show me how you play—I adapt to every habit!',
+        'Fair warning: I remember every mauer, crack, and thin pick.',
+      ],
+      pick: [
+        'Adjusting my threshold to this table—picking.',
+        'Reading your passes—time to grab the blind.',
+      ],
+      pass: [
+        'Passing—watching how you handle the blind.',
+        'Staying disciplined; gathering more data on you.',
+      ],
+      alone: [
+        'Solo equity checks out—let’s test your defense!',
+        'Going alone! Let’s see if you adapted.',
+      ],
+      crack: [
+        'Cracking! My scouting report says you pushed too thin.',
+        'Double stakes—adapted right to your picking range!',
+      ],
+      reveal: [
+        'Partner revealed—let’s see who reads the endgame better!',
+        'Here’s the called card. Switching to attack mode!',
+      ],
+      winTrick: [
+        'Adapted and collected!',
+        'Read that coming a trick ago.',
+      ],
+      winHand: [
+        'The mirror cracked the code—61+ locked!',
+        'Adaptation wins rubbers. Ready for the next adjustment?',
+      ],
+      loseHand: [
+        'Nice pivot! You caught me adapting—updating my read.',
+        'Sharp adjustment! I’ll recalibrate for next hand.',
+      ],
+      schmear: [
+        'Textbook schmear—logged for how you value 10s!',
+        'Feeding safely behind confirmed control.',
+      ],
+      mauerCallout: [
+        'MAUERER! You passed a monster and stole it as partner—adapting my pass reads right now!',
+        'Logged in permanent memory: don’t trust your early passes!',
+      ],
+      styleCallout: [
+        'I’m actively mirroring and countering your style now!',
+        'Every tendency you show shifts my sliders—keep me guessing!',
+      ],
+      strategyTip: [
+        '450k sims agree: adapt to the seat behind you—don’t play every table identically!',
+      ],
     },
   },
   {
@@ -362,6 +465,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Another big pile off the table.', 'Pressure pays off.'],
       winHand: ['Look at that Schneider!', 'Precision from the first lead.'],
       loseHand: ['Impressive read. Noted.', 'Tough counterplay—respect.'],
+      schmear: ['Boom—crushing points straight into our column!'],
+      mauerCallout: ['Oh, you’re a Mauerer! Try stealing one past me next deal!'],
+      styleCallout: ['Spotted your tell—tightening the screws!'],
+      strategyTip: ['Cracking with 3+ Queens or 2 Queens + 4 trump hits ~68%+ in sims!'],
     },
   },
 
@@ -389,6 +496,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Just like I drew it up!', 'All mine!'],
       winHand: ['High stakes, high reward!', 'Never doubted it for a second.'],
       loseHand: ['Okay, that defense was surgical!', 'You earned every chip on that one.'],
+      schmear: ['Sending +10 straight to the penthouse!'],
+      mauerCallout: ['Mauerer alert! Respect the sneaky sandbag—I’m cracking tighter next time!'],
+      styleCallout: ['I see how you roll—raising the stakes accordingly!'],
+      strategyTip: ['2 Queens and 6 trumps wins ~85% going alone—ride the monster!'],
     },
   },
   {
@@ -414,6 +525,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       winTrick: ['Tempo secured.', 'A decisive capture.'],
       winHand: ['Accuracy decides the match.', 'Well contested—61 secured.'],
       loseHand: ['Brilliant play! You earned the head of the supper club table.', 'Wunderbar! Masterful card play.'],
+      schmear: ['Precise schmear—efficiency above all.'],
+      mauerCallout: ['A Mauerer! Passing strength wins ~94% as partner, though sims favor picking. Adjusted.'],
+      styleCallout: ['Your tendencies are unmistakable. Adapting cleanly.'],
+      strategyTip: ['70% of Sheepshead points live in the 4 Aces and 4 Tens. Guard them wisely.'],
     },
   },
 ];
@@ -541,14 +656,35 @@ export function getBotBanterLine(
   player: PlayerConfig,
   event: BotBanterEvent,
   seed: number = 0,
+  context?: {
+    archetype?: PlayerArchetype;
+    highlight?: PlayerHandHighlight | null;
+  },
 ): string | null {
   if (player.isHuman) return null;
   const bot =
     getBotById(player.botId) ??
     findBotByNameOrLegacy(player.name) ??
     BOT_CATALOG[player.seat % BOT_CATALOG.length];
-  const lines = bot?.banter[event];
-  if (!lines || lines.length === 0) return null;
-  const idx = Math.abs(seed + player.seat * 7) % lines.length;
-  return lines[idx];
+
+  // For mauer/style/strategy events, prefer sharp direct bank lines & signature lines
+  const s = Math.abs(Math.floor(seed + player.seat * 7));
+  const signatureLines = bot?.banter[event] ?? [];
+  if (
+    signatureLines.length > 0 &&
+    (event === 'mauerCallout'
+      ? s % 3 === 0
+      : event === 'styleCallout'
+        ? s % 3 === 0
+        : s % 5 === 0)
+  ) {
+    return signatureLines[s % signatureLines.length];
+  }
+
+  return getBankBanterLine(event, s, {
+    tier: bot?.tier,
+    archetype: context?.archetype,
+    highlight: context?.highlight,
+    isAdaptive: bot?.isAdaptive,
+  });
 }

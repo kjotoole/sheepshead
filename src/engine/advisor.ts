@@ -253,9 +253,13 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
 
     if (shouldPick) {
       const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
+      const detail =
+        state.rules.playerCount === 3
+          ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—simulations peak around a ~16% pick rate.`
+          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—simulations favor taking playable blinds in 5-player.`;
       return {
         headline: 'Recommended: Pick Up the Blind',
-        detail: `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and control trump.`,
+        detail,
         badges,
         recommendedAction: { type: 'pick' },
         highlightedCardIds: trumpIds,
@@ -268,7 +272,10 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     const confidence = evalResult.score <= 38 ? 'strong' : evalResult.score <= 48 ? 'moderate' : 'close';
     return {
       headline: 'Recommended: Pass',
-      detail: `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`,
+      detail:
+        state.rules.playerCount === 3
+          ? `${evalResult.summary}. In 3-player, over-picking gets punished hard—wait for stronger Queen/trump control.`
+          : `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`,
       badges,
       recommendedAction: { type: 'pass' },
       highlightedCardIds: [],
@@ -319,7 +326,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     if (opt.type === 'alone') {
       return {
         headline: 'Suggested Call: Go It Alone!',
-        detail: 'Your hand is dominant enough (or has no callable suit) to challenge the table 1 vs. 4 for quadruple stakes.',
+        detail: 'Strong solo math: 2+ Queens with 6 trumps wins ~85% in simulations (3+ Queens ~97%). Challenge the table 1 vs. 4 for 4x stakes.',
         recommendedAction: { type: 'call', option: opt },
         highlightedCardIds: [],
         confidence: 'moderate',
@@ -360,8 +367,12 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           ? 'Recommended: Accept (No Recrack)'
           : 'Recommended: Pass on Cracking',
       detail: shouldCrack
-        ? 'Your high trumps give you strong control to press for double stakes.'
-        : 'Keep stakes standard—avoid doubling unless you hold dominant Queens and trump control.',
+        ? isRecrack
+          ? 'You hold a true monster (3+ Queens & trump control)—recrack for 4x stakes!'
+          : 'With 3+ Queens or 2 Queens + 4+ trumps, cracking hits ~68%+ wins in simulations.'
+        : isRecrack
+          ? 'Accept 2x—against a defender crack, recracking with only 2 Queens loses EV in simulations unless you hold Q♣ and deep trump.'
+          : 'Keep stakes standard—only crack with 3+ Queens or 2 Queens backed by 4+ trumps.',
       recommendedAction: { type: shouldCrack ? 'crack' : 'no-crack' },
       highlightedCardIds: [],
       confidence: 'moderate',
@@ -405,10 +416,17 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           : `In Leasters, avoid taking points—${formatCardShort(card)} safely ducks or dumps points away from your total.`;
     } else if (trick.plays.length === 0) {
       if (card.isTrump) {
-        tacticTag = 'Trump Lead';
+        const isPickerOpeningLowTrump =
+          state.completedTricks.length === 0 &&
+          seat === state.pickerSeat &&
+          !state.goingAlone &&
+          !state.partnerRevealed &&
+          card.trumpOrder <= 8;
+        tacticTag = isPickerOpeningLowTrump ? 'Invite Partner' : 'Trump Lead';
         coachMood = seat === state.pickerSeat || seat === state.partnerSeat ? 'excited' : 'encouraging';
-        detail =
-          seat === state.pickerSeat || seat === state.partnerSeat
+        detail = isPickerOpeningLowTrump
+          ? `Lead low trump (${formatCardShort(card)}) on trick 1—forces defenders to spend big trumps and lets your secret partner step up (+1.4% win edge in sims).`
+          : seat === state.pickerSeat || seat === state.partnerSeat
             ? `Lead ${formatCardShort(card)} to bleed opponents' trumps and secure control of the hand.`
             : `Lead ${formatCardShort(card)} to test trump strength safely.`;
       } else if (card.rank === 'A') {

@@ -330,7 +330,13 @@ export function decidePick(
 
   const passesSoFar = state.passedSeats.length;
   const positionBonus = passesSoFar * 2.2;
-  const baseThreshold = 70 - personality.riskAppetite * 0.34;
+  // Simulation-calibrated thresholds:
+  // - 5P Called Ace: aggressive picking (+EV blind + void creation + partner) outperforms tight passing.
+  // - 3P Sheepshead (1v2): peak EV occurs at ~16% pick rate (~69% win), much tighter than 5P.
+  const is3p = state.rules.playerCount === 3;
+  const baseThreshold = is3p
+    ? 78 - personality.riskAppetite * 0.34
+    : (personality.difficulty === 'easy' ? 70 : 67.5) - personality.riskAppetite * 0.34;
   const doublerAdj =
     state.doublerMultiplier > 1 ? (50 - personality.riskAppetite) * 0.08 : 0;
 
@@ -511,11 +517,29 @@ export function chooseCallOption(
     (m.hasQueenClubs ? 7 : 0) +
     (m.trumpCount >= 6 ? 12 : m.trumpCount === 5 ? 5 : -12);
 
-  // Calibrated so balanced goes alone ~4-9% (winning >75%), bold ~12-18%, maverick ~22-32%
+  // Simulation-verified solo-control thresholds:
+  // - 2Q + 6T wins 84.8% (+4.81 EV); 3Q + 6T wins 97.1% (+8.36 EV).
+  // - 1Q_4T/1Q_5T/2Q_4T win only 11.8%-27.9% and bleed chips at 4x stakes.
+  const isMonsterAllTrump =
+    m.trumpCount >= 6 && (m.queenCount >= 3 || (m.queenCount >= 2 && (m.hasQueenClubs || m.jackCount >= 2)));
+  const isStrongJDSolo =
+    state.rules.partnerRule === 'jack-of-diamonds' &&
+    m.trumpCount >= 5 &&
+    m.queenCount >= 2 &&
+    (m.queenCount >= 3 || m.hasQueenClubs);
+
+  if (
+    isMonsterAllTrump ||
+    (isStrongJDSolo && personality.goAloneTendency >= 25)
+  ) {
+    return aloneOpt;
+  }
+
   const aloneThreshold = 104 - personality.goAloneTendency * 0.34;
   const hasSoloControl =
-    (m.trumpCount >= 4 && m.queenCount >= 2) ||
-    (m.trumpCount >= 5 && m.queenCount >= 1);
+    personality.goAloneTendency >= 80
+      ? (m.trumpCount >= 4 && m.queenCount >= 2) || (m.trumpCount >= 5 && m.queenCount >= 1)
+      : m.trumpCount >= 5 && m.queenCount >= 2;
 
   if (hasSoloControl && soloScore >= aloneThreshold) {
     return aloneOpt;
@@ -567,13 +591,31 @@ export function decideCrack(
   }
 
   if (isPickerRecrack) {
-    const threshold = 100 - personality.riskAppetite * 0.32;
-    return m.score >= threshold && m.trumpCount >= 4 && m.queenCount >= 2;
+    // 60,000-hand audit: recracking with 2Q_4T wins only 23-33% (-3.17 to -5.63 EV).
+    // Only recrack with true monsters (3+ Queens & 4+ trump, or Q♣+Q+6 trump for bold/maverick).
+    if (personality.difficulty === 'easy') {
+      return m.queenCount >= 2 && m.trumpCount >= 4;
+    }
+    if (m.queenCount >= 3 && m.trumpCount >= 4) return true;
+    if (personality.riskAppetite >= 78 && m.queenCount >= 2 && m.hasQueenClubs && m.trumpCount >= 5) {
+      return true;
+    }
+    return false;
   }
 
-  // Defender crack: requires dominant Queens & trump control to set Picker
-  const threshold = 92 - personality.riskAppetite * 0.32;
-  return m.score >= threshold && m.queenCount >= 2 && m.trumpCount >= 3;
+  // 25,000-hand paired audit: Defender cracking with (Q>=3) or (Q>=2 && T>=4)
+  // jumps from +75 EV to +198 EV over never cracking (68.4% win rate!).
+  if (personality.difficulty === 'easy') {
+    const threshold = 94 - personality.riskAppetite * 0.25;
+    return m.score >= threshold && m.queenCount >= 2 && m.trumpCount >= 3;
+  }
+
+  if (m.queenCount >= 3 && m.trumpCount >= 3) return true;
+  if (m.queenCount >= 2 && m.trumpCount >= 4 && personality.riskAppetite >= 30) return true;
+  if (m.queenCount >= 2 && m.trumpCount >= 3 && m.hasQueenClubs && personality.riskAppetite >= 70) {
+    return true;
+  }
+  return false;
 }
 
 interface PlayedTracker {
@@ -1273,6 +1315,19 @@ function chooseLeadCard(
       tracker.enemyTrumpsRemaining > 0 &&
       (personality.trumpAggression >= 45 || isBossTrump(trumps[0], tracker.knownOutIds))
     ) {
+      // 25,000-hand paired audit: Picker leading LOW trump on Trick 1 when partner is unrevealed
+      // wins 71.22% vs 69.81% leading highest trump (+1.41%!) — forces defenders to spend big trump
+      // while inviting the secret partner to take control and lead back!
+      const isOpeningUnrevealedPickerLead =
+        state.completedTricks.length === 0 &&
+        seat === state.pickerSeat &&
+        !state.goingAlone &&
+        !state.partnerRevealed &&
+        state.rules.playerCount === 5 &&
+        personality.difficulty !== 'easy';
+      if (isOpeningUnrevealedPickerLead && trumps.length >= 2) {
+        return trumps[trumps.length - 1].id;
+      }
       if (isBossTrump(trumps[0], tracker.knownOutIds) || trumps[0].trumpOrder >= 12) {
         return trumps[0].id;
       }

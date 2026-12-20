@@ -30,6 +30,7 @@ import {
 import { getCard } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
 import { disambiguateNames } from '../engine/playerNames';
+import { analyzePlayerStyle } from '../engine/playerMemory';
 import {
   ANIMATION_SPEED_ORDER,
   formatAnimationSpeedLabel,
@@ -92,8 +93,11 @@ export default function SettingsScreen() {
     applyPlayerPreset,
     updatePlayerPersonality,
     updatePlayerName,
+    resetPlayerMemory,
     resetDefaults,
   } = useGameSettings();
+
+  const styleSummary = analyzePlayerStyle(settings.playerMemory);
 
   const humanPlayer = settings.players[0];
   const shownNames = disambiguateNames(settings.players.map((p) => p.name));
@@ -348,6 +352,11 @@ export default function SettingsScreen() {
                             <View style={styles.regionPill}>
                               <Text style={styles.regionText}>{bot.region}</Text>
                             </View>
+                            {bot.isAdaptive && (
+                              <View style={styles.adaptivePill}>
+                                <Text style={styles.adaptivePillText}>ADAPTIVE</Text>
+                              </View>
+                            )}
                           </View>
                           <Text style={styles.botStyle}>{bot.playstyleLabel}</Text>
                           <Text style={styles.botBio} numberOfLines={2}>
@@ -377,6 +386,50 @@ export default function SettingsScreen() {
                     );
                   })}
                 </View>
+              </View>
+
+              {/* Your Table Reputation (Adaptive Bot Memory) */}
+              <View style={styles.card}>
+                <View style={styles.botTitleRow}>
+                  <Text style={styles.cardTitle}>Your Table Reputation</Text>
+                  <View style={styles.adaptivePill}>
+                    <Text style={styles.adaptivePillText}>
+                      {settings.playerMemory.handsObserved} HANDS
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.cardSub}>{styleSummary.summaryLine}</Text>
+                {styleSummary.archetypes.length > 0 && (
+                  <View style={styles.chipRow}>
+                    {styleSummary.archetypes.slice(0, 4).map((arch) => (
+                      <View key={arch.id} style={styles.memoryChip}>
+                        <Text style={styles.memoryChipText}>
+                          {arch.label} · {arch.confidence}%
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
+                {styleSummary.botAdjustments.length > 0 && (
+                  <View style={{ gap: 3, marginTop: 6 }}>
+                    {styleSummary.botAdjustments.slice(0, 3).map((note, idx) => (
+                      <Text key={idx} style={styles.memoryNote}>
+                        • {note}
+                      </Text>
+                    ))}
+                  </View>
+                )}
+                {settings.playerMemory.handsObserved > 0 && (
+                  <Pressable
+                    onPress={() => {
+                      triggerLightHaptic();
+                      resetPlayerMemory();
+                    }}
+                    style={[styles.pillBtn, { alignSelf: 'flex-start', marginTop: 10 }]}
+                  >
+                    <Text style={styles.pillBtnText}>Reset Bot Memory</Text>
+                  </Pressable>
+                )}
               </View>
 
               {/* Quick-Set All Difficulty & Expandable Fine-Tuning */}
@@ -1259,6 +1312,38 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 1.5,
     borderRadius: 4,
+  },
+  adaptivePill: {
+    backgroundColor: 'rgba(20, 184, 166, 0.2)',
+    borderColor: 'rgba(45, 212, 191, 0.55)',
+    borderWidth: 1,
+    borderRadius: 5,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  adaptivePillText: {
+    color: '#5EEAD4',
+    fontSize: 9.5,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  memoryChip: {
+    backgroundColor: 'rgba(247, 198, 49, 0.14)',
+    borderColor: THEME.borderGold,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  memoryChipText: {
+    color: THEME.goldLight,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  memoryNote: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    lineHeight: 16,
   },
   regionText: {
     color: THEME.textSecondary,

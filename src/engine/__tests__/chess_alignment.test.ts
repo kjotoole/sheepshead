@@ -445,7 +445,8 @@ test('Heritage tier ladder orders Backyard through Supper Club with valid bot ra
     assert.ok(tier.heritageTitle.length > 0);
     assert.ok(tier.description.length > 0);
     const tierBots = BOT_CATALOG.filter((b) => b.tier === tier.id);
-    assert.equal(tierBots.length, 2, `Expected 2 bots in tier ${tier.id}`);
+    const expectedCount = tier.id === 'bar' ? 3 : 2;
+    assert.equal(tierBots.length, expectedCount, `Expected ${expectedCount} bots in tier ${tier.id}`);
     for (const bot of tierBots) {
       assert.ok(
         bot.rating >= tier.minRating && bot.rating <= tier.maxRating,

@@ -10,6 +10,13 @@ import React, {
 } from 'react';
 import { createDefaultPlayers, makePersonality } from '../engine/ai';
 import { createPlayerFromBot, getBotById, normalizePlayerConfig } from '../engine/bots';
+import {
+  commitHandToPlayerMemory,
+  createEmptyPlayerMemory,
+  HandStyleObservation,
+  PlayerHandHighlight,
+  PlayerStyleMemory,
+} from '../engine/playerMemory';
 import { DEFAULT_HOUSE_RULES } from '../engine/rules';
 import {
   AnimationSpeed,
@@ -26,6 +33,7 @@ import {
   DeckColorMode,
   DeckStyleId,
   Difficulty,
+  GameState,
   HouseRules,
   PlayerConfig,
   PlayerCount,
@@ -56,6 +64,7 @@ export interface PersistedSettings {
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
   completedLessons: string[];
+  playerMemory: PlayerStyleMemory;
 }
 
 const STORAGE_KEY = 'sheepshead_club_settings_v1';
@@ -82,6 +91,7 @@ const INITIAL_SETTINGS: PersistedSettings = {
   autoAdvanceTricks: true,
   confirmSoloBury: true,
   completedLessons: [],
+  playerMemory: createEmptyPlayerMemory(),
 };
 
 interface GameSettingsContextValue {
@@ -120,6 +130,11 @@ interface GameSettingsContextValue {
   applyPlayerPreset: (seat: number, preset: Exclude<AIPersonalityPreset, 'custom'>) => void;
   updatePlayerName: (seat: number, name: string) => void;
   markLessonCompleted: (lessonId: string) => void;
+  recordHandMemory: (
+    obs: HandStyleObservation,
+    endState: GameState,
+  ) => PlayerHandHighlight | null;
+  resetPlayerMemory: () => void;
   resetDefaults: () => void;
 }
 
@@ -576,6 +591,28 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
+  const recordHandMemory = useCallback(
+    (obs: HandStyleObservation, endState: GameState): PlayerHandHighlight | null => {
+      const { next, highlight } = commitHandToPlayerMemory(
+        settingsRef.current.playerMemory,
+        obs,
+        endState,
+      );
+      if (next !== settingsRef.current.playerMemory) {
+        persist((prev) => ({
+          ...prev,
+          playerMemory: commitHandToPlayerMemory(prev.playerMemory, obs, endState).next,
+        }));
+      }
+      return highlight;
+    },
+    [persist],
+  );
+
+  const resetPlayerMemory = useCallback(() => {
+    persist((prev) => ({ ...prev, playerMemory: createEmptyPlayerMemory() }));
+  }, [persist]);
+
   const resetDefaults = useCallback(() => {
     persist(() => INITIAL_SETTINGS);
   }, [persist]);
@@ -613,6 +650,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       applyPlayerPreset,
       updatePlayerName,
       markLessonCompleted,
+      recordHandMemory,
+      resetPlayerMemory,
       resetDefaults,
     }),
     [
@@ -647,6 +686,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       applyPlayerPreset,
       updatePlayerName,
       markLessonCompleted,
+      recordHandMemory,
+      resetPlayerMemory,
       resetDefaults,
     ],
   );
