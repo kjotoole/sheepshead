@@ -51,8 +51,9 @@ All mutations go through `dispatchGameAction(state, action, opts?)` handling the
   - `isViewerTurn` is `false` during `'trick-over'` and `'hand-over'`.
 - **`LocalMatchTransport` (`src/engine/matchController.ts`)**:
   - Exposes `capabilities: MatchCapabilities`:
-    - `solo-bots`: `supportsCoachLive: true`, `supportsAutoSim: true`, `supportsBotBanter: true`, `isAuthoritativeRemote: false`
-    - `pass-and-play`: `supportsCoachLive: false`, `supportsAutoSim: false`, `supportsBotBanter: true`, `isAuthoritativeRemote: false`
+    - `solo-bots`: `supportsCoachLive: true`, `supportsAutoSim: true`, `supportsBotBanter: true`, `supportsManualTrickAdvance: true`, `isAuthoritativeRemote: false`
+    - `pass-and-play`: `supportsCoachLive: false`, `supportsAutoSim: false`, `supportsBotBanter: true`, `supportsManualTrickAdvance: true`, `isAuthoritativeRemote: false`
+    - Future `online-multiplayer` / authoritative remote transports set `supportsManualTrickAdvance: false` and `isAuthoritativeRemote: true`.
   - **Privacy Handoff (`pass-and-play`)**: `getPendingHandoffSeat()` returns the next local human seat when turn moves to an unconfirmed human seat (suppressed during `'trick-over'` and `'hand-over'`). `PlayTable` renders a privacy curtain until `transport.confirmHandoff(seat)` is tapped.
   - **Snapshot Restore & `getConfirmedSeat()`**: `LocalMatchTransport` accepts an optional `LocalMatchRestoreState` constructor argument to restore a saved `ActiveMatchSnapshot` mid-hand; in multi-human `pass-and-play` restores, `requireHandoffOnRestore` (default `true`) resets `confirmedSeat` to `null` when a local human holds the turn so the privacy curtain re-engages.
 
@@ -67,13 +68,15 @@ All mutations go through `dispatchGameAction(state, action, opts?)` handling the
   - `useIsFocused()` and `showLeaveModal` pause CPU turns, Auto-Advance, and Auto-Sim timers alongside `lastTrickModalVisible` and `soloBuryModalVisible`.
 - **Web Keyboard Shortcuts (`src/app/play.tsx`)**: Desktop web supports `1`–`9`/`0` to select/play card slots, `Space`/`Enter` to advance `trick-over` or deal the next hand on `hand-over`, `P`/`X` to pick/pass, `H` for Coach hint (in `hints` mode), `L` for Last Trick, `R` for Quick Rules, `M` to mute, and `Esc` to dismiss modals or open Leave Match. Shortcuts ignore focused text inputs and the Pass & Play privacy curtain.
 - **Reduced Motion & Double-Tap Guards (`src/app/play.tsx`)**: `AnimatedTrickCard` honors `AccessibilityInfo.isReduceMotionEnabled()` / `reduceMotionChanged`, and human action handlers verify live `transport.getState()` phase/turn/legality before dispatching.
-- **`SPEED_MS`**: Maps `settings.animationSpeed` (`fast` / `normal` / `relaxed`) to `{ cpu, trick }` delays (`320/680`, `640/1300`, `1000/1950` ms).
+- **`TABLE_PACE_MS` & `resolveTrickProgressionPolicy` (`src/engine/tablePace.ts`)**: Maps `settings.animationSpeed` (`fast` / `normal` / `relaxed`) to `{ cpu, trick }` delays (`320/800`, `640/1600`, `1000/2600` ms).
 - **Important Timer Invariant (`useEffect` in `PlayTable`)**:
   - `allowSim = transport.capabilities.supportsAutoSim && autoPlay`
-  - `shouldAutoAdvanceTrick = allowSim || settings.autoAdvanceTricks`
-  - **`trick-over` only auto-advances when `shouldAutoAdvanceTrick` is true** (waiting `SPEED_MS[settings.animationSpeed].trick` ms); **`hand-over` only auto-advances when `allowSim` is true**.
+  - `trickPolicy = resolveTrickProgressionPolicy(...)`
+  - **Offline/local games (`solo-bots`, `pass-and-play`)**: default to `autoAdvanceTricks: true` so completed tricks pause for `trickPolicy.trickDelayMs` before advancing automatically; players can toggle `Auto ✓` / `Manual` (wait until clicking) and cycle `Fast` / `Normal` / `Relaxed` either in the trick header or in Settings.
+  - **Online multiplayer (`mode === 'online-multiplayer'`, `isAuthoritativeRemote: true`, or `supportsManualTrickAdvance: false`)**: always auto-advances at the shared `TABLE_PACE_MS.normal.trick` delay, hides the manual/pace toggles, and disables felt-tap / keyboard skip (`canSkipTrickWait: false`).
+  - **`hand-over` only auto-advances when `allowSim` is true** (so `HandResultModal` stays open for score and Coach review).
   - Opening `LastTrickModal` (`lastTrickModalVisible`) pauses CPU turns, Auto-Advance, and Auto-Sim timers until dismissed.
-  - When `shouldAutoAdvanceTrick` is false, `trick-over` waits indefinitely for an explicit tap (`handleAdvanceTrick`).
+  - When `trickPolicy.shouldAutoAdvanceTrick` is false, `trick-over` waits indefinitely for an explicit tap (`handleAdvanceTrick`).
 - **Full-Area Trick Continuation & Fixed Sizing (`feltOval` in `src/app/play.tsx`)**:
-  - During `trick-over`, a sibling `<Pressable>` (`feltTapOverlay`) fills `feltOval` beneath `trickBox` (`pointerEvents="box-none"`). Tapping any empty felt, header text, or status cue triggers `handleAdvanceTrick`, while `trickHeader`'s `Auto` toggle (`pointerEvents="auto"`) and `AnimatedTrickCard` (`pointerEvents="auto"` + responder block on non-suspect cards) intercept their own taps so card taps never clear the trick.
+  - During `trick-over` when `trickPolicy.canSkipTrickWait` is true, a sibling `<Pressable>` (`feltTapOverlay`) fills `feltOval` beneath `trickBox` (`pointerEvents="box-none"`). Tapping any empty felt, header text, or status cue triggers `handleAdvanceTrick`, while `trickHeader`'s `Auto ✓` / `Manual` and pace toggles (`pointerEvents="auto"`) and `AnimatedTrickCard` (`pointerEvents="auto"` + responder block on non-suspect cards) intercept their own taps so card taps never clear the trick.
   - `feltOval` locks to `feltOvalMinHeight` (derived from `trickCardWidth * 1.4`, `trickCardsAreaHeight`, and `trickFooterHeight`) with a fixed-height `trickRoleSlot` per card and `trickFooterSlot` so the box never resizes between phases or when role/suspect/continue indicators appear.

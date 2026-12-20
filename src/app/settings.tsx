@@ -30,6 +30,11 @@ import {
 import { getCard } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
 import { disambiguateNames } from '../engine/playerNames';
+import {
+  ANIMATION_SPEED_ORDER,
+  formatAnimationSpeedLabel,
+  formatTrickPauseLabel,
+} from '../engine/tablePace';
 import { CoachAssistMode, DeckColorMode, Difficulty } from '../engine/types';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
@@ -862,17 +867,26 @@ export default function SettingsScreen() {
 
                 <ToggleRow
                   label="Auto-Advance Tricks"
-                  sub="Automatically clear finished tricks after a brief pause (uses CPU Play Pace below)."
+                  sub="Wait briefly so you can see how each trick played out, then continue automatically. Turn off to wait until you click. Applies to offline CPU & local games; online multiplayer always auto-advances."
                   value={settings.autoAdvanceTricks}
                   onValueChange={setAutoAdvanceTricks}
                 />
 
-                <Text style={styles.subLabel}>CPU Play Pace</Text>
+                <Text style={styles.subLabel}>Table Pace</Text>
+                <Text style={styles.cardSub}>
+                  Trick pause: {formatTrickPauseLabel(settings.animationSpeed)} · Also sets CPU turn speed (offline &amp; local games; online multiplayer always uses the standard pace).
+                </Text>
                 <View style={styles.chipRow}>
-                  {(['fast', 'normal', 'relaxed'] as AnimationSpeed[]).map((spd) => (
+                  {ANIMATION_SPEED_ORDER.map((spd: AnimationSpeed) => (
                     <Pressable
                       key={spd}
-                      onPress={() => setAnimationSpeed(spd)}
+                      onPress={() => {
+                        triggerLightHaptic();
+                        setAnimationSpeed(spd);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: settings.animationSpeed === spd }}
+                      accessibilityLabel={`${formatAnimationSpeedLabel(spd)} table pace (${formatTrickPauseLabel(spd)} trick pause)`}
                       style={[
                         styles.pillBtn,
                         settings.animationSpeed === spd && styles.pillBtnActive,
@@ -884,7 +898,7 @@ export default function SettingsScreen() {
                           settings.animationSpeed === spd && styles.pillBtnTextActive,
                         ]}
                       >
-                        {spd.charAt(0).toUpperCase() + spd.slice(1)}
+                        {formatAnimationSpeedLabel(spd)}
                       </Text>
                     </Pressable>
                   ))}

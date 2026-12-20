@@ -14,6 +14,7 @@ import { DEFAULT_HOUSE_RULES } from '../engine/rules';
 import {
   AnimationSpeed,
   sanitizePlayerNameInput,
+  SETTINGS_SCHEMA_VERSION,
   VALID_HUMAN_AVATAR_IDS,
   validatePersistedSettings,
 } from '../engine/settingsValidation';
@@ -34,6 +35,7 @@ import { configureSound, preloadCardSounds } from '../utils/sounds';
 export type { AnimationSpeed };
 
 export interface PersistedSettings {
+  settingsVersion: number;
   rules: HouseRules;
   players: PlayerConfig[];
   deckStyle: DeckStyleId;
@@ -58,6 +60,7 @@ export interface PersistedSettings {
 const STORAGE_KEY = 'sheepshead_club_settings_v1';
 
 const INITIAL_SETTINGS: PersistedSettings = {
+  settingsVersion: SETTINGS_SCHEMA_VERSION,
   rules: DEFAULT_HOUSE_RULES,
   players: createDefaultPlayers(5, 'medium'),
   deckStyle: 'classic',
@@ -74,7 +77,7 @@ const INITIAL_SETTINGS: PersistedSettings = {
   soundEnabled: true,
   soundVolume: 80,
   animationSpeed: 'normal',
-  autoAdvanceTricks: false,
+  autoAdvanceTricks: true,
   confirmSoloBury: true,
   completedLessons: [],
 };

@@ -66,6 +66,13 @@ import {
   togglePartnerSuspect,
 } from '../engine/tableRoles';
 import {
+  formatAnimationSpeedLabel,
+  formatTrickPauseLabel,
+  getNextAnimationSpeed,
+  resolveTrickProgressionPolicy,
+  TABLE_PACE_MS,
+} from '../engine/tablePace';
+import {
   CallOption,
   Card,
   CardId,
@@ -89,12 +96,6 @@ import {
   playShuffleAndDeal,
   playSound,
 } from '../utils/sounds';
-
-const SPEED_MS = {
-  fast: { cpu: 320, trick: 680 },
-  normal: { cpu: 640, trick: 1300 },
-  relaxed: { cpu: 1000, trick: 1950 },
-};
 
 const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -395,6 +396,7 @@ function PlayTable({
     toggleTips,
     toggleSound,
     setDeckStyle,
+    setAnimationSpeed,
     toggleAutoAdvanceTricks,
     setConfirmSoloBury,
     recordHumanHandResult,
@@ -824,21 +826,38 @@ function PlayTable({
       !autoPlay,
   );
 
+  const trickPolicy = useMemo(
+    () =>
+      resolveTrickProgressionPolicy({
+        mode,
+        capabilities: transport.capabilities,
+        autoAdvanceTricks: settings.autoAdvanceTricks,
+        animationSpeed: settings.animationSpeed,
+        autoPlay,
+      }),
+    [
+      mode,
+      transport.capabilities,
+      settings.autoAdvanceTricks,
+      settings.animationSpeed,
+      autoPlay,
+    ],
+  );
+
   // Automated CPU turns, live Auto-Sim for human seat (solo-bots only), & trick-clear / hand-over timers
   useEffect(() => {
     if (!isFocused || showLeaveModal || lastTrickModalVisible || soloBuryModalVisible) return;
-    const timing = SPEED_MS[settings.animationSpeed];
+    const timing = TABLE_PACE_MS[settings.animationSpeed];
     const allowSim = transport.capabilities.supportsAutoSim && autoPlay;
-    const shouldAutoAdvanceTrick = allowSim || settings.autoAdvanceTricks;
 
     if (state.phase === 'trick-over') {
-      if (!shouldAutoAdvanceTrick) return;
+      if (!trickPolicy.shouldAutoAdvanceTrick) return;
       const timer = setTimeout(() => {
         playSound('sweep', { pitchJitter: 0.04 });
         if (transport.getState().phase === 'trick-over') {
           dispatchAction({ type: 'advance-trick' });
         }
-      }, timing.trick);
+      }, trickPolicy.trickDelayMs);
       return () => clearTimeout(timer);
     }
 
@@ -958,7 +977,8 @@ function PlayTable({
     lastTrickModalVisible,
     soloBuryModalVisible,
     settings.animationSpeed,
-    settings.autoAdvanceTricks,
+    trickPolicy.shouldAutoAdvanceTrick,
+    trickPolicy.trickDelayMs,
     transport,
     dispatchAction,
   ]);
@@ -1160,11 +1180,12 @@ function PlayTable({
   }, [advice, handleCallOption, handleCrack, handlePick, handlePlayCard, requestBury]);
 
   const handleAdvanceTrick = useCallback(() => {
+    if (!trickPolicy.canSkipTrickWait) return;
     if (transport.getState().phase !== 'trick-over') return;
     triggerLightHaptic();
     playSound('sweep', { pitchJitter: 0.04 });
     dispatchAction({ type: 'advance-trick' });
-  }, [transport, dispatchAction]);
+  }, [trickPolicy.canSkipTrickWait, transport, dispatchAction]);
 
   const handleNextHand = useCallback(() => {
     triggerMediumHaptic();
@@ -1190,10 +1211,18 @@ function PlayTable({
   }, [transport.capabilities.supportsAutoSim]);
 
   const handleToggleAutoAdvance = useCallback(() => {
+    if (!trickPolicy.canCustomizeProgression) return;
     triggerLightHaptic();
     playSound('select', { pitchJitter: 0.05 });
     toggleAutoAdvanceTricks();
-  }, [toggleAutoAdvanceTricks]);
+  }, [trickPolicy.canCustomizeProgression, toggleAutoAdvanceTricks]);
+
+  const handleCycleAnimationSpeed = useCallback(() => {
+    if (!trickPolicy.canCustomizeProgression) return;
+    triggerLightHaptic();
+    playSound('select', { pitchJitter: 0.06 });
+    setAnimationSpeed(getNextAnimationSpeed(settings.animationSpeed));
+  }, [trickPolicy.canCustomizeProgression, setAnimationSpeed, settings.animationSpeed]);
 
   const handleCloseRules = useCallback(() => setShowRulesModal(false), []);
 
@@ -1726,12 +1755,12 @@ function PlayTable({
               isTrickOver && styles.feltOvalTrickOver,
             ]}
           >
-            {isTrickOver && (
+            {isTrickOver && trickPolicy.canSkipTrickWait && (
               <Pressable
                 onPress={handleAdvanceTrick}
                 accessibilityRole="button"
                 accessibilityLabel={`${formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} the trick. ${
-                  autoPlay || settings.autoAdvanceTricks
+                  trickPolicy.shouldAutoAdvanceTrick
                     ? 'Auto-continuing. Tap trick area to continue immediately'
                     : 'Tap anywhere in trick area to continue'
                 }`}
@@ -1839,7 +1868,10 @@ function PlayTable({
             {/* Phase: Playing / Trick Over -> Show Trick Cards */}
             {(state.phase === 'playing' || state.phase === 'trick-over') && (
               <View style={styles.trickBox} pointerEvents="box-none">
-                <View style={styles.trickHeader} pointerEvents="box-none">
+                <View
+                  style={[styles.trickHeader, isMobile && styles.trickHeaderMobile]}
+                  pointerEvents="box-none"
+                >
                   <Text style={styles.feltLabel} pointerEvents="none">
                     TRICK {state.currentTrick.number}/{state.rules.playerCount === 5 ? 6 : 10}
                   </Text>
@@ -1858,6 +1890,7 @@ function PlayTable({
                       accessibilityLabel={`View previous trick (Trick ${lastCompletedTrick.number}, won by ${objectName(state.players[lastCompletedTrick.winnerSeat ?? 0]?.name, 'player')})`}
                       style={({ pressed }) => [
                         styles.lastTrickPill,
+                        isMobile && styles.headerPillCompact,
                         pressed && styles.tapAdvanceBtnPressed,
                       ]}
                     >
@@ -1866,28 +1899,52 @@ function PlayTable({
                       </Text>
                     </Pressable>
                   )}
-                  {!autoPlay && (
-                    <Pressable
-                      onPress={handleToggleAutoAdvance}
-                      hitSlop={6}
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: settings.autoAdvanceTricks }}
-                      accessibilityLabel="Auto-advance after each trick"
-                      style={({ pressed }) => [
-                        styles.autoAdvancePill,
-                        settings.autoAdvanceTricks && styles.autoAdvancePillActive,
-                        pressed && styles.tapAdvanceBtnPressed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.autoAdvanceText,
-                          settings.autoAdvanceTricks && styles.autoAdvanceTextActive,
+                  {trickPolicy.canCustomizeProgression && !autoPlay && (
+                    <>
+                      <Pressable
+                        onPress={handleToggleAutoAdvance}
+                        hitSlop={6}
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: settings.autoAdvanceTricks }}
+                        accessibilityLabel={
+                          settings.autoAdvanceTricks
+                            ? 'Auto-advance tricks is on. Tap to wait until you click.'
+                            : 'Waiting for click after each trick. Tap to enable auto-advance.'
+                        }
+                        style={({ pressed }) => [
+                          styles.autoAdvancePill,
+                          isMobile && styles.headerPillCompact,
+                          settings.autoAdvanceTricks && styles.autoAdvancePillActive,
+                          pressed && styles.tapAdvanceBtnPressed,
                         ]}
                       >
-                        {settings.autoAdvanceTricks ? 'Auto ✓' : 'Auto'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          style={[
+                            styles.autoAdvanceText,
+                            settings.autoAdvanceTricks && styles.autoAdvanceTextActive,
+                          ]}
+                        >
+                          {settings.autoAdvanceTricks ? 'Auto ✓' : 'Manual'}
+                        </Text>
+                      </Pressable>
+                      {settings.autoAdvanceTricks && (
+                        <Pressable
+                          onPress={handleCycleAnimationSpeed}
+                          hitSlop={6}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Table pace: ${formatAnimationSpeedLabel(settings.animationSpeed)} (${formatTrickPauseLabel(settings.animationSpeed)} trick pause). Tap to cycle Fast, Normal, Relaxed.`}
+                          style={({ pressed }) => [
+                            styles.pacePill,
+                            isMobile && styles.headerPillCompact,
+                            pressed && styles.tapAdvanceBtnPressed,
+                          ]}
+                        >
+                          <Text style={styles.pacePillText}>
+                            {formatAnimationSpeedLabel(settings.animationSpeed)} ⇄
+                          </Text>
+                        </Pressable>
+                      )}
+                    </>
                   )}
                 </View>
 
@@ -1957,9 +2014,11 @@ function PlayTable({
                     <View style={styles.tapAdvanceBtn}>
                       <Text style={styles.tapAdvanceText} numberOfLines={1}>
                         {formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} ·{' '}
-                        {autoPlay || settings.autoAdvanceTricks
-                          ? 'Auto-continuing (tap to skip)'
-                          : 'Tap anywhere to continue →'}
+                        {!trickPolicy.canSkipTrickWait
+                          ? 'Auto-continuing...'
+                          : trickPolicy.shouldAutoAdvanceTrick
+                            ? 'Auto-continuing (tap to skip)'
+                            : 'Tap anywhere to continue →'}
                       </Text>
                     </View>
                   )}
@@ -2155,9 +2214,11 @@ function PlayTable({
                       {autoPlay
                         ? 'Auto-Sim active (tap ⏸ to take over)'
                         : state.phase === 'trick-over'
-                          ? settings.autoAdvanceTricks
-                            ? 'Auto-advancing · Tap felt to skip'
-                            : 'Tap felt anywhere to continue'
+                          ? !trickPolicy.canSkipTrickWait
+                            ? 'Auto-advancing after each trick'
+                            : trickPolicy.shouldAutoAdvanceTrick
+                              ? 'Auto-advancing · Tap felt to skip'
+                              : 'Tap felt anywhere to continue'
                           : 'Trumps left → Fail right'}
                     </Text>
                   )}
@@ -2560,6 +2621,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  trickHeaderMobile: {
+    gap: 5,
+  },
+  headerPillCompact: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
   autoAdvancePill: {
     backgroundColor: THEME.bgDeep,
     borderWidth: 1,
@@ -2567,6 +2635,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: 999,
+  },
+  pacePill: {
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  pacePillText: {
+    color: THEME.goldLight,
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   lastTrickPill: {
     backgroundColor: THEME.bgDeep,

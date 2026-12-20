@@ -106,6 +106,7 @@ export class LocalMatchTransport implements MatchTransport {
       supportsCoachLive: this.mode === 'solo-bots',
       supportsAutoSim: this.mode === 'solo-bots',
       supportsBotBanter: true,
+      supportsManualTrickAdvance: true,
       isAuthoritativeRemote: false,
     };
 

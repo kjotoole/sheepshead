@@ -16,7 +16,14 @@ import {
 
 export type AnimationSpeed = 'fast' | 'normal' | 'relaxed';
 
+/**
+ * Schema version for persisted settings.
+ * v2 changed the default for `autoAdvanceTricks` from `false` (manual click) to `true` (auto-advance).
+ */
+export const SETTINGS_SCHEMA_VERSION = 2;
+
 export interface ValidatedSettings {
+  settingsVersion: number;
   rules: HouseRules;
   players: PlayerConfig[];
   deckStyle: DeckStyleId;
@@ -299,7 +306,14 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
       )
     : [];
 
+  const hasCurrentAutoAdvanceSchema = raw.settingsVersion === SETTINGS_SCHEMA_VERSION;
+  const autoAdvanceTricks =
+    hasCurrentAutoAdvanceSchema && typeof raw.autoAdvanceTricks === 'boolean'
+      ? raw.autoAdvanceTricks
+      : true;
+
   return {
+    settingsVersion: SETTINGS_SCHEMA_VERSION,
     rules,
     players,
     deckStyle,
@@ -316,7 +330,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : true,
     soundVolume: clampInt(raw.soundVolume, 0, 100, 80),
     animationSpeed,
-    autoAdvanceTricks: typeof raw.autoAdvanceTricks === 'boolean' ? raw.autoAdvanceTricks : false,
+    autoAdvanceTricks,
     confirmSoloBury: typeof raw.confirmSoloBury === 'boolean' ? raw.confirmSoloBury : true,
     completedLessons,
   };

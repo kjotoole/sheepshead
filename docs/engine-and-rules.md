@@ -17,6 +17,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/coachReview.ts` | `evaluateHumanDecision` (capturing `playContext` and grading equivalent plays as `best`), `summarizeHandReview`, and `buildTrickReviewSnapshot` for chronological trick replay |
 | `src/engine/bots.ts` | 5 Wisconsin heritage tiers (`backyard`, `garage`, `basement`, `bar`, `supper-club`), `BOT_CATALOG`, `HUMAN_AVATAR_OPTIONS`, rating/tier helpers, `getBotBanterLine` |
 | `src/engine/tableRoles.ts` | `canUsePartnerSuspects`, `canMarkSeatAsSuspect`, `getSeatRoleIndicator`, `togglePartnerSuspect` (safe hidden-info role badges and suspect marking) |
+| `src/engine/tablePace.ts` | `ANIMATION_SPEED_ORDER`, `TABLE_PACE_MS`, speed/pause formatters, `getNextAnimationSpeed`, and `resolveTrickProgressionPolicy` (auto-advance default for local games, forced auto-advance for online multiplayer) |
 | `src/engine/protocol.ts` | `GameAction`, `dispatchGameAction`, `createPlayerView`, `MatchTransport` interface |
 | `src/engine/matchController.ts` | `createPassAndPlayPlayers`, `LocalMatchTransport` (with `LocalMatchRestoreState` & `getConfirmedSeat`) |
 | `src/engine/matchSession.ts` | `ActiveMatchSnapshot` strict runtime validation (`isValidActiveMatchSnapshot` checking cards, seats, enums, bounds, and prototype-pollution keys), `hasMatchProgress`, `describeActiveMatch`, and `mergeLiveSettingsIntoMatch` |
@@ -50,6 +51,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
   - `grammar.test.ts`
   - `matchSession.test.ts`
   - `table_roles.test.ts`
+  - `table_pace.test.ts`
   - `sounds.test.ts`
   - `security.test.ts`
 - **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.
