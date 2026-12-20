@@ -1,0 +1,897 @@
+import React, { useEffect, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../../engine/bots';
+import { buildTrickReviewSnapshot } from '../../engine/coachReview';
+import { isSecondPerson, pluralize } from '../../engine/grammar';
+import {
+  DeckColorMode,
+  DeckStyleId,
+  GameState,
+  HandReviewSummary,
+  MoveClassification,
+} from '../../engine/types';
+import { MOVE_CLASS_STYLE, THEME } from '../../theme/colors';
+import { PlayerAvatar } from '../avatars/PlayerAvatar';
+import { SvgCard } from '../cards/SvgCard';
+import { ChessButton } from '../ui/ChessButton';
+import { SuitText } from '../ui/SuitText';
+import { MoveBadge } from './MoveBadge';
+import { ReviewTrickInspector } from './ReviewTrickInspector';
+
+interface HandResultModalProps {
+  visible: boolean;
+  state: GameState;
+  deckStyle: DeckStyleId;
+  colorMode?: DeckColorMode;
+  showTrumpBadges?: boolean;
+  onNextHand: () => void;
+  onRequestLeave?: () => void;
+  reviewSummary?: HandReviewSummary | null;
+  ratingChange?: { before: number; after: number; delta: number } | null;
+  viewerSeat?: number;
+}
+
+const REVIEW_ORDER: MoveClassification[] = ['best', 'good', 'mistake', 'blunder'];
+
+export const HandResultModal = React.memo(function HandResultModal({
+  visible,
+  state,
+  deckStyle,
+  colorMode = '4-color',
+  showTrumpBadges = true,
+  onNextHand,
+  onRequestLeave,
+  reviewSummary = null,
+  ratingChange = null,
+  viewerSeat = 0,
+}: HandResultModalProps) {
+  const [tab, setTab] = useState<'summary' | 'review'>('summary');
+  const [inspectedTrickNumber, setInspectedTrickNumber] = useState<number | null>(null);
+  const result = state.lastHandResult;
+
+  useEffect(() => {
+    if (visible) {
+      setTab('summary');
+      setInspectedTrickNumber(null);
+    }
+  }, [visible, state.handNumber]);
+
+  if (!visible || !result) return null;
+
+  const title = result.isDoublerRedeal
+    ? `All Passed — ${result.multiplier}x Doubler!`
+    : result.isLeaster
+      ? 'Leaster Complete'
+      : result.pickerWon
+        ? 'Picker Side Wins!'
+        : 'Defenders Win!';
+
+  const viewerDelta = result.seatDeltas[viewerSeat] ?? 0;
+  const beforeTier = ratingChange ? getTierForRating(ratingChange.before) : null;
+  const afterTier = ratingChange ? getTierForRating(ratingChange.after) : null;
+  const promoted =
+    Boolean(ratingChange && beforeTier && afterTier && afterTier.id !== beforeTier.id && ratingChange.delta > 0);
+  const headerAccent = result.isDoublerRedeal
+    ? THEME.gold
+    : viewerDelta > 0
+      ? THEME.chessGreen
+      : viewerDelta < 0
+        ? THEME.crimson
+        : THEME.gold;
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (inspectedTrickNumber !== null) {
+          setInspectedTrickNumber(null);
+          return;
+        }
+        onRequestLeave?.();
+      }}
+    >
+      <View style={styles.backdrop}>
+        <View style={styles.card}>
+          {/* Top Banner */}
+          <View style={[styles.banner, { borderBottomColor: headerAccent }]}>
+            <Text style={styles.kicker}>HAND #{state.handNumber} COMPLETE</Text>
+            <Text style={styles.title}>{title}</Text>
+            {ratingChange && ratingChange.delta !== 0 && afterTier ? (
+              <>
+                <View style={styles.ratingRow}>
+                  <Text style={styles.ratingLabel}>{afterTier.label} Rating</Text>
+                  <Text style={styles.ratingNum}>{ratingChange.after}</Text>
+                  <View
+                    style={[
+                      styles.deltaChip,
+                      ratingChange.delta > 0 ? styles.deltaPosBg : styles.deltaNegBg,
+                    ]}
+                  >
+                    <Text style={styles.deltaChipText}>
+                      {ratingChange.delta > 0 ? `+${ratingChange.delta}` : ratingChange.delta}
+                    </Text>
+                  </View>
+                </View>
+                {promoted ? (
+                  <Text style={styles.promotedText}>
+                    New Title: {afterTier.heritageTitle}!
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+
+            {/* Summary / Coach Review Switcher */}
+            {reviewSummary && reviewSummary.entries.length > 0 && (
+              <View style={styles.tabRow}>
+                <Pressable
+                  onPress={() => {
+                    setTab('summary');
+                    setInspectedTrickNumber(null);
+                  }}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: tab === 'summary' }}
+                  style={[styles.tabBtn, tab === 'summary' && styles.tabBtnActive]}
+                >
+                  <Text style={[styles.tabText, tab === 'summary' && styles.tabTextActive]}>
+                    Summary
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setTab('review')}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: tab === 'review' }}
+                  style={[styles.tabBtn, tab === 'review' && styles.tabBtnActive]}
+                >
+                  <Text style={[styles.tabText, tab === 'review' && styles.tabTextActive]}>
+                    Coach Review · {reviewSummary.accuracy}%
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+
+          <ScrollView contentContainerStyle={styles.scrollContent}>
+            {tab === 'summary' ? (
+              <>
+                {!result.isDoublerRedeal && !result.isLeaster && (
+                  <View style={styles.scoreSplit}>
+                    <View style={styles.splitBox}>
+                      <Text style={styles.splitLabel}>Picker Side</Text>
+                      <Text style={styles.splitValue}>{result.pickerPoints} pts</Text>
+                      <Text style={styles.splitSub}>
+                        {pluralize(result.pickerTricks, 'trick')} (incl. {result.buryPoints} buried)
+                      </Text>
+                    </View>
+                    <View style={styles.splitDivider} />
+                    <View style={styles.splitBox}>
+                      <Text style={styles.splitLabel}>Defenders</Text>
+                      <Text style={styles.splitValue}>{result.defenderPoints} pts</Text>
+                      <Text style={styles.splitSub}>{pluralize(result.defenderTricks, 'trick')}</Text>
+                    </View>
+                  </View>
+                )}
+
+                {/* Chess.com Accuracy Preview Card */}
+                {reviewSummary && reviewSummary.entries.length > 0 && (
+                  <Pressable onPress={() => setTab('review')} style={styles.accuracyPreview}>
+                    <PlayerAvatar avatarId="coach" size={38} />
+                    <View style={styles.accuracyInfo}>
+                      <View style={styles.accuracyTop}>
+                        <Text style={styles.accuracyTitle}>Hand Accuracy</Text>
+                        <Text style={styles.accuracyPct}>{reviewSummary.accuracy}%</Text>
+                      </View>
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            { width: `${Math.max(4, reviewSummary.accuracy)}%` },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.accuracyHint}>Tap to inspect move-by-move Coach Review →</Text>
+                    </View>
+                  </Pressable>
+                )}
+
+                {/* Revealed Bury / Blind */}
+                {(state.buried.length > 0 || (result.isLeaster && state.blind.length > 0)) && (
+                  <View style={styles.burySection}>
+                    <Text style={styles.sectionLabel}>
+                      {result.isLeaster
+                        ? `Blind Cards (${pluralize(result.buryPoints, 'pt')} to the last trick winner)`
+                        : state.pickerSeat !== null && isSecondPerson(state.players[state.pickerSeat]?.name)
+                          ? `Your Buried Cards (${pluralize(result.buryPoints, 'pt')})`
+                          : `Picker's Buried Cards (${pluralize(result.buryPoints, 'pt')})`}
+                    </Text>
+                    <View style={styles.buryCards}>
+                      {(result.isLeaster ? state.blind : state.buried).map((c) => (
+                        <SvgCard
+                          key={c.id}
+                          card={c}
+                          deckStyle={deckStyle}
+                          colorMode={colorMode}
+                          width={58}
+                          showTrumpBadge
+                        />
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                <View style={styles.reasonsBox}>
+                  {result.reasons.map((r, i) => (
+                    <SuitText
+                      key={i}
+                      text={`• ${r}`}
+                      colorMode={colorMode}
+                      style={styles.reasonText}
+                    />
+                  ))}
+                </View>
+
+                {/* Scoreboard */}
+                <View style={styles.table}>
+                  <View style={styles.tableHeader}>
+                    <Text style={[styles.th, { flex: 2.3 }]}>Player</Text>
+                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>Role</Text>
+                    <Text style={[styles.th, { flex: 0.8, textAlign: 'right' }]}>Hand</Text>
+                    <Text style={[styles.th, { flex: 0.8, textAlign: 'right' }]}>Total</Text>
+                  </View>
+                  {state.players.map((p) => {
+                    const delta = result.seatDeltas[p.seat] ?? 0;
+                    const total = state.scores[p.seat] ?? 0;
+                    const role = result.isDoublerRedeal
+                      ? '—'
+                      : result.isLeaster
+                        ? `${result.leasterSeatPoints[p.seat]} pts`
+                        : p.seat === state.pickerSeat
+                          ? state.goingAlone
+                            ? 'Alone'
+                            : 'Picker'
+                          : !state.goingAlone && p.seat === state.partnerSeat
+                            ? 'Partner'
+                            : 'Defender';
+                    return (
+                      <View
+                        key={p.seat}
+                        style={[
+                          styles.tableRow,
+                          p.seat === viewerSeat && styles.tableRowHighlight,
+                        ]}
+                      >
+                        <View style={[styles.playerCell, { flex: 2.3 }]}>
+                          <PlayerAvatar avatarId={getPlayerAvatarId(p)} size={24} />
+                          <Text
+                            style={[styles.td, { fontWeight: p.isHuman ? '800' : '600' }]}
+                            numberOfLines={1}
+                          >
+                            {p.name}
+                          </Text>
+                          <Text style={styles.tdRating}>({getPlayerRating(p)})</Text>
+                        </View>
+                        <Text style={[styles.tdMuted, { flex: 1, textAlign: 'center' }]}>{role}</Text>
+                        <Text
+                          style={[
+                            styles.td,
+                            { flex: 0.8, textAlign: 'right', fontWeight: '800' },
+                            delta > 0 ? styles.pos : delta < 0 ? styles.neg : null,
+                          ]}
+                        >
+                          {delta > 0 ? `+${delta}` : delta}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.td,
+                            { flex: 0.8, textAlign: 'right', fontWeight: '800' },
+                            total > 0 ? styles.pos : total < 0 ? styles.neg : null,
+                          ]}
+                        >
+                          {total > 0 ? `+${total}` : total}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </>
+            ) : (
+              /* COACH REVIEW TAB */
+              reviewSummary &&
+                (() => {
+                  if (inspectedTrickNumber !== null) {
+                    const matchingEntry =
+                      reviewSummary.entries.find(
+                        (e) => e.phase === 'playing' && e.trickNumber === inspectedTrickNumber,
+                      ) ?? null;
+                    const inspectedSnapshot = buildTrickReviewSnapshot(
+                      state,
+                      inspectedTrickNumber,
+                      matchingEntry,
+                      viewerSeat,
+                    );
+                    if (inspectedSnapshot) {
+                      return (
+                        <ReviewTrickInspector
+                          snapshot={inspectedSnapshot}
+                          state={state}
+                          reviewEntries={reviewSummary.entries}
+                          deckStyle={deckStyle}
+                          colorMode={colorMode}
+                          showTrumpBadges={showTrumpBadges}
+                          onBack={() => setInspectedTrickNumber(null)}
+                          onSelectTrick={(n) => setInspectedTrickNumber(n)}
+                        />
+                      );
+                    }
+                  }
+
+                  const hasInspectableTricks = reviewSummary.entries.some(
+                    (e) =>
+                      e.phase === 'playing' &&
+                      state.completedTricks.some((t) => t.number === e.trickNumber),
+                  );
+
+                  return (
+                    <View style={styles.reviewWrap}>
+                      <View style={styles.reviewHero}>
+                        <PlayerAvatar avatarId="coach" size={46} badge="COACH" />
+                        <View style={{ flex: 1 }}>
+                          <View style={styles.accuracyTop}>
+                            <Text style={styles.reviewHeroTitle}>Coach Game Review</Text>
+                            <Text style={styles.accuracyPct}>{reviewSummary.accuracy}%</Text>
+                          </View>
+                          <View style={styles.progressTrack}>
+                            <View
+                              style={[
+                                styles.progressFill,
+                                { width: `${Math.max(4, reviewSummary.accuracy)}%` },
+                              ]}
+                            />
+                          </View>
+                          <Text style={styles.reviewSummaryText}>{reviewSummary.coachSummary}</Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.countsRow}>
+                        {REVIEW_ORDER.map((cls) => {
+                          const count = reviewSummary.counts[cls];
+                          const style = MOVE_CLASS_STYLE[cls];
+                          return (
+                            <View key={cls} style={styles.countChip}>
+                              <View style={[styles.countDot, { backgroundColor: style.bg }]}>
+                                <Text style={[styles.countSymbol, { color: style.text }]}>
+                                  {style.symbol}
+                                </Text>
+                              </View>
+                              <Text style={styles.countNum}>{count}</Text>
+                              <Text style={styles.countLabel}>{style.label}</Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+
+                      {hasInspectableTricks && (
+                        <Text style={styles.inspectHint}>
+                          Tap any trick move to replay the exact trick and see what was played before you.
+                        </Text>
+                      )}
+
+                      <View style={styles.reviewList}>
+                        {reviewSummary.entries.map((entry) => {
+                          const isTrickInspectable =
+                            entry.phase === 'playing' &&
+                            state.completedTricks.some((t) => t.number === entry.trickNumber);
+                          const trickPreview = isTrickInspectable
+                            ? buildTrickReviewSnapshot(state, entry.trickNumber, entry, viewerSeat)
+                            : null;
+
+                          const rowContent = (
+                            <>
+                              <MoveBadge classification={entry.classification} size="md" />
+                              <View style={{ flex: 1 }}>
+                                <View style={styles.reviewRowTop}>
+                                  <SuitText
+                                    text={entry.playerActionLabel}
+                                    colorMode={colorMode}
+                                    style={styles.reviewMoveText}
+                                  />
+                                  {isTrickInspectable ? (
+                                    <View style={styles.inspectPill}>
+                                      <Text style={styles.inspectPillText}>
+                                        Trick {entry.trickNumber} →
+                                      </Text>
+                                    </View>
+                                  ) : (
+                                    <Text style={styles.reviewPhaseTag}>
+                                      {entry.phase === 'playing'
+                                        ? `Trick ${entry.trickNumber}`
+                                        : entry.phase.toUpperCase()}
+                                    </Text>
+                                  )}
+                                </View>
+                                {trickPreview && (
+                                  <SuitText
+                                    text={trickPreview.playsBeforeSummary}
+                                    colorMode={colorMode}
+                                    style={styles.reviewContextLine}
+                                    numberOfLines={1}
+                                  />
+                                )}
+                                {entry.classification !== 'best' &&
+                                  entry.playerActionLabel !== entry.bestActionLabel && (
+                                    <SuitText
+                                      text={`Best: ${entry.bestActionLabel}`}
+                                      colorMode={colorMode}
+                                      style={styles.reviewBestText}
+                                    />
+                                  )}
+                                <SuitText
+                                  text={entry.coachComment}
+                                  colorMode={colorMode}
+                                  style={styles.reviewComment}
+                                />
+                              </View>
+                            </>
+                          );
+
+                          return isTrickInspectable ? (
+                            <Pressable
+                              key={entry.id}
+                              onPress={() => setInspectedTrickNumber(entry.trickNumber)}
+                              style={({ pressed }) => [
+                                styles.reviewRow,
+                                styles.reviewRowInspectable,
+                                pressed && styles.reviewRowPressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Inspect Trick ${entry.trickNumber}`}
+                            >
+                              {rowContent}
+                            </Pressable>
+                          ) : (
+                            <View key={entry.id} style={styles.reviewRow}>
+                              {rowContent}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  );
+                })()
+            )}
+
+            <ChessButton
+              title={result.isDoublerRedeal ? 'Deal Doubler Hand' : 'Deal Next Hand'}
+              onPress={onNextHand}
+              variant="primary"
+              size="lg"
+              style={{ marginTop: 6 }}
+            />
+            {onRequestLeave ? (
+              <ChessButton
+                title="Leave Table"
+                onPress={onRequestLeave}
+                variant="secondary"
+                size="md"
+                style={{ marginTop: 8 }}
+              />
+            ) : null}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+});
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 14,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 560,
+    maxHeight: '90%',
+    backgroundColor: THEME.bgCard,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: THEME.borderStrong,
+    overflow: 'hidden',
+  },
+  banner: {
+    backgroundColor: THEME.bgInset,
+    paddingTop: 14,
+    paddingHorizontal: 18,
+    paddingBottom: 12,
+    borderBottomWidth: 3,
+    alignItems: 'center',
+  },
+  kicker: {
+    color: THEME.textMuted,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  title: {
+    color: THEME.textPrimary,
+    fontSize: 22,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  ratingLabel: {
+    color: THEME.textMuted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  ratingNum: {
+    color: THEME.textPrimary,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  deltaChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  deltaPosBg: {
+    backgroundColor: THEME.chessGreenDark,
+  },
+  deltaNegBg: {
+    backgroundColor: THEME.crimsonDark,
+  },
+  deltaChipText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  promotedText: {
+    color: THEME.gold,
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  tabRow: {
+    flexDirection: 'row',
+    backgroundColor: THEME.bgCard,
+    borderRadius: 9,
+    padding: 3,
+    marginTop: 10,
+    width: '100%',
+    gap: 4,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 7,
+    alignItems: 'center',
+  },
+  tabBtnActive: {
+    backgroundColor: THEME.chessGreen,
+  },
+  tabText: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  tabTextActive: {
+    color: '#FFFFFF',
+  },
+  scrollContent: {
+    padding: 16,
+  },
+  scoreSplit: {
+    flexDirection: 'row',
+    backgroundColor: THEME.bgInset,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+  },
+  splitBox: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  splitDivider: {
+    width: 1,
+    height: 44,
+    backgroundColor: THEME.borderSubtle,
+  },
+  splitLabel: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  splitValue: {
+    color: THEME.gold,
+    fontSize: 22,
+    fontWeight: '900',
+    marginTop: 2,
+  },
+  splitSub: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  accuracyPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.bgCardElevated,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 12,
+  },
+  accuracyInfo: {
+    flex: 1,
+  },
+  accuracyTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  accuracyTitle: {
+    color: THEME.textPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  accuracyPct: {
+    color: THEME.chessGreenLight,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  progressTrack: {
+    height: 7,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginTop: 5,
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: THEME.chessGreen,
+    borderRadius: 4,
+  },
+  accuracyHint: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    marginTop: 4,
+    fontWeight: '600',
+  },
+  burySection: {
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  sectionLabel: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  buryCards: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  reasonsBox: {
+    backgroundColor: THEME.bgInset,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 12,
+    gap: 4,
+  },
+  reasonText: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  table: {
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 10,
+    overflow: 'hidden',
+    marginBottom: 14,
+    backgroundColor: THEME.bgInset,
+  },
+  tableHeader: {
+    flexDirection: 'row',
+    backgroundColor: THEME.bgCardElevated,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  th: {
+    color: THEME.textMuted,
+    fontSize: 10.5,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderTopWidth: 1,
+    borderTopColor: THEME.borderSubtle,
+  },
+  tableRowHighlight: {
+    backgroundColor: 'rgba(129, 182, 76, 0.1)',
+  },
+  playerCell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minWidth: 0,
+  },
+  td: {
+    color: THEME.textPrimary,
+    fontSize: 12.5,
+    flexShrink: 1,
+    fontVariant: ['tabular-nums'],
+  },
+  tdRating: {
+    color: THEME.textMuted,
+    fontSize: 10.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  tdMuted: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+  },
+  pos: {
+    color: THEME.chessGreenLight,
+  },
+  neg: {
+    color: '#F87171',
+  },
+  reviewWrap: {
+    gap: 12,
+    marginBottom: 12,
+  },
+  reviewHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+  },
+  reviewHeroTitle: {
+    color: THEME.textPrimary,
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  reviewSummaryText: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 6,
+  },
+  countsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    justifyContent: 'space-between',
+  },
+  countChip: {
+    flexBasis: '22%',
+    flexGrow: 1,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 9,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+  },
+  countDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 3,
+  },
+  countSymbol: {
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  countNum: {
+    color: THEME.textPrimary,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  countLabel: {
+    color: THEME.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  reviewList: {
+    gap: 8,
+  },
+  inspectHint: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  reviewRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+  },
+  reviewRowInspectable: {
+    borderColor: THEME.borderStrong,
+  },
+  reviewRowPressed: {
+    opacity: 0.8,
+  },
+  reviewRowTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  reviewMoveText: {
+    color: THEME.textPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  reviewPhaseTag: {
+    color: THEME.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  inspectPill: {
+    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(129, 182, 76, 0.4)',
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  inspectPillText: {
+    color: THEME.chessGreenLight,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  reviewContextLine: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  reviewBestText: {
+    color: THEME.chessGreenLight,
+    fontSize: 11.5,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  reviewComment: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 16.5,
+    marginTop: 3,
+  },
+});

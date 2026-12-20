@@ -1,0 +1,780 @@
+import React from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { formatCardShort } from '../../engine/cards';
+import { TrickReviewSnapshot } from '../../engine/coachReview';
+import { objectName, pluralize } from '../../engine/grammar';
+import {
+  DeckColorMode,
+  DeckStyleId,
+  GameState,
+  MoveReviewEntry,
+} from '../../engine/types';
+import { MOVE_CLASS_STYLE, THEME } from '../../theme/colors';
+import { SvgCard } from '../cards/SvgCard';
+import { SuitText } from '../ui/SuitText';
+import { MoveBadge } from './MoveBadge';
+import { RoleBadge } from './RoleBadge';
+
+interface ReviewTrickInspectorProps {
+  snapshot: TrickReviewSnapshot;
+  state: GameState;
+  reviewEntries: readonly MoveReviewEntry[];
+  deckStyle: DeckStyleId;
+  colorMode?: DeckColorMode;
+  showTrumpBadges: boolean;
+  onBack: () => void;
+  onSelectTrick: (trickNumber: number) => void;
+}
+
+export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
+  snapshot,
+  state,
+  reviewEntries,
+  deckStyle,
+  colorMode = '4-color',
+  showTrumpBadges,
+  onBack,
+  onSelectTrick,
+}: ReviewTrickInspectorProps) {
+  const { width } = useWindowDimensions();
+  const isMobile = width < 600;
+  const trickCardWidth = isMobile ? 54 : 68;
+  const handCardWidth = isMobile ? 48 : 58;
+
+  const { trick, entry, trickNumber, totalTricks } = snapshot;
+  const canPrev = trickNumber > 1;
+  const canNext = trickNumber < totalTricks && trickNumber < state.completedTricks.length;
+
+  const reviewByTrick = new Map<number, MoveReviewEntry>();
+  for (const r of reviewEntries) {
+    if (r.phase === 'playing' && !reviewByTrick.has(r.trickNumber)) {
+      reviewByTrick.set(r.trickNumber, r);
+    }
+  }
+
+  const eqIds = entry?.playContext?.equivalentBestCardIds ?? [];
+
+  return (
+    <View style={styles.container}>
+      {/* Top Navigation Bar */}
+      <View style={styles.navBar}>
+        <Pressable
+          onPress={onBack}
+          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Back to move list"
+        >
+          <Text style={styles.backBtnText}>← Review</Text>
+        </Pressable>
+
+        <View style={styles.navCenter}>
+          <Text style={styles.navKicker}>
+            TRICK {trickNumber}/{totalTricks}
+          </Text>
+          <SuitText
+            text={`Led by ${objectName(snapshot.leadPlayerName)} · ${snapshot.leadSuitLabel}`}
+            colorMode={colorMode}
+            style={styles.navSub}
+            numberOfLines={1}
+          />
+        </View>
+
+        <View style={styles.stepperRow}>
+          <Pressable
+            onPress={() => canPrev && onSelectTrick(trickNumber - 1)}
+            disabled={!canPrev}
+            style={({ pressed }) => [
+              styles.stepBtn,
+              !canPrev && styles.stepBtnDisabled,
+              pressed && canPrev && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Previous trick"
+          >
+            <Text style={[styles.stepBtnText, !canPrev && styles.stepBtnTextDisabled]}>◀</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => canNext && onSelectTrick(trickNumber + 1)}
+            disabled={!canNext}
+            style={({ pressed }) => [
+              styles.stepBtn,
+              !canNext && styles.stepBtnDisabled,
+              pressed && canNext && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Next trick"
+          >
+            <Text style={[styles.stepBtnText, !canNext && styles.stepBtnTextDisabled]}>▶</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Quick-Jump Trick Pill Row */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.trickPillsRow}
+      >
+        {state.completedTricks.map((t) => {
+          const isActive = t.number === trickNumber;
+          const rEntry = reviewByTrick.get(t.number);
+          const dotColor = rEntry ? MOVE_CLASS_STYLE[rEntry.classification].bg : null;
+          return (
+            <Pressable
+              key={t.number}
+              onPress={() => onSelectTrick(t.number)}
+              style={({ pressed }) => [
+                styles.trickPill,
+                isActive && styles.trickPillActive,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Inspect Trick ${t.number}`}
+              accessibilityState={{ selected: isActive }}
+            >
+              {dotColor && <View style={[styles.trickPillDot, { backgroundColor: dotColor }]} />}
+              <Text style={[styles.trickPillText, isActive && styles.trickPillTextActive]}>
+                T{t.number}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {/* Trick Replay Card Row */}
+      <View style={styles.sectionBlock}>
+        <Text style={styles.sectionLabel}>TRICK PLAY ORDER</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.cardsRow}
+        >
+          {snapshot.plays.map((play) => {
+            let timingLabel: string | null = null;
+            let timingBg = THEME.bgInset;
+            let timingBorder = THEME.borderSubtle;
+            let timingText = THEME.textMuted;
+
+            if (play.timing === 'player') {
+              const clsStyle = entry
+                ? MOVE_CLASS_STYLE[entry.classification]
+                : { bg: THEME.chessGreen, text: '#FFFFFF' };
+              timingLabel = 'YOUR PLAY';
+              timingBg = clsStyle.bg;
+              timingBorder = clsStyle.bg;
+              timingText = clsStyle.text;
+            } else if (play.wasWinningBeforePlayer) {
+              timingLabel = 'WINNING';
+              timingBg = 'rgba(247, 198, 49, 0.18)';
+              timingBorder = THEME.borderGold;
+              timingText = THEME.goldLight;
+            } else if (play.timing === 'before') {
+              timingLabel = 'BEFORE YOU';
+              timingBg = 'rgba(148, 163, 184, 0.12)';
+              timingBorder = 'rgba(148, 163, 184, 0.28)';
+              timingText = THEME.textSecondary;
+            } else if (play.isFinalWinner && play.timing === 'after') {
+              timingLabel = '★ WON';
+              timingBg = 'rgba(247, 198, 49, 0.16)';
+              timingBorder = THEME.borderGold;
+              timingText = THEME.goldLight;
+            } else if (play.timing === 'after') {
+              timingLabel = 'AFTER';
+            } else if (play.isFinalWinner) {
+              timingLabel = '★ WON';
+              timingBg = 'rgba(247, 198, 49, 0.16)';
+              timingBorder = THEME.borderGold;
+              timingText = THEME.goldLight;
+            }
+
+            const roleBadge =
+              play.role === 'picker' ? (
+                <RoleBadge
+                  role="picker"
+                  label={state.goingAlone ? 'SOLO' : 'PICK'}
+                  compact={isMobile}
+                />
+              ) : play.role === 'partner' ? (
+                <RoleBadge
+                  role="partner"
+                  label={isMobile ? 'PART' : 'PARTNER'}
+                  compact={isMobile}
+                  muted={play.wasPartnerHiddenAtDecision}
+                />
+              ) : null;
+
+            return (
+              <View key={`${play.seat}-${play.card.id}`} style={styles.playCol}>
+                <View style={styles.timingSlot}>
+                  {timingLabel ? (
+                    <View
+                      style={[
+                        styles.timingBadge,
+                        { backgroundColor: timingBg, borderColor: timingBorder },
+                      ]}
+                    >
+                      <Text style={[styles.timingText, { color: timingText }]}>
+                        {timingLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <Text style={styles.orderTag}>
+                  {play.orderIndex === 0 ? 'LEAD' : `#${play.orderIndex + 1}`}
+                </Text>
+
+                <SvgCard
+                  card={play.card}
+                  deckStyle={deckStyle}
+                  colorMode={colorMode}
+                  width={trickCardWidth}
+                  selected={play.timing === 'player' || play.isFinalWinner}
+                  showTrumpBadge={showTrumpBadges}
+                />
+
+                <Text
+                  style={[
+                    styles.playerTag,
+                    { maxWidth: Math.max(trickCardWidth + 8, 62) },
+                    play.isFinalWinner && styles.playerTagWinner,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {play.isFinalWinner ? '★ ' : ''}
+                  {play.playerName}
+                </Text>
+
+                <Text
+                  style={[
+                    styles.ptsTag,
+                    play.card.points > 0 ? styles.ptsTagPos : styles.ptsTagZero,
+                  ]}
+                >
+                  {play.card.points > 0 ? `+${play.card.points}p` : '0p'}
+                </Text>
+
+                <View style={styles.roleSlot}>
+                  {roleBadge}
+                  {play.wasPartnerHiddenAtDecision ? (
+                    <Text style={styles.hiddenThenText}>HIDDEN THEN</Text>
+                  ) : play.revealedPartnerHere ? (
+                    <Text style={styles.revealedHereText}>REVEALED</Text>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Prior-Play Context Box */}
+      <View style={styles.contextBox}>
+        <Text style={styles.sectionLabel}>
+          {entry ? 'ON THE TABLE BEFORE YOUR PLAY' : 'TRICK BREAKDOWN'}
+        </Text>
+
+        {entry && snapshot.playerWasLeading ? (
+          <Text style={styles.contextLeadText}>
+            You led Trick {trickNumber} (0 pts on the table when you acted).
+          </Text>
+        ) : snapshot.playsBefore.length > 0 ? (
+          <View style={styles.priorList}>
+            {snapshot.playsBefore.map((p) => {
+              const roleStr =
+                p.role === 'picker'
+                  ? state.goingAlone
+                    ? 'Solo Picker'
+                    : 'Picker'
+                  : p.role === 'partner'
+                    ? p.wasPartnerHiddenAtDecision
+                      ? 'Hidden Partner'
+                      : 'Partner'
+                    : p.role === 'defender'
+                      ? 'Defender'
+                      : null;
+
+              const prefix = p.orderIndex === 0 ? 'Lead' : `#${p.orderIndex + 1}`;
+              const roleLabel = roleStr ? ` (${roleStr})` : '';
+              const ptsStr = p.card.points > 0 ? `+${pluralize(p.card.points, 'pt')}` : '0 pts';
+              const winTag = p.wasWinningBeforePlayer ? ' · Winning before you' : '';
+
+              return (
+                <SuitText
+                  key={`${p.seat}-${p.card.id}`}
+                  text={`${prefix} · ${p.playerName}${roleLabel} played ${formatCardShort(p.card)} (${ptsStr})${winTag}`}
+                  colorMode={colorMode}
+                  style={[
+                    styles.priorLine,
+                    p.wasWinningBeforePlayer && styles.priorLineWinning,
+                  ]}
+                />
+              );
+            })}
+            <Text style={styles.priorTotal}>
+              Total on table before your turn: {pluralize(snapshot.trickPointsBefore, 'pt')}
+            </Text>
+          </View>
+        ) : null}
+
+        {snapshot.partnerRevealedBefore === false &&
+          !state.goingAlone &&
+          !state.isLeaster &&
+          state.rules.playerCount === 5 && (
+            <Text style={styles.hiddenPartnerNote}>
+              Note: The secret partner was still unrevealed when you played.
+            </Text>
+          )}
+
+        <View style={styles.outcomeBar}>
+          <SuitText
+            text={`Trick result: ${snapshot.winnerName} won with ${snapshot.winningCard ? formatCardShort(snapshot.winningCard) : '—'} (+${pluralize(trick.points, 'pt')}).`}
+            colorMode={colorMode}
+            style={styles.outcomeText}
+          />
+        </View>
+      </View>
+
+      {/* Coach Analysis Box */}
+      {entry ? (
+        <View style={styles.coachBox}>
+          <View style={styles.coachHeader}>
+            <MoveBadge classification={entry.classification} showLabel size="sm" />
+            <SuitText
+              text={entry.playerActionLabel}
+              colorMode={colorMode}
+              style={styles.coachActionTitle}
+            />
+          </View>
+
+          {entry.classification !== 'best' &&
+            entry.playerActionLabel !== entry.bestActionLabel && (
+              <SuitText
+                text={`Best: ${entry.bestActionLabel}`}
+                colorMode={colorMode}
+                style={styles.coachBestLine}
+              />
+            )}
+
+          {eqIds.length > 1 && (
+            <View style={styles.equivChip}>
+              <SuitText
+                text={`Equivalent best plays: ${eqIds.map(formatCardShort).join(', ')}`}
+                colorMode={colorMode}
+                style={styles.equivChipText}
+              />
+            </View>
+          )}
+
+          <SuitText
+            text={entry.coachComment}
+            colorMode={colorMode}
+            style={styles.coachCommentText}
+          />
+        </View>
+      ) : (
+        <View style={styles.coachBoxMuted}>
+          <Text style={styles.noReviewText}>
+            No Coach review recorded for this trick.
+          </Text>
+        </View>
+      )}
+
+      {/* Your Hand at That Moment */}
+      {snapshot.handAtDecision && snapshot.handAtDecision.length > 0 && (
+        <View style={styles.sectionBlock}>
+          <View style={styles.handHeaderRow}>
+            <Text style={styles.sectionLabel}>YOUR HAND ON TRICK {trickNumber}</Text>
+            <Text style={styles.handLegend}>Dimmed = illegal</Text>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.handCardsRow}
+          >
+            {snapshot.handAtDecision.map((item) => {
+              const isBestOrEquiv = item.isBest || item.isEquivalentBest;
+              const tagLabel =
+                item.isPlayed && isBestOrEquiv
+                  ? 'PLAYED ★'
+                  : item.isPlayed
+                    ? 'PLAYED'
+                    : isBestOrEquiv
+                      ? 'BEST'
+                      : null;
+              return (
+                <View key={item.card.id} style={styles.handCardCol}>
+                  <View style={styles.handTagSlot}>
+                    {tagLabel ? (
+                      <View
+                        style={[
+                          styles.handTagPill,
+                          isBestOrEquiv ? styles.handTagBest : styles.handTagPlayed,
+                        ]}
+                      >
+                        <Text style={styles.handTagText}>{tagLabel}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <SvgCard
+                    card={item.card}
+                    deckStyle={deckStyle}
+                    colorMode={colorMode}
+                    width={handCardWidth}
+                    disabled={!item.isLegal}
+                    highlighted={isBestOrEquiv}
+                    selected={item.isPlayed}
+                    showTrumpBadge={showTrumpBadges}
+                  />
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  container: {
+    gap: 11,
+    marginBottom: 12,
+  },
+  pressed: {
+    opacity: 0.78,
+  },
+  navBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+  },
+  backBtn: {
+    backgroundColor: THEME.secondaryBtn,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+  },
+  backBtnText: {
+    color: THEME.textPrimary,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  navCenter: {
+    flex: 1,
+    alignItems: 'center',
+    minWidth: 0,
+  },
+  navKicker: {
+    color: THEME.goldLight,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  navSub: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  stepBtn: {
+    backgroundColor: THEME.secondaryBtn,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 7,
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepBtnDisabled: {
+    opacity: 0.35,
+  },
+  stepBtnText: {
+    color: THEME.textPrimary,
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  stepBtnTextDisabled: {
+    color: THEME.textMuted,
+  },
+  trickPillsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingVertical: 1,
+  },
+  trickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.bgInset,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  trickPillActive: {
+    backgroundColor: THEME.chessGreen,
+    borderColor: THEME.chessGreenLight,
+  },
+  trickPillDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  trickPillText: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  trickPillTextActive: {
+    color: '#FFFFFF',
+  },
+  sectionBlock: {
+    backgroundColor: THEME.bgInset,
+    borderRadius: 11,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    gap: 8,
+  },
+  sectionLabel: {
+    color: THEME.textMuted,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  cardsRow: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  playCol: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  timingSlot: {
+    minHeight: 17,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  timingBadge: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  timingText: {
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  orderTag: {
+    color: THEME.textMuted,
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  playerTag: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  playerTagWinner: {
+    color: THEME.goldLight,
+    fontWeight: '900',
+  },
+  ptsTag: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  ptsTagPos: {
+    color: THEME.chessGreenLight,
+  },
+  ptsTagZero: {
+    color: THEME.textMuted,
+  },
+  roleSlot: {
+    minHeight: 24,
+    alignItems: 'center',
+    gap: 2,
+  },
+  hiddenThenText: {
+    color: THEME.textMuted,
+    fontSize: 7.5,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  revealedHereText: {
+    color: THEME.chessGreenLight,
+    fontSize: 7.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  contextBox: {
+    backgroundColor: THEME.bgInset,
+    borderRadius: 11,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    gap: 6,
+  },
+  contextLeadText: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  priorList: {
+    gap: 4,
+  },
+  priorLine: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 16.5,
+  },
+  priorLineWinning: {
+    color: THEME.goldLight,
+    fontWeight: '700',
+  },
+  priorTotal: {
+    color: THEME.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  hiddenPartnerNote: {
+    color: '#5EEAD4',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  outcomeBar: {
+    borderTopWidth: 1,
+    borderTopColor: THEME.borderSubtle,
+    paddingTop: 6,
+    marginTop: 2,
+  },
+  outcomeText: {
+    color: THEME.textPrimary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  coachBox: {
+    backgroundColor: THEME.bgCardElevated,
+    borderRadius: 11,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    gap: 5,
+  },
+  coachBoxMuted: {
+    backgroundColor: THEME.bgInset,
+    borderRadius: 11,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+  },
+  noReviewText: {
+    color: THEME.textMuted,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  coachHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  coachActionTitle: {
+    color: THEME.textPrimary,
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  coachBestLine: {
+    color: THEME.chessGreenLight,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  equivChip: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(129, 182, 76, 0.45)',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  equivChipText: {
+    color: THEME.chessGreenLight,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  coachCommentText: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  handHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  handLegend: {
+    color: THEME.textMuted,
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  handCardsRow: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    gap: 6,
+    paddingVertical: 2,
+  },
+  handCardCol: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  handTagSlot: {
+    minHeight: 15,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  handTagPill: {
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  handTagBest: {
+    backgroundColor: THEME.chessGreen,
+  },
+  handTagPlayed: {
+    backgroundColor: THEME.coachBlue,
+  },
+  handTagText: {
+    color: '#FFFFFF',
+    fontSize: 7.5,
+    fontWeight: '900',
+    letterSpacing: 0.2,
+  },
+});

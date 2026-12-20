@@ -1,0 +1,585 @@
+import {
+  formatCardShort,
+  formatSuitWithSymbol,
+  getCard,
+  MASTER_DECK,
+  TRUMP_CARDS_DESC,
+} from './cards';
+import {
+  assessAllyTrickSafety,
+  chooseBury,
+  chooseCallOption,
+  choosePlayCard,
+  decideCrack,
+  decidePick,
+  evaluateHandStrength,
+  makePersonality,
+} from './ai';
+import { compareCardsInTrick, getLegalPlays, getTrickWinningPlay } from './rules';
+import { pluralize } from './grammar';
+import {
+  AdviceBadge,
+  AdviceSuggestion,
+  Card,
+  CardId,
+  EffectiveSuit,
+  FailSuit,
+  GameState,
+} from './types';
+
+const COACH_PERSONALITY = makePersonality('balanced', 'hard');
+
+function buildAccountedSets(
+  state: GameState,
+  seat: number,
+): { handIds: Set<CardId>; outIds: Set<CardId>; accountedIds: Set<CardId> } {
+  const hand = state.hands[seat] ?? [];
+  const handIds = new Set<CardId>(hand.map((c) => c.id));
+  const outIds = new Set<CardId>();
+
+  for (const trick of state.completedTricks) {
+    for (const play of trick.plays) {
+      outIds.add(play.card.id);
+    }
+  }
+  for (const play of state.currentTrick.plays) {
+    outIds.add(play.card.id);
+  }
+  if (seat === state.pickerSeat) {
+    for (const buriedCard of state.buried) {
+      outIds.add(buriedCard.id);
+    }
+  }
+
+  const accountedIds = new Set<CardId>(handIds);
+  for (const id of outIds) {
+    accountedIds.add(id);
+  }
+
+  return { handIds, outIds, accountedIds };
+}
+
+function getSuitCardsDescending(suit: EffectiveSuit): readonly Card[] {
+  if (suit === 'trump') {
+    return TRUMP_CARDS_DESC;
+  }
+  return MASTER_DECK.filter((c) => c.effectiveSuit === suit).sort(
+    (a, b) => b.failOrder - a.failOrder,
+  );
+}
+
+/**
+ * Returns cards strictly between `a` and `b` in the same effective suit that are
+ * already accounted for outside `seat`'s hand (played in prior/current tricks or buried by picker).
+ */
+export function getInterveningAccountedCards(
+  state: GameState,
+  seat: number,
+  a: Card,
+  b: Card,
+): Card[] {
+  if (a.effectiveSuit !== b.effectiveSuit || a.id === b.id) {
+    return [];
+  }
+  const { handIds, outIds } = buildAccountedSets(state, seat);
+  const rankOrder = (c: Card) => (c.isTrump ? c.trumpOrder : c.failOrder);
+  const hi = Math.max(rankOrder(a), rankOrder(b));
+  const lo = Math.min(rankOrder(a), rankOrder(b));
+
+  return getSuitCardsDescending(a.effectiveSuit).filter((c) => {
+    const ord = rankOrder(c);
+    return ord > lo && ord < hi && outIds.has(c.id) && !handIds.has(c.id);
+  });
+}
+
+/**
+ * Returns all legal plays for `seat` that are strategically equivalent to `targetCard`
+ * given `seat`'s hand and cards already accounted for in play (preserving hidden info).
+ * `targetCard` is always first in the returned array if legal.
+ */
+export function getEquivalentLegalPlays(
+  state: GameState,
+  seat: number,
+  targetCard: Card,
+  legalOverride?: readonly Card[],
+): Card[] {
+  const legal = legalOverride ?? getLegalPlays(state, seat);
+  if (!legal.some((c) => c.id === targetCard.id)) {
+    return [];
+  }
+
+  const secretRevealCardId: CardId | null =
+    !state.goingAlone && !state.isLeaster && !state.partnerRevealed
+      ? (state.calledPartnerCardId ?? state.calledCard?.cardId ?? null)
+      : null;
+
+  if (targetCard.id === secretRevealCardId) {
+    return [targetCard];
+  }
+
+  const { accountedIds } = buildAccountedSets(state, seat);
+  const hand = state.hands[seat] ?? [];
+  const suitCounts: Record<EffectiveSuit, number> = {
+    trump: 0,
+    clubs: 0,
+    spades: 0,
+    hearts: 0,
+  };
+  for (const c of hand) {
+    suitCounts[c.effectiveSuit]++;
+  }
+
+  const trick = state.currentTrick;
+  const isLeading = trick.plays.length === 0;
+  const leadSuit = trick.leadEffectiveSuit;
+  const currentBest = isLeading ? null : getTrickWinningPlay(trick);
+  const targetBeats =
+    !isLeading && currentBest && leadSuit
+      ? compareCardsInTrick(targetCard, currentBest.card, leadSuit) > 0
+      : false;
+
+  const rankOrder = (c: Card) => (c.isTrump ? c.trumpOrder : c.failOrder);
+  const suitCardsCache = new Map<EffectiveSuit, readonly Card[]>();
+  const getSuitCards = (s: EffectiveSuit) => {
+    let cached = suitCardsCache.get(s);
+    if (!cached) {
+      cached = getSuitCardsDescending(s);
+      suitCardsCache.set(s, cached);
+    }
+    return cached;
+  };
+
+  const equivalents: Card[] = [targetCard];
+
+  for (const candidate of legal) {
+    if (candidate.id === targetCard.id) continue;
+    if (candidate.id === secretRevealCardId) continue;
+
+    const candidateBeats =
+      !isLeading && currentBest && leadSuit
+        ? compareCardsInTrick(candidate, currentBest.card, leadSuit) > 0
+        : false;
+
+    if (!isLeading && currentBest && leadSuit && candidateBeats !== targetBeats) {
+      continue;
+    }
+
+    // Rule 1: Same effective suit, equal point value, and all intervening cards are accounted for
+    if (
+      candidate.effectiveSuit === targetCard.effectiveSuit &&
+      candidate.points === targetCard.points
+    ) {
+      const hi = Math.max(rankOrder(candidate), rankOrder(targetCard));
+      const lo = Math.min(rankOrder(candidate), rankOrder(targetCard));
+      const suitCards = getSuitCards(targetCard.effectiveSuit);
+      const gapless = suitCards.every((c) => {
+        const ord = rankOrder(c);
+        return ord <= lo || ord >= hi || accountedIds.has(c.id);
+      });
+      if (gapless) {
+        equivalents.push(candidate);
+      }
+      continue;
+    }
+
+    // Rule 2: Off-suit forced losing identical-rank singletons (e.g., shedding singleton 7♠ vs 7♥)
+    const isOffSuitLosing =
+      !isLeading &&
+      !targetBeats &&
+      !candidateBeats &&
+      !targetCard.isTrump &&
+      !candidate.isTrump &&
+      leadSuit !== null &&
+      targetCard.effectiveSuit !== leadSuit &&
+      candidate.effectiveSuit !== leadSuit &&
+      candidate.points === targetCard.points &&
+      candidate.rank === targetCard.rank;
+
+    if (isOffSuitLosing) {
+      const touchesUnledCalledSuit =
+        state.calledCard !== null &&
+        !state.calledSuitLed &&
+        (candidate.effectiveSuit === state.calledCard.suit ||
+          targetCard.effectiveSuit === state.calledCard.suit);
+      if (
+        !touchesUnledCalledSuit &&
+        suitCounts[candidate.effectiveSuit] === 1 &&
+        suitCounts[targetCard.effectiveSuit] === 1
+      ) {
+        equivalents.push(candidate);
+      }
+    }
+  }
+
+  return equivalents;
+}
+
+/**
+ * Generates contextual tips and tactical recommendations for the human player.
+ */
+export function getStrategicAdvice(state: GameState, seat: number): AdviceSuggestion | null {
+  if (state.turnSeat !== seat) return null;
+  const hand = state.hands[seat];
+  if (!hand) return null;
+
+  if (state.phase === 'picking') {
+    const evalResult = evaluateHandStrength(hand, state.rules.playerCount);
+    const shouldPick = decidePick(state, seat, COACH_PERSONALITY, () => 0.5);
+    const trumpIds = hand.filter((c) => c.isTrump).map((c) => c.id);
+
+    const badges: AdviceBadge[] = [
+      { label: `${evalResult.trumpCount} Trump`, tone: 'trump' },
+      ...evalResult.queens.map((id) => ({
+        label: formatCardShort(id),
+        tone: getCard(id).suit,
+      })),
+      ...evalResult.jacks.map((id) => ({
+        label: formatCardShort(id),
+        tone: getCard(id).suit,
+      })),
+      ...evalResult.diamonds.map((id) => ({
+        label: formatCardShort(id),
+        tone: 'diamonds' as const,
+      })),
+      ...evalResult.failAces.map((id) => ({
+        label: formatCardShort(id),
+        tone: getCard(id).suit,
+      })),
+      ...evalResult.voidSuits.map((s) => ({
+        label: `Void ${formatSuitWithSymbol(s)}`,
+        tone: s,
+      })),
+    ];
+
+    if (shouldPick) {
+      const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
+      return {
+        headline: 'Recommended: Pick Up the Blind',
+        detail: `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and control trump.`,
+        badges,
+        recommendedAction: { type: 'pick' },
+        highlightedCardIds: trumpIds,
+        confidence,
+        tacticTag: 'Pick Evaluation',
+        coachMood: confidence === 'strong' ? 'excited' : 'encouraging',
+      };
+    }
+
+    const confidence = evalResult.score <= 38 ? 'strong' : evalResult.score <= 48 ? 'moderate' : 'close';
+    return {
+      headline: 'Recommended: Pass',
+      detail: `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`,
+      badges,
+      recommendedAction: { type: 'pass' },
+      highlightedCardIds: [],
+      confidence,
+      tacticTag: 'Pick Evaluation',
+      coachMood: confidence === 'close' ? 'warning' : 'neutral',
+    };
+  }
+
+  if (state.phase === 'burying') {
+    const pair = chooseBury(state, seat, COACH_PERSONALITY, () => 0.5);
+    const c1 = getCard(pair[0]);
+    const c2 = getCard(pair[1]);
+    const pts = c1.points + c2.points;
+    const remaining = hand.filter((c) => c.id !== pair[0] && c.id !== pair[1]);
+    const voidsCreated = (['clubs', 'spades', 'hearts'] as const).filter(
+      (s) =>
+        hand.some((c) => c.effectiveSuit === s) &&
+        !remaining.some((c) => c.effectiveSuit === s),
+    );
+    const voidMsg =
+      voidsCreated.length > 0
+        ? ` and creates a void in ${voidsCreated.map(formatSuitWithSymbol).join(' & ')}`
+        : '';
+
+    const badges: AdviceBadge[] = [
+      { label: `+${pts} pts buried`, tone: 'trump' },
+      ...voidsCreated.map((s) => ({
+        label: `Void ${formatSuitWithSymbol(s)}`,
+        tone: s,
+      })),
+    ];
+
+    return {
+      headline: `Suggested Bury: ${formatCardShort(c1)} & ${formatCardShort(c2)}`,
+      detail: `Banks ${pts} safe point${pts === 1 ? '' : 's'} toward your 61-point goal${voidMsg}, while keeping your trumps and a callable hold card intact.`,
+      badges,
+      recommendedAction: { type: 'bury', cardIds: pair },
+      highlightedCardIds: [pair[0], pair[1]],
+      confidence: 'strong',
+      tacticTag: voidsCreated.length > 0 ? 'Void Bury' : 'Point Bury',
+      coachMood: pts >= 10 || voidsCreated.length > 0 ? 'excited' : 'encouraging',
+    };
+  }
+
+  if (state.phase === 'calling') {
+    const opt = chooseCallOption(state, seat, COACH_PERSONALITY);
+    if (opt.type === 'alone') {
+      return {
+        headline: 'Suggested Call: Go It Alone!',
+        detail: 'Your hand is dominant enough (or has no callable suit) to challenge the table 1 vs. 4 for quadruple stakes.',
+        recommendedAction: { type: 'call', option: opt },
+        highlightedCardIds: [],
+        confidence: 'moderate',
+        tacticTag: 'Solo Bid',
+        coachMood: 'excited',
+      };
+    }
+    return {
+      headline: `Suggested Call: ${opt.label}`,
+      detail:
+        opt.type === 'call'
+          ? `Calling ${formatCardShort(opt.cardId)} pairs you with a strong fail ${opt.rank === '10' ? '10' : 'Ace'} and helps clear your ${formatSuitWithSymbol(opt.suit)} hold card cleanly.`
+          : 'Calling up J♥ gives you a high-trump partner.',
+      badges:
+        opt.type === 'call'
+          ? [{ label: formatCardShort(opt.cardId), tone: opt.suit }]
+          : [{ label: 'J♥', tone: 'hearts' }],
+      recommendedAction: { type: 'call', option: opt },
+      highlightedCardIds:
+        opt.type === 'call'
+          ? hand.filter((c) => c.effectiveSuit === opt.suit).map((c) => c.id)
+          : [],
+      confidence: 'strong',
+      tacticTag: 'Partner Call',
+      coachMood: 'encouraging',
+    };
+  }
+
+  if (state.phase === 'cracking') {
+    const shouldCrack = decideCrack(state, seat, COACH_PERSONALITY);
+    const isRecrack = seat === state.pickerSeat;
+    return {
+      headline: shouldCrack
+        ? isRecrack
+          ? 'Recommended: Recrack (4x)!'
+          : 'Recommended: Crack (2x)!'
+        : isRecrack
+          ? 'Recommended: Accept (No Recrack)'
+          : 'Recommended: Pass on Cracking',
+      detail: shouldCrack
+        ? 'Your high trumps give you strong control to press for double stakes.'
+        : 'Keep stakes standard—avoid doubling unless you hold dominant Queens and trump control.',
+      recommendedAction: { type: shouldCrack ? 'crack' : 'no-crack' },
+      highlightedCardIds: [],
+      confidence: 'moderate',
+      tacticTag: 'Stakes',
+      coachMood: shouldCrack ? 'excited' : 'neutral',
+    };
+  }
+
+  if (state.phase === 'playing') {
+    const legal = getLegalPlays(state, seat);
+    const recommendedId = choosePlayCard(state, seat, COACH_PERSONALITY, () => 0.5);
+    const card = getCard(recommendedId);
+
+    if (legal.length === 1) {
+      return {
+        headline: `Forced Play: ${formatCardShort(card)}`,
+        detail:
+          state.calledCard && card.id === state.calledCard.cardId
+            ? `You must play the called ${state.calledCard.rank === '10' ? '10' : 'Ace'} on the first lead of its suit.`
+            : 'This is your only legal play under Sheepshead follow-suit rules.',
+        recommendedAction: { type: 'play', cardId: recommendedId },
+        highlightedCardIds: [recommendedId],
+        confidence: 'strong',
+        tacticTag: 'Forced Play',
+        coachMood: 'neutral',
+      };
+    }
+
+    const trick = state.currentTrick;
+    const equivalentCards = getEquivalentLegalPlays(state, seat, card, legal);
+    const equivalentIdSet = new Set(equivalentCards.map((c) => c.id));
+    let detail = '';
+    let tacticTag = 'Trick Play';
+    let coachMood: AdviceSuggestion['coachMood'] = 'encouraging';
+
+    if (state.isLeaster) {
+      tacticTag = 'Leaster';
+      detail =
+        state.trickCounts[seat] === 0 && trick.points <= 4
+          ? `In Leasters you need at least 1 trick with the fewest points—${formatCardShort(card)} keeps your point exposure minimal.`
+          : `In Leasters, avoid taking points—${formatCardShort(card)} safely ducks or dumps points away from your total.`;
+    } else if (trick.plays.length === 0) {
+      if (card.isTrump) {
+        tacticTag = 'Trump Lead';
+        coachMood = seat === state.pickerSeat || seat === state.partnerSeat ? 'excited' : 'encouraging';
+        detail =
+          seat === state.pickerSeat || seat === state.partnerSeat
+            ? `Lead ${formatCardShort(card)} to bleed opponents' trumps and secure control of the hand.`
+            : `Lead ${formatCardShort(card)} to test trump strength safely.`;
+      } else if (card.rank === 'A') {
+        tacticTag = 'Cash Ace';
+        coachMood = 'excited';
+        detail = `Cash your ${formatCardShort(card)} (+11 pts) early before opponents become void and trump it.`;
+      } else if (
+        state.calledCard &&
+        !state.calledSuitLed &&
+        card.effectiveSuit === state.calledCard.suit
+      ) {
+        tacticTag = 'Flush Partner';
+        detail = `Lead ${formatCardShort(card)} to bring out the called ${formatCardShort(state.calledCard.cardId)} and reveal the partner.`;
+      } else {
+        tacticTag = 'Low Lead';
+        detail = `Lead low fail (${formatCardShort(card)}) to force opponents to spend trump without risking pointers.`;
+      }
+    } else {
+      const leadSuit = trick.leadEffectiveSuit!;
+      const best = getTrickWinningPlay(trick)!;
+      const beatsCurrent = compareCardsInTrick(card, best.card, leadSuit) > 0;
+      const isPickerSide =
+        seat === state.pickerSeat || (!state.goingAlone && seat === state.partnerSeat);
+      const isAmbiguousDefender =
+        !isPickerSide &&
+        !state.goingAlone &&
+        state.rules.playerCount === 5 &&
+        !state.partnerRevealed &&
+        best.seat !== state.pickerSeat &&
+        best.seat !== state.crackedBySeat;
+      const bestIsPickerSide =
+        best.seat === state.pickerSeat ||
+        (!state.goingAlone && state.partnerRevealed && best.seat === state.partnerSeat);
+      const friendlyWinning =
+        !isAmbiguousDefender &&
+        ((isPickerSide && bestIsPickerSide) || (!isPickerSide && !bestIsPickerSide));
+
+      const canBeatAny = legal.some((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
+      const minLegalPoints = Math.min(...legal.map((c) => c.points));
+      const forcedHighPointPlay = card.points >= 10 && minLegalPoints >= 10;
+      const higherPointLegal = legal
+        .filter((c) => c.points > card.points)
+        .sort((a, b) => b.points - a.points);
+
+      if (friendlyWinning && beatsCurrent && !card.isTrump && card.rank === 'A') {
+        tacticTag = 'Win Trick';
+        coachMood = 'excited';
+        detail = `Take control with ${formatCardShort(card)} (+11 pts) so an opponent behind you can't steal your side's ${formatCardShort(best.card)}.`;
+      } else if (friendlyWinning && card.points >= 10) {
+        tacticTag = 'Schmear';
+        coachMood = 'excited';
+        detail = `Schmear ${formatCardShort(card)} (+${card.points} pts)! Your side is winning this trick, so feed points into it.`;
+      } else if (!beatsCurrent && !friendlyWinning && card.points >= 10) {
+        if (!canBeatAny && forcedHighPointPlay) {
+          tacticTag = 'Forced Shed';
+          coachMood = 'warning';
+          detail =
+            higherPointLegal.length > 0
+              ? `Forced to give up points here—every legal card loses, so play ${formatCardShort(card)} (${card.points} pts) to save ${formatCardShort(higherPointLegal[0])} (${higherPointLegal[0].points} pts).`
+              : `Forced to give up ${card.points} pts here—every legal card loses and no cheaper play is available.`;
+        } else if (isAmbiguousDefender) {
+          tacticTag = 'Caution';
+          coachMood = 'warning';
+          detail = `The partner is still unrevealed and you have no low card to duck—play ${formatCardShort(card)} (${card.points} pts) to minimize risk without spending a higher card.`;
+        } else {
+          tacticTag = 'Minimize Loss';
+          coachMood = 'warning';
+          detail = `No low card is available to duck—${formatCardShort(card)} (${card.points} pts) is your least costly losing play here.`;
+        }
+      } else if (isAmbiguousDefender && !beatsCurrent) {
+        tacticTag = 'Caution';
+        coachMood = 'warning';
+        detail =
+          card.points >= 4
+            ? `The partner is still unrevealed—play ${formatCardShort(card)} (${card.points} pts), your cheapest available card, rather than risking heavier points on an unknown seat.`
+            : `The partner is still unrevealed—duck cheaply with ${formatCardShort(card)} rather than risking points on an unknown seat.`;
+      } else if (friendlyWinning) {
+        const allySafety = assessAllyTrickSafety(state, seat, COACH_PERSONALITY);
+        const heldFailPointers = legal
+          .filter((c) => !c.isTrump && c.points > card.points && c.points >= 4)
+          .sort((a, b) => b.points - a.points);
+        if (
+          allySafety &&
+          !allySafety.safeWin &&
+          !allySafety.canSchmearFail &&
+          heldFailPointers.length > 0
+        ) {
+          tacticTag = 'Hold Schmear';
+          coachMood = 'encouraging';
+          const heldLabel = formatCardShort(heldFailPointers[0]);
+          const playAction =
+            card.points === 0
+              ? `Play ${formatCardShort(card)} safely instead.`
+              : `Play ${formatCardShort(card)} (${card.points} pts) to limit your risk.`;
+          if (!best.card.isTrump) {
+            const suitLabel = formatSuitWithSymbol(leadSuit as FailSuit);
+            if (allySafety.blockReason === 'solo-picker-behind') {
+              detail = `Hold your ${heldLabel}—the solo Picker still acts behind you and is likely void in ${suitLabel} to trump in. ${playAction}`;
+            } else if (allySafety.blockReason === 'picker-behind') {
+              detail = `Hold your ${heldLabel}—the Picker hasn't played yet and may be void in ${suitLabel} to trump in. ${playAction}`;
+            } else if (
+              allySafety.blockReason === 'threat-void-in-suit' ||
+              allySafety.blockReason === 'suit-exhausted'
+            ) {
+              detail = `Hold your ${heldLabel}—an opponent behind you is void in ${suitLabel} and can trump this trick. ${playAction}`;
+            } else if (allySafety.blockReason === 'repeat-fail-lead') {
+              detail = `Hold your ${heldLabel}—${suitLabel} has already been played and an opponent behind you is likely void to trump in. ${playAction}`;
+            } else if (allySafety.blockReason === 'non-boss-fail') {
+              detail = `Hold your ${heldLabel}—a higher ${suitLabel} card is still out with opponents behind you. ${playAction}`;
+            } else {
+              detail = `Hold your ${heldLabel}—opponents still act behind you and could trump ${formatCardShort(best.card)}. ${playAction}`;
+            }
+          } else {
+            if (allySafety.blockReason === 'solo-picker-behind') {
+              detail = `Hold your ${heldLabel}—the solo Picker still acts behind you and could hold a higher trump to beat ${formatCardShort(best.card)}. ${playAction}`;
+            } else if (allySafety.blockReason === 'picker-behind') {
+              detail = `Hold your ${heldLabel}—the Picker hasn't played yet and could hold a higher trump to beat ${formatCardShort(best.card)}. ${playAction}`;
+            } else {
+              detail = `Hold your ${heldLabel}—higher trumps are still out with opponents acting behind you. ${playAction}`;
+            }
+          }
+        } else {
+          tacticTag = 'Conserve';
+          detail =
+            card.points === 4
+              ? `Your side currently holds the trick—play ${formatCardShort(card)} (+4 pts) while conserving stronger cards.`
+              : `Your side currently holds the trick—play ${formatCardShort(card)} cheaply to conserve stronger cards.`;
+        }
+      } else if (beatsCurrent) {
+        const capturePts = trick.points + card.points;
+        const hasStrictlyCheaperNonEquivWinner = legal.some(
+          (c) =>
+            !equivalentIdSet.has(c.id) &&
+            compareCardsInTrick(c, best.card, leadSuit) > 0 &&
+            compareCardsInTrick(card, c, leadSuit) > 0,
+        );
+        const winDescriptor = hasStrictlyCheaperNonEquivWinner
+          ? 'a strong trump'
+          : 'the cheapest winning card';
+        tacticTag = 'Win Trick';
+        coachMood = capturePts >= 15 ? 'excited' : 'encouraging';
+        detail =
+          capturePts > 0
+            ? `Take the trick with ${formatCardShort(card)}—${winDescriptor} to capture ${pluralize(capturePts, 'point')}.`
+            : `Take the trick with ${formatCardShort(card)}—${winDescriptor} to secure the lead.`;
+      } else if (card.points >= 4) {
+        tacticTag = 'Minimize Loss';
+        detail = `Play ${formatCardShort(card)} (${card.points} pts)—your cheapest legal card here to protect stronger cards for later.`;
+      } else {
+        tacticTag = 'Duck Safely';
+        detail = `Duck cheaply with ${formatCardShort(card)} to protect your Aces, 10s, and high trumps for a later trick.`;
+      }
+    }
+
+    const headline =
+      equivalentCards.length === 1
+        ? `Suggested Play: ${formatCardShort(card)}`
+        : equivalentCards.length === 2
+          ? `Suggested Play: ${formatCardShort(equivalentCards[0])} or ${formatCardShort(equivalentCards[1])}`
+          : `Suggested Play: ${formatCardShort(equivalentCards[0])} (or ${equivalentCards.slice(1).map(formatCardShort).join(' / ')})`;
+
+    return {
+      headline,
+      detail,
+      recommendedAction: { type: 'play', cardId: recommendedId },
+      highlightedCardIds: equivalentCards.map((c) => c.id),
+      confidence: 'moderate',
+      tacticTag,
+      coachMood,
+    };
+  }
+
+  return null;
+}

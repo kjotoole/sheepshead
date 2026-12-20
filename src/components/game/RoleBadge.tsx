@@ -1,0 +1,156 @@
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { THEME } from '../../theme/colors';
+
+export type RoleBadgeKind = 'picker' | 'partner' | 'suspect';
+
+interface RoleIconProps {
+  role: RoleBadgeKind;
+  size?: number;
+  color?: string;
+}
+
+export const RoleIcon = React.memo(function RoleIcon({
+  role,
+  size = 11,
+  color,
+}: RoleIconProps) {
+  const fill =
+    color ??
+    (role === 'picker' ? '#1F1E1C' : '#FFFFFF');
+
+  if (role === 'picker') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <Path
+          d="M2 12L1.2 4.6L5.1 7.8L8 2.8L10.9 7.8L14.8 4.6L14 12H2Z"
+          fill={fill}
+        />
+        <Path d="M2.2 13.2H13.8V14.6H2.2V13.2Z" fill={fill} />
+      </Svg>
+    );
+  }
+
+  if (role === 'partner') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <Circle cx={5.5} cy={4.6} r={2.2} fill={fill} />
+        <Circle cx={11} cy={5.4} r={1.8} fill={fill} />
+        <Path
+          d="M1.6 13.4C1.6 10.6 3.3 8.8 5.5 8.8C7.7 8.8 9.4 10.6 9.4 13.4H1.6Z"
+          fill={fill}
+        />
+        <Path
+          d="M10.2 13.4C10.2 11.4 11.1 9.8 12.6 9.3C13.7 9.7 14.6 11.2 14.6 13.4H10.2Z"
+          fill={fill}
+        />
+      </Svg>
+    );
+  }
+
+  return (
+    <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <Path
+        d="M5.4 5.5C5.4 3.9 6.6 2.8 8.2 2.8C9.8 2.8 10.9 3.8 10.9 5.2C10.9 6.4 10.1 7.1 9.1 7.7C8.4 8.2 8.1 8.7 8.1 9.7V10.1"
+        stroke={fill}
+        strokeWidth={2.1}
+        strokeLinecap="round"
+      />
+      <Circle cx={8.1} cy={12.9} r={1.25} fill={fill} />
+    </Svg>
+  );
+});
+
+interface RoleBadgeProps {
+  role: RoleBadgeKind;
+  label?: string;
+  compact?: boolean;
+  muted?: boolean;
+}
+
+export const RoleBadge = React.memo(function RoleBadge({
+  role,
+  label,
+  compact = false,
+  muted = false,
+}: RoleBadgeProps) {
+  const palette =
+    role === 'picker'
+      ? {
+          bg: THEME.gold,
+          border: THEME.goldDark,
+          fg: '#1F1E1C',
+        }
+      : role === 'partner'
+        ? {
+            bg: THEME.chessGreenDark,
+            border: THEME.chessGreen,
+            fg: '#FFFFFF',
+          }
+        : muted
+          ? {
+              bg: 'rgba(255, 255, 255, 0.05)',
+              border: 'rgba(255, 255, 255, 0.14)',
+              fg: THEME.textMuted,
+            }
+          : {
+              bg: 'rgba(20, 184, 166, 0.16)',
+              border: 'rgba(45, 212, 191, 0.45)',
+              fg: '#99F6E4',
+            };
+
+  const iconSize = compact ? 9.5 : 10.5;
+
+  return (
+    <View
+      style={[
+        styles.pill,
+        compact && styles.pillCompact,
+        {
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
+        },
+      ]}
+    >
+      <RoleIcon role={role} size={iconSize} color={palette.fg} />
+      {label ? (
+        <Text
+          style={[
+            styles.label,
+            compact && styles.labelCompact,
+            { color: palette.fg },
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      ) : null}
+    </View>
+  );
+});
+
+const styles = StyleSheet.create({
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+    borderWidth: 1,
+  },
+  pillCompact: {
+    paddingHorizontal: 4,
+    gap: 2,
+  },
+  label: {
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.2,
+  },
+  labelCompact: {
+    fontSize: 8,
+  },
+});

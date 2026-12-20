@@ -1,0 +1,70 @@
+This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript (SDK 58) trick-taking card game targeting Web, iOS, and Android. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+
+## Project Map
+
+- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`). Keep non-route code outside `src/app/`.
+- `src/engine/` — Pure TypeScript game engine (cards, rules, AI, advisor, coach review, bots, table roles, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
+- `src/state/` — Global persisted state (`GameSettingsContext.tsx` via `AsyncStorage`).
+- `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
+- `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
+- `assets/sounds/`, `public/` & `scripts/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), sound generator (`generate-card-sounds.mjs`), brand asset generator (`generate-brand-assets.mjs`), and headless simulator (`simulate-game.mjs`).
+
+## Reference Docs (Read As Needed)
+
+Keep this file lean; consult these focused docs when working in an area:
+
+- `docs/architecture.md` — Layering, `GamePhase` state machine, `GameAction` reducer, `LocalMatchTransport` / Pass & Play handoffs, and `play.tsx` timer / Auto-Sim rules.
+- `docs/engine-and-rules.md` — `src/engine/` module guide, 32-card & Called-Ace/J♦ invariants, zero-sum scoring, and unit test setup.
+- `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, and responsive breakpoints.
+
+## Expo has changed — do not trust your training data
+
+Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+
+1. Read the major version of the `expo` package in `package.json`.
+2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
+3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+
+## Commands
+
+Use `bunx` instead of `npx` if `bun.lock` is present. On Windows PowerShell with script execution restricted, invoke `npm.cmd` / `npx.cmd`.
+
+```bash
+npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
+npx expo start              # start the dev server (or npm run web)
+npm test                    # compile engine via tsconfig.test.json & run node --test
+npm run typecheck           # tsc --noEmit
+npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)
+npm run build:web           # expo export --platform web (outputs to dist/)
+npm run simulate            # headless game simulation via scripts/simulate-game.mjs
+npx expo-doctor             # diagnose dependency and config issues
+npx expo install --fix      # fix incompatible package versions
+```
+
+Run tests, lint, and typecheck before declaring any task done.
+
+## Navigation & Routing
+
+- Use **Expo Router** for all navigation (`Link`, `router`, `useLocalSearchParams` from `expo-router`).
+- Routes live in `src/app/`; `_layout.tsx` wraps the `Stack` in `SafeAreaProvider` and `GameSettingsProvider`.
+- Docs: https://docs.expo.dev/router/introduction.md
+
+## Building with EAS
+
+Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
+Docs: https://docs.expo.dev/eas/index.md
+
+## Rules
+
+- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
+- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
+- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Keeping `AGENTS.md` & `docs/` Up to Date
+
+Whenever code changes impact project structure, workflows, or invariants, update `AGENTS.md` and/or the matching `docs/*.md` file in the same change:
+
+- **Update `AGENTS.md`** if you add/remove top-level folders, routes (`src/app/`), `package.json` scripts, build/test tooling, or upgrade the `expo` major version. Keep `AGENTS.md` concise—link out to `docs/` instead of duplicating details here.
+- **Update `docs/architecture.md`** if you change `GamePhase` transitions, `GameAction` types, `MatchTransport` capabilities/handoffs, or `play.tsx` turn/timer/Auto-Sim behavior.
+- **Update `docs/engine-and-rules.md`** if you add/rename `src/engine/` modules, house rules, scoring logic, or test/simulation setup.
+- **Update `docs/ui-and-settings.md`** if you change routes/query params, `PersistedSettings` fields, shared components, deck styles, or sound/theme assets.

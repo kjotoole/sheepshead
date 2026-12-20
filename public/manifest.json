@@ -1,0 +1,23 @@
+{
+  "name": "The Sheepshead Fold",
+  "short_name": "Sheepshead",
+  "description": "Authentic Wisconsin Sheepshead trick-taking card game with smart bots, Pass & Play, and Coach Review.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#262421",
+  "theme_color": "#262421",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "48x48",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

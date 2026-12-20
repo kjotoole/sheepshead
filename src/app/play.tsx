@@ -1,0 +1,2822 @@
+import { router, useIsFocused, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
+import { DECK_STYLES } from '../components/cards/deckStyles';
+import { SvgCard } from '../components/cards/SvgCard';
+import { CoachPanel } from '../components/game/AdviceBanner';
+import { HandResultModal } from '../components/game/HandResultModal';
+import { LastTrickModal } from '../components/game/LastTrickModal';
+import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
+import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
+import { QuickRulesModal } from '../components/game/QuickRulesModal';
+import { RoleBadge } from '../components/game/RoleBadge';
+import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
+import { ChessButton } from '../components/ui/ChessButton';
+import { SuitText } from '../components/ui/SuitText';
+import { getStrategicAdvice } from '../engine/advisor';
+import {
+  chooseBury,
+  chooseCallOption,
+  choosePlayCard,
+  decideCrack,
+  decidePick,
+  makePersonality,
+} from '../engine/ai';
+import { BotBanterEvent, getBotBanterLine, getPlayerAvatarId, getPlayerRating } from '../engine/bots';
+import { countPoints, formatCardShort, getCard } from '../engine/cards';
+import {
+  formatContractStatusAction,
+  formatSubjectVerb,
+  isSecondPerson,
+  objectName,
+  pluralize,
+} from '../engine/grammar';
+import { evaluateHumanDecision, summarizeHandReview } from '../engine/coachReview';
+import { createPassAndPlayPlayers, LocalMatchTransport } from '../engine/matchController';
+import {
+  ACTIVE_MATCH_SCHEMA_VERSION,
+  ActiveMatchMode,
+  ActiveMatchSnapshot,
+  describeActiveMatch,
+  mergeLiveSettingsIntoMatch,
+} from '../engine/matchSession';
+import { createPlayerView, GameAction, getPlayerHandSlots } from '../engine/protocol';
+import {
+  analyzeBuryGoAloneWarning,
+  getCallableOptions,
+  getForcedSoloCallOption,
+} from '../engine/rules';
+import {
+  canMarkSeatAsSuspect,
+  canUsePartnerSuspects,
+  getSeatRoleIndicator,
+  SeatRoleIndicator,
+  togglePartnerSuspect,
+} from '../engine/tableRoles';
+import {
+  CallOption,
+  Card,
+  CardId,
+  DeckColorMode,
+  DeckStyleId,
+  GameState,
+  MoveReviewEntry,
+} from '../engine/types';
+import { useActiveMatch } from '../state/ActiveMatchContext';
+import { disambiguatePlayers } from '../engine/playerNames';
+import { useGameSettings } from '../state/GameSettingsContext';
+import { THEME } from '../theme/colors';
+import {
+  triggerLightHaptic,
+  triggerMediumHaptic,
+  triggerSuccessHaptic,
+} from '../utils/haptics';
+import {
+  cancelSoundSequences,
+  playDealBurst,
+  playShuffleAndDeal,
+  playSound,
+} from '../utils/sounds';
+
+const SPEED_MS = {
+  fast: { cpu: 320, trick: 680 },
+  normal: { cpu: 640, trick: 1300 },
+  relaxed: { cpu: 1000, trick: 1950 },
+};
+
+const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+
+const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
+  card,
+  deckStyle,
+  colorMode,
+  width,
+  isWinner,
+  showTrumpBadge,
+  playerName,
+  compact,
+  seat,
+  roleIndicator,
+  goingAlone,
+  partnerRevealed,
+  canToggleSuspect,
+  onToggleSuspect,
+  blockBackdropPress = false,
+  reduceMotion = false,
+}: {
+  card: Card;
+  deckStyle: DeckStyleId;
+  colorMode: DeckColorMode;
+  width: number;
+  isWinner: boolean;
+  showTrumpBadge: boolean;
+  playerName: string;
+  compact: boolean;
+  seat: number;
+  roleIndicator: SeatRoleIndicator;
+  goingAlone: boolean;
+  partnerRevealed: boolean;
+  canToggleSuspect: boolean;
+  onToggleSuspect?: (seat: number) => void;
+  blockBackdropPress?: boolean;
+  reduceMotion?: boolean;
+}) {
+  const [anim] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
+  const [winScale] = useState(() => new Animated.Value(1));
+  const [translateY] = useState(() =>
+    anim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [-14, 0],
+    }),
+  );
+  const [enterScale] = useState(() =>
+    anim.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0.88, 1],
+    }),
+  );
+  const [combinedScale] = useState(() => Animated.multiply(enterScale, winScale));
+
+  useEffect(() => {
+    if (reduceMotion) {
+      anim.setValue(1);
+      return;
+    }
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    }).start();
+  }, [anim, reduceMotion]);
+
+  useEffect(() => {
+    if (isWinner && !reduceMotion) {
+      Animated.spring(winScale, {
+        toValue: 1.06,
+        friction: 6,
+        tension: 120,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }).start();
+    } else {
+      winScale.setValue(isWinner ? 1.04 : 1);
+    }
+  }, [isWinner, winScale, reduceMotion]);
+
+  const roleBadge =
+    roleIndicator === 'picker' ? (
+      <RoleBadge
+        role="picker"
+        label={goingAlone ? 'SOLO' : 'PICK'}
+        compact={compact}
+      />
+    ) : roleIndicator === 'partner' ? (
+      <RoleBadge
+        role="partner"
+        label={compact ? 'PART' : partnerRevealed ? 'PARTNER' : 'SECRET'}
+        compact={compact}
+      />
+    ) : roleIndicator === 'suspect' ? (
+      <RoleBadge
+        role="suspect"
+        compact
+      />
+    ) : null;
+
+  const slotContent = (
+    <>
+      <SvgCard
+        card={card}
+        deckStyle={deckStyle}
+        colorMode={colorMode}
+        width={width}
+        selected={isWinner}
+        showTrumpBadge={showTrumpBadge}
+      />
+      <Text
+        style={[
+          styles.trickPlayerTag,
+          compact && styles.trickPlayerTagCompact,
+          { maxWidth: Math.max(width, compact ? 54 : 78) },
+          isWinner && styles.trickWinnerTag,
+        ]}
+        numberOfLines={1}
+      >
+        {isWinner ? '★ ' : ''}
+        {playerName}
+      </Text>
+      <View style={[styles.trickRoleSlot, compact && styles.trickRoleSlotCompact]}>
+        {roleBadge}
+      </View>
+    </>
+  );
+
+  return (
+    <Animated.View
+      pointerEvents="auto"
+      style={[
+        styles.trickCardSlot,
+        {
+          opacity: anim,
+          transform: [{ translateY }, { scale: combinedScale }],
+        },
+      ]}
+    >
+      {canToggleSuspect && onToggleSuspect ? (
+        <Pressable
+          onPress={(e) => {
+            e.stopPropagation?.();
+            onToggleSuspect(seat);
+          }}
+          style={({ pressed }) => [
+            styles.trickCardSlotPressable,
+            pressed && styles.trickCardSlotPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={
+            roleIndicator === 'suspect'
+              ? `Remove partner suspect mark from ${objectName(playerName)}`
+              : `Mark ${objectName(playerName)} as a partner suspect`
+          }
+          accessibilityState={{ selected: roleIndicator === 'suspect' }}
+        >
+          {slotContent}
+        </Pressable>
+      ) : blockBackdropPress ? (
+        <View
+          onStartShouldSetResponder={() => true}
+          style={styles.trickCardSlotPressable}
+        >
+          {slotContent}
+        </View>
+      ) : (
+        slotContent
+      )}
+    </Animated.View>
+  );
+});
+
+type ResolvedSession = {
+  matchId: string;
+  mode: ActiveMatchMode;
+  initialSnapshot: ActiveMatchSnapshot | null;
+};
+
+function resolveSession(params: {
+  activeMatch: ActiveMatchSnapshot | null;
+  createMatchId: () => string;
+  modeParam?: string;
+  resumeParam?: string;
+  freshParam?: string;
+}): ResolvedSession {
+  const { activeMatch, createMatchId, modeParam, resumeParam, freshParam } = params;
+  const requestedMode: ActiveMatchMode =
+    modeParam === 'pass-and-play' ? 'pass-and-play' : 'solo-bots';
+
+  if (freshParam === '1') {
+    return {
+      matchId: createMatchId(),
+      mode: requestedMode,
+      initialSnapshot: null,
+    };
+  }
+
+  if (resumeParam === '1' && activeMatch) {
+    return {
+      matchId: activeMatch.matchId,
+      mode: activeMatch.mode,
+      initialSnapshot: activeMatch,
+    };
+  }
+
+  if (activeMatch && (!modeParam || modeParam === activeMatch.mode)) {
+    return {
+      matchId: activeMatch.matchId,
+      mode: activeMatch.mode,
+      initialSnapshot: activeMatch,
+    };
+  }
+
+  return {
+    matchId: createMatchId(),
+    mode: requestedMode,
+    initialSnapshot: null,
+  };
+}
+
+function PlaySessionResolver({
+  activeMatch,
+  createMatchId,
+  modeParam,
+  resumeParam,
+  freshParam,
+}: {
+  activeMatch: ActiveMatchSnapshot | null;
+  createMatchId: () => string;
+  modeParam?: string;
+  resumeParam?: string;
+  freshParam?: string;
+}) {
+  const [session] = useState<ResolvedSession>(() =>
+    resolveSession({
+      activeMatch,
+      createMatchId,
+      modeParam,
+      resumeParam,
+      freshParam,
+    }),
+  );
+
+  return (
+    <PlayTable
+      key={session.matchId}
+      matchId={session.matchId}
+      mode={session.mode}
+      initialSnapshot={session.initialSnapshot}
+    />
+  );
+}
+
+export default function PlayScreen() {
+  const { hydrated: settingsHydrated } = useGameSettings();
+  const { activeMatch, hydrated: matchHydrated, createMatchId } = useActiveMatch();
+  const params = useLocalSearchParams<{
+    mode?: string;
+    resume?: string;
+    fresh?: string;
+    nonce?: string;
+  }>();
+
+  if (!settingsHydrated || !matchHydrated) {
+    return <SafeAreaView style={styles.safe} edges={['top', 'bottom']} />;
+  }
+
+  const safeNonce =
+    typeof params.nonce === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(params.nonce)
+      ? params.nonce
+      : '0';
+  const sessionKey = params.fresh === '1' ? `fresh-${safeNonce}` : 'active';
+
+  return (
+    <PlaySessionResolver
+      key={sessionKey}
+      activeMatch={activeMatch}
+      createMatchId={createMatchId}
+      modeParam={params.mode}
+      resumeParam={params.resume}
+      freshParam={params.fresh}
+    />
+  );
+}
+
+function PlayTable({
+  matchId,
+  mode,
+  initialSnapshot,
+}: {
+  matchId: string;
+  mode: ActiveMatchMode;
+  initialSnapshot: ActiveMatchSnapshot | null;
+}) {
+  const {
+    settings,
+    toggleTips,
+    toggleSound,
+    setDeckStyle,
+    toggleAutoAdvanceTricks,
+    setConfirmSoloBury,
+    recordHumanHandResult,
+  } = useGameSettings();
+  const { saveActiveMatch, clearActiveMatch } = useActiveMatch();
+  const isFocused = useIsFocused();
+  const { width, height } = useWindowDimensions();
+  const isMobile = width < 600;
+  const isWide = width >= 820;
+  const isShort = height < 790;
+  const isVeryShort = height < 680;
+  const isLandscapeShort = height < 520;
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled?.()
+      .then((enabled) => {
+        if (active) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+      setReduceMotion(Boolean(enabled));
+    });
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  const activePlayers = useMemo(() => {
+    if (mode === 'pass-and-play') {
+      return disambiguatePlayers(
+        createPassAndPlayPlayers(
+          settings.players,
+          settings.passAndPlayHumanSeats,
+          settings.passAndPlayHumanNames,
+          settings.passAndPlayHumanAvatars,
+        ),
+      );
+    }
+    return disambiguatePlayers(settings.players);
+  }, [
+    mode,
+    settings.players,
+    settings.passAndPlayHumanSeats,
+    settings.passAndPlayHumanNames,
+    settings.passAndPlayHumanAvatars,
+  ]);
+
+  const localSeats = useMemo(() => {
+    if (initialSnapshot) {
+      return initialSnapshot.localSeats;
+    }
+    if (mode === 'pass-and-play') {
+      return settings.passAndPlayHumanSeats.filter((s) => s < settings.rules.playerCount);
+    }
+    return [0];
+  }, [initialSnapshot, mode, settings.passAndPlayHumanSeats, settings.rules.playerCount]);
+
+  const [transport] = useState(
+    () =>
+      new LocalMatchTransport(
+        {
+          mode,
+          players: initialSnapshot ? initialSnapshot.state.players : activePlayers,
+          rules: initialSnapshot ? initialSnapshot.state.rules : settings.rules,
+          localSeats,
+        },
+        undefined,
+        initialSnapshot
+          ? {
+              state: initialSnapshot.state,
+              viewerSeat: initialSnapshot.viewerSeat,
+              confirmedSeat: initialSnapshot.confirmedSeat,
+              requireHandoffOnRestore: true,
+            }
+          : undefined,
+      ),
+  );
+
+  const [state, setState] = useState<GameState>(() => transport.getState());
+  const [handoffTick, setHandoffTick] = useState(0);
+  const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
+  const [pendingSoloBuryIds, setPendingSoloBuryIds] = useState<[CardId, CardId] | null>(null);
+  const [suspectsState, setSuspectsState] = useState<{
+    handNumber: number;
+    byViewer: Record<number, number[]>;
+  }>(() => initialSnapshot?.suspectsState ?? { handNumber: state.handNumber, byViewer: {} });
+  const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showLastTrickModal, setShowLastTrickModal] = useState(false);
+  const [showLeaveModal, setShowLeaveModal] = useState(false);
+  const [isExiting, setIsExiting] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [hintTurnKey, setHintTurnKey] = useState<string | null>(null);
+  const [handReviewEntries, setHandReviewEntries] = useState<MoveReviewEntry[]>(
+    () => initialSnapshot?.handReviewEntries ?? [],
+  );
+  const [lastMoveReview, setLastMoveReview] = useState<MoveReviewEntry | null>(
+    () => initialSnapshot?.lastMoveReview ?? null,
+  );
+  const [ratingChange, setRatingChange] = useState<{
+    before: number;
+    after: number;
+    delta: number;
+  } | null>(() => initialSnapshot?.ratingChange ?? null);
+  const [botBanter, setBotBanter] = useState<{
+    seat: number;
+    text: string;
+    key: number;
+  } | null>(null);
+
+  const announcedHandRef = useRef<number>(
+    initialSnapshot?.state.phase === 'hand-over' ? initialSnapshot.state.handNumber : 0,
+  );
+  const initialResumedHandRef = useRef<number | null>(
+    initialSnapshot ? initialSnapshot.state.handNumber : null,
+  );
+  const isExitingRef = useRef(false);
+  const banterCounterRef = useRef<number>(1);
+  const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
+  const hintRequested = hintTurnKey === currentTurnKey;
+  const pendingHandoffSeat = transport.getPendingHandoffSeat();
+  const viewerSeat = transport.getViewerSeat();
+  const lastCompletedTrick =
+    state.completedTricks.length > 0
+      ? state.completedTricks[state.completedTricks.length - 1]
+      : null;
+  const lastTrickModalVisible =
+    showLastTrickModal &&
+    lastCompletedTrick !== null &&
+    state.phase !== 'hand-over' &&
+    pendingHandoffSeat === null;
+
+  // Subscribe to MatchTransport state stream
+  useEffect(() => {
+    const unsub = transport.subscribe((next) => {
+      setState(next);
+      setHandoffTick((t) => t + 1);
+    });
+    return () => {
+      unsub();
+      transport.dispose();
+    };
+  }, [transport]);
+
+  // Keep transport players & safe rules synced with live settings without mutating structural match rules
+  useEffect(() => {
+    const cur = transport.getState();
+    const merged = mergeLiveSettingsIntoMatch({
+      matchPlayers: cur.players,
+      matchRules: cur.rules,
+      livePlayers: activePlayers,
+      liveRules: settings.rules,
+      mode,
+      localSeats,
+    });
+    transport.syncConfig(merged.players, merged.rules);
+  }, [transport, activePlayers, settings.rules, mode, localSeats]);
+
+  const buildSnapshot = useCallback((): ActiveMatchSnapshot => {
+    return {
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId,
+      mode,
+      localSeats,
+      viewerSeat: transport.getViewerSeat(),
+      confirmedSeat: transport.getConfirmedSeat(),
+      state: transport.getState(),
+      handReviewEntries,
+      lastMoveReview,
+      suspectsState,
+      ratingChange,
+      savedAt: Date.now(),
+    };
+  }, [transport, matchId, mode, localSeats, handReviewEntries, lastMoveReview, suspectsState, ratingChange]);
+
+  const currentSnapshot = useMemo<ActiveMatchSnapshot>(
+    () => ({
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId,
+      mode,
+      localSeats,
+      viewerSeat,
+      confirmedSeat: transport.getConfirmedSeat(),
+      state,
+      handReviewEntries,
+      lastMoveReview,
+      suspectsState,
+      ratingChange,
+      savedAt: 0,
+    }),
+    // handoffTick ensures snapshot updates when confirmHandoff(seat) changes confirmedSeat
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      matchId,
+      mode,
+      localSeats,
+      viewerSeat,
+      handoffTick,
+      state,
+      handReviewEntries,
+      lastMoveReview,
+      suspectsState,
+      ratingChange,
+      transport,
+    ],
+  );
+
+  const leaveSummary = useMemo(
+    () => describeActiveMatch(currentSnapshot),
+    [currentSnapshot],
+  );
+
+  // Auto-save active match snapshot so navigation/refresh/backgrounding never loses progress
+  useEffect(() => {
+    if (isExitingRef.current) return;
+    saveActiveMatch({
+      ...currentSnapshot,
+      savedAt: Date.now(),
+    });
+  }, [currentSnapshot, saveActiveMatch]);
+
+  // Auto-clear bot banter bubble after 2.6s
+  useEffect(() => {
+    if (!botBanter) return;
+    const t = setTimeout(() => setBotBanter(null), 2600);
+    return () => clearTimeout(t);
+  }, [botBanter]);
+
+  const triggerBanter = useCallback(
+    (seat: number, event: BotBanterEvent, currentState: GameState) => {
+      if (!settings.showBotBanter) return;
+      const p = currentState.players[seat];
+      if (!p || p.isHuman) return;
+      const line = getBotBanterLine(
+        p,
+        event,
+        currentState.handNumber * 13 + currentState.completedTricks.length * 5 + banterCounterRef.current,
+      );
+      if (line) {
+        banterCounterRef.current++;
+        setBotBanter({ seat, text: line, key: banterCounterRef.current });
+      }
+    },
+    [settings.showBotBanter],
+  );
+
+  // Shuffle + staggered card deal sound whenever a new hand is dealt
+  useEffect(() => {
+    if (initialResumedHandRef.current === state.handNumber) {
+      initialResumedHandRef.current = null;
+      return;
+    }
+    initialResumedHandRef.current = null;
+
+    const dealBurstCount = state.rules.playerCount === 5 ? 6 : 8;
+    playShuffleAndDeal(dealBurstCount);
+
+    let greetingTimer: ReturnType<typeof setTimeout> | undefined;
+    if (settings.showBotBanter) {
+      const firstBot = state.players.find((p) => !p.isHuman);
+      if (firstBot) {
+        const line = getBotBanterLine(firstBot, 'greeting', state.handNumber);
+        if (line) {
+          greetingTimer = setTimeout(() => {
+            banterCounterRef.current++;
+            setBotBanter({ seat: firstBot.seat, text: line, key: banterCounterRef.current });
+          }, 350);
+        }
+      }
+    }
+
+    return () => {
+      if (greetingTimer) clearTimeout(greetingTimer);
+      cancelSoundSequences();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.handNumber, state.rules.playerCount]);
+
+  // Deduplicated end-of-hand sound & haptic feedback
+  useEffect(() => {
+    if (state.phase !== 'hand-over') return;
+    if (announcedHandRef.current === state.handNumber) return;
+    announcedHandRef.current = state.handNumber;
+
+    const viewer = transport.getViewerSeat();
+    triggerSuccessHaptic();
+    const res = state.lastHandResult;
+    if (res?.isDoublerRedeal) {
+      playSound('sweep');
+      return;
+    }
+
+    const delta = res?.seatDeltas[viewer] ?? 0;
+    if (delta > 0) {
+      playSound('handWin');
+    } else if (delta < 0) {
+      playSound('handLose');
+    }
+  }, [state.phase, state.handNumber, state.lastHandResult, transport]);
+
+  const dispatchAction = useCallback(
+    (action: GameAction, recordReview: boolean = false) => {
+      const before = transport.getState();
+      if (action.type === 'start-next-hand') {
+        setPendingSoloBuryIds(null);
+        setHandReviewEntries([]);
+        setLastMoveReview(null);
+        setRatingChange(null);
+        setBotBanter(null);
+      }
+      if (recordReview && transport.capabilities.supportsCoachLive && !autoPlay) {
+        const entry = evaluateHumanDecision(before, action);
+        if (entry) {
+          setLastMoveReview(entry);
+          setHandReviewEntries((prev) => [...prev, entry]);
+        }
+      }
+      const next = transport.dispatch(action);
+      if (action.type === 'start-next-hand' || next.phase === 'hand-over') {
+        setShowLastTrickModal(false);
+      }
+      if (
+        next.handNumber !== before.handNumber ||
+        (!before.partnerRevealed && next.partnerRevealed)
+      ) {
+        setSuspectsState({ handNumber: next.handNumber, byViewer: {} });
+      }
+
+      // Update Player Rating once when hand completes in solo-bots mode
+      if (
+        mode === 'solo-bots' &&
+        before.phase !== 'hand-over' &&
+        next.phase === 'hand-over' &&
+        next.lastHandResult &&
+        !next.lastHandResult.isDoublerRedeal
+      ) {
+        const viewer = transport.getViewerSeat();
+        const delta = next.lastHandResult.seatDeltas[viewer] ?? 0;
+        const bots = next.players.filter((p) => !p.isHuman);
+        const avgOpp = bots.length
+          ? Math.round(bots.reduce((acc, b) => acc + getPlayerRating(b), 0) / bots.length)
+          : 1200;
+        setRatingChange(recordHumanHandResult(delta, avgOpp));
+      }
+
+      // Trigger contextual bot banter on notable events
+      if (action.type === 'pick' && action.pick && !before.players[action.seat]?.isHuman) {
+        triggerBanter(action.seat, 'pick', next);
+      } else if (
+        action.type === 'call' &&
+        action.option.type === 'alone' &&
+        !before.players[action.seat]?.isHuman
+      ) {
+        triggerBanter(action.seat, 'alone', next);
+      } else if (
+        action.type === 'crack' &&
+        action.crack &&
+        !before.players[action.seat]?.isHuman
+      ) {
+        triggerBanter(action.seat, 'crack', next);
+      } else if (
+        action.type === 'play-card' &&
+        !before.partnerRevealed &&
+        next.partnerRevealed &&
+        !before.players[action.seat]?.isHuman
+      ) {
+        triggerBanter(action.seat, 'reveal', next);
+      } else if (
+        action.type === 'play-card' &&
+        next.phase === 'trick-over' &&
+        next.currentTrick.points >= 15 &&
+        next.currentTrick.winnerSeat !== null &&
+        !next.players[next.currentTrick.winnerSeat]?.isHuman
+      ) {
+        triggerBanter(next.currentTrick.winnerSeat, 'winTrick', next);
+      }
+
+      return next;
+    },
+    [transport, autoPlay, triggerBanter, mode, recordHumanHandResult],
+  );
+
+  const view = useMemo(() => createPlayerView(state, viewerSeat), [state, viewerSeat]);
+
+  const isHumanTurn =
+    view.isViewerTurn &&
+    pendingHandoffSeat === null &&
+    Boolean(state.players[viewerSeat]?.isHuman);
+
+  const selectedBuryWarning = useMemo(() => {
+    if (
+      !isHumanTurn ||
+      autoPlay ||
+      state.phase !== 'burying' ||
+      selectedBuryIds.length !== 2
+    ) {
+      return null;
+    }
+    return analyzeBuryGoAloneWarning(
+      state.hands[viewerSeat] ?? [],
+      selectedBuryIds,
+      state.rules,
+    );
+  }, [isHumanTurn, autoPlay, state.phase, selectedBuryIds, state.hands, viewerSeat, state.rules]);
+
+  const pendingSoloBuryCards = useMemo(
+    () => (pendingSoloBuryIds ? pendingSoloBuryIds.map((id) => getCard(id)) : []),
+    [pendingSoloBuryIds],
+  );
+
+  const pendingSoloBuryWarning = useMemo(() => {
+    if (!pendingSoloBuryIds || state.phase !== 'burying') return null;
+    return analyzeBuryGoAloneWarning(
+      state.hands[viewerSeat] ?? [],
+      pendingSoloBuryIds,
+      state.rules,
+    );
+  }, [pendingSoloBuryIds, state.phase, state.hands, viewerSeat, state.rules]);
+
+  const soloBuryModalVisible = Boolean(
+    pendingSoloBuryIds &&
+      pendingSoloBuryWarning?.forcesGoAlone &&
+      state.phase === 'burying' &&
+      isHumanTurn &&
+      !autoPlay,
+  );
+
+  // Automated CPU turns, live Auto-Sim for human seat (solo-bots only), & trick-clear / hand-over timers
+  useEffect(() => {
+    if (!isFocused || showLeaveModal || lastTrickModalVisible || soloBuryModalVisible) return;
+    const timing = SPEED_MS[settings.animationSpeed];
+    const allowSim = transport.capabilities.supportsAutoSim && autoPlay;
+    const shouldAutoAdvanceTrick = allowSim || settings.autoAdvanceTricks;
+
+    if (state.phase === 'trick-over') {
+      if (!shouldAutoAdvanceTrick) return;
+      const timer = setTimeout(() => {
+        playSound('sweep', { pitchJitter: 0.04 });
+        if (transport.getState().phase === 'trick-over') {
+          dispatchAction({ type: 'advance-trick' });
+        }
+      }, timing.trick);
+      return () => clearTimeout(timer);
+    }
+
+    if (state.phase === 'hand-over') {
+      if (!allowSim) return;
+      const timer = setTimeout(() => {
+        setSelectedBuryIds([]);
+        if (transport.getState().phase === 'hand-over') {
+          dispatchAction({ type: 'start-next-hand' });
+        }
+      }, Math.round(timing.trick * 1.15));
+      return () => clearTimeout(timer);
+    }
+
+    const activePlayer = state.players[state.turnSeat];
+    if (!activePlayer) return;
+    if (activePlayer.isHuman && !allowSim) return;
+
+    const isFastInternalStep =
+      state.phase === 'burying' || state.phase === 'calling';
+    const delayMs = isFastInternalStep ? Math.round(timing.cpu * 0.65) : timing.cpu;
+
+    const timer = setTimeout(() => {
+      const cur = transport.getState();
+      const seat = cur.turnSeat;
+      const p = cur.players[seat];
+      if (!p) return;
+      if (p.isHuman && !allowSim) return;
+
+      try {
+        if (p.isHuman && allowSim) {
+          const advice = getStrategicAdvice(cur, seat);
+          const act = advice?.recommendedAction;
+          if (act?.type === 'pick') {
+            playDealBurst(2, 95);
+            dispatchAction({ type: 'pick', seat, pick: true });
+            return;
+          }
+          if (act?.type === 'pass') {
+            playSound('pass', { pitchJitter: 0.06 });
+            dispatchAction({ type: 'pick', seat, pick: false });
+            return;
+          }
+          if (act?.type === 'bury') {
+            playSound('bury');
+            dispatchAction({ type: 'bury', seat, cardIds: act.cardIds });
+            return;
+          }
+          if (act?.type === 'call') {
+            playSound(act.option.type === 'alone' ? 'trumpSlam' : 'select', {
+              volumeScale: 0.75,
+            });
+            dispatchAction({ type: 'call', seat, option: act.option });
+            return;
+          }
+          if (act?.type === 'crack' || act?.type === 'no-crack') {
+            const willCrack = act.type === 'crack';
+            playSound(willCrack ? 'trumpSlam' : 'pass', {
+              volumeScale: willCrack ? 0.95 : 0.65,
+            });
+            dispatchAction({ type: 'crack', seat, crack: willCrack });
+            return;
+          }
+          if (act?.type === 'play') {
+            const isQueenOrReveal =
+              act.cardId.startsWith('Q-') || act.cardId === cur.calledPartnerCardId;
+            playSound(isQueenOrReveal ? 'trumpSlam' : 'play', { pitchJitter: 0.06 });
+            dispatchAction({ type: 'play-card', seat, cardId: act.cardId });
+            return;
+          }
+        }
+
+        const persona = p.isHuman ? AUTO_COACH_PERSONALITY : p.personality;
+        if (cur.phase === 'picking') {
+          const willPick = decidePick(cur, seat, persona);
+          if (willPick) {
+            playDealBurst(2, 95);
+          } else {
+            playSound('pass', { pitchJitter: 0.06 });
+          }
+          dispatchAction({ type: 'pick', seat, pick: willPick });
+        } else if (cur.phase === 'burying') {
+          playSound('bury');
+          dispatchAction({ type: 'bury', seat, cardIds: chooseBury(cur, seat, persona) });
+        } else if (cur.phase === 'calling') {
+          const opt = chooseCallOption(cur, seat, persona);
+          playSound(opt.type === 'alone' ? 'trumpSlam' : 'select', { volumeScale: 0.75 });
+          dispatchAction({ type: 'call', seat, option: opt });
+        } else if (cur.phase === 'cracking') {
+          const willCrack = decideCrack(cur, seat, persona);
+          playSound(willCrack ? 'trumpSlam' : 'pass', {
+            volumeScale: willCrack ? 0.95 : 0.65,
+          });
+          dispatchAction({ type: 'crack', seat, crack: willCrack });
+        } else if (cur.phase === 'playing') {
+          const cardId = choosePlayCard(cur, seat, persona);
+          const isQueenOrReveal =
+            cardId.startsWith('Q-') || cardId === cur.calledPartnerCardId;
+          playSound(isQueenOrReveal ? 'trumpSlam' : 'play', { pitchJitter: 0.06 });
+          dispatchAction({ type: 'play-card', seat, cardId });
+        }
+      } catch {
+        // Guard against stale async ticks
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [
+    state.phase,
+    state.turnSeat,
+    state.handNumber,
+    state.currentTrick.plays.length,
+    state.players,
+    autoPlay,
+    isFocused,
+    showLeaveModal,
+    lastTrickModalVisible,
+    soloBuryModalVisible,
+    settings.animationSpeed,
+    settings.autoAdvanceTricks,
+    transport,
+    dispatchAction,
+  ]);
+
+  const viewerSuspectSeats = useMemo(() => {
+    if (suspectsState.handNumber !== state.handNumber || state.partnerRevealed) {
+      return new Set<number>();
+    }
+    return new Set(suspectsState.byViewer[viewerSeat] ?? []);
+  }, [suspectsState, state.handNumber, state.partnerRevealed, viewerSeat]);
+  const suspectMarkingEnabled =
+    pendingHandoffSeat === null && canUsePartnerSuspects(state, viewerSeat);
+
+  const handleTogglePartnerSuspect = useCallback(
+    (targetSeat: number) => {
+      if (pendingHandoffSeat !== null) return;
+      if (!canMarkSeatAsSuspect(state, viewerSeat, targetSeat)) return;
+      triggerLightHaptic();
+      playSound('select', { pitchJitter: 0.08, volumeScale: 0.55 });
+      setSuspectsState((prev) => {
+        const prevByViewer = prev.handNumber === state.handNumber ? prev.byViewer : {};
+        const current = prevByViewer[viewerSeat] ?? [];
+        const updated = togglePartnerSuspect(current, state, viewerSeat, targetSeat);
+        return {
+          handNumber: state.handNumber,
+          byViewer: { ...prevByViewer, [viewerSeat]: updated },
+        };
+      });
+    },
+    [pendingHandoffSeat, state, viewerSeat],
+  );
+
+  const callOptions = useMemo(() => {
+    if (!isHumanTurn || state.phase !== 'calling') return [];
+    return getCallableOptions(state.hands[viewerSeat], state.rules, state.buried);
+  }, [isHumanTurn, state.phase, state.hands, state.rules, state.buried, viewerSeat]);
+
+  const showCoachAdvice =
+    transport.capabilities.supportsCoachLive &&
+    !autoPlay &&
+    isHumanTurn &&
+    (settings.coachMode === 'coach' || (settings.coachMode === 'hints' && hintRequested));
+
+  const advice = useMemo(() => {
+    if (!showCoachAdvice) return null;
+    return getStrategicAdvice(state, viewerSeat);
+  }, [showCoachAdvice, state, viewerSeat]);
+
+  const highlightedIds = useMemo(
+    () => new Set(advice?.highlightedCardIds ?? []),
+    [advice],
+  );
+
+  // Human Actions (guarded against stale double-taps)
+  const handlePick = useCallback(
+    (pick: boolean) => {
+      const cur = transport.getState();
+      if (cur.phase !== 'picking' || cur.turnSeat !== viewerSeat) return;
+      triggerMediumHaptic();
+      if (pick) {
+        playDealBurst(2, 95);
+      } else {
+        playSound('pass', { pitchJitter: 0.05 });
+      }
+      setSelectedBuryIds([]);
+      dispatchAction({ type: 'pick', seat: viewerSeat, pick }, true);
+    },
+    [transport, dispatchAction, viewerSeat],
+  );
+
+  const handleToggleBuryCard = useCallback((cardId: CardId) => {
+    triggerLightHaptic();
+    playSound('select', { pitchJitter: 0.07 });
+    setSelectedBuryIds((prev) => {
+      if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
+      if (prev.length >= 2) return [prev[1], cardId];
+      return [...prev, cardId];
+    });
+  }, []);
+
+  const executeBury = useCallback(
+    (pair: [CardId, CardId]) => {
+      const cur = transport.getState();
+      if (cur.phase !== 'burying' || cur.pickerSeat !== viewerSeat) return;
+      triggerMediumHaptic();
+      setSelectedBuryIds([]);
+      setPendingSoloBuryIds(null);
+      const afterBury = dispatchAction({ type: 'bury', seat: viewerSeat, cardIds: pair }, true);
+      const forcedAlone = getForcedSoloCallOption(afterBury, viewerSeat);
+      if (forcedAlone) {
+        playSound('trumpSlam', { volumeScale: 0.8 });
+        dispatchAction({ type: 'call', seat: viewerSeat, option: forcedAlone }, false);
+        return;
+      }
+      playSound('bury');
+    },
+    [transport, dispatchAction, viewerSeat],
+  );
+
+  const requestBury = useCallback(
+    (pair: [CardId, CardId]) => {
+      const warning = analyzeBuryGoAloneWarning(
+        state.hands[viewerSeat] ?? [],
+        pair,
+        state.rules,
+      );
+      if (warning.forcesGoAlone && settings.confirmSoloBury) {
+        triggerLightHaptic();
+        playSound('select', { pitchJitter: 0.05 });
+        setSelectedBuryIds([pair[0], pair[1]]);
+        setPendingSoloBuryIds(pair);
+        return;
+      }
+      executeBury(pair);
+    },
+    [state.hands, state.rules, viewerSeat, settings.confirmSoloBury, executeBury],
+  );
+
+  const handleConfirmBury = useCallback(() => {
+    if (selectedBuryIds.length !== 2) return;
+    requestBury([selectedBuryIds[0], selectedBuryIds[1]]);
+  }, [selectedBuryIds, requestBury]);
+
+  const handleCancelSoloBury = useCallback(() => {
+    triggerLightHaptic();
+    setPendingSoloBuryIds(null);
+  }, []);
+
+  const handleConfirmSoloBury = useCallback(
+    (dontShowAgain: boolean) => {
+      if (!pendingSoloBuryIds) return;
+      if (dontShowAgain) {
+        setConfirmSoloBury(false);
+      }
+      executeBury(pendingSoloBuryIds);
+    },
+    [pendingSoloBuryIds, setConfirmSoloBury, executeBury],
+  );
+
+  const handleCallOption = useCallback(
+    (opt: CallOption) => {
+      const cur = transport.getState();
+      if (cur.phase !== 'calling' || cur.pickerSeat !== viewerSeat) return;
+      triggerMediumHaptic();
+      playSound(opt.type === 'alone' ? 'trumpSlam' : 'select', { volumeScale: 0.8 });
+      dispatchAction({ type: 'call', seat: viewerSeat, option: opt }, true);
+    },
+    [transport, dispatchAction, viewerSeat],
+  );
+
+  const handleCrack = useCallback(
+    (crack: boolean) => {
+      const cur = transport.getState();
+      if (cur.phase !== 'cracking' || cur.turnSeat !== viewerSeat) return;
+      triggerMediumHaptic();
+      playSound(crack ? 'trumpSlam' : 'pass', { volumeScale: crack ? 1.0 : 0.7 });
+      dispatchAction({ type: 'crack', seat: viewerSeat, crack }, true);
+    },
+    [transport, dispatchAction, viewerSeat],
+  );
+
+  const handlePlayCard = useCallback(
+    (cardId: CardId) => {
+      const cur = transport.getState();
+      if (cur.phase !== 'playing' || cur.turnSeat !== viewerSeat) return;
+      if (!view.legalPlayIds.has(cardId)) return;
+      triggerLightHaptic();
+      const isQueenOrReveal =
+        cardId.startsWith('Q-') || cardId === cur.calledPartnerCardId;
+      playSound(isQueenOrReveal ? 'trumpSlam' : 'play', { pitchJitter: 0.05 });
+      dispatchAction({ type: 'play-card', seat: viewerSeat, cardId }, true);
+    },
+    [transport, view.legalPlayIds, dispatchAction, viewerSeat],
+  );
+
+  const handleHandCardPress = useCallback(
+    (cardId: CardId) => {
+      if (autoPlay || !isHumanTurn) return;
+      if (state.phase === 'burying') {
+        handleToggleBuryCard(cardId);
+      } else if (state.phase === 'playing' && view.legalPlayIds.has(cardId)) {
+        handlePlayCard(cardId);
+      }
+    },
+    [autoPlay, isHumanTurn, state.phase, view.legalPlayIds, handleToggleBuryCard, handlePlayCard],
+  );
+
+  const handleApplyAdvice = useCallback(() => {
+    if (!advice?.recommendedAction) return;
+    const act = advice.recommendedAction;
+    if (act.type === 'pick') handlePick(true);
+    else if (act.type === 'pass') handlePick(false);
+    else if (act.type === 'bury') {
+      requestBury(act.cardIds);
+    } else if (act.type === 'call') handleCallOption(act.option);
+    else if (act.type === 'crack') handleCrack(true);
+    else if (act.type === 'no-crack') handleCrack(false);
+    else if (act.type === 'play') handlePlayCard(act.cardId);
+  }, [advice, handleCallOption, handleCrack, handlePick, handlePlayCard, requestBury]);
+
+  const handleAdvanceTrick = useCallback(() => {
+    if (transport.getState().phase !== 'trick-over') return;
+    triggerLightHaptic();
+    playSound('sweep', { pitchJitter: 0.04 });
+    dispatchAction({ type: 'advance-trick' });
+  }, [transport, dispatchAction]);
+
+  const handleNextHand = useCallback(() => {
+    triggerMediumHaptic();
+    setSelectedBuryIds([]);
+    setPendingSoloBuryIds(null);
+    dispatchAction({ type: 'start-next-hand' });
+  }, [dispatchAction]);
+
+  const handleCycleDeck = useCallback(() => {
+    triggerLightHaptic();
+    playSound('shuffle', { volumeScale: 0.72 });
+    const idx = DECK_STYLES.findIndex((d) => d.id === settings.deckStyle);
+    const next = DECK_STYLES[(idx + 1) % DECK_STYLES.length];
+    setDeckStyle(next.id);
+  }, [setDeckStyle, settings.deckStyle]);
+
+  const handleToggleAutoPlay = useCallback(() => {
+    if (!transport.capabilities.supportsAutoSim) return;
+    triggerLightHaptic();
+    playSound('select', { pitchJitter: 0.05 });
+    setPendingSoloBuryIds(null);
+    setAutoPlay((prev) => !prev);
+  }, [transport.capabilities.supportsAutoSim]);
+
+  const handleToggleAutoAdvance = useCallback(() => {
+    triggerLightHaptic();
+    playSound('select', { pitchJitter: 0.05 });
+    toggleAutoAdvanceTricks();
+  }, [toggleAutoAdvanceTricks]);
+
+  const handleCloseRules = useCallback(() => setShowRulesModal(false), []);
+
+  const handleOpenLastTrick = useCallback(() => {
+    if (!lastCompletedTrick) return;
+    triggerLightHaptic();
+    playSound('select', { pitchJitter: 0.05 });
+    setShowLastTrickModal(true);
+  }, [lastCompletedTrick]);
+
+  const handleCloseLastTrick = useCallback(() => setShowLastTrickModal(false), []);
+
+  const handleOpenLeaveModal = useCallback(() => {
+    triggerLightHaptic();
+    playSound('select', { pitchJitter: 0.04, volumeScale: 0.65 });
+    setShowRulesModal(false);
+    setShowLastTrickModal(false);
+    setShowLeaveModal(true);
+  }, []);
+
+  const handleKeepPlaying = useCallback(() => {
+    setShowLeaveModal(false);
+  }, []);
+
+  const handlePreventRemove = useCallback(() => {
+    if (isExitingRef.current || showLeaveModal) return;
+    if (showRulesModal) {
+      setShowRulesModal(false);
+      return;
+    }
+    if (showLastTrickModal) {
+      setShowLastTrickModal(false);
+      return;
+    }
+    if (soloBuryModalVisible) {
+      setPendingSoloBuryIds(null);
+      return;
+    }
+    triggerLightHaptic();
+    setShowLeaveModal(true);
+  }, [showLeaveModal, showRulesModal, showLastTrickModal, soloBuryModalVisible]);
+
+  // Only engage usePreventRemove on native iOS/Android; web auto-saves locally so
+  // skipping beforeunload avoids browser console errors & intrusive "Leave site?" dialogs.
+  const disablePrevention = usePreventRemove(
+    Platform.OS !== 'web' && !isExiting,
+    handlePreventRemove,
+  );
+
+  const handleSaveAndLobby = useCallback(() => {
+    saveActiveMatch(buildSnapshot());
+    isExitingRef.current = true;
+    setIsExiting(true);
+    setShowLeaveModal(false);
+    disablePrevention();
+    router.replace('/');
+  }, [saveActiveMatch, buildSnapshot, disablePrevention]);
+
+  const handleAbandonMatch = useCallback(() => {
+    isExitingRef.current = true;
+    setIsExiting(true);
+    setShowLeaveModal(false);
+    clearActiveMatch();
+    disablePrevention();
+    router.replace('/');
+  }, [clearActiveMatch, disablePrevention]);
+
+  const handSlots = useMemo(
+    () => getPlayerHandSlots(state, viewerSeat),
+    [state, viewerSeat],
+  );
+
+  // Desktop web keyboard shortcuts (chess.com-style fast play)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (showRulesModal) {
+          setShowRulesModal(false);
+        } else if (showLastTrickModal) {
+          setShowLastTrickModal(false);
+        } else if (soloBuryModalVisible) {
+          setPendingSoloBuryIds(null);
+        } else if (showLeaveModal) {
+          setShowLeaveModal(false);
+        } else {
+          setShowLeaveModal(true);
+        }
+        return;
+      }
+
+      if (showRulesModal || showLastTrickModal || soloBuryModalVisible || showLeaveModal) {
+        if (e.key.toLowerCase() === 'r' && showRulesModal) setShowRulesModal(false);
+        if (e.key.toLowerCase() === 'l' && showLastTrickModal) setShowLastTrickModal(false);
+        return;
+      }
+
+      if (pendingHandoffSeat !== null) {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          triggerMediumHaptic();
+          playSound('select', { pitchJitter: 0.05 });
+          transport.confirmHandoff(pendingHandoffSeat);
+        }
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'm') {
+        const turningOn = !settings.soundEnabled;
+        toggleSound();
+        if (turningOn) setTimeout(() => playSound('select'), 20);
+        return;
+      }
+      if (key === 'r') {
+        setShowRulesModal(true);
+        return;
+      }
+      if (key === 'l' && lastCompletedTrick && state.phase !== 'hand-over') {
+        handleOpenLastTrick();
+        return;
+      }
+      if (key === 'h' && transport.capabilities.supportsCoachLive && settings.coachMode === 'hints' && isHumanTurn) {
+        setHintTurnKey(currentTurnKey);
+        return;
+      }
+
+      if (state.phase === 'trick-over' && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        handleAdvanceTrick();
+        return;
+      }
+      if (state.phase === 'hand-over' && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        handleNextHand();
+        return;
+      }
+
+      if (!isHumanTurn || autoPlay) return;
+      if (state.phase === 'picking') {
+        if (key === 'p') handlePick(true);
+        else if (key === 'x') handlePick(false);
+        return;
+      }
+      if (state.phase === 'burying' && e.key === 'Enter' && selectedBuryIds.length === 2) {
+        e.preventDefault();
+        handleConfirmBury();
+        return;
+      }
+      if (state.phase === 'burying' || state.phase === 'playing') {
+        const digit = e.key === '0' ? 9 : /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
+        if (digit >= 0 && digit < handSlots.length) {
+          const slot = handSlots[digit];
+          if (slot && !slot.played) {
+            handleHandCardPress(slot.card.id);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isFocused,
+    showRulesModal,
+    showLastTrickModal,
+    soloBuryModalVisible,
+    showLeaveModal,
+    pendingHandoffSeat,
+    transport,
+    settings.soundEnabled,
+    settings.coachMode,
+    toggleSound,
+    lastCompletedTrick,
+    state.phase,
+    isHumanTurn,
+    autoPlay,
+    currentTurnKey,
+    selectedBuryIds.length,
+    handSlots,
+    handleOpenLastTrick,
+    handleAdvanceTrick,
+    handleNextHand,
+    handlePick,
+    handleConfirmBury,
+    handleHandCardPress,
+  ]);
+  const selectedBuryCards = useMemo(
+    () => selectedBuryIds.map((id) => getCard(id)),
+    [selectedBuryIds],
+  );
+  const selectedBuryPoints = useMemo(
+    () => countPoints(selectedBuryCards),
+    [selectedBuryCards],
+  );
+  const opponents = useMemo(
+    () => view.opponentSeats.map((s) => state.players[s]).filter(Boolean),
+    [view.opponentSeats, state.players],
+  );
+
+  const reviewSummary = useMemo(() => {
+    if (state.phase !== 'hand-over' || mode !== 'solo-bots' || handReviewEntries.length === 0) {
+      return null;
+    }
+    return summarizeHandReview(viewerSeat, handReviewEntries);
+  }, [state.phase, mode, handReviewEntries, viewerSeat]);
+
+  // Responsive card sizing for hand & trick
+  const handSlotCount = Math.max(
+    handSlots.length,
+    state.rules.playerCount === 5 ? 6 : 10,
+  );
+  const handCardWidth = useMemo(() => {
+    if (isLandscapeShort) return handSlotCount > 8 ? 48 : 54;
+    if (isVeryShort) {
+      const available = width - 20;
+      const ideal = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
+      return Math.max(46, Math.min(62, ideal));
+    }
+    if (isWide && isShort) return handSlotCount > 8 ? 68 : 78;
+    if (isWide) return handSlotCount > 8 ? 78 : 94;
+    if (isShort) {
+      const available = width - 22;
+      const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
+      return Math.max(50, Math.min(68, ideal));
+    }
+    // At 390px with 6 cards, ~59px fits cleanly side-by-side with zero negative overlap!
+    const available = width - 20;
+    const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
+    if (perCardClean >= 54) return Math.min(82, perCardClean);
+    const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
+    return Math.max(50, Math.min(82, ideal));
+  }, [handSlotCount, isLandscapeShort, isVeryShort, isWide, isShort, width]);
+
+  const handCardHeight = Math.round(handCardWidth * 1.4);
+
+  const handOverlap = useMemo(() => {
+    if (handSlotCount <= 1) return 0;
+    const totalW = handSlotCount * handCardWidth;
+    const maxW = Math.min(
+      isLandscapeShort ? width - 170 : width - 16,
+      isWide ? 820 : width - 16,
+    );
+    const gapTotal = (handSlotCount - 1) * 4;
+    if (totalW + gapTotal <= maxW) return 4;
+    if (totalW <= maxW) return Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
+    const neededOverlap = Math.ceil((totalW - maxW) / (handSlotCount - 1));
+    return -Math.min(neededOverlap, Math.floor(handCardWidth * 0.56));
+  }, [handSlotCount, handCardWidth, isLandscapeShort, isWide, width]);
+
+  const trickCardWidth = useMemo(() => {
+    if (isLandscapeShort) return 44;
+    if (isVeryShort && isMobile) return 44;
+    if (isWide && isShort) return 68;
+    if (isWide) return 80;
+    const playerCount = state.rules.playerCount;
+    const gap = isMobile ? 6 : 10;
+    const maxRowWidth = Math.min(width - (isMobile ? 48 : 64), 700);
+    const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
+    const ceiling = isShort ? 54 : 66;
+    return Math.max(44, Math.min(ceiling, maxPerSlot));
+  }, [isLandscapeShort, isVeryShort, isWide, isMobile, isShort, width, state.rules.playerCount]);
+
+  const opponentBadgeWidth = useMemo(() => {
+    const count = Math.max(opponents.length, 1);
+    if (isWide) return 184;
+    if (!isMobile && !isLandscapeShort) {
+      const available = width - 20 - (count - 1) * 8;
+      return Math.max(124, Math.min(156, Math.floor(available / count)));
+    }
+    const gap = isMobile ? 4 : 6;
+    const available = width - 16 - (count - 1) * gap;
+    return Math.max(78, Math.min(168, Math.floor(available / count)));
+  }, [opponents.length, isWide, isMobile, isLandscapeShort, width]);
+
+  const trickCardHeight = Math.round(trickCardWidth * 1.4);
+  const trickCardsAreaHeight = trickCardHeight + (isLandscapeShort ? 26 : isVeryShort ? 30 : 38);
+  const trickFooterHeight = isLandscapeShort ? 22 : isShort ? 28 : 34;
+  const feltOvalMinHeight = useMemo(() => {
+    if (state.phase === 'picking') {
+      return isLandscapeShort ? 104 : isVeryShort ? 122 : isShort ? 148 : 184;
+    }
+    const headerH = isLandscapeShort ? 20 : 24;
+    const chromeH = isLandscapeShort ? 12 : isVeryShort ? 16 : isShort ? 22 : 34;
+    return headerH + trickCardsAreaHeight + trickFooterHeight + chromeH;
+  }, [state.phase, isLandscapeShort, isVeryShort, isShort, trickCardsAreaHeight, trickFooterHeight]);
+
+  const isTrickOver = state.phase === 'trick-over';
+
+  const contractStatus = useMemo(() => {
+    const modeTag = mode === 'pass-and-play' ? 'PASS & PLAY · ' : autoPlay ? 'AUTO-SIM · ' : '';
+    if (state.isLeaster) return `${modeTag}LEASTER (Lowest Total Wins)`;
+    if (state.pickerSeat === null) {
+      return state.doublerMultiplier > 1
+        ? `${modeTag}Picking · ${state.doublerMultiplier}x Doubler`
+        : `${modeTag}Picking Phase`;
+    }
+    const pickerName = state.players[state.pickerSeat].name;
+    const parts: string[] = [];
+    if (state.goingAlone) {
+      parts.push(formatContractStatusAction(pickerName, 'alone'));
+    } else if (state.calledCard) {
+      parts.push(`Partner: ${formatCardShort(state.calledCard.cardId)}`);
+    } else if (state.calledPartnerCardId) {
+      parts.push(`Partner: ${formatCardShort(state.calledPartnerCardId)}`);
+    } else if (state.phase === 'burying') {
+      parts.push(formatContractStatusAction(pickerName, 'burying'));
+    } else if (state.phase === 'calling') {
+      parts.push(formatContractStatusAction(pickerName, 'calling'));
+    } else {
+      parts.push(formatContractStatusAction(pickerName, 'picked'));
+    }
+    if (state.crackedBySeat !== null) {
+      parts.push(state.recracked ? 'Recracked 4x' : 'Cracked 2x');
+    } else if (state.doublerMultiplier > 1) {
+      parts.push(`${state.doublerMultiplier}x Doubler`);
+    }
+    return `${modeTag}${parts.join(' · ')}`;
+  }, [state, autoPlay, mode]);
+
+  const latestLog = state.actionLog[state.actionLog.length - 1];
+  const canInteractWithHand =
+    pendingHandoffSeat === null &&
+    !autoPlay &&
+    isHumanTurn &&
+    (state.phase === 'burying' || state.phase === 'playing');
+
+  const coachPillLabel =
+    settings.coachMode === 'coach'
+      ? isMobile
+        ? '💡'
+        : '💡 Coach'
+      : settings.coachMode === 'hints'
+        ? isMobile
+          ? '❔'
+          : '❔ Hints'
+        : isMobile
+          ? '🎯'
+          : '🎯 Solo';
+
+  const handoffPlayer =
+    pendingHandoffSeat !== null ? state.players[pendingHandoffSeat] : null;
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      {/* Top Navigation & Table HUD Bar */}
+      <View style={[styles.topBar, (isMobile || isLandscapeShort) && styles.topBarMobile]}>
+        <View style={styles.topLeft}>
+          <Pressable
+            onPress={handleOpenLeaveModal}
+            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            accessibilityRole="button"
+            accessibilityLabel="Leave or pause match"
+          >
+            <Text style={styles.topBtnText}>{isMobile ? '←' : '← Lobby'}</Text>
+          </Pressable>
+          <View style={[styles.handPill, isMobile && styles.handPillCompact]}>
+            <Text style={styles.handPillText}>
+              {isMobile ? `#${state.handNumber}` : `Hand #${state.handNumber}`}
+            </Text>
+          </View>
+          {isWide && (
+            <View style={styles.contractPill}>
+              <SuitText
+                text={contractStatus}
+                colorMode={settings.deckColorMode}
+                style={styles.contractText}
+              />
+            </View>
+          )}
+        </View>
+
+        <View style={styles.topRight}>
+          {transport.capabilities.supportsAutoSim && (
+            <Pressable
+              onPress={handleToggleAutoPlay}
+              style={[
+                styles.topBtn,
+                isMobile && styles.topBtnCompact,
+                autoPlay && styles.topBtnAutoActive,
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: autoPlay }}
+              accessibilityLabel="Toggle live AI simulation"
+            >
+              <Text style={[styles.topBtnText, autoPlay && styles.topBtnAutoText]}>
+                {isMobile ? (autoPlay ? '⏸' : '▶') : autoPlay ? '⏸ Pause Sim' : '▶ Auto-Sim'}
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={() => {
+              triggerLightHaptic();
+              const turningOn = !settings.soundEnabled;
+              toggleSound();
+              if (turningOn) {
+                setTimeout(() => playSound('select'), 20);
+              }
+            }}
+            style={[
+              styles.topBtn,
+              isMobile && styles.topBtnCompact,
+              settings.soundEnabled && styles.topBtnActive,
+            ]}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: settings.soundEnabled }}
+            accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
+          >
+            <Text style={[styles.topBtnText, settings.soundEnabled && styles.topBtnTextActive]}>
+              {settings.soundEnabled ? '🔊' : '🔇'}
+            </Text>
+          </Pressable>
+          {transport.capabilities.supportsCoachLive && (
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                toggleTips();
+              }}
+              style={[
+                styles.topBtn,
+                isMobile && styles.topBtnCompact,
+                settings.coachMode !== 'challenge' && styles.topBtnActive,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Cycle coach assist mode"
+            >
+              <Text
+                style={[
+                  styles.topBtnText,
+                  settings.coachMode !== 'challenge' && styles.topBtnTextActive,
+                ]}
+              >
+                {coachPillLabel}
+              </Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={handleCycleDeck}
+            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            accessibilityRole="button"
+            accessibilityLabel="Cycle card deck style"
+          >
+            <Text style={styles.topBtnText}>{isMobile ? '🃏' : '🃏 Deck'}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setShowRulesModal(true)}
+            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            accessibilityRole="button"
+            accessibilityLabel="Open quick rules reference"
+          >
+            <Text style={styles.topBtnText}>{isMobile ? '📖' : '📖 Rules'}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/settings?from=play')}
+            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+          >
+            <Text style={styles.topBtnText}>⚙️</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {!isWide && (
+        <View style={styles.mobileContractStrip}>
+          <SuitText
+            text={contractStatus}
+            colorMode={settings.deckColorMode}
+            style={styles.contractText}
+            numberOfLines={1}
+          />
+        </View>
+      )}
+
+      {/* Main Tournament Green Felt Arena */}
+      <ScrollView
+        style={styles.arenaScrollView}
+        contentContainerStyle={[styles.arena, isShort && styles.arenaShort]}
+        bounces={false}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Opponents Row (clockwise from viewerSeat) */}
+        <View
+          style={[
+            styles.opponentsRow,
+            (isMobile || isLandscapeShort) && styles.opponentsRowMobile,
+          ]}
+        >
+          {opponents.map((opp) => (
+            <PlayerSeatBadge
+              key={opp.seat}
+              player={opp}
+              state={state}
+              viewerSeat={viewerSeat}
+              compact={!isWide}
+              ultraCompact={isMobile}
+              slim={isLandscapeShort}
+              width={opponentBadgeWidth}
+              banterText={botBanter?.seat === opp.seat ? botBanter.text : null}
+              isThinking={
+                !opp.isHuman &&
+                state.turnSeat === opp.seat &&
+                state.phase !== 'trick-over' &&
+                state.phase !== 'hand-over'
+              }
+              isPartnerSuspect={suspectMarkingEnabled && viewerSuspectSeats.has(opp.seat)}
+              canToggleSuspect={
+                pendingHandoffSeat === null && canMarkSeatAsSuspect(state, viewerSeat, opp.seat)
+              }
+              onToggleSuspect={handleTogglePartnerSuspect}
+            />
+          ))}
+        </View>
+
+        {/* Center Felt Surface (Blind or Current Trick) */}
+        <View style={[styles.feltCenter, isShort && styles.feltCenterShort]}>
+          <View
+            style={[
+              styles.feltOval,
+              isShort && styles.feltOvalShort,
+              isLandscapeShort && styles.feltOvalLandscape,
+              { minHeight: feltOvalMinHeight },
+              isTrickOver && styles.feltOvalTrickOver,
+            ]}
+          >
+            {isTrickOver && (
+              <Pressable
+                onPress={handleAdvanceTrick}
+                accessibilityRole="button"
+                accessibilityLabel={`${formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} the trick. ${
+                  autoPlay || settings.autoAdvanceTricks
+                    ? 'Auto-continuing. Tap trick area to continue immediately'
+                    : 'Tap anywhere in trick area to continue'
+                }`}
+                style={({ pressed }) => [
+                  StyleSheet.absoluteFill,
+                  styles.feltTapOverlay,
+                  pressed && styles.feltTapOverlayPressed,
+                ]}
+              />
+            )}
+            {/* Phase: Picking -> Show Blind */}
+            {state.phase === 'picking' && (
+              <View style={styles.blindBox}>
+                <Text style={styles.feltLabel}>THE BLIND (2 CARDS)</Text>
+                <View style={styles.blindCards}>
+                  <SvgCard faceDown deckStyle={settings.deckStyle} width={trickCardWidth} />
+                  <SvgCard faceDown deckStyle={settings.deckStyle} width={trickCardWidth} />
+                </View>
+                <Text style={styles.feltSub} numberOfLines={2}>
+                  {autoPlay
+                    ? isSecondPerson(state.players[state.turnSeat]?.name)
+                      ? 'Auto-Sim: Evaluating your hand...'
+                      : `Auto-Sim: ${state.players[state.turnSeat]?.name} is evaluating...`
+                    : isHumanTurn
+                      ? 'Your turn: Pick up the blind or Pass?'
+                      : `Waiting on ${objectName(state.players[state.turnSeat]?.name)}...`}
+                </Text>
+              </View>
+            )}
+
+            {/* Phase: Burying / Calling / Cracking */}
+            {(state.phase === 'burying' ||
+              state.phase === 'calling' ||
+              state.phase === 'cracking') && (
+              <View style={styles.blindBox}>
+                <Text style={styles.feltLabel}>
+                  {state.phase === 'burying'
+                    ? 'BURY 2 CARDS'
+                    : state.phase === 'calling'
+                      ? 'PARTNER CALL'
+                      : 'CRACKING STAKES'}
+                </Text>
+                {state.phase === 'burying' && isHumanTurn && !autoPlay && (
+                  <View style={styles.buryPreviewRow}>
+                    {selectedBuryCards.map((c) => (
+                      <View key={c.id} style={styles.buryCardChip}>
+                        <SuitText
+                          text={`${formatCardShort(c)} · ${pluralize(c.points, 'pt')}`}
+                          colorMode={settings.deckColorMode}
+                          style={styles.buryCardChipText}
+                        />
+                      </View>
+                    ))}
+                    <View
+                      style={[
+                        styles.trickPtsPill,
+                        selectedBuryPoints > 0 && styles.buryTotalPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.buryTotalText,
+                          selectedBuryPoints > 0 && styles.trickPtsText,
+                        ]}
+                      >
+                        {selectedBuryPoints > 0
+                          ? `Burying +${selectedBuryPoints} pts`
+                          : 'Burying 0 pts'}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+                {state.phase === 'burying' &&
+                  isHumanTurn &&
+                  !autoPlay &&
+                  selectedBuryWarning?.forcesGoAlone && (
+                    <View style={styles.soloBuryWarnPill}>
+                      <Text style={styles.soloBuryWarnText}>
+                        {selectedBuryWarning.reason === 'no-fail-cards'
+                          ? '⚠️ No fail cards left — Going It Alone (4x)'
+                          : '⚠️ No callable partner — Going It Alone (4x)'}
+                      </Text>
+                    </View>
+                  )}
+                <Text style={styles.feltSub} numberOfLines={3}>
+                  {isHumanTurn && !autoPlay
+                    ? state.phase === 'burying'
+                      ? `Tap 2 cards in your hand to bury (${selectedBuryIds.length}/2 selected). Buried points count for you!`
+                      : state.phase === 'calling'
+                        ? callOptions.some((o) => o.type === 'call-jack-hearts')
+                          ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
+                          : callOptions.some((o) => o.type === 'call' && o.rank === '10')
+                            ? 'Choose a fail 10 to call as your secret partner, or Go It Alone!'
+                            : callOptions.some((o) => o.type === 'call')
+                              ? 'Choose a fail Ace to call as your secret partner, or Go It Alone!'
+                              : 'No partner card is callable — Go It Alone for 4x stakes!'
+                        : state.turnSeat === state.pickerSeat
+                          ? 'A defender cracked! Recrack for 4x stakes or accept 2x?'
+                          : 'Want to Crack (double stakes) against the Picker?'
+                    : `${formatSubjectVerb(state.players[state.turnSeat]?.name, 'are', 'is')} deciding...`}
+                </Text>
+              </View>
+            )}
+
+            {/* Phase: Playing / Trick Over -> Show Trick Cards */}
+            {(state.phase === 'playing' || state.phase === 'trick-over') && (
+              <View style={styles.trickBox} pointerEvents="box-none">
+                <View style={styles.trickHeader} pointerEvents="box-none">
+                  <Text style={styles.feltLabel} pointerEvents="none">
+                    TRICK {state.currentTrick.number}/{state.rules.playerCount === 5 ? 6 : 10}
+                  </Text>
+                  <View style={styles.trickPtsPill} pointerEvents="none">
+                    <Text style={styles.trickPtsText}>
+                      {isMobile
+                        ? `${state.currentTrick.points} pts`
+                        : `${state.currentTrick.points} pts in trick`}
+                    </Text>
+                  </View>
+                  {lastCompletedTrick && (
+                    <Pressable
+                      onPress={handleOpenLastTrick}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View previous trick (Trick ${lastCompletedTrick.number}, won by ${objectName(state.players[lastCompletedTrick.winnerSeat ?? 0]?.name, 'player')})`}
+                      style={({ pressed }) => [
+                        styles.lastTrickPill,
+                        pressed && styles.tapAdvanceBtnPressed,
+                      ]}
+                    >
+                      <Text style={styles.lastTrickPillText}>
+                        {isMobile ? '↺ Last' : '↺ Last Trick'}
+                      </Text>
+                    </Pressable>
+                  )}
+                  {!autoPlay && (
+                    <Pressable
+                      onPress={handleToggleAutoAdvance}
+                      hitSlop={6}
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: settings.autoAdvanceTricks }}
+                      accessibilityLabel="Auto-advance after each trick"
+                      style={({ pressed }) => [
+                        styles.autoAdvancePill,
+                        settings.autoAdvanceTricks && styles.autoAdvancePillActive,
+                        pressed && styles.tapAdvanceBtnPressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.autoAdvanceText,
+                          settings.autoAdvanceTricks && styles.autoAdvanceTextActive,
+                        ]}
+                      >
+                        {settings.autoAdvanceTricks ? 'Auto ✓' : 'Auto'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                <View
+                  style={[styles.trickCardsArea, { minHeight: trickCardsAreaHeight }]}
+                  pointerEvents="box-none"
+                >
+                  {state.currentTrick.plays.length === 0 ? (
+                    <Text style={styles.feltSub} pointerEvents="none">
+                      {isHumanTurn && !autoPlay
+                        ? 'Your lead! Tap a card from your hand.'
+                        : `${formatSubjectVerb(state.players[state.turnSeat]?.name, 'lead', 'leads')} next...`}
+                    </Text>
+                  ) : (
+                    <View
+                      pointerEvents="box-none"
+                      style={[
+                        styles.trickCardsRow,
+                        isMobile && styles.trickCardsRowMobile,
+                        width >= 340 && styles.trickCardsNoWrap,
+                      ]}
+                    >
+                      {state.currentTrick.plays.map((play) => {
+                        const isWinner =
+                          state.phase === 'trick-over' &&
+                          state.currentTrick.winnerSeat === play.seat;
+                        const roleIndicator = getSeatRoleIndicator(
+                          state,
+                          viewerSeat,
+                          play.seat,
+                          viewerSuspectSeats,
+                        );
+                        const canToggleCardSuspect =
+                          pendingHandoffSeat === null &&
+                          canMarkSeatAsSuspect(state, viewerSeat, play.seat);
+                        return (
+                          <AnimatedTrickCard
+                            key={play.card.id}
+                            card={play.card}
+                            deckStyle={settings.deckStyle}
+                            colorMode={settings.deckColorMode}
+                            width={trickCardWidth}
+                            isWinner={isWinner}
+                            showTrumpBadge={settings.showTrumpBadges}
+                            playerName={state.players[play.seat]?.name ?? ''}
+                            compact={isMobile}
+                            seat={play.seat}
+                            roleIndicator={roleIndicator}
+                            goingAlone={state.goingAlone}
+                            partnerRevealed={state.partnerRevealed}
+                            canToggleSuspect={canToggleCardSuspect}
+                            onToggleSuspect={handleTogglePartnerSuspect}
+                            blockBackdropPress={isTrickOver}
+                            reduceMotion={reduceMotion}
+                          />
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+
+                <View
+                  style={[styles.trickFooterSlot, { height: trickFooterHeight }]}
+                  pointerEvents="none"
+                >
+                  {isTrickOver && (
+                    <View style={styles.tapAdvanceBtn}>
+                      <Text style={styles.tapAdvanceText} numberOfLines={1}>
+                        {formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} ·{' '}
+                        {autoPlay || settings.autoAdvanceTricks
+                          ? 'Auto-continuing (tap to skip)'
+                          : 'Tap anywhere to continue →'}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+            )}
+          </View>
+
+          {latestLog && !isLandscapeShort && (
+            <View style={styles.ticker}>
+              <SuitText
+                text={latestLog.text}
+                colorMode={settings.deckColorMode}
+                style={styles.tickerText}
+                numberOfLines={1}
+              />
+            </View>
+          )}
+        </View>
+
+        {/* Pass & Play Privacy Handoff Curtain OR Active Human Controls + Hand */}
+        {handoffPlayer && pendingHandoffSeat !== null ? (
+          <View style={styles.handoffCard}>
+            <PlayerAvatar
+              avatarId={getPlayerAvatarId(handoffPlayer)}
+              size={54}
+              active
+              badge="HUMAN"
+            />
+            <Text style={styles.handoffTitle}>
+              {isSecondPerson(handoffPlayer.name)
+                ? 'Your turn — take the device'
+                : `Pass the device to ${handoffPlayer.name}`}
+            </Text>
+            <Text style={styles.handoffSub}>
+              Cards are hidden so other players cannot peek at your hand.
+            </Text>
+            <ChessButton
+              title={
+                isSecondPerson(handoffPlayer.name)
+                  ? 'Ready — Show My Hand'
+                  : `I'm ${handoffPlayer.name} — Show My Hand`
+              }
+              variant="primary"
+              size="lg"
+              onPress={() => {
+                triggerMediumHaptic();
+                playSound('select', { pitchJitter: 0.05 });
+                transport.confirmHandoff(pendingHandoffSeat);
+              }}
+              style={{ marginTop: 8, width: '100%', maxWidth: 320 }}
+            />
+          </View>
+        ) : (
+          <>
+            {/* Contextual Action Controls for Active Human */}
+            {isHumanTurn && !autoPlay && state.phase === 'picking' && (
+              <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+                <ChessButton
+                  title="Pick Up Blind"
+                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                  onPress={() => handlePick(true)}
+                  variant="primary"
+                />
+                <ChessButton
+                  title="Pass"
+                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                  onPress={() => handlePick(false)}
+                  variant="secondary"
+                />
+              </View>
+            )}
+
+            {isHumanTurn && !autoPlay && state.phase === 'burying' && (
+              <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+                <ChessButton
+                  title={
+                    selectedBuryIds.length === 2
+                      ? selectedBuryWarning?.forcesGoAlone
+                        ? `Bury & Go Alone (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
+                        : `Confirm Bury (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
+                      : selectedBuryIds.length === 1
+                        ? `Confirm Bury (1/2 · ${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
+                        : 'Confirm Bury (0/2)'
+                  }
+                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                  onPress={handleConfirmBury}
+                  disabled={selectedBuryIds.length !== 2}
+                  variant={
+                    selectedBuryIds.length === 2 && selectedBuryWarning?.forcesGoAlone
+                      ? 'gold'
+                      : 'primary'
+                  }
+                />
+                {selectedBuryIds.length > 0 && (
+                  <ChessButton
+                    title="Clear"
+                    size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                    onPress={() => setSelectedBuryIds([])}
+                    variant="secondary"
+                  />
+                )}
+              </View>
+            )}
+
+            {isHumanTurn && !autoPlay && state.phase === 'calling' && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
+              >
+                {callOptions.map((opt) => (
+                  <ChessButton
+                    key={opt.label}
+                    title={opt.label}
+                    size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                    onPress={() => handleCallOption(opt)}
+                    variant={opt.type === 'alone' ? 'danger' : 'primary'}
+                  />
+                ))}
+              </ScrollView>
+            )}
+
+            {isHumanTurn && !autoPlay && state.phase === 'cracking' && (
+              <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+                <ChessButton
+                  title={state.turnSeat === state.pickerSeat ? 'Recrack (4x)!' : 'Crack (2x)!'}
+                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                  onPress={() => handleCrack(true)}
+                  variant="danger"
+                />
+                <ChessButton
+                  title={state.turnSeat === state.pickerSeat ? 'Accept 2x' : 'No Crack'}
+                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                  onPress={() => handleCrack(false)}
+                  variant="secondary"
+                />
+              </View>
+            )}
+
+            {/* Chess.com Coach Panel (Live Advice, Ask Coach Prompt, or Post-Move Feedback) */}
+            {transport.capabilities.supportsCoachLive &&
+              !autoPlay &&
+              !isLandscapeShort &&
+              settings.coachMode !== 'challenge' && (
+                <CoachPanel
+                  advice={advice}
+                  coachMode={settings.coachMode}
+                  colorMode={settings.deckColorMode}
+                  lastReview={lastMoveReview}
+                  isHumanTurn={isHumanTurn}
+                  hintRequested={hintRequested}
+                  onRequestHint={() => {
+                    triggerLightHaptic();
+                    setHintTurnKey(currentTurnKey);
+                  }}
+                  onApply={handleApplyAdvice}
+                  compact={isShort || isMobile}
+                  tight={isVeryShort}
+                />
+              )}
+
+            {/* Viewer Seat + Fanned Hand */}
+            <View
+              style={[
+                styles.humanZone,
+                isShort && styles.humanZoneShort,
+                isLandscapeShort && styles.humanZoneLandscape,
+              ]}
+            >
+              {!isLandscapeShort ? (
+                <View style={[styles.humanHeaderRow, isVeryShort && styles.humanHeaderRowTight]}>
+                  <PlayerSeatBadge
+                    player={state.players[viewerSeat]}
+                    state={state}
+                    viewerSeat={viewerSeat}
+                    compact
+                    slim={isVeryShort}
+                    width={isMobile ? 148 : 176}
+                  />
+                  {isHumanTurn && !autoPlay ? (
+                    <View style={styles.yourTurnPill}>
+                      <Text style={styles.yourTurnText}>
+                        {state.phase === 'playing'
+                          ? 'YOUR TURN · Play a card'
+                          : state.phase === 'burying'
+                            ? 'YOUR TURN · Bury 2 cards'
+                            : 'YOUR TURN'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text style={styles.handHint} numberOfLines={1}>
+                      {autoPlay
+                        ? 'Auto-Sim active (tap ⏸ to take over)'
+                        : state.phase === 'trick-over'
+                          ? settings.autoAdvanceTricks
+                            ? 'Auto-advancing · Tap felt to skip'
+                            : 'Tap felt anywhere to continue'
+                          : 'Trumps left → Fail right'}
+                    </Text>
+                  )}
+                </View>
+              ) : (
+                <PlayerSeatBadge
+                  player={state.players[viewerSeat]}
+                  state={state}
+                  viewerSeat={viewerSeat}
+                  compact
+                  slim
+                  width={136}
+                />
+              )}
+
+              <View
+                style={[
+                  styles.handFan,
+                  isShort && styles.handFanShort,
+                  isLandscapeShort && styles.handFanLandscape,
+                  { minHeight: handCardHeight + (isLandscapeShort ? 8 : isShort ? 10 : 16) },
+                ]}
+              >
+                {handSlots.map((slot, idx) => {
+                  const { card, played } = slot;
+                  if (played) {
+                    return (
+                      <View
+                        key={card.id}
+                        pointerEvents="none"
+                        accessible={false}
+                        importantForAccessibility="no-hide-descendants"
+                        style={{
+                          marginLeft: idx === 0 ? 0 : handOverlap,
+                          zIndex: 0,
+                        }}
+                      >
+                        <View
+                          style={[
+                            styles.emptyCardHalo,
+                            { width: handCardWidth, height: handCardHeight },
+                          ]}
+                        >
+                          <View style={styles.emptyCardHaloInner} />
+                        </View>
+                      </View>
+                    );
+                  }
+
+                  const isSelectedForBury = selectedBuryIds.includes(card.id);
+                  const isLegalPlay =
+                    isHumanTurn && state.phase === 'playing' && view.legalPlayIds.has(card.id);
+                  const isDisabled =
+                    !autoPlay && isHumanTurn && state.phase === 'playing' && !isLegalPlay;
+                  const isSuggested =
+                    showCoachAdvice && !autoPlay && highlightedIds.has(card.id);
+
+                  return (
+                    <View
+                      key={card.id}
+                      style={{
+                        marginLeft: idx === 0 ? 0 : handOverlap,
+                        zIndex: isSelectedForBury ? 40 : idx + 1,
+                      }}
+                    >
+                      <SvgCard
+                        card={card}
+                        deckStyle={settings.deckStyle}
+                        colorMode={settings.deckColorMode}
+                        width={handCardWidth}
+                        selected={isSelectedForBury}
+                        highlighted={isSuggested && !isSelectedForBury}
+                        disabled={isDisabled}
+                        showTrumpBadge={settings.showTrumpBadges}
+                        onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          </>
+        )}
+      </ScrollView>
+
+      {/* End-of-Hand Scoring + Coach Game Review Modal */}
+      <HandResultModal
+        visible={state.phase === 'hand-over' && !showLeaveModal}
+        state={state}
+        deckStyle={settings.deckStyle}
+        colorMode={settings.deckColorMode}
+        showTrumpBadges={settings.showTrumpBadges}
+        onNextHand={handleNextHand}
+        onRequestLeave={handleOpenLeaveModal}
+        reviewSummary={reviewSummary}
+        ratingChange={mode === 'solo-bots' ? ratingChange : null}
+        viewerSeat={viewerSeat}
+      />
+
+      {/* Quick Rules & Trump Reference Modal */}
+      <QuickRulesModal
+        visible={showRulesModal}
+        deckStyle={settings.deckStyle}
+        colorMode={settings.deckColorMode}
+        onClose={handleCloseRules}
+      />
+
+      {/* Previous Completed Trick Inspector Modal */}
+      <LastTrickModal
+        visible={lastTrickModalVisible}
+        trick={lastCompletedTrick}
+        state={state}
+        viewerSeat={viewerSeat}
+        viewerSuspectSeats={viewerSuspectSeats}
+        deckStyle={settings.deckStyle}
+        colorMode={settings.deckColorMode}
+        showTrumpBadges={settings.showTrumpBadges}
+        canToggleSuspects={pendingHandoffSeat === null}
+        onToggleSuspect={handleTogglePartnerSuspect}
+        onClose={handleCloseLastTrick}
+      />
+
+      {/* Solo Bury Confirmation Modal (No Fail Cards / No Callable Partner) */}
+      <SoloBuryConfirmModal
+        visible={soloBuryModalVisible}
+        buriedCards={pendingSoloBuryCards}
+        warning={pendingSoloBuryWarning}
+        deckStyle={settings.deckStyle}
+        colorMode={settings.deckColorMode}
+        showTrumpBadges={settings.showTrumpBadges}
+        onCancel={handleCancelSoloBury}
+        onConfirm={handleConfirmSoloBury}
+      />
+
+      {/* Leave / Pause / Two-Step Abandon Match Modal */}
+      <LeaveMatchModal
+        visible={showLeaveModal}
+        summary={leaveSummary}
+        mode={mode}
+        onKeepPlaying={handleKeepPlaying}
+        onSaveAndLobby={handleSaveAndLobby}
+        onAbandonMatch={handleAbandonMatch}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: THEME.bgDeep,
+  },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.borderSubtle,
+    backgroundColor: THEME.bgDeep,
+    gap: 8,
+  },
+  topBarMobile: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    gap: 4,
+  },
+  topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  topBtn: {
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    minHeight: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  topBtnCompact: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    minWidth: 32,
+  },
+  topBtnActive: {
+    backgroundColor: 'rgba(129, 182, 76, 0.22)',
+    borderColor: THEME.chessGreen,
+  },
+  topBtnAutoActive: {
+    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    borderColor: THEME.gold,
+  },
+  topBtnText: {
+    color: THEME.textPrimary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  topBtnTextActive: {
+    color: THEME.chessGreenLight,
+  },
+  topBtnAutoText: {
+    color: THEME.goldLight,
+    fontWeight: '900',
+  },
+  handPill: {
+    backgroundColor: THEME.bgCard,
+    borderColor: THEME.borderStrong,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  handPillCompact: {
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+  },
+  handPillText: {
+    color: THEME.goldLight,
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  contractPill: {
+    backgroundColor: THEME.bgCard,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+  },
+  mobileContractStrip: {
+    backgroundColor: THEME.bgInset,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.borderSubtle,
+  },
+  contractText: {
+    color: THEME.goldLight,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  arenaScrollView: {
+    flex: 1,
+    backgroundColor: THEME.bgFelt,
+  },
+  arena: {
+    flexGrow: 1,
+    backgroundColor: THEME.bgFelt,
+    justifyContent: 'space-between',
+    paddingTop: 8,
+    paddingBottom: 8,
+  },
+  arenaShort: {
+    paddingTop: 5,
+    paddingBottom: 5,
+  },
+  opponentsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    zIndex: 20,
+  },
+  opponentsRowMobile: {
+    flexWrap: 'nowrap',
+    gap: 4,
+    paddingHorizontal: 8,
+  },
+  feltCenter: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  feltCenterShort: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  feltOval: {
+    width: '100%',
+    maxWidth: 740,
+    backgroundColor: THEME.bgFeltLight,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: THEME.feltBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  feltOvalShort: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 16,
+  },
+  feltOvalLandscape: {
+    paddingVertical: 6,
+  },
+  feltOvalTrickOver: {
+    borderColor: THEME.borderGold,
+  },
+  feltTapOverlay: {
+    borderRadius: 18,
+  },
+  feltTapOverlayPressed: {
+    backgroundColor: 'rgba(247, 198, 49, 0.08)',
+  },
+  blindBox: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  buryPreviewRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  buryCardChip: {
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  buryCardChipText: {
+    color: THEME.goldLight,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  buryTotalPillActive: {
+    borderWidth: 1,
+    borderColor: THEME.chessGreen,
+  },
+  buryTotalText: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  soloBuryWarnPill: {
+    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  soloBuryWarnText: {
+    color: THEME.goldLight,
+    fontSize: 11.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  blindCards: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  feltLabel: {
+    color: THEME.goldLight,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1.0,
+  },
+  feltSub: {
+    color: THEME.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    maxWidth: 460,
+    lineHeight: 18,
+  },
+  trickBox: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  trickHeader: {
+    minHeight: 26,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  autoAdvancePill: {
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  lastTrickPill: {
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  lastTrickPillText: {
+    color: THEME.goldLight,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  autoAdvancePillActive: {
+    backgroundColor: 'rgba(129, 182, 76, 0.22)',
+    borderColor: THEME.chessGreen,
+  },
+  autoAdvanceText: {
+    color: THEME.textSecondary,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  autoAdvanceTextActive: {
+    color: THEME.chessGreenLight,
+    fontWeight: '800',
+  },
+  trickCardsArea: {
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  trickFooterSlot: {
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  trickRoleSlot: {
+    minHeight: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  trickRoleSlotCompact: {
+    minHeight: 16,
+  },
+  trickPtsPill: {
+    backgroundColor: THEME.bgDeep,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  trickPtsText: {
+    color: THEME.chessGreenLight,
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  trickCardsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  trickCardsRowMobile: {
+    gap: 6,
+  },
+  trickCardsNoWrap: {
+    flexWrap: 'nowrap',
+  },
+  trickCardSlot: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  trickCardSlotPressable: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  trickCardSlotPressed: {
+    opacity: 0.82,
+  },
+  trickPlayerTag: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+    maxWidth: 78,
+  },
+  trickPlayerTagCompact: {
+    fontSize: 10,
+    maxWidth: 54,
+  },
+  trickWinnerTag: {
+    color: THEME.goldLight,
+    fontWeight: '900',
+  },
+  tapAdvanceBtn: {
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  tapAdvanceBtnPressed: {
+    opacity: 0.78,
+  },
+  tapAdvanceText: {
+    color: THEME.goldLight,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  ticker: {
+    marginTop: 5,
+    backgroundColor: 'rgba(33, 32, 29, 0.85)',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+    maxWidth: '94%',
+    alignSelf: 'center',
+  },
+  tickerText: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  actionDock: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    marginBottom: 6,
+  },
+  actionDockShort: {
+    gap: 8,
+    marginBottom: 4,
+  },
+  callDock: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    marginBottom: 6,
+  },
+  handoffCard: {
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1.5,
+    borderColor: THEME.borderStrong,
+    borderRadius: 16,
+    padding: 18,
+    marginHorizontal: 14,
+    marginBottom: 10,
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: 520,
+    alignSelf: 'center',
+    width: '94%',
+  },
+  handoffTitle: {
+    color: THEME.textPrimary,
+    fontSize: 18,
+    fontWeight: '900',
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  handoffSub: {
+    color: THEME.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  humanZone: {
+    paddingHorizontal: 10,
+    paddingTop: 2,
+    alignItems: 'center',
+  },
+  humanZoneShort: {
+    paddingHorizontal: 8,
+    paddingTop: 0,
+  },
+  humanZoneLandscape: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 2,
+  },
+  humanHeaderRow: {
+    width: '100%',
+    maxWidth: 820,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+    paddingHorizontal: 4,
+    gap: 8,
+  },
+  humanHeaderRowTight: {
+    marginBottom: 3,
+  },
+  yourTurnPill: {
+    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  yourTurnText: {
+    color: THEME.goldLight,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  handHint: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  handFan: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  handFanShort: {
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  handFanLandscape: {
+    paddingTop: 4,
+    paddingBottom: 2,
+  },
+  emptyCardHalo: {
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(247, 198, 49, 0.30)',
+    backgroundColor: 'rgba(15, 24, 18, 0.24)',
+    padding: 4,
+  },
+  emptyCardHaloInner: {
+    flex: 1,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+  },
+});

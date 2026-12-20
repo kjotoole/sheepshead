@@ -1,0 +1,79 @@
+# Architecture
+
+The Sheepshead Fold is a cross-platform React Native + Expo (SDK 58, TypeScript) app structured into three layers:
+
+1. **Pure Game Engine (`src/engine/`)**: Immutable state machine, 32-card rules, scoring, AI, strategic advisor, coach review, and hidden-information view projections. Zero React or React Native dependencies—tested directly with Node's test runner.
+2. **Match Transport (`src/engine/protocol.ts`, `src/engine/matchController.ts`)**: `MatchTransport` interface decoupling UI screens from how actions are dispatched. `LocalMatchTransport` drives both `'solo-bots'` and `'pass-and-play'` modes in-memory and is shaped to accommodate a future remote transport.
+3. **UI & Persistence (`src/app/`, `src/components/`, `src/state/`)**: Expo Router screens, `GameSettingsContext` and `ActiveMatchContext` (`AsyncStorage`), SVG card rendering, and pooled `expo-audio` sound effects.
+
+---
+
+## `GamePhase` State Machine
+
+Defined in `src/engine/types.ts` and driven by `src/engine/rules.ts`:
+
+```text
+startNewHand() ─▶ picking
+                    ├─ (all pass + allPassRule === 'leasters') ──▶ playing
+                    ├─ (all pass + allPassRule === 'doublers') ──▶ hand-over (2x redeal)
+                    └─ (someone picks) ──▶ burying
+                                             ├─ (3-player) ──▶ beginPostCallPhase
+                                             └─ (5-player) ──▶ calling ──▶ beginPostCallPhase
+                                                                              ├─ (allowCracking) ──▶ cracking ──▶ playing
+                                                                              └─ (!allowCracking) ──────────────▶ playing
+
+playing ──(all seats play)──▶ trick-over ──(advance-trick)──┬─(more tricks)──▶ playing
+                                                            └─(last trick)───▶ hand-over
+```
+
+- 5-player hands deal 6 cards each + 2-card blind (6 tricks total).
+- 3-player hands deal 10 cards each + 2-card blind (10 tricks total) and skip `calling`.
+
+---
+
+## Actions & Pure Reducer (`src/engine/protocol.ts`)
+
+All mutations go through `dispatchGameAction(state, action, opts?)` handling the `GameAction` union:
+
+- `pick` (`seat`, `pick`) → `applyPickDecision`
+- `bury` (`seat`, `cardIds`) → `applyBury`
+- `call` (`seat`, `option`) → `applyCallDecision`
+- `crack` (`seat`, `crack`) → `applyCrackDecision`
+- `play-card` (`seat`, `cardId`) → `applyPlayCard`
+- `advance-trick` → `advanceAfterTrick`
+- `start-next-hand` → `startNewHand` (carries `doublerMultiplier` on Doubler redeals)
+
+---
+
+## Hidden-Information & Transport Boundaries
+
+- **`createPlayerView(state, viewerSeat)` & `getPlayerHandSlots(state, viewerSeat)` (`src/engine/protocol.ts`)**: `createPlayerView` returns `PlayerGameView` (`viewerHand`, `opponentSeats` ordered clockwise from `viewerSeat`, `handCounts`, `canSeePartner`, `canSeeBuried`, `isViewerTurn`, `legalPlayIds`). `getPlayerHandSlots` returns all cards in the viewer's hand locked in sorted slot positions with `played: boolean` so played cards render in-place empty halo frames without shifting or resizing the hand.
+  - `isViewerTurn` is `false` during `'trick-over'` and `'hand-over'`.
+- **`LocalMatchTransport` (`src/engine/matchController.ts`)**:
+  - Exposes `capabilities: MatchCapabilities`:
+    - `solo-bots`: `supportsCoachLive: true`, `supportsAutoSim: true`, `supportsBotBanter: true`, `isAuthoritativeRemote: false`
+    - `pass-and-play`: `supportsCoachLive: false`, `supportsAutoSim: false`, `supportsBotBanter: true`, `isAuthoritativeRemote: false`
+  - **Privacy Handoff (`pass-and-play`)**: `getPendingHandoffSeat()` returns the next local human seat when turn moves to an unconfirmed human seat (suppressed during `'trick-over'` and `'hand-over'`). `PlayTable` renders a privacy curtain until `transport.confirmHandoff(seat)` is tapped.
+  - **Snapshot Restore & `getConfirmedSeat()`**: `LocalMatchTransport` accepts an optional `LocalMatchRestoreState` constructor argument to restore a saved `ActiveMatchSnapshot` mid-hand; in multi-human `pass-and-play` restores, `requireHandoffOnRestore` (default `true`) resets `confirmedSeat` to `null` when a local human holds the turn so the privacy curtain re-engages.
+
+---
+
+## Table Loop & Timers (`src/app/play.tsx`)
+
+- **`PlayScreen` → `PlayTable` & Rule Locking**: `PlayScreen` waits for `GameSettingsContext` and `ActiveMatchContext` hydration, resolves a session (`resume=1` or matching `activeMatch` vs. `fresh=1&nonce=...`), and keys `PlayTable` by stable `matchId`. Active matches lock core rules (`playerCount`, `partnerRule`, `allPassRule`, `allowCracking`) and `localSeats` via `mergeLiveSettingsIntoMatch` (`src/engine/matchSession.ts`), so Settings edits apply to the next new match without interrupting or resetting the current game.
+- **Auto-Save & Leave Protection (`usePreventRemove`, `useIsFocused`)**:
+  - `PlayTable` auto-saves `ActiveMatchSnapshot` to `ActiveMatchContext` (`'sheepshead_club_active_match_v1'`) on state/handoff/review changes (guarded by `isExitingRef`).
+  - On native (`Platform.OS !== 'web'`), `usePreventRemove(Platform.OS !== 'web' && !isExiting, handlePreventRemove)` and `gestureEnabled: false` on `play` intercept back navigation and gestures: dismissing open table modals first or opening `LeaveMatchModal` (`Keep Playing`, `Save & Go to Lobby`, or two-step `Abandon Match`). On web, auto-save protects refreshes and browser back navigation without triggering intrusive or blocked `beforeunload` dialogs.
+  - `useIsFocused()` and `showLeaveModal` pause CPU turns, Auto-Advance, and Auto-Sim timers alongside `lastTrickModalVisible` and `soloBuryModalVisible`.
+- **Web Keyboard Shortcuts (`src/app/play.tsx`)**: Desktop web supports `1`–`9`/`0` to select/play card slots, `Space`/`Enter` to advance `trick-over` or deal the next hand on `hand-over`, `P`/`X` to pick/pass, `H` for Coach hint (in `hints` mode), `L` for Last Trick, `R` for Quick Rules, `M` to mute, and `Esc` to dismiss modals or open Leave Match. Shortcuts ignore focused text inputs and the Pass & Play privacy curtain.
+- **Reduced Motion & Double-Tap Guards (`src/app/play.tsx`)**: `AnimatedTrickCard` honors `AccessibilityInfo.isReduceMotionEnabled()` / `reduceMotionChanged`, and human action handlers verify live `transport.getState()` phase/turn/legality before dispatching.
+- **`SPEED_MS`**: Maps `settings.animationSpeed` (`fast` / `normal` / `relaxed`) to `{ cpu, trick }` delays (`320/680`, `640/1300`, `1000/1950` ms).
+- **Important Timer Invariant (`useEffect` in `PlayTable`)**:
+  - `allowSim = transport.capabilities.supportsAutoSim && autoPlay`
+  - `shouldAutoAdvanceTrick = allowSim || settings.autoAdvanceTricks`
+  - **`trick-over` only auto-advances when `shouldAutoAdvanceTrick` is true** (waiting `SPEED_MS[settings.animationSpeed].trick` ms); **`hand-over` only auto-advances when `allowSim` is true**.
+  - Opening `LastTrickModal` (`lastTrickModalVisible`) pauses CPU turns, Auto-Advance, and Auto-Sim timers until dismissed.
+  - When `shouldAutoAdvanceTrick` is false, `trick-over` waits indefinitely for an explicit tap (`handleAdvanceTrick`).
+- **Full-Area Trick Continuation & Fixed Sizing (`feltOval` in `src/app/play.tsx`)**:
+  - During `trick-over`, a sibling `<Pressable>` (`feltTapOverlay`) fills `feltOval` beneath `trickBox` (`pointerEvents="box-none"`). Tapping any empty felt, header text, or status cue triggers `handleAdvanceTrick`, while `trickHeader`'s `Auto` toggle (`pointerEvents="auto"`) and `AnimatedTrickCard` (`pointerEvents="auto"` + responder block on non-suspect cards) intercept their own taps so card taps never clear the trick.
+  - `feltOval` locks to `feltOvalMinHeight` (derived from `trickCardWidth * 1.4`, `trickCardsAreaHeight`, and `trickFooterHeight`) with a fixed-height `trickRoleSlot` per card and `trickFooterSlot` so the box never resizes between phases or when role/suspect/continue indicators appear.

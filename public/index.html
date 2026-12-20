@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self';"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta
+      name="description"
+      content="Authentic Wisconsin Sheepshead trick-taking card game. Play 5-player Called Ace, Jack of Diamonds, or 3-player vs. smart bots or local Pass &amp; Play with a built-in Coach."
+    />
+    <meta property="og:title" content="The Sheepshead Fold" />
+    <meta
+      property="og:description"
+      content="Play authentic Wisconsin Sheepshead with 4-color vector cards, smart bots, live Coach, and hand review."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#262421" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Sheepshead" />
+    <title>The Sheepshead Fold</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+        background-color: #262421;
+        color: #ffffff;
+        overscroll-behavior: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      body {
+        overflow: hidden;
+        margin: 0;
+        touch-action: manipulation;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      input,
+      textarea {
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+      [role='button'],
+      [role='tab'],
+      [role='switch'],
+      button,
+      a {
+        cursor: pointer;
+      }
+      [aria-disabled='true'],
+      [disabled] {
+        cursor: not-allowed;
+      }
+      :focus-visible {
+        outline: 2px solid #f7c631;
+        outline-offset: 2px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript>You need to enable JavaScript to run The Sheepshead Fold.</noscript>
+    <div id="root"></div>
+  </body>
+</html>

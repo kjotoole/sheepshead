@@ -1,0 +1,863 @@
+import { router } from 'expo-router';
+import React, { useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
+import { DECK_STYLES } from '../components/cards/deckStyles';
+import { SvgCard } from '../components/cards/SvgCard';
+import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
+import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
+import { ChessButton } from '../components/ui/ChessButton';
+import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../engine/bots';
+import { getCard, getSuitColors } from '../engine/cards';
+import { describeActiveMatch } from '../engine/matchSession';
+import { useActiveMatch } from '../state/ActiveMatchContext';
+import { useGameSettings } from '../state/GameSettingsContext';
+import { THEME } from '../theme/colors';
+import { triggerLightHaptic } from '../utils/haptics';
+import { playSound, preloadCardSounds } from '../utils/sounds';
+
+const HERO_QUEENS = [
+  getCard('Q-clubs'),
+  getCard('Q-spades'),
+  getCard('Q-hearts'),
+  getCard('Q-diamonds'),
+];
+
+export default function HomeScreen() {
+  const {
+    settings,
+    setPlayerCount,
+    toggleTips,
+    toggleSound,
+    setDeckStyle,
+    toggleDeckColorMode,
+  } = useGameSettings();
+  const { activeMatch, hydrated: matchHydrated, clearActiveMatch } = useActiveMatch();
+  const [abandonIntent, setAbandonIntent] = useState<'start-new' | 'abandon-only' | null>(null);
+  const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
+  const suitColors = getSuitColors(settings.deckColorMode);
+  const { width } = useWindowDimensions();
+  const isWide = width >= 780;
+  const isNarrow = width < 480;
+  const isTiny = width < 380;
+  const cardWidth = isWide ? 84 : Math.max(54, Math.min(74, Math.floor((width - 84) / 4)));
+
+  const humanPlayer = settings.players[0];
+  const humanTier = getTierForRating(settings.humanRating);
+  const cpuOpponents = settings.players.filter((p) => !p.isHuman);
+  const avgBotRating = cpuOpponents.length
+    ? Math.round(cpuOpponents.reduce((sum, p) => sum + getPlayerRating(p), 0) / cpuOpponents.length)
+    : 1200;
+
+  const currentDeck = DECK_STYLES.find((d) => d.id === settings.deckStyle) ?? DECK_STYLES[0];
+  const ruleSummary = [
+    `${settings.rules.playerCount}-Player`,
+    settings.rules.playerCount === 5
+      ? settings.rules.partnerRule === 'called-ace'
+        ? 'Called Ace'
+        : 'Jack of Diamonds'
+      : '1 vs. 2',
+    settings.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
+    settings.rules.allowCracking ? 'Cracking On' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const coachLabel =
+    settings.coachMode === 'coach'
+      ? 'Coach ON'
+      : settings.coachMode === 'hints'
+        ? 'Hints Only'
+        : 'Challenge';
+
+  const completedCount = settings.completedLessons.length;
+  const lessonPct = Math.round((completedCount / 5) * 100);
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.heroWrap}>
+          {/* Chess.com-style Top Header Bar */}
+          <View style={styles.topBar}>
+            <View style={styles.brandWrap}>
+              <AppLogo
+                size={isTiny ? 38 : isNarrow ? 42 : 46}
+                colorMode={settings.deckColorMode}
+              />
+              <View style={styles.brandTextWrap}>
+                <Text
+                  style={[
+                    styles.brandTitle,
+                    isNarrow && styles.brandTitleCompact,
+                    isTiny && styles.brandTitleTiny,
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {APP_NAME}
+                </Text>
+                <Text style={[styles.brandSub, isTiny && styles.brandSubTiny]} numberOfLines={1}>
+                  {APP_SUBTITLE}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/settings?tab=cpu');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Profile: ${humanPlayer?.name ?? 'You'}, ${humanTier.label}, rating ${settings.humanRating}`}
+              style={({ pressed }) => [styles.profileChip, isNarrow && styles.profileChipCompact, pressed && styles.btnPressed]}
+            >
+              <PlayerAvatar
+                avatarId={settings.humanAvatarId}
+                size={isNarrow ? 30 : 34}
+                connectionStatus="connected"
+              />
+              {isNarrow ? (
+                <Text style={styles.profileRatingCompact}>{settings.humanRating}</Text>
+              ) : (
+                <View>
+                  <Text style={styles.profileName} numberOfLines={1}>
+                    {humanPlayer?.name ?? 'You'}
+                  </Text>
+                  <Text style={styles.profileRating}>
+                    {humanTier.label} · {settings.humanRating}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+          </View>
+
+          {/* Active Match Resume Card */}
+          {matchHydrated && activeMatch && activeSummary && (
+            <View style={styles.resumeCard}>
+              <View style={styles.resumeTopRow}>
+                <View style={styles.resumeKickerWrap}>
+                  <View style={styles.resumeLiveDot} />
+                  <Text style={styles.resumeKicker}>
+                    MATCH IN PROGRESS · {activeSummary.modeLabel.toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.resumeRulesBadge}>
+                  <Text style={styles.resumeRulesText}>{activeSummary.rulesSummary}</Text>
+                </View>
+              </View>
+
+              <View style={styles.resumeBodyRow}>
+                <View style={styles.resumeInfo}>
+                  <Text style={styles.resumeTitle}>
+                    {activeSummary.handLabel} · {activeSummary.phaseLabel}
+                  </Text>
+                  <Text style={styles.resumeScore}>{activeSummary.scoreSummary}</Text>
+                </View>
+
+                <View style={styles.resumeActions}>
+                  <ChessButton
+                    title="Resume Match"
+                    variant="primary"
+                    size="md"
+                    onPress={() => {
+                      triggerLightHaptic();
+                      preloadCardSounds();
+                      router.push(`/play?mode=${activeMatch.mode}&resume=1`);
+                    }}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      triggerLightHaptic();
+                      setAbandonIntent('abandon-only');
+                    }}
+                    style={({ pressed }) => [
+                      styles.abandonBtn,
+                      pressed && styles.btnPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Abandon saved match"
+                  >
+                    <Text style={styles.abandonBtnText}>Abandon</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Hero Tournament Felt Preview Card */}
+          <View style={styles.heroCard}>
+            <View style={styles.feltShowcase}>
+              <View style={styles.fanRow}>
+                {HERO_QUEENS.map((card, i) => {
+                  const rot = (i - 1.5) * 6;
+                  const lift = Math.abs(i - 1.5) * 5;
+                  return (
+                    <View
+                      key={card.id}
+                      style={{
+                        transform: [{ rotate: `${rot}deg` }, { translateY: lift }],
+                        marginHorizontal: isWide ? -5 : -7,
+                      }}
+                    >
+                      <SvgCard
+                        card={card}
+                        deckStyle={settings.deckStyle}
+                        colorMode={settings.deckColorMode}
+                        width={cardWidth}
+                        showTrumpBadge={settings.showTrumpBadges}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          playSound('select', { pitchJitter: 0.08 });
+                        }}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+
+              {/* Suit Key */}
+              <View style={styles.legendRow}>
+                {(['clubs', 'spades', 'hearts', 'diamonds'] as const).map((suit) => (
+                  <View key={suit} style={[styles.legendChip, isTiny && styles.legendChipTiny]}>
+                    <View
+                      style={[
+                        styles.legendDot,
+                        { backgroundColor: suitColors[suit].primary },
+                        suit === 'spades' && styles.legendDotOutline,
+                      ]}
+                    />
+                    <Text style={[styles.legendText, isTiny && styles.legendTextTiny]}>
+                      {suitColors[suit].label.split(' ')[0]}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
+            {/* Active Bot Table Lineup */}
+            <View style={styles.lineupBar}>
+              <View style={styles.lineupLeft}>
+                <Text style={styles.lineupKicker}>ACTIVE BOT TABLE · AVG {avgBotRating}</Text>
+                <View style={styles.avatarRow}>
+                  {cpuOpponents.map((bot) => (
+                    <View key={bot.seat} style={styles.miniBotItem}>
+                      <PlayerAvatar avatarId={getPlayerAvatarId(bot)} size={32} />
+                      <Text style={styles.miniBotName} numberOfLines={1}>
+                        {bot.name}
+                      </Text>
+                      <Text style={styles.miniBotRating}>{getPlayerRating(bot)}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              <ChessButton
+                title={activeMatch ? 'New Solo Match' : 'Play vs. Bots'}
+                subtitle={ruleSummary}
+                variant="primary"
+                size="lg"
+                onPress={() => {
+                  triggerLightHaptic();
+                  if (activeMatch) {
+                    setAbandonIntent('start-new');
+                    return;
+                  }
+                  preloadCardSounds();
+                  router.push('/play?mode=solo-bots');
+                }}
+                style={isWide ? { minWidth: 260 } : { width: '100%' }}
+              />
+            </View>
+          </View>
+
+          {/* Quick Controls Strip */}
+          <View style={styles.quickBar}>
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                setPlayerCount(settings.rules.playerCount === 5 ? 3 : 5);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Table size: ${settings.rules.playerCount} players. Tap to switch`}
+              style={styles.quickPill}
+            >
+              <Text style={styles.quickPillLabel}>Seats:</Text>
+              <Text style={styles.quickPillValue}>{settings.rules.playerCount}-Player ⇄</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                toggleTips();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Coach assist mode: ${coachLabel}. Tap to cycle`}
+              style={[
+                styles.quickPill,
+                settings.coachMode !== 'challenge' && styles.quickPillActive,
+              ]}
+            >
+              <Text style={styles.quickPillLabel}>Assist:</Text>
+              <Text style={styles.quickPillValue}>{coachLabel} ⇄</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                const turningOn = !settings.soundEnabled;
+                toggleSound();
+                if (turningOn) {
+                  setTimeout(() => playSound('select'), 20);
+                }
+              }}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: settings.soundEnabled }}
+              accessibilityLabel={settings.soundEnabled ? 'Sound on. Tap to mute' : 'Sound off. Tap to enable'}
+              style={[styles.quickPill, settings.soundEnabled && styles.quickPillActive]}
+            >
+              <Text style={styles.quickPillLabel}>Sound:</Text>
+              <Text style={styles.quickPillValue}>
+                {settings.soundEnabled ? '🔊 ON' : '🔇 OFF'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                playSound('shuffle', { volumeScale: 0.65 });
+                const idx = DECK_STYLES.findIndex((d) => d.id === settings.deckStyle);
+                const next = DECK_STYLES[(idx + 1) % DECK_STYLES.length];
+                setDeckStyle(next.id);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Card deck style: ${currentDeck.name}. Tap to cycle`}
+              style={styles.quickPill}
+            >
+              <Text style={styles.quickPillLabel}>Deck:</Text>
+              <Text style={styles.quickPillValue}>{currentDeck.name} ⇄</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                playSound('select', { pitchJitter: 0.06 });
+                toggleDeckColorMode();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Deck colors: ${settings.deckColorMode}. Tap to toggle`}
+              style={[
+                styles.quickPill,
+                settings.deckColorMode === '4-color' && styles.quickPillActive,
+              ]}
+            >
+              <Text style={styles.quickPillLabel}>Colors:</Text>
+              <Text style={styles.quickPillValue}>
+                {settings.deckColorMode === '4-color' ? '4-Color ⇄' : '2-Color ⇄'}
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Mode & Feature Cards */}
+          <View style={[styles.grid, isWide && styles.gridWide]}>
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/multiplayer');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Play Humans: Local Pass and Play"
+              style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
+            >
+              <View style={styles.navCardTop}>
+                <View style={styles.navIconGroup}>
+                  <PlayerAvatar avatarId="human-classic" size={30} />
+                  <PlayerAvatar avatarId="human-cap" size={30} />
+                </View>
+                <View style={[styles.progressBadge, styles.badgeGreen]}>
+                  <Text style={styles.badgeGreenText}>Pass & Play</Text>
+                </View>
+              </View>
+              <Text style={styles.navTitle}>Play Humans</Text>
+              <Text style={styles.navDesc}>
+                Share one device with friends using private turn handoffs, with bots filling empty seats.
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/training');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Coach Academy: ${completedCount} of 5 lessons completed`}
+              style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
+            >
+              <View style={styles.navCardTop}>
+                <PlayerAvatar avatarId="coach" size={34} badge="COACH" />
+                <View style={styles.progressBadge}>
+                  <Text style={styles.progressBadgeText}>{completedCount}/5 Lessons</Text>
+                </View>
+              </View>
+              <Text style={styles.navTitle}>Coach Academy</Text>
+              <Text style={styles.navDesc}>
+                Interactive walkthrough of the 14 trumps, point math, void burying, calling Aces, and schmearing.
+              </Text>
+              <View style={styles.lessonTrack}>
+                <View style={[styles.lessonFill, { width: `${lessonPct}%` }]} />
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/settings?tab=cpu');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Bot Roster and Rules settings"
+              style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
+            >
+              <View style={styles.navCardTop}>
+                <View style={styles.navIconGroup}>
+                  <PlayerAvatar avatarId="bot-fritz" size={30} />
+                  <PlayerAvatar avatarId="bot-karl" size={30} />
+                </View>
+                <View style={styles.progressBadge}>
+                  <Text style={styles.progressBadgeText}>10 Bots · 4 Decks</Text>
+                </View>
+              </View>
+              <Text style={styles.navTitle}>Bot Roster & Rules</Text>
+              <Text style={styles.navDesc}>
+                Pick bots from Backyard to Supper Club (450–2200), customize your profile, SVG decks, and house rules.
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+
+      <AbandonMatchModal
+        visible={abandonIntent !== null && activeSummary !== null}
+        intent={abandonIntent ?? 'abandon-only'}
+        newMatchLabel="Solo vs. Bots"
+        summary={activeSummary}
+        onCancel={() => setAbandonIntent(null)}
+        onResumeSaved={() => {
+          if (!activeMatch) return;
+          setAbandonIntent(null);
+          preloadCardSounds();
+          router.push(`/play?mode=${activeMatch.mode}&resume=1`);
+        }}
+        onConfirmAbandon={() => {
+          const intent = abandonIntent;
+          setAbandonIntent(null);
+          clearActiveMatch();
+          if (intent === 'start-new') {
+            preloadCardSounds();
+            router.push(`/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`);
+          }
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: THEME.bgDeep,
+  },
+  scroll: {
+    flexGrow: 1,
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+  },
+  heroWrap: {
+    width: '100%',
+    maxWidth: 940,
+    alignItems: 'center',
+  },
+  topBar: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+    gap: 10,
+  },
+  brandWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  brandTextWrap: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  brandTitle: {
+    color: THEME.textPrimary,
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  brandTitleCompact: {
+    fontSize: 16.5,
+  },
+  brandTitleTiny: {
+    fontSize: 15,
+  },
+  brandSub: {
+    color: THEME.textMuted,
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.0,
+  },
+  brandSubTiny: {
+    fontSize: 8.5,
+    letterSpacing: 0.5,
+  },
+  profileChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  profileChipCompact: {
+    gap: 5,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  profileName: {
+    color: THEME.textPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+    maxWidth: 96,
+  },
+  profileRating: {
+    color: THEME.gold,
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  profileRatingCompact: {
+    color: THEME.gold,
+    fontSize: 12,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  heroCard: {
+    width: '100%',
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1.5,
+    borderColor: THEME.borderStrong,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  feltShowcase: {
+    backgroundColor: THEME.bgFelt,
+    paddingTop: 18,
+    paddingBottom: 14,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.feltBorder,
+  },
+  fanRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 6,
+    marginBottom: 12,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  legendChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(33, 32, 29, 0.72)',
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  legendChipTiny: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    gap: 4,
+  },
+  legendDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  legendDotOutline: {
+    borderWidth: 1,
+    borderColor: 'rgba(226, 232, 240, 0.45)',
+  },
+  legendText: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  legendTextTiny: {
+    fontSize: 10.5,
+  },
+  lineupBar: {
+    padding: 16,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+  },
+  lineupLeft: {
+    flex: 1,
+    minWidth: 220,
+  },
+  lineupKicker: {
+    color: THEME.textMuted,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.9,
+    marginBottom: 8,
+  },
+  avatarRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  miniBotItem: {
+    alignItems: 'center',
+    minWidth: 52,
+  },
+  miniBotName: {
+    color: THEME.textPrimary,
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  miniBotRating: {
+    color: THEME.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  quickBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 14,
+    marginBottom: 16,
+  },
+  quickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  quickPillActive: {
+    borderColor: THEME.chessGreen,
+    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+  },
+  quickPillLabel: {
+    color: THEME.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  quickPillValue: {
+    color: THEME.textPrimary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  grid: {
+    width: '100%',
+    gap: 12,
+  },
+  gridWide: {
+    flexDirection: 'row',
+  },
+  navCard: {
+    flex: 1,
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1.5,
+    borderColor: THEME.borderStrong,
+    borderRadius: 14,
+    padding: 15,
+    minHeight: 146,
+  },
+  navCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+    gap: 8,
+  },
+  navIconGroup: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  progressBadge: {
+    backgroundColor: THEME.bgInset,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+  },
+  progressBadgeText: {
+    color: THEME.goldLight,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  badgeGreen: {
+    backgroundColor: 'rgba(129, 182, 76, 0.18)',
+    borderColor: THEME.chessGreen,
+  },
+  badgeGreenText: {
+    color: THEME.chessGreenLight,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  navTitle: {
+    color: THEME.textPrimary,
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 5,
+  },
+  navDesc: {
+    color: THEME.textSecondary,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  lessonTrack: {
+    height: 6,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 3,
+    overflow: 'hidden',
+    marginTop: 12,
+  },
+  lessonFill: {
+    height: '100%',
+    backgroundColor: THEME.chessGreen,
+    borderRadius: 3,
+  },
+  btnPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.99 }],
+  },
+  resumeCard: {
+    width: '100%',
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1.5,
+    borderColor: THEME.chessGreen,
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 12,
+    gap: 8,
+  },
+  resumeTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  resumeKickerWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  resumeLiveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: THEME.chessGreenLight,
+  },
+  resumeKicker: {
+    color: THEME.chessGreenLight,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.9,
+  },
+  resumeRulesBadge: {
+    backgroundColor: THEME.bgInset,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  resumeRulesText: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  resumeBodyRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  resumeInfo: {
+    flex: 1,
+    minWidth: 180,
+    gap: 2,
+  },
+  resumeTitle: {
+    color: THEME.textPrimary,
+    fontSize: 16.5,
+    fontWeight: '900',
+  },
+  resumeScore: {
+    color: THEME.goldLight,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  resumeActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  abandonBtn: {
+    backgroundColor: 'rgba(202, 52, 49, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(202, 52, 49, 0.55)',
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+  },
+  abandonBtnText: {
+    color: '#FCA5A5',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+});

@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "The Sheepshead Fold",
+    "slug": "the-sheepshead-fold",
+    "scheme": "sheepshead",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#262421",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sheepsheadfold.app"
+    },
+    "android": {
+      "package": "com.sheepsheadfold.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#243B20",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "backgroundColor": "#262421",
+      "themeColor": "#262421"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
+    ]
+  }
+}

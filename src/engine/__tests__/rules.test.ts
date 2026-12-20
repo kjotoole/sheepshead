@@ -1,0 +1,557 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  countPoints,
+  createDeck,
+  createSeededRng,
+  getCard,
+  TRUMP_RANKING,
+} from '../cards';
+import {
+  advanceAfterTrick,
+  analyzeBuryGoAloneWarning,
+  applyBury,
+  applyCallDecision,
+  applyCrackDecision,
+  applyPickDecision,
+  applyPlayCard,
+  compareCardsInTrick,
+  DEFAULT_HOUSE_RULES,
+  getCallableOptions,
+  getForcedSoloCallOption,
+  getLegalPlays,
+  startNewHand,
+} from '../rules';
+import { CardId, HouseRules, PlayerConfig } from '../types';
+
+function makePlayers(count: 3 | 5): PlayerConfig[] {
+  const names = ['You', 'Klara', 'Otto', 'Greta', 'Danny'];
+  return Array.from({ length: count }, (_, seat) => ({
+    seat,
+    name: names[seat],
+    isHuman: seat === 0,
+    avatar: '♣',
+    personality: {
+      preset: 'balanced',
+      difficulty: 'medium',
+      riskAppetite: 50,
+      goAloneTendency: 35,
+      schmearAggression: 55,
+      trumpAggression: 50,
+    },
+  }));
+}
+
+test('32-card deck has 14 trumps, 18 fail cards, and exactly 120 points', () => {
+  const deck = createDeck();
+  assert.equal(deck.length, 32);
+  assert.equal(countPoints(deck), 120);
+  const trumps = deck.filter((c) => c.isTrump);
+  const fails = deck.filter((c) => !c.isTrump);
+  assert.equal(trumps.length, 14);
+  assert.equal(fails.length, 18);
+
+  // Verify strict trump ordering
+  for (let i = 0; i < TRUMP_RANKING.length - 1; i++) {
+    const higher = getCard(TRUMP_RANKING[i]);
+    const lower = getCard(TRUMP_RANKING[i + 1]);
+    assert.ok(
+      compareCardsInTrick(higher, lower, 'trump') > 0,
+      `${higher.id} should beat ${lower.id}`,
+    );
+    assert.ok(
+      compareCardsInTrick(lower, higher, 'trump') < 0,
+      `${lower.id} should lose to ${higher.id}`,
+    );
+  }
+});
+
+test('effective suit distinguishes trump Queens/Jacks/Diamonds from fail suits', () => {
+  assert.equal(getCard('Q-clubs').effectiveSuit, 'trump');
+  assert.equal(getCard('J-hearts').effectiveSuit, 'trump');
+  assert.equal(getCard('7-diamonds').effectiveSuit, 'trump');
+  assert.equal(getCard('A-clubs').effectiveSuit, 'clubs');
+  assert.equal(getCard('10-spades').effectiveSuit, 'spades');
+
+  // 7♦ (lowest trump) beats A♣ (highest fail) even when clubs is led
+  assert.ok(compareCardsInTrick(getCard('7-diamonds'), getCard('A-clubs'), 'clubs') > 0);
+  // 10♣ beats K♣ in clubs
+  assert.ok(compareCardsInTrick(getCard('10-clubs'), getCard('K-clubs'), 'clubs') > 0);
+  // Off-suit A♥ loses to led 7♣
+  assert.ok(compareCardsInTrick(getCard('A-hearts'), getCard('7-clubs'), 'clubs') < 0);
+});
+
+test('Called Ace rules: partner must play called Ace on lead and cannot slough it; picker holds hold card', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-hearts', '8-spades'], // seat 0 (picker after bury)
+    ['A-hearts', '9-hearts', '7-clubs', '8-clubs', '9-spades', '10-spades'], // seat 1 (partner with A♥)
+    ['K-hearts', '10-hearts', 'K-clubs', '9-clubs', 'A-spades', 'K-spades'], // seat 2
+    ['Q-hearts', 'J-spades', '10-diamonds', 'K-diamonds', '8-hearts', 'A-clubs'], // seat 3
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '9-diamonds', '8-diamonds', '10-clubs'], // seat 4
+  ];
+  const blind: CardId[] = ['7-diamonds', '7-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4, // seat 0 acts first
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+
+  // Seat 0 picks and buries 7♦ and 7♠ (keeping 7♥ as hold card for hearts)
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '7-spades']);
+
+  const callOpts = getCallableOptions(state.hands[0], state.rules);
+  assert.ok(callOpts.some((o) => o.type === 'call' && o.cardId === 'A-hearts'));
+  assert.ok(callOpts.some((o) => o.type === 'call' && o.cardId === 'A-spades'));
+  assert.ok(!callOpts.some((o) => o.type === 'call' && o.cardId === 'A-clubs')); // no club hold card
+
+  const callHearts = callOpts.find((o) => o.type === 'call' && o.cardId === 'A-hearts')!;
+  state = applyCallDecision(state, 0, callHearts);
+  assert.equal(state.partnerSeat, 1);
+  assert.equal(state.partnerRevealed, false);
+
+  // Trick 1: seat 0 leads 7♥ -> seat 1 MUST play A♥ (cannot play 9♥)
+  state = applyPlayCard(state, 0, '7-hearts');
+  const seat1Legal = getLegalPlays(state, 1);
+  assert.deepEqual(
+    seat1Legal.map((c) => c.id),
+    ['A-hearts'],
+  );
+
+  // Playing A♥ reveals seat 1 as partner
+  state = applyPlayCard(state, 1, 'A-hearts');
+  assert.equal(state.partnerRevealed, true);
+});
+
+test('Partner cannot slough called Ace off-suit and picker cannot slough last hold card', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-hearts', '8-spades'], // seat 0 (picker, 1 heart hold card: 7♥)
+    ['A-hearts', '9-hearts', '7-clubs', '8-clubs', '9-spades', '10-spades'], // seat 1 (partner, void in trump)
+    ['K-hearts', '10-hearts', 'K-clubs', '9-clubs', 'A-spades', 'K-spades'], // seat 2
+    ['Q-hearts', 'J-spades', '10-diamonds', 'K-diamonds', '8-hearts', 'A-clubs'], // seat 3
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '9-diamonds', '8-diamonds', '10-clubs'], // seat 4
+  ];
+  const blind: CardId[] = ['7-diamonds', '7-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '7-spades']);
+  const callHearts = getCallableOptions(state.hands[0], state.rules).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts',
+  )!;
+  state = applyCallDecision(state, 0, callHearts);
+
+  // Seat 0 leads Q♣ (trump). Seat 1 has NO trump, so may slough anything EXCEPT A♥!
+  state = applyPlayCard(state, 0, 'Q-clubs');
+  const seat1Legal = getLegalPlays(state, 1).map((c) => c.id);
+  assert.ok(!seat1Legal.includes('A-hearts'), 'Partner must not slough called A♥');
+  assert.ok(seat1Legal.includes('7-clubs'));
+
+  // Finish trick 1 with seat 2 winning/losing -> seat 0 wins with Q♣
+  state = applyPlayCard(state, 1, '7-clubs');
+  state = applyPlayCard(state, 2, 'K-clubs');
+  state = applyPlayCard(state, 3, 'K-diamonds');
+  state = applyPlayCard(state, 4, '8-diamonds');
+  state = advanceAfterTrick(state);
+
+  // Now test Picker hold-card rule when clubs is led:
+  // Suppose seat 2 leads clubs on a fresh hand where seat 0 has no clubs
+  const state2 = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 1, // seat 2 leads first!
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  let s = applyPickDecision(state2, 2, false);
+  s = applyPickDecision(s, 3, false);
+  s = applyPickDecision(s, 4, false);
+  s = applyPickDecision(s, 0, true);
+  s = applyBury(s, 0, ['7-diamonds', '7-spades']);
+  const ch = getCallableOptions(s.hands[0], s.rules).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts',
+  )!;
+  s = applyCallDecision(s, 0, ch);
+  // Seat 2 leads K♣
+  s = applyPlayCard(s, 2, 'K-clubs');
+  s = applyPlayCard(s, 3, 'A-clubs');
+  s = applyPlayCard(s, 4, '10-clubs');
+  // Seat 0 has NO clubs, and only ONE heart (7♥) which is the hold card -> cannot slough 7♥!
+  const pickerLegal = getLegalPlays(s, 0).map((c) => c.id);
+  assert.ok(!pickerLegal.includes('7-hearts'), 'Picker must keep last hold card 7♥');
+});
+
+test('Full 5-player hand simulation is always zero-sum and totals 120 points', () => {
+  const players = makePlayers(5);
+  const rng = createSeededRng(42);
+  let state = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, rng });
+
+  // Seat 1 picks
+  state = applyPickDecision(state, 1, true);
+  const hand1 = state.hands[1];
+  state = applyBury(state, 1, [hand1[hand1.length - 1].id, hand1[hand1.length - 2].id]);
+  const callOpts = getCallableOptions(state.hands[1], state.rules);
+  state = applyCallDecision(state, 1, callOpts[0]);
+
+  // Play all 6 tricks legally
+  for (let t = 0; t < 6; t++) {
+    for (let p = 0; p < 5; p++) {
+      const legal = getLegalPlays(state, state.turnSeat);
+      state = applyPlayCard(state, state.turnSeat, legal[0].id);
+    }
+    state = advanceAfterTrick(state);
+  }
+
+  assert.equal(state.phase, 'hand-over');
+  const res = state.lastHandResult;
+  assert.ok(res);
+  assert.equal(res.pickerPoints + res.defenderPoints, 120);
+  const deltaSum = res.seatDeltas.reduce((a, b) => a + b, 0);
+  assert.equal(deltaSum, 0, 'Scores must be zero-sum');
+});
+
+test('All-pass Leaster awards blind to last trick winner and lowest point trick-taker wins', () => {
+  const players = makePlayers(5);
+  const rng = createSeededRng(101);
+  let state = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, rng });
+
+  for (let i = 0; i < 5; i++) {
+    state = applyPickDecision(state, state.turnSeat, false);
+  }
+  assert.equal(state.isLeaster, true);
+  assert.equal(state.phase, 'playing');
+
+  for (let t = 0; t < 6; t++) {
+    for (let p = 0; p < 5; p++) {
+      const legal = getLegalPlays(state, state.turnSeat);
+      state = applyPlayCard(state, state.turnSeat, legal[0].id);
+    }
+    state = advanceAfterTrick(state);
+  }
+
+  assert.equal(state.phase, 'hand-over');
+  assert.equal(state.lastHandResult?.isLeaster, true);
+  const totalPoints = state.lastHandResult!.leasterSeatPoints.reduce((a, b) => a + b, 0);
+  assert.equal(totalPoints, 120);
+  const deltaSum = state.lastHandResult!.seatDeltas.reduce((a, b) => a + b, 0);
+  assert.equal(deltaSum, 0);
+});
+
+test('All-pass Doubler doubles multiplier without playing tricks', () => {
+  const players = makePlayers(5);
+  const rules: HouseRules = { ...DEFAULT_HOUSE_RULES, allPassRule: 'doublers' };
+  let state = startNewHand({ players, rules, rng: createSeededRng(7) });
+
+  for (let i = 0; i < 5; i++) {
+    state = applyPickDecision(state, state.turnSeat, false);
+  }
+  assert.equal(state.phase, 'hand-over');
+  assert.equal(state.lastHandResult?.isDoublerRedeal, true);
+  assert.equal(state.doublerMultiplier, 2);
+});
+
+test('3-player mode deals 10 cards each, skips calling, and scores zero-sum with cracking', () => {
+  const players = makePlayers(3);
+  const rules: HouseRules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 3,
+    allowCracking: true,
+  };
+  let state = startNewHand({ players, rules, rng: createSeededRng(99) });
+  assert.equal(state.hands[0].length, 10);
+  assert.equal(state.blind.length, 2);
+
+  state = applyPickDecision(state, state.turnSeat, true);
+  const p = state.pickerSeat!;
+  state = applyBury(state, p, [state.hands[p][0].id, state.hands[p][1].id]);
+  assert.equal(state.phase, 'cracking');
+
+  // First defender cracks, picker recracks -> 4x stakes!
+  state = applyCrackDecision(state, state.turnSeat, true);
+  assert.equal(state.turnSeat, p);
+  state = applyCrackDecision(state, p, true);
+  assert.equal(state.phase, 'playing');
+
+  for (let t = 0; t < 10; t++) {
+    for (let k = 0; k < 3; k++) {
+      const legal = getLegalPlays(state, state.turnSeat);
+      state = applyPlayCard(state, state.turnSeat, legal[0].id);
+    }
+    state = advanceAfterTrick(state);
+  }
+
+  assert.equal(state.phase, 'hand-over');
+  assert.ok(state.lastHandResult!.multiplier >= 4);
+  assert.equal(
+    state.lastHandResult!.seatDeltas.reduce((a, b) => a + b, 0),
+    0,
+  );
+});
+
+test('getCallableOptions forbids calling an Ace, 10, or J♥ that was buried', () => {
+  const remainingIds: CardId[] = [
+    'Q-clubs',
+    'J-diamonds',
+    'A-diamonds',
+    '7-hearts',
+    '8-spades',
+    '9-clubs',
+  ];
+  const remaining = remainingIds.map(getCard);
+  const buriedAceIds: CardId[] = ['A-hearts', '7-diamonds'];
+  const buriedAce = buriedAceIds.map(getCard);
+  const opts = getCallableOptions(remaining, DEFAULT_HOUSE_RULES, buriedAce);
+  assert.ok(!opts.some((o) => o.type === 'call' && o.cardId === 'A-hearts'));
+  assert.ok(opts.some((o) => o.type === 'call' && o.cardId === 'A-spades'));
+
+  const jdRules: HouseRules = { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' };
+  const buriedJdIds: CardId[] = ['J-hearts', '7-diamonds'];
+  const jdOpts = getCallableOptions(remaining, jdRules, buriedJdIds.map(getCard));
+  assert.ok(!jdOpts.some((o) => o.type === 'call-jack-hearts'));
+  assert.ok(jdOpts.some((o) => o.type === 'alone'));
+});
+
+test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner buries', () => {
+  // 1. Burying last 2 fail cards in 5-player Called Ace warns with no-fail-cards & canAvoidGoAlone: true
+  const sixTrumpTwoFail: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-clubs',
+    'J-spades',
+    'A-diamonds',
+    '10-diamonds',
+    '7-hearts',
+    '8-spades',
+  ];
+  const noFailWarn = analyzeBuryGoAloneWarning(
+    sixTrumpTwoFail.map(getCard),
+    ['7-hearts', '8-spades'],
+    DEFAULT_HOUSE_RULES,
+  );
+  assert.deepEqual(noFailWarn, {
+    forcesGoAlone: true,
+    reason: 'no-fail-cards',
+    remainingFailCount: 0,
+    canAvoidGoAlone: true,
+  });
+
+  // Keeping a callable fail card produces no warning
+  const safeWarn = analyzeBuryGoAloneWarning(
+    sixTrumpTwoFail.map(getCard),
+    ['10-diamonds', '8-spades'],
+    DEFAULT_HOUSE_RULES,
+  );
+  assert.equal(safeWarn.forcesGoAlone, false);
+  assert.equal(safeWarn.reason, null);
+
+  // 2. Holding 8 trumps -> no-fail-cards & canAvoidGoAlone: false
+  const eightTrumps: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'Q-hearts',
+    'J-clubs',
+    'J-spades',
+    'A-diamonds',
+    '10-diamonds',
+    '7-diamonds',
+  ];
+  const allTrumpWarn = analyzeBuryGoAloneWarning(
+    eightTrumps.map(getCard),
+    ['10-diamonds', '7-diamonds'],
+    DEFAULT_HOUSE_RULES,
+  );
+  assert.deepEqual(allTrumpWarn, {
+    forcesGoAlone: true,
+    reason: 'no-fail-cards',
+    remainingFailCount: 0,
+    canAvoidGoAlone: false,
+  });
+
+  // 3. Burying the Ace of your only fail suit while keeping a fail card of that suit
+  const acePlusNineSameSuit: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-clubs',
+    'J-spades',
+    'A-diamonds',
+    '7-diamonds',
+    'A-hearts',
+    '9-hearts',
+  ];
+  const buriedAceWithCallTenWarn = analyzeBuryGoAloneWarning(
+    acePlusNineSameSuit.map(getCard),
+    ['7-diamonds', 'A-hearts'],
+    { ...DEFAULT_HOUSE_RULES, allowCallTen: true },
+  );
+  assert.deepEqual(buriedAceWithCallTenWarn, {
+    forcesGoAlone: true,
+    reason: 'no-callable-partner',
+    remainingFailCount: 1,
+    canAvoidGoAlone: true,
+  });
+
+  const buriedAceNoCallTenWarn = analyzeBuryGoAloneWarning(
+    acePlusNineSameSuit.map(getCard),
+    ['7-diamonds', 'A-hearts'],
+    { ...DEFAULT_HOUSE_RULES, allowCallTen: false },
+  );
+  assert.deepEqual(buriedAceNoCallTenWarn, {
+    forcesGoAlone: true,
+    reason: 'no-callable-partner',
+    remainingFailCount: 1,
+    canAvoidGoAlone: false,
+  });
+
+  // 4. Keeping only a fail Ace when 10 is unburied: safe with allowCallTen: true, warned when false
+  const keepAceWithCallTen = analyzeBuryGoAloneWarning(
+    acePlusNineSameSuit.map(getCard),
+    ['7-diamonds', '9-hearts'],
+    { ...DEFAULT_HOUSE_RULES, allowCallTen: true },
+  );
+  assert.equal(keepAceWithCallTen.forcesGoAlone, false);
+
+  const onlyAceHand: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-clubs',
+    'J-spades',
+    'A-diamonds',
+    '10-diamonds',
+    '7-diamonds',
+    'A-hearts',
+  ];
+  const keepAceCallTenTrue = analyzeBuryGoAloneWarning(
+    onlyAceHand.map(getCard),
+    ['10-diamonds', '7-diamonds'],
+    { ...DEFAULT_HOUSE_RULES, allowCallTen: true },
+  );
+  assert.equal(keepAceCallTenTrue.forcesGoAlone, false);
+
+  const keepAceCallTenFalse = analyzeBuryGoAloneWarning(
+    onlyAceHand.map(getCard),
+    ['10-diamonds', '7-diamonds'],
+    { ...DEFAULT_HOUSE_RULES, allowCallTen: false },
+  );
+  assert.deepEqual(keepAceCallTenFalse, {
+    forcesGoAlone: true,
+    reason: 'no-callable-partner',
+    remainingFailCount: 1,
+    canAvoidGoAlone: false,
+  });
+
+  // 5. 5-player Jack of Diamonds mode and 3-player mode never warn
+  assert.equal(
+    analyzeBuryGoAloneWarning(sixTrumpTwoFail.map(getCard), ['7-hearts', '8-spades'], {
+      ...DEFAULT_HOUSE_RULES,
+      partnerRule: 'jack-of-diamonds',
+    }).forcesGoAlone,
+    false,
+  );
+  assert.equal(
+    analyzeBuryGoAloneWarning(sixTrumpTwoFail.map(getCard), ['7-hearts', '8-spades'], {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 3,
+    }).forcesGoAlone,
+    false,
+  );
+
+  // 6. Fewer than 2 selected cards or duplicate IDs return safe
+  assert.equal(
+    analyzeBuryGoAloneWarning(
+      sixTrumpTwoFail.map(getCard),
+      ['7-hearts'],
+      DEFAULT_HOUSE_RULES,
+    ).forcesGoAlone,
+    false,
+  );
+  assert.equal(
+    analyzeBuryGoAloneWarning(
+      sixTrumpTwoFail.map(getCard),
+      ['7-hearts', '7-hearts'],
+      DEFAULT_HOUSE_RULES,
+    ).forcesGoAlone,
+    false,
+  );
+});
+
+test('getForcedSoloCallOption returns the alone option only when calling has no partner choices', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'J-spades', 'A-diamonds', '10-diamonds'],
+    ['A-hearts', '9-hearts', '7-clubs', '8-clubs', '9-spades', '10-spades'],
+    ['K-hearts', '10-hearts', 'K-clubs', '9-clubs', 'A-spades', 'K-spades'],
+    ['Q-hearts', 'J-diamonds', 'K-diamonds', '8-hearts', 'A-clubs', '7-spades'],
+    ['Q-diamonds', 'J-hearts', '9-diamonds', '8-diamonds', '10-clubs', '8-spades'],
+  ];
+  const blind: CardId[] = ['7-hearts', '7-diamonds'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4, // seat 0 acts first
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+
+  // Outside calling phase -> null
+  assert.equal(getForcedSoloCallOption(state, 0), null);
+
+  state = applyPickDecision(state, 0, true);
+  assert.equal(getForcedSoloCallOption(state, 0), null);
+
+  // Burying the only fail card (7♥) + 7♦ leaves all trump -> calling phase has only 'alone'
+  const afterSoloBury = applyBury(state, 0, ['7-hearts', '7-diamonds']);
+  assert.equal(afterSoloBury.phase, 'calling');
+  assert.equal(getForcedSoloCallOption(afterSoloBury, 1), null);
+
+  const forcedAlone = getForcedSoloCallOption(afterSoloBury, 0);
+  assert.ok(forcedAlone && forcedAlone.type === 'alone');
+
+  const afterCall = applyCallDecision(afterSoloBury, 0, forcedAlone);
+  assert.equal(afterCall.goingAlone, true);
+  assert.equal(afterCall.partnerRevealed, true);
+  assert.equal(afterCall.phase, 'playing');
+
+  // With cracking enabled, transitions cleanly to cracking
+  let crackState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  crackState = applyPickDecision(crackState, 0, true);
+  crackState = applyBury(crackState, 0, ['7-hearts', '7-diamonds']);
+  const crackForcedAlone = getForcedSoloCallOption(crackState, 0);
+  assert.ok(crackForcedAlone && crackForcedAlone.type === 'alone');
+  const afterCrackCall = applyCallDecision(crackState, 0, crackForcedAlone);
+  assert.equal(afterCrackCall.goingAlone, true);
+  assert.equal(afterCrackCall.phase, 'cracking');
+
+  // When a callable partner remains (bury 10♦ + 7♦, keep 7♥), returns null
+  const afterPartnerBury = applyBury(state, 0, ['10-diamonds', '7-diamonds']);
+  assert.equal(afterPartnerBury.phase, 'calling');
+  assert.equal(getForcedSoloCallOption(afterPartnerBury, 0), null);
+});

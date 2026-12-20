@@ -1,0 +1,1137 @@
+import {
+  ACE_CARD_IDS,
+  countPoints,
+  createSecureRng,
+  FAIL_SUITS,
+  formatCardShort,
+  MASTER_DECK,
+  shuffleDeck,
+  sortHand,
+  SUIT_NAMES,
+  SUIT_SYMBOLS,
+  TEN_CARD_IDS,
+} from './cards';
+import {
+  formatHandDealtLog,
+  formatNameList,
+  formatSubjectVerb,
+  objectName,
+  pluralize,
+} from './grammar';
+import {
+  ActionLogEntry,
+  CallOption,
+  Card,
+  CardId,
+  EffectiveSuit,
+  GameState,
+  HandScoreBreakdown,
+  HouseRules,
+  PlayedCard,
+  PlayerConfig,
+  Trick,
+} from './types';
+
+export const DEFAULT_HOUSE_RULES: HouseRules = {
+  playerCount: 5,
+  partnerRule: 'called-ace',
+  allPassRule: 'leasters',
+  allowCracking: false,
+  allowCallTen: true,
+  schneiderBonus: true,
+  noTrickerBonus: true,
+};
+
+let logCounter = 1;
+function makeLog(
+  text: string,
+  seat?: number,
+  emphasis: ActionLogEntry['emphasis'] = 'normal',
+): ActionLogEntry {
+  return { id: `log-${logCounter++}`, text, seat, emphasis };
+}
+
+function appendLog(
+  log: readonly ActionLogEntry[],
+  entry: ActionLogEntry,
+): ActionLogEntry[] {
+  const next = [...log, entry];
+  return next.length > 40 ? next.slice(next.length - 40) : next;
+}
+
+export function nextSeat(seat: number, playerCount: number): number {
+  return (seat + 1) % playerCount;
+}
+
+/**
+ * Returns > 0 if `challenger` beats `currentBest`, else <= 0.
+ */
+export function compareCardsInTrick(
+  challenger: Card,
+  currentBest: Card,
+  leadEffectiveSuit: EffectiveSuit,
+): number {
+  if (challenger.isTrump && !currentBest.isTrump) return 1;
+  if (!challenger.isTrump && currentBest.isTrump) return -1;
+  if (challenger.isTrump && currentBest.isTrump) {
+    return challenger.trumpOrder - currentBest.trumpOrder;
+  }
+  const challengerFollows = challenger.effectiveSuit === leadEffectiveSuit;
+  const bestFollows = currentBest.effectiveSuit === leadEffectiveSuit;
+  if (challengerFollows && !bestFollows) return 1;
+  if (!challengerFollows && bestFollows) return -1;
+  if (challengerFollows && bestFollows) {
+    return challenger.failOrder - currentBest.failOrder;
+  }
+  return -1;
+}
+
+export function getTrickWinningPlay(trick: Trick): PlayedCard | null {
+  if (trick.plays.length === 0) return null;
+  const leadSuit = trick.leadEffectiveSuit ?? trick.plays[0].card.effectiveSuit;
+  let best = trick.plays[0];
+  for (let i = 1; i < trick.plays.length; i++) {
+    const play = trick.plays[i];
+    if (compareCardsInTrick(play.card, best.card, leadSuit) > 0) {
+      best = play;
+    }
+  }
+  return best;
+}
+
+export function createEmptyTrick(number: number, leadSeat: number): Trick {
+  return {
+    number,
+    leadSeat,
+    leadEffectiveSuit: null,
+    plays: [],
+    winnerSeat: null,
+    points: 0,
+  };
+}
+
+export function startNewHand(params: {
+  players: PlayerConfig[];
+  rules: HouseRules;
+  dealerSeat?: number;
+  handNumber?: number;
+  scores?: number[];
+  doublerMultiplier?: number;
+  rng?: () => number;
+  customDeal?: { hands: Card[][]; blind: Card[] };
+}): GameState {
+  const {
+    players,
+    rules,
+    dealerSeat = 0,
+    handNumber = 1,
+    doublerMultiplier = 1,
+    rng,
+    customDeal,
+  } = params;
+  const count = rules.playerCount;
+  if (players.length !== count) {
+    throw new Error(`Expected ${count} players, got ${players.length}`);
+  }
+  const scores =
+    params.scores && params.scores.length === count
+      ? [...params.scores]
+      : Array(count).fill(0);
+
+  let hands: Card[][];
+  let blind: Card[];
+
+  if (customDeal) {
+    hands = customDeal.hands.map((h) => sortHand(h));
+    blind = [...customDeal.blind];
+  } else {
+    const deck = shuffleDeck(MASTER_DECK, rng ?? createSecureRng());
+    const cardsPerPlayer = count === 5 ? 6 : 10;
+    hands = [];
+    let cursor = 0;
+    for (let i = 0; i < count; i++) {
+      hands.push(sortHand(deck.slice(cursor, cursor + cardsPerPlayer)));
+      cursor += cardsPerPlayer;
+    }
+    blind = deck.slice(cursor, cursor + 2);
+  }
+
+  const firstToAct = nextSeat(dealerSeat, count);
+
+  return {
+    handNumber,
+    dealerSeat,
+    doublerMultiplier,
+    rules,
+    players,
+    hands,
+    blind,
+    buried: [],
+    phase: 'picking',
+    turnSeat: firstToAct,
+    passedSeats: [],
+    pickerSeat: null,
+    partnerSeat: null,
+    partnerRevealed: false,
+    goingAlone: false,
+    isLeaster: false,
+    calledCard: null,
+    calledPartnerCardId: null,
+    calledSuitLed: false,
+    crackingQueue: [],
+    crackedBySeat: null,
+    recracked: false,
+    currentTrick: createEmptyTrick(1, firstToAct),
+    completedTricks: [],
+    trickPoints: Array(count).fill(0),
+    trickCounts: Array(count).fill(0),
+    scores,
+    lastHandResult: null,
+    actionLog: [
+      makeLog(
+        formatHandDealtLog(
+          handNumber,
+          players[dealerSeat].name,
+          players[firstToAct].name,
+          doublerMultiplier,
+        ),
+        dealerSeat,
+        doublerMultiplier > 1 ? 'highlight' : 'normal',
+      ),
+    ],
+  };
+}
+
+export function getCallableOptions(
+  hand: readonly Card[],
+  rules: HouseRules,
+  buried: readonly Card[] = [],
+): CallOption[] {
+  const options: CallOption[] = [];
+
+  if (rules.playerCount !== 5) {
+    return [
+      {
+        type: 'alone',
+        label: 'Play vs. Defenders',
+        description: '3-player Sheepshead is always Picker vs. 2 Defenders.',
+      },
+    ];
+  }
+
+  if (rules.partnerRule === 'jack-of-diamonds') {
+    const hasJackDiamonds = hand.some((c) => c.id === 'J-diamonds');
+    const hasJackHearts =
+      hand.some((c) => c.id === 'J-hearts') || buried.some((c) => c.id === 'J-hearts');
+    if (hasJackDiamonds && !hasJackHearts) {
+      options.push({
+        type: 'call-jack-hearts',
+        cardId: 'J-hearts',
+        label: 'Call Up: J♥',
+        description: 'Since you hold J♦, call the Jack of Hearts as your secret partner.',
+      });
+    }
+    options.push({
+      type: 'alone',
+      label: 'Go It Alone',
+      description: 'Play 1 vs. 4 for quadruple stakes (win or lose 4x).',
+    });
+    return options;
+  }
+
+  // Called Ace mode: find fail suits where picker holds a fail hold card AND lacks the Ace (in hand or bury)
+  for (const suit of FAIL_SUITS) {
+    const aceId = ACE_CARD_IDS[suit];
+    const hasAce = hand.some((c) => c.id === aceId) || buried.some((c) => c.id === aceId);
+    const hasFailInSuit = hand.some((c) => c.effectiveSuit === suit);
+    if (!hasAce && hasFailInSuit) {
+      options.push({
+        type: 'call',
+        suit,
+        rank: 'A',
+        cardId: aceId,
+        label: `Call A${SUIT_SYMBOLS[suit]}`,
+        description: `Holder of the Ace of ${SUIT_NAMES[suit]} becomes your secret partner.`,
+      });
+    }
+  }
+
+  // Fallback: if no fail Ace is callable and Call-10 is enabled, allow calling a 10
+  if (options.length === 0 && rules.allowCallTen) {
+    for (const suit of FAIL_SUITS) {
+      const aceId = ACE_CARD_IDS[suit];
+      const tenId = TEN_CARD_IDS[suit];
+      const hasAce = hand.some((c) => c.id === aceId);
+      const hasTen = hand.some((c) => c.id === tenId) || buried.some((c) => c.id === tenId);
+      if (hasAce && !hasTen) {
+        options.push({
+          type: 'call',
+          suit,
+          rank: '10',
+          cardId: tenId,
+          label: `Call 10${SUIT_SYMBOLS[suit]}`,
+          description: `You hold all callable Aces—call the 10 of ${SUIT_NAMES[suit]} as your partner.`,
+        });
+      }
+    }
+  }
+
+  options.push({
+    type: 'alone',
+    label: 'Go It Alone',
+    description: 'Play 1 vs. 4 for 4x stakes—no partner!',
+  });
+
+  return options;
+}
+
+export type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner';
+
+export interface BuryGoAloneWarning {
+  forcesGoAlone: boolean;
+  reason: BuryGoAloneReason | null;
+  remainingFailCount: number;
+  canAvoidGoAlone: boolean;
+}
+
+/**
+ * Checks whether burying `buryCardIds` from `hand` in 5-player Called Ace mode
+ * leaves the picker with no callable partner (often because no fail cards remain),
+ * forcing them to Go It Alone (1 vs. 4, 4x stakes).
+ */
+export function analyzeBuryGoAloneWarning(
+  hand: readonly Card[],
+  buryCardIds: readonly CardId[],
+  rules: HouseRules,
+): BuryGoAloneWarning {
+  const initialFailCount = hand.filter((c) => !c.isTrump).length;
+
+  if (rules.playerCount !== 5 || rules.partnerRule !== 'called-ace') {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      remainingFailCount: initialFailCount,
+      canAvoidGoAlone: true,
+    };
+  }
+
+  if (buryCardIds.length !== 2 || buryCardIds[0] === buryCardIds[1]) {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      remainingFailCount: initialFailCount,
+      canAvoidGoAlone: true,
+    };
+  }
+
+  const burySet = new Set(buryCardIds);
+  const buried: Card[] = [];
+  const remaining: Card[] = [];
+  for (const card of hand) {
+    if (burySet.has(card.id)) {
+      buried.push(card);
+    } else {
+      remaining.push(card);
+    }
+  }
+
+  if (buried.length !== 2) {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      remainingFailCount: initialFailCount,
+      canAvoidGoAlone: true,
+    };
+  }
+
+  const remainingFailCount = remaining.filter((c) => !c.isTrump).length;
+  const hasCallablePartner = getCallableOptions(remaining, rules, buried).some(
+    (opt) => opt.type !== 'alone',
+  );
+
+  if (hasCallablePartner) {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      remainingFailCount,
+      canAvoidGoAlone: true,
+    };
+  }
+
+  let canAvoidGoAlone = false;
+  for (let i = 0; i < hand.length && !canAvoidGoAlone; i++) {
+    for (let j = i + 1; j < hand.length; j++) {
+      const altBuried = [hand[i], hand[j]];
+      const altRemaining = hand.filter((_, idx) => idx !== i && idx !== j);
+      if (
+        getCallableOptions(altRemaining, rules, altBuried).some(
+          (opt) => opt.type !== 'alone',
+        )
+      ) {
+        canAvoidGoAlone = true;
+        break;
+      }
+    }
+  }
+
+  return {
+    forcesGoAlone: true,
+    reason: remainingFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
+    remainingFailCount,
+    canAvoidGoAlone,
+  };
+}
+
+/**
+ * Returns the sole 'alone' CallOption when `state` is in the 'calling' phase for `seat`
+ * and no partner card is callable (so Going It Alone is the only legal call); otherwise null.
+ */
+export function getForcedSoloCallOption(
+  state: GameState,
+  seat: number,
+): CallOption | null {
+  if (state.phase !== 'calling' || state.turnSeat !== seat) return null;
+  const options = getCallableOptions(state.hands[seat], state.rules, state.buried);
+  return options.length === 1 && options[0].type === 'alone' ? options[0] : null;
+}
+
+export function applyPickDecision(
+  state: GameState,
+  seat: number,
+  pick: boolean,
+): GameState {
+  if (state.phase !== 'picking' || state.turnSeat !== seat) {
+    throw new Error(`Invalid pick decision by seat ${seat} in phase ${state.phase}`);
+  }
+  const player = state.players[seat];
+  const count = state.rules.playerCount;
+
+  if (pick) {
+    const newHands = state.hands.map((h, i) =>
+      i === seat ? sortHand([...h, ...state.blind]) : h,
+    );
+    return {
+      ...state,
+      hands: newHands,
+      pickerSeat: seat,
+      phase: 'burying',
+      turnSeat: seat,
+      actionLog: appendLog(
+        state.actionLog,
+        makeLog(`${formatSubjectVerb(player.name, 'pick', 'picks')} up the blind!`, seat, 'highlight'),
+      ),
+    };
+  }
+
+  const passedSeats = [...state.passedSeats, seat];
+  const log = appendLog(
+    state.actionLog,
+    makeLog(`${formatSubjectVerb(player.name, 'pass', 'passes')}.`, seat),
+  );
+
+  if (passedSeats.length >= count) {
+    // Everyone passed!
+    if (state.rules.allPassRule === 'doublers') {
+      const nextMult = Math.min(state.doublerMultiplier * 2, 8);
+      const breakdown: HandScoreBreakdown = {
+        isLeaster: false,
+        isDoublerRedeal: true,
+        pickerWon: false,
+        pickerPoints: 0,
+        defenderPoints: 0,
+        buryPoints: 0,
+        pickerTricks: 0,
+        defenderTricks: 0,
+        multiplier: nextMult,
+        reasons: [`Everyone passed! Next hand plays as a ${nextMult}x Doubler.`],
+        seatDeltas: Array(count).fill(0),
+        leasterWinnerSeats: [],
+        leasterSeatPoints: Array(count).fill(0),
+        leasterSeatTricks: Array(count).fill(0),
+      };
+      return {
+        ...state,
+        passedSeats,
+        phase: 'hand-over',
+        doublerMultiplier: nextMult,
+        lastHandResult: breakdown,
+        actionLog: appendLog(
+          log,
+          makeLog(`All players passed — Doubler! Next hand is ${nextMult}x.`, undefined, 'warn'),
+        ),
+      };
+    }
+
+    // Leasters!
+    const leadSeat = nextSeat(state.dealerSeat, count);
+    return {
+      ...state,
+      passedSeats,
+      isLeaster: true,
+      phase: 'playing',
+      turnSeat: leadSeat,
+      currentTrick: createEmptyTrick(1, leadSeat),
+      actionLog: appendLog(
+        log,
+        makeLog(
+          `All players passed — Leaster! Take at least 1 trick with the fewest points. The blind goes to the last trick winner.`,
+          undefined,
+          'warn',
+        ),
+      ),
+    };
+  }
+
+  return {
+    ...state,
+    passedSeats,
+    turnSeat: nextSeat(seat, count),
+    actionLog: log,
+  };
+}
+
+export function applyBury(
+  state: GameState,
+  seat: number,
+  buryCardIds: [CardId, CardId],
+): GameState {
+  if (state.phase !== 'burying' || state.pickerSeat !== seat) {
+    throw new Error(`Invalid bury by seat ${seat}`);
+  }
+  if (buryCardIds[0] === buryCardIds[1]) {
+    throw new Error('Cannot bury the same card twice');
+  }
+  const hand = state.hands[seat];
+  const burySet = new Set(buryCardIds);
+  const buried = hand.filter((c) => burySet.has(c.id));
+  if (buried.length !== 2) {
+    throw new Error('Buried cards must both be in picker hand');
+  }
+  const remaining = sortHand(hand.filter((c) => !burySet.has(c.id)));
+  const newHands = state.hands.map((h, i) => (i === seat ? remaining : h));
+  const log = appendLog(
+    state.actionLog,
+    makeLog(`${formatSubjectVerb(state.players[seat].name, 'bury', 'buries')} 2 cards.`, seat),
+  );
+
+  const leadSeat = nextSeat(state.dealerSeat, state.rules.playerCount);
+
+  // 3-player mode skips calling completely
+  if (state.rules.playerCount === 3) {
+    return beginPostCallPhase(
+      {
+        ...state,
+        hands: newHands,
+        buried,
+        goingAlone: true,
+        partnerSeat: null,
+        partnerRevealed: true,
+        actionLog: log,
+      },
+      leadSeat,
+    );
+  }
+
+  // 5-player Jack of Diamonds mode
+  if (state.rules.partnerRule === 'jack-of-diamonds') {
+    const pickerHasJD = remaining.some((c) => c.id === 'J-diamonds') || buried.some((c) => c.id === 'J-diamonds');
+    if (pickerHasJD) {
+      // Picker holds J♦: let picker choose Call Up (J♥) or Go Alone
+      return {
+        ...state,
+        hands: newHands,
+        buried,
+        phase: 'calling',
+        turnSeat: seat,
+        actionLog: log,
+      };
+    }
+    const partnerSeat = newHands.findIndex((h) => h.some((c) => c.id === 'J-diamonds'));
+    const nextLog = appendLog(
+      log,
+      makeLog('The secret partner is the holder of J♦.', undefined, 'highlight'),
+    );
+    return beginPostCallPhase(
+      {
+        ...state,
+        hands: newHands,
+        buried,
+        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
+        partnerRevealed: false,
+        calledPartnerCardId: 'J-diamonds',
+        goingAlone: partnerSeat < 0,
+        actionLog: nextLog,
+      },
+      leadSeat,
+    );
+  }
+
+  // 5-player Called Ace mode
+  return {
+    ...state,
+    hands: newHands,
+    buried,
+    phase: 'calling',
+    turnSeat: seat,
+    actionLog: log,
+  };
+}
+
+export function applyCallDecision(
+  state: GameState,
+  seat: number,
+  option: CallOption,
+): GameState {
+  if (state.phase !== 'calling' || state.pickerSeat !== seat) {
+    throw new Error(`Invalid call decision by seat ${seat}`);
+  }
+  const legalOptions = getCallableOptions(state.hands[seat], state.rules, state.buried);
+  const valid = legalOptions.some((opt) => {
+    if (opt.type !== option.type) return false;
+    if (opt.type === 'alone') return true;
+    return opt.cardId === (option as { cardId: CardId }).cardId;
+  });
+  if (!valid) {
+    throw new Error(`Illegal call option: ${option.label}`);
+  }
+
+  const player = state.players[seat];
+  const leadSeat = nextSeat(state.dealerSeat, state.rules.playerCount);
+
+  if (option.type === 'alone') {
+    return beginPostCallPhase(
+      {
+        ...state,
+        goingAlone: true,
+        partnerSeat: null,
+        partnerRevealed: true,
+        calledCard: null,
+        calledPartnerCardId: null,
+        actionLog: appendLog(
+          state.actionLog,
+          makeLog(`${formatSubjectVerb(player.name, 'are', 'is')} GOING IT ALONE! (1 vs. 4)`, seat, 'highlight'),
+        ),
+      },
+      leadSeat,
+    );
+  }
+
+  if (option.type === 'call-jack-hearts') {
+    const partnerSeat = state.hands.findIndex(
+      (h, idx) => idx !== seat && h.some((c) => c.id === 'J-hearts'),
+    );
+    return beginPostCallPhase(
+      {
+        ...state,
+        goingAlone: partnerSeat < 0,
+        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
+        partnerRevealed: false,
+        calledCard: null,
+        calledPartnerCardId: 'J-hearts',
+        actionLog: appendLog(
+          state.actionLog,
+          makeLog(`${formatSubjectVerb(player.name, 'call', 'calls')} up the Jack of Hearts (J♥).`, seat, 'highlight'),
+        ),
+      },
+      leadSeat,
+    );
+  }
+
+  // Standard Called Ace (or Called 10)
+  const partnerSeat = state.hands.findIndex(
+    (h, idx) => idx !== seat && h.some((c) => c.id === option.cardId),
+  );
+  const calledCard = {
+    suit: option.suit,
+    rank: option.rank,
+    cardId: option.cardId,
+  };
+
+  return beginPostCallPhase(
+    {
+      ...state,
+      goingAlone: partnerSeat < 0,
+      partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
+      partnerRevealed: false,
+      calledCard,
+      calledPartnerCardId: option.cardId,
+      actionLog: appendLog(
+        state.actionLog,
+        makeLog(
+          `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(option.cardId)} (${SUIT_NAMES[option.suit]}).`,
+          seat,
+          'highlight',
+        ),
+      ),
+    },
+    leadSeat,
+  );
+}
+
+function beginPostCallPhase(state: GameState, leadSeat: number): GameState {
+  if (state.rules.allowCracking && state.pickerSeat !== null) {
+    const count = state.rules.playerCount;
+    const queue: number[] = [];
+    let cursor = nextSeat(state.pickerSeat, count);
+    while (cursor !== state.pickerSeat) {
+      queue.push(cursor);
+      cursor = nextSeat(cursor, count);
+    }
+    return {
+      ...state,
+      phase: 'cracking',
+      crackingQueue: queue,
+      turnSeat: queue[0],
+      currentTrick: createEmptyTrick(1, leadSeat),
+    };
+  }
+
+  return {
+    ...state,
+    phase: 'playing',
+    turnSeat: leadSeat,
+    currentTrick: createEmptyTrick(1, leadSeat),
+  };
+}
+
+export function applyCrackDecision(
+  state: GameState,
+  seat: number,
+  crack: boolean,
+): GameState {
+  if (state.phase !== 'cracking' || state.turnSeat !== seat) {
+    throw new Error(`Invalid crack decision by seat ${seat}`);
+  }
+  const player = state.players[seat];
+  const leadSeat = nextSeat(state.dealerSeat, state.rules.playerCount);
+
+  // Picker responding with Recrack?
+  if (seat === state.pickerSeat) {
+    const log = appendLog(
+      state.actionLog,
+      crack
+        ? makeLog(`${formatSubjectVerb(player.name, 'RECRACK!', 'RECRACKS!')} Stakes are 4x!`, seat, 'warn')
+        : makeLog(`${formatSubjectVerb(player.name, 'accept', 'accepts')} the crack (2x stakes).`, seat),
+    );
+    return {
+      ...state,
+      recracked: crack,
+      crackingQueue: [],
+      phase: 'playing',
+      turnSeat: leadSeat,
+      currentTrick: createEmptyTrick(1, leadSeat),
+      actionLog: log,
+    };
+  }
+
+  // Defender cracking
+  if (crack && state.pickerSeat !== null) {
+    return {
+      ...state,
+      crackedBySeat: seat,
+      crackingQueue: [state.pickerSeat],
+      turnSeat: state.pickerSeat,
+      actionLog: appendLog(
+        state.actionLog,
+        makeLog(`${formatSubjectVerb(player.name, 'CRACK!', 'CRACKS!')} Stakes doubled!`, seat, 'warn'),
+      ),
+    };
+  }
+
+  const remaining = state.crackingQueue.slice(1);
+  if (remaining.length === 0) {
+    return {
+      ...state,
+      crackingQueue: [],
+      phase: 'playing',
+      turnSeat: leadSeat,
+      currentTrick: createEmptyTrick(1, leadSeat),
+    };
+  }
+
+  return {
+    ...state,
+    crackingQueue: remaining,
+    turnSeat: remaining[0],
+  };
+}
+
+/**
+ * Computes all legal cards a player can play right now, enforcing:
+ * - Follow effective suit (trump vs fail)
+ * - Partner must play called Ace/10 when called suit is led (first time)
+ * - Partner cannot slough called Ace/10 off-suit while other cards are legal
+ * - Picker must hold onto at least one fail card of the called suit until called suit is led
+ */
+export function getLegalPlays(state: GameState, seat: number): Card[] {
+  const hand = state.hands[seat];
+  if (!hand || hand.length === 0) return [];
+  if (hand.length === 1) return hand;
+
+  const trick = state.currentTrick;
+  const isLeading = trick.plays.length === 0;
+  const leadSuit = trick.leadEffectiveSuit;
+
+  const called = !state.goingAlone && !state.isLeaster ? state.calledCard : null;
+  const calledActive = called !== null && !state.calledSuitLed;
+  const isPartnerHoldingCalled =
+    calledActive && seat === state.partnerSeat && hand.some((c) => c.id === called.cardId);
+  const isPickerWithCalled = calledActive && seat === state.pickerSeat;
+
+  // Step 1: Must follow effective suit if not leading
+  let candidates: Card[];
+  if (!isLeading && leadSuit) {
+    const matching = hand.filter((c) => c.effectiveSuit === leadSuit);
+    candidates = matching.length > 0 ? matching : hand;
+  } else {
+    candidates = hand;
+  }
+
+  // Step 2: Partner called-card constraints
+  if (isPartnerHoldingCalled && called) {
+    const calledCardObj = hand.find((c) => c.id === called.cardId)!;
+    if (!isLeading && leadSuit === called.suit) {
+      // Called suit was led -> Partner MUST play the called Ace/10
+      return [calledCardObj];
+    }
+    if (isLeading) {
+      // If partner leads the called suit, they must lead the called Ace/10 (not another fail card of that suit)
+      const filtered = candidates.filter(
+        (c) => c.effectiveSuit !== called.suit || c.id === called.cardId,
+      );
+      if (filtered.length > 0) candidates = filtered;
+    } else {
+      // Called suit was NOT led -> Partner cannot slough the called card if another legal card exists
+      const withoutCalled = candidates.filter((c) => c.id !== called.cardId);
+      if (withoutCalled.length > 0) candidates = withoutCalled;
+    }
+  }
+
+  // Step 3: Picker hold-card constraint
+  if (isPickerWithCalled && called) {
+    const holdCards = hand.filter((c) => c.effectiveSuit === called.suit);
+    if (!isLeading && leadSuit !== called.suit && holdCards.length === 1) {
+      // Cannot slough the last hold card off-suit if another legal card exists
+      const withoutHold = candidates.filter((c) => c.id !== holdCards[0].id);
+      if (withoutHold.length > 0) candidates = withoutHold;
+    }
+  }
+
+  return candidates;
+}
+
+export function applyPlayCard(
+  state: GameState,
+  seat: number,
+  cardId: CardId,
+): GameState {
+  if (state.phase !== 'playing' || state.turnSeat !== seat) {
+    throw new Error(`Invalid card play by seat ${seat} in phase ${state.phase}`);
+  }
+  const legal = getLegalPlays(state, seat);
+  const card = legal.find((c) => c.id === cardId);
+  if (!card) {
+    throw new Error(`Illegal card ${cardId} for seat ${seat}`);
+  }
+
+  const newHands = state.hands.map((h, i) =>
+    i === seat ? h.filter((c) => c.id !== cardId) : h,
+  );
+  const isLead = state.currentTrick.plays.length === 0;
+  const leadEffectiveSuit = isLead
+    ? card.effectiveSuit
+    : state.currentTrick.leadEffectiveSuit;
+
+  const updatedTrick: Trick = {
+    ...state.currentTrick,
+    leadEffectiveSuit,
+    plays: [...state.currentTrick.plays, { seat, card }],
+    points: state.currentTrick.points + card.points,
+  };
+
+  let partnerRevealed = state.partnerRevealed;
+  let calledSuitLed = state.calledSuitLed;
+  let log = state.actionLog;
+
+  if (state.calledCard && card.id === state.calledCard.cardId) {
+    calledSuitLed = true;
+  }
+
+  if (
+    !partnerRevealed &&
+    state.calledPartnerCardId &&
+    card.id === state.calledPartnerCardId &&
+    seat === state.partnerSeat
+  ) {
+    partnerRevealed = true;
+    log = appendLog(
+      log,
+      makeLog(
+        `${formatSubjectVerb(state.players[seat].name, 'play', 'plays')} ${formatCardShort(card)} — revealed as the Picker's partner!`,
+        seat,
+        'highlight',
+      ),
+    );
+  }
+
+  const count = state.rules.playerCount;
+  if (updatedTrick.plays.length < count) {
+    return {
+      ...state,
+      hands: newHands,
+      partnerRevealed,
+      calledSuitLed,
+      currentTrick: updatedTrick,
+      turnSeat: nextSeat(seat, count),
+      actionLog: log,
+    };
+  }
+
+  // Trick complete!
+  const winningPlay = getTrickWinningPlay(updatedTrick)!;
+  const completedTrick: Trick = {
+    ...updatedTrick,
+    winnerSeat: winningPlay.seat,
+  };
+  const trickPoints = [...state.trickPoints];
+  const trickCounts = [...state.trickCounts];
+  trickPoints[winningPlay.seat] += completedTrick.points;
+  trickCounts[winningPlay.seat] += 1;
+
+  const totalTricks = count === 5 ? 6 : 10;
+  const isLastTrick = completedTrick.number === totalTricks;
+  const blindBonusNote =
+    state.isLeaster && isLastTrick
+      ? `, +${pluralize(countPoints(state.blind), 'blind pt')}`
+      : '';
+
+  log = appendLog(
+    log,
+    makeLog(
+      `Trick ${completedTrick.number}: ${formatSubjectVerb(state.players[winningPlay.seat].name, 'win', 'wins')} with ${formatCardShort(winningPlay.card)} (+${pluralize(completedTrick.points, 'pt')}${blindBonusNote}).`,
+      winningPlay.seat,
+    ),
+  );
+
+  return {
+    ...state,
+    hands: newHands,
+    partnerRevealed,
+    calledSuitLed,
+    currentTrick: completedTrick,
+    trickPoints,
+    trickCounts,
+    phase: 'trick-over',
+    turnSeat: winningPlay.seat,
+    actionLog: log,
+  };
+}
+
+export function advanceAfterTrick(state: GameState): GameState {
+  if (state.phase !== 'trick-over') {
+    throw new Error(`advanceAfterTrick called in phase ${state.phase}`);
+  }
+  const completedTricks = [...state.completedTricks, state.currentTrick];
+  const totalTricks = state.rules.playerCount === 5 ? 6 : 10;
+  const winnerSeat = state.currentTrick.winnerSeat!;
+
+  const nextCalledSuitLed =
+    state.calledSuitLed ||
+    (state.calledCard !== null &&
+      state.currentTrick.leadEffectiveSuit === state.calledCard.suit);
+
+  if (completedTricks.length < totalTricks) {
+    return {
+      ...state,
+      completedTricks,
+      calledSuitLed: nextCalledSuitLed,
+      phase: 'playing',
+      turnSeat: winnerSeat,
+      currentTrick: createEmptyTrick(completedTricks.length + 1, winnerSeat),
+    };
+  }
+
+  // Hand complete -> score it!
+  const breakdown = scoreHand({ ...state, completedTricks });
+  const newScores = state.scores.map((s, idx) => s + breakdown.seatDeltas[idx]);
+
+  return {
+    ...state,
+    completedTricks,
+    partnerRevealed: true,
+    phase: 'hand-over',
+    scores: newScores,
+    doublerMultiplier: 1, // Doubler consumed once a hand is played
+    lastHandResult: breakdown,
+    actionLog: appendLog(
+      state.actionLog,
+      makeLog(breakdown.reasons[0] ?? 'Hand complete.', undefined, 'highlight'),
+    ),
+  };
+}
+
+export function scoreHand(state: GameState): HandScoreBreakdown {
+  const count = state.rules.playerCount;
+  const reasons: string[] = [];
+
+  if (state.isLeaster) {
+    const lastTrick = state.completedTricks[state.completedTricks.length - 1];
+    const lastWinner = lastTrick?.winnerSeat ?? 0;
+    const blindPts = countPoints(state.blind);
+    const seatPoints = state.trickPoints.map((pts, idx) =>
+      idx === lastWinner ? pts + blindPts : pts,
+    );
+    const seatTricks = [...state.trickCounts];
+
+    // Eligible: took at least 1 trick
+    const eligible = seatPoints
+      .map((pts, seat) => ({ seat, pts, tricks: seatTricks[seat] }))
+      .filter((entry) => entry.tricks > 0);
+
+    eligible.sort((a, b) => a.pts - b.pts || a.tricks - b.tricks);
+    const bestPts = eligible[0]?.pts ?? 0;
+    const bestTricks = eligible[0]?.tricks ?? 0;
+    const winners = eligible
+      .filter((e) => e.pts === bestPts && e.tricks === bestTricks)
+      .map((e) => e.seat);
+
+    const deltas = Array(count).fill(0);
+    const mult = state.doublerMultiplier;
+    if (winners.length === 1) {
+      const w = winners[0];
+      for (let i = 0; i < count; i++) {
+        deltas[i] = i === w ? (count - 1) * mult : -1 * mult;
+      }
+      reasons.push(
+        `${formatSubjectVerb(state.players[w].name, 'win', 'wins')} the Leaster with ${pluralize(bestPts, 'pt')} (${pluralize(bestTricks, 'trick')})!`,
+      );
+    } else if (winners.length > 1) {
+      // Rare exact tie on points and tricks: split evenly (each loser pays 1 to pool or push)
+      const winnerNames = formatNameList(
+        winners.map((s) => state.players[s].name),
+        'object',
+      );
+      reasons.push(`Leaster tied between ${winnerNames} at ${pluralize(bestPts, 'pt')} — the hand is a push.`);
+    }
+    reasons.push(
+      `The blind (${pluralize(blindPts, 'pt')}) went to ${objectName(state.players[lastWinner].name)} for winning the last trick.`,
+    );
+    if (mult > 1) {
+      reasons.push(`Doubler Multiplier: ${mult}x`);
+    }
+
+    return {
+      isLeaster: true,
+      isDoublerRedeal: false,
+      pickerWon: false,
+      pickerPoints: 0,
+      defenderPoints: 0,
+      buryPoints: blindPts,
+      pickerTricks: 0,
+      defenderTricks: 0,
+      multiplier: mult,
+      reasons,
+      seatDeltas: deltas,
+      leasterWinnerSeats: winners,
+      leasterSeatPoints: seatPoints,
+      leasterSeatTricks: seatTricks,
+    };
+  }
+
+  // Standard Picker vs Defenders hand
+  const pickerSeat = state.pickerSeat!;
+  const partnerSeat = state.goingAlone ? null : state.partnerSeat;
+  const buryPoints = countPoints(state.buried);
+
+  let pickerPoints = buryPoints + state.trickPoints[pickerSeat];
+  let pickerTricks = state.trickCounts[pickerSeat];
+  if (partnerSeat !== null && partnerSeat !== pickerSeat) {
+    pickerPoints += state.trickPoints[partnerSeat];
+    pickerTricks += state.trickCounts[partnerSeat];
+  }
+  const defenderPoints = 120 - pickerPoints;
+  const totalTricks = count === 5 ? 6 : 10;
+  const defenderTricks = totalTricks - pickerTricks;
+
+  const pickerWon = pickerPoints >= 61;
+  let baseMult = 1;
+
+  if (pickerWon) {
+    if (defenderTricks === 0 && state.rules.noTrickerBonus) {
+      baseMult = 3;
+      reasons.push(`Picker side sweeps (No-Tricker / Schwarz — 3x)! ${pickerPoints}–${defenderPoints}`);
+    } else if (defenderPoints < 31 && state.rules.schneiderBonus) {
+      baseMult = 2;
+      reasons.push(`Picker side wins with Schneider (2x)! ${pickerPoints}–${defenderPoints}`);
+    } else {
+      reasons.push(`Picker side wins! ${pickerPoints}–${defenderPoints}`);
+    }
+  } else {
+    if (pickerTricks === 0 && state.rules.noTrickerBonus) {
+      baseMult = 3;
+      reasons.push(`Defenders sweep (No-Tricker / Schwarz — 3x)! ${defenderPoints}–${pickerPoints}`);
+    } else if (pickerPoints < 31 && state.rules.schneiderBonus) {
+      baseMult = 2;
+      reasons.push(`Defenders win with Schneider (2x)! ${defenderPoints}–${pickerPoints}`);
+    } else {
+      reasons.push(`Defenders win! ${defenderPoints}–${pickerPoints}`);
+    }
+  }
+
+  let totalMult = baseMult;
+  if (state.crackedBySeat !== null) {
+    totalMult *= 2;
+    reasons.push(`Cracked by ${objectName(state.players[state.crackedBySeat].name)} (2x)`);
+  }
+  if (state.recracked) {
+    totalMult *= 2;
+    reasons.push(`Recracked by ${objectName(state.players[pickerSeat].name)} (2x)`);
+  }
+  if (state.doublerMultiplier > 1) {
+    totalMult *= state.doublerMultiplier;
+    reasons.push(`Doubler stakes (${state.doublerMultiplier}x)`);
+  }
+  if (state.goingAlone && count === 5) {
+    reasons.push(`Going Alone (Picker plays 1 vs. 4)`);
+  }
+
+  const deltas = Array(count).fill(0);
+  const sign = pickerWon ? 1 : -1;
+
+  if (count === 3) {
+    for (let i = 0; i < count; i++) {
+      deltas[i] = i === pickerSeat ? sign * 2 * totalMult : -sign * 1 * totalMult;
+    }
+  } else if (state.goingAlone || partnerSeat === null) {
+    for (let i = 0; i < count; i++) {
+      deltas[i] = i === pickerSeat ? sign * 4 * totalMult : -sign * 1 * totalMult;
+    }
+  } else {
+    for (let i = 0; i < count; i++) {
+      if (i === pickerSeat) {
+        deltas[i] = sign * 2 * totalMult;
+      } else if (i === partnerSeat) {
+        deltas[i] = sign * 1 * totalMult;
+      } else {
+        deltas[i] = -sign * 1 * totalMult;
+      }
+    }
+  }
+
+  return {
+    isLeaster: false,
+    isDoublerRedeal: false,
+    pickerWon,
+    pickerPoints,
+    defenderPoints,
+    buryPoints,
+    pickerTricks,
+    defenderTricks,
+    multiplier: totalMult,
+    reasons,
+    seatDeltas: deltas,
+    leasterWinnerSeats: [],
+    leasterSeatPoints: [],
+    leasterSeatTricks: [],
+  };
+}

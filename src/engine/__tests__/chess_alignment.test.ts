@@ -1,0 +1,1186 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { getEquivalentLegalPlays, getStrategicAdvice } from '../advisor';
+import { choosePlayCard, createDefaultPlayers, evaluateHandStrength } from '../ai';
+import {
+  BOT_CATALOG,
+  BOT_TIERS,
+  createPlayerFromBot,
+  getBotBanterLine,
+  getNextTierForRating,
+  getPlayerAvatarId,
+  getPlayerRating,
+  getTierForRating,
+  normalizePlayerConfig,
+} from '../bots';
+import { getCard, getSuitColors, createSeededRng, SUIT_COLORS, SUIT_COLORS_2 } from '../cards';
+import {
+  buildTrickReviewSnapshot,
+  evaluateHumanDecision,
+  summarizeHandReview,
+} from '../coachReview';
+import { createPassAndPlayPlayers, LocalMatchTransport } from '../matchController';
+import { createPlayerView, dispatchGameAction, getPlayerHandSlots } from '../protocol';
+import {
+  advanceAfterTrick,
+  applyBury,
+  applyCallDecision,
+  applyPickDecision,
+  applyPlayCard,
+  DEFAULT_HOUSE_RULES,
+  getCallableOptions,
+  getLegalPlays,
+  startNewHand,
+} from '../rules';
+import { CardId, MoveReviewEntry } from '../types';
+
+test('Bot catalog has unique ids/avatars, ordered tiers, banter, and valid defaults', () => {
+  const ids = new Set(BOT_CATALOG.map((b) => b.id));
+  const avatars = new Set(BOT_CATALOG.map((b) => b.avatarId));
+  assert.equal(ids.size, BOT_CATALOG.length);
+  assert.equal(avatars.size, BOT_CATALOG.length);
+
+  for (const bot of BOT_CATALOG) {
+    assert.ok(bot.rating >= 400 && bot.rating <= 2400);
+    const p = createPlayerFromBot(1, bot);
+    assert.equal(p.botId, bot.id);
+    assert.equal(getPlayerAvatarId(p), bot.avatarId);
+    assert.equal(getPlayerRating(p), bot.rating);
+    assert.ok(getBotBanterLine(p, 'greeting', 0));
+    assert.ok(getBotBanterLine(p, 'winTrick', 1));
+  }
+
+  const defaults = createDefaultPlayers(5, 'medium');
+  assert.deepEqual(
+    defaults.map((p) => p.name),
+    ['You', 'Danny', 'Klara', 'Otto', 'Greta'],
+  );
+  assert.equal(defaults[0].seatType, 'local-human');
+  assert.equal(defaults[1].seatType, 'bot');
+
+  // Legacy PlayerConfig normalization keeps backward compatibility & upgrades default legacy names
+  const legacy = normalizePlayerConfig({
+    seat: 2,
+    name: 'Clara',
+    isHuman: false,
+    avatar: '♥',
+    personality: defaults[2].personality,
+  });
+  assert.equal(legacy.name, 'Klara');
+  assert.equal(legacy.botId, 'klara');
+  assert.equal(legacy.avatarId, 'bot-klara');
+  assert.equal(legacy.rating, 1150);
+
+  const legacyKarl = normalizePlayerConfig({
+    seat: 1,
+    name: 'Magnus',
+    isHuman: false,
+    botId: 'magnus',
+    avatar: '♦',
+    avatarId: 'bot-magnus' as never,
+    personality: defaults[1].personality,
+  });
+  assert.equal(legacyKarl.name, 'Karl');
+  assert.equal(legacyKarl.botId, 'karl');
+  assert.equal(legacyKarl.avatarId, 'bot-karl');
+  assert.equal(legacyKarl.rating, 2200);
+
+  const customBotName = normalizePlayerConfig({
+    seat: 1,
+    name: 'Uncle Bob',
+    isHuman: false,
+    botId: 'magnus',
+    avatar: '♦',
+    personality: defaults[1].personality,
+  });
+  assert.equal(customBotName.name, 'Uncle Bob');
+  assert.equal(customBotName.botId, 'karl');
+  assert.equal(customBotName.avatarId, 'bot-karl');
+});
+
+test('Coach review classifies optimal plays, queen bury blunders, and enemy 10 schmears', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-spades', 'K-spades'], // seat 0
+    ['Q-hearts', 'J-spades', 'A-hearts', '8-hearts', '7-hearts', '9-clubs'],
+    ['Q-diamonds', 'J-hearts', 'A-clubs', 'K-clubs', '8-clubs', '9-spades'],
+    ['J-diamonds', '10-diamonds', 'K-diamonds', '10-hearts', 'K-hearts', '7-clubs'],
+    ['9-diamonds', '8-diamonds', 'A-spades', '8-spades', '10-clubs', '9-hearts'],
+  ];
+  const blind: CardId[] = ['7-diamonds', '7-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4, // seat 0 acts first
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+
+  // Picking a monster hand should be 'best'
+  const pickReview = evaluateHumanDecision(state, { type: 'pick', seat: 0, pick: true });
+  assert.ok(pickReview);
+  assert.equal(pickReview.classification, 'best');
+
+  state = applyPickDecision(state, 0, true);
+
+  // Burying Q-clubs when fail cards exist must be flagged as a blunder
+  const queenBuryReview = evaluateHumanDecision(state, {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['Q-clubs', '7-spades'],
+  });
+  assert.ok(queenBuryReview);
+  assert.equal(queenBuryReview.classification, 'blunder');
+
+  // Burying 10-spades & K-spades banks 14 safe points -> best
+  const goodBuryReview = evaluateHumanDecision(state, {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['10-spades', 'K-spades'],
+  });
+  assert.ok(goodBuryReview);
+  assert.equal(goodBuryReview.classification, 'best');
+
+  state = applyBury(state, 0, ['10-spades', 'K-spades']);
+  const callOpt = getCallableOptions(state.hands[0], state.rules, state.buried)[0];
+  state = applyCallDecision(state, 0, callOpt);
+
+  // Leading Q-clubs is recommended (Trump Lead) -> best
+  const playReview = evaluateHumanDecision(state, {
+    type: 'play-card',
+    seat: 0,
+    cardId: getLegalPlays(state, 0)[0].id,
+  });
+  assert.ok(playReview);
+
+  const summary = summarizeHandReview(0, [pickReview, queenBuryReview, goodBuryReview, playReview]);
+  assert.deepEqual(Object.keys(summary.counts).sort(), ['best', 'blunder', 'good', 'mistake']);
+  assert.equal(summary.counts.blunder, 1);
+  assert.equal(summary.entries.length, 4);
+  assert.ok(summary.accuracy > 0 && summary.accuracy < 100);
+});
+
+test('Coach review flags feeding a 10 onto an opposing trick as a blunder', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', '7-hearts', '8-clubs'],
+    ['Q-clubs', 'K-diamonds', '9-diamonds', '7-spades', '8-spades', '9-clubs'],
+    ['10-hearts', '8-hearts', '9-hearts', '7-clubs', 'K-clubs', '10-clubs'], // seat 2 void in trump!
+    ['Q-hearts', 'J-spades', 'A-hearts', 'A-spades', 'K-spades', '9-spades'],
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '8-diamonds', 'A-clubs', 'K-hearts'],
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 0, // seat 1 leads first
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, false);
+  state = applyPickDecision(state, 2, false);
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, false);
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-spades']);
+  const callHearts = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts',
+  )!;
+  state = applyCallDecision(state, 0, callHearts);
+
+  // Seat 1 leads Q-clubs -> Seat 2 (void in trump) sloughing 10-hearts onto enemy/unknown lead is blunder
+  // Make Seat 0 (Picker!) lead Q-clubs so Seat 2 knows enemy is winning
+  const statePickerLead = {
+    ...state,
+    turnSeat: 0,
+    currentTrick: {
+      number: 1,
+      leadSeat: 0,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  let s = applyPlayCard(statePickerLead, 0, 'Q-spades');
+  s = applyPlayCard(s, 1, '9-diamonds');
+  const blunderRev = evaluateHumanDecision(s, {
+    type: 'play-card',
+    seat: 2,
+    cardId: '10-hearts',
+  });
+  assert.ok(blunderRev);
+  assert.equal(blunderRev.classification, 'blunder');
+});
+
+test('PlayerGameView enforces clockwise seating and hidden partner/bury visibility', () => {
+  const players = createDefaultPlayers(5, 'medium');
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    rng: createSeededRng(1234),
+  });
+
+  state = applyPickDecision(state, 0, true);
+  const hand0 = state.hands[0];
+  state = applyBury(state, 0, [hand0[hand0.length - 1].id, hand0[hand0.length - 2].id]);
+  const callOpt = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call',
+  )!;
+  state = applyCallDecision(state, 0, callOpt);
+
+  const view2 = createPlayerView(state, 2);
+  assert.deepEqual(view2.opponentSeats, [3, 4, 0, 1]);
+  assert.equal(view2.canSeeBuried, false);
+  assert.equal(view2.canSeePartner, state.partnerSeat === 2);
+
+  const view0 = createPlayerView(state, 0);
+  assert.deepEqual(view0.opponentSeats, [1, 2, 3, 4]);
+  assert.equal(view0.canSeeBuried, true);
+});
+
+test('LocalMatchTransport supports Pass & Play handoffs and full zero-sum dispatchGameAction', () => {
+  const basePlayers = createDefaultPlayers(3, 'medium');
+  const passPlayers = createPassAndPlayPlayers(basePlayers, [0, 1]);
+  assert.equal(passPlayers[0].isHuman, true);
+  assert.equal(passPlayers[1].isHuman, true);
+  assert.equal(passPlayers[2].isHuman, false);
+
+  const transport = new LocalMatchTransport(
+    {
+      mode: 'pass-and-play',
+      players: passPlayers,
+      rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 },
+      localSeats: [0, 1],
+    },
+    2, // dealer seat 2 -> seat 0 acts first
+  );
+
+  assert.equal(transport.capabilities.supportsCoachLive, false);
+  assert.equal(transport.getPendingHandoffSeat(), 0);
+  transport.confirmHandoff(0);
+  assert.equal(transport.getPendingHandoffSeat(), null);
+
+  // Seat 0 passes -> turn passes to Seat 1 (another human!) -> handoff curtain must activate
+  transport.dispatch({ type: 'pick', seat: 0, pick: false });
+  assert.equal(transport.getPendingHandoffSeat(), 1);
+  assert.equal(transport.getViewerSeat(), 1);
+  transport.confirmHandoff(1);
+  assert.equal(transport.getPendingHandoffSeat(), null);
+
+  // Finish hand via dispatchGameAction
+  let s = transport.getState();
+  s = dispatchGameAction(s, { type: 'pick', seat: 1, pick: true });
+  s = dispatchGameAction(s, {
+    type: 'bury',
+    seat: 1,
+    cardIds: [s.hands[1][0].id, s.hands[1][1].id],
+  });
+  while (s.phase !== 'hand-over') {
+    if (s.phase === 'trick-over') {
+      s = dispatchGameAction(s, { type: 'advance-trick' });
+    } else if (s.phase === 'playing') {
+      const legal = getLegalPlays(s, s.turnSeat);
+      s = dispatchGameAction(s, {
+        type: 'play-card',
+        seat: s.turnSeat,
+        cardId: legal[0].id,
+      });
+    }
+  }
+  assert.ok(s.lastHandResult);
+  assert.equal(
+    s.lastHandResult.seatDeltas.reduce((a, b) => a + b, 0),
+    0,
+  );
+  transport.dispose();
+});
+
+test('getSuitColors defaults to 4-color and switches cleanly to 2-color classic', () => {
+  const fourColor = getSuitColors();
+  assert.equal(fourColor, SUIT_COLORS);
+  assert.equal(fourColor.clubs.primary, '#15803D');
+  assert.equal(fourColor.diamonds.primary, '#2563EB');
+
+  const twoColor = getSuitColors('2-color');
+  assert.equal(twoColor, SUIT_COLORS_2);
+  assert.equal(twoColor.clubs.primary, twoColor.spades.primary);
+  assert.equal(twoColor.diamonds.primary, twoColor.hearts.primary);
+});
+
+test('evaluateHandStrength and picking advice format suit symbols cleanly without zero-clutter', () => {
+  const handIds: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'A-diamonds',
+    'A-hearts',
+    '10-clubs',
+    '7-clubs',
+  ];
+  const hand = handIds.map(getCard);
+  const evalRes = evaluateHandStrength(hand, 5);
+
+  assert.equal(evalRes.summary, '3 trump: Q♣ Q♠ A♦ · A♥ · void in ♠ Spades');
+  assert.deepEqual(evalRes.diamonds, ['A-diamonds']);
+  assert.ok(!evalRes.summary.includes('0J'));
+  assert.ok(!evalRes.summary.includes('0 fail'));
+
+  const otherHands: CardId[][] = [
+    ['9-clubs', '8-clubs', 'K-clubs', '9-spades', '8-spades', '7-spades'],
+    ['Q-hearts', 'J-clubs', 'K-hearts', '9-hearts', '8-hearts', '7-hearts'],
+    ['Q-diamonds', 'J-spades', '10-diamonds', 'K-diamonds', 'A-spades', '10-spades'],
+    ['J-hearts', 'J-diamonds', '9-diamonds', '8-diamonds', 'A-clubs', 'K-spades'],
+  ];
+  const blindIds: CardId[] = ['7-diamonds', '10-hearts'];
+  const players = createDefaultPlayers(5, 'medium');
+  const state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [hand, ...otherHands.map((h) => h.map(getCard))],
+      blind: blindIds.map(getCard),
+    },
+  });
+
+  const advice = getStrategicAdvice(state, 0);
+  assert.ok(advice);
+  assert.ok(advice.badges && advice.badges.length >= 4);
+  assert.ok(advice.badges.some((b) => b.label === 'Q♣' && b.tone === 'clubs'));
+  assert.ok(advice.badges.some((b) => b.label === 'A♦' && b.tone === 'diamonds'));
+  assert.ok(!advice.badges.some((b) => b.label === '1♦'));
+  assert.ok(advice.badges.some((b) => b.label === 'Void ♠ Spades' && b.tone === 'spades'));
+});
+
+test('evaluateHandStrength and picking advice show actual diamond ranks instead of count♦', () => {
+  const players = createDefaultPlayers(5, 'medium');
+
+  const singleDiamondHandIds: CardId[] = [
+    '9-diamonds',
+    '8-clubs',
+    'K-spades',
+    '8-spades',
+    '10-hearts',
+    'K-hearts',
+  ];
+  const singleDiamondHand = singleDiamondHandIds.map(getCard);
+  const singleEval = evaluateHandStrength(singleDiamondHand, 5);
+  assert.deepEqual(singleEval.diamonds, ['9-diamonds']);
+  assert.equal(singleEval.summary, '1 trump: 9♦');
+
+  const singleState = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        singleDiamondHand,
+        (['Q-clubs', 'J-clubs', 'A-clubs', '10-clubs', 'K-clubs', '9-clubs'] as CardId[]).map(getCard),
+        (['7-clubs', 'Q-spades', 'J-spades', 'A-spades', '10-spades', '9-spades'] as CardId[]).map(getCard),
+        (['7-spades', 'Q-hearts', 'J-hearts', 'A-hearts', '9-hearts', '8-hearts'] as CardId[]).map(getCard),
+        (['7-hearts', 'Q-diamonds', 'J-diamonds', 'A-diamonds', '10-diamonds', 'K-diamonds'] as CardId[]).map(getCard),
+      ],
+      blind: (['8-diamonds', '7-diamonds'] as CardId[]).map(getCard),
+    },
+  });
+
+  const singleAdvice = getStrategicAdvice(singleState, 0);
+  assert.ok(singleAdvice);
+  assert.ok(singleAdvice.detail.includes('1 trump: 9♦'));
+  assert.ok(!singleAdvice.detail.includes('1♦'));
+  assert.ok(singleAdvice.badges?.some((b) => b.label === '9♦' && b.tone === 'diamonds'));
+  assert.ok(!singleAdvice.badges?.some((b) => b.label === '1♦'));
+
+  const multiDiamondHandIds: CardId[] = [
+    '7-diamonds',
+    'A-diamonds',
+    '9-diamonds',
+    '8-clubs',
+    'K-spades',
+    '10-hearts',
+  ];
+  const multiDiamondHand = multiDiamondHandIds.map(getCard);
+  const multiEval = evaluateHandStrength(multiDiamondHand, 5);
+  assert.deepEqual(multiEval.diamonds, ['A-diamonds', '9-diamonds', '7-diamonds']);
+  assert.equal(multiEval.summary, '3 trump: A♦ 9♦ 7♦');
+
+  const multiState = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        multiDiamondHand,
+        (['Q-clubs', 'J-clubs', 'A-clubs', '10-clubs', 'K-clubs', '9-clubs'] as CardId[]).map(getCard),
+        (['7-clubs', 'Q-spades', 'J-spades', 'A-spades', '10-spades', '9-spades'] as CardId[]).map(getCard),
+        (['8-spades', '7-spades', 'Q-hearts', 'J-hearts', 'A-hearts', 'K-hearts'] as CardId[]).map(getCard),
+        (['9-hearts', '8-hearts', '7-hearts', 'Q-diamonds', 'J-diamonds', '10-diamonds'] as CardId[]).map(getCard),
+      ],
+      blind: (['K-diamonds', '8-diamonds'] as CardId[]).map(getCard),
+    },
+  });
+
+  const multiAdvice = getStrategicAdvice(multiState, 0);
+  assert.ok(multiAdvice);
+  assert.ok(multiAdvice.badges?.some((b) => b.label === 'A♦' && b.tone === 'diamonds'));
+  assert.ok(multiAdvice.badges?.some((b) => b.label === '9♦' && b.tone === 'diamonds'));
+  assert.ok(multiAdvice.badges?.some((b) => b.label === '7♦' && b.tone === 'diamonds'));
+  assert.ok(!multiAdvice.badges?.some((b) => b.label === '3♦'));
+});
+
+test('Heritage tier ladder orders Backyard through Supper Club with valid bot ranges and no Grandmaster copy', () => {
+  assert.deepEqual(
+    BOT_TIERS.map((t) => t.id),
+    ['backyard', 'garage', 'basement', 'bar', 'supper-club'],
+  );
+
+  for (const tier of BOT_TIERS) {
+    assert.ok(tier.heritageTitle.length > 0);
+    assert.ok(tier.description.length > 0);
+    const tierBots = BOT_CATALOG.filter((b) => b.tier === tier.id);
+    assert.equal(tierBots.length, 2, `Expected 2 bots in tier ${tier.id}`);
+    for (const bot of tierBots) {
+      assert.ok(
+        bot.rating >= tier.minRating && bot.rating <= tier.maxRating,
+        `Bot ${bot.id} rating ${bot.rating} outside ${tier.minRating}-${tier.maxRating}`,
+      );
+      assert.equal(getTierForRating(bot.rating).id, tier.id);
+    }
+  }
+
+  assert.equal(getTierForRating(400).id, 'backyard');
+  assert.equal(getTierForRating(899).id, 'backyard');
+  assert.equal(getNextTierForRating(899)?.id, 'garage');
+
+  assert.equal(getTierForRating(900).id, 'garage');
+  assert.equal(getTierForRating(1200).id, 'garage');
+  assert.equal(getTierForRating(1299).id, 'garage');
+  assert.equal(getNextTierForRating(1200)?.id, 'basement');
+
+  assert.equal(getTierForRating(1300).id, 'basement');
+  assert.equal(getTierForRating(1649).id, 'basement');
+  assert.equal(getNextTierForRating(1649)?.id, 'bar');
+
+  assert.equal(getTierForRating(1650).id, 'bar');
+  assert.equal(getTierForRating(1999).id, 'bar');
+  assert.equal(getNextTierForRating(1999)?.id, 'supper-club');
+
+  assert.equal(getTierForRating(2000).id, 'supper-club');
+  assert.equal(getTierForRating(2200).id, 'supper-club');
+  assert.equal(getTierForRating(2600).id, 'supper-club');
+  assert.equal(getNextTierForRating(2000), null);
+  assert.equal(getNextTierForRating(2600), null);
+
+  for (const bot of BOT_CATALOG) {
+    assert.ok(bot.fullName.trim().length > 0, `Missing fullName for ${bot.id}`);
+    assert.ok(!/grandmaster/i.test(bot.bio), `Unexpected Grandmaster in ${bot.id} bio`);
+    assert.ok(
+      !/grandmaster/i.test(bot.playstyleLabel),
+      `Unexpected Grandmaster in ${bot.id} playstyleLabel`,
+    );
+  }
+
+  const expectedFullNames = new Map(BOT_CATALOG.map((b) => [b.name, b.fullName]));
+  assert.equal(expectedFullNames.get('Karl'), 'Karl der Große');
+  assert.equal(expectedFullNames.get('Tim'), 'Tim Bechwar');
+  assert.equal(expectedFullNames.get('Loren'), 'Loren Bonlender');
+  assert.equal(expectedFullNames.get('Merlin'), 'Merlin Kienest');
+  assert.equal(expectedFullNames.get('Danny'), 'Danny Schmidt');
+
+  const perfectReview = summarizeHandReview(0, [
+    {
+      id: 'm1',
+      seat: 0,
+      phase: 'picking',
+      trickNumber: 0,
+      playerActionLabel: 'Pick',
+      bestActionLabel: 'Pick',
+      classification: 'best',
+      accuracyScore: 100,
+      coachComment: 'Strong pick.',
+    },
+  ]);
+  assert.equal(perfectReview.accuracy, 100);
+  assert.ok(!/grandmaster/i.test(perfectReview.coachSummary));
+  assert.ok(perfectReview.coachSummary.includes('Supper Club Obermeister'));
+});
+
+test('getPlayerHandSlots keeps card slot positions stable as cards are played through hand-over', () => {
+  const players = createDefaultPlayers(5, 'medium');
+  const rng = createSeededRng(2026);
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+    dealerSeat: 4,
+    rng,
+  });
+
+  // Pick seat 0, bury 2 cards, and call / go alone
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, [state.hands[0][6].id, state.hands[0][7].id]);
+  const callOpts = getCallableOptions(state.hands[0], state.rules, state.buried);
+  state = applyCallDecision(state, 0, callOpts[0]);
+
+  const initialSlots = getPlayerHandSlots(state, 0);
+  const expectedOrder = state.hands[0].map((c) => c.id);
+  assert.equal(initialSlots.length, 6);
+  assert.deepEqual(
+    initialSlots.map((s) => s.card.id),
+    expectedOrder,
+  );
+  assert.ok(initialSlots.every((s) => !s.played));
+
+  // Play a middle card on seat 0's turn and verify slot order is preserved
+  const firstPlayId = getLegalPlays(state, 0)[Math.min(2, getLegalPlays(state, 0).length - 1)].id;
+  state = applyPlayCard(state, 0, firstPlayId);
+  const midTrickSlots = getPlayerHandSlots(state, 0);
+  assert.deepEqual(
+    midTrickSlots.map((s) => s.card.id),
+    expectedOrder,
+  );
+  assert.deepEqual(
+    midTrickSlots.map((s) => s.played),
+    expectedOrder.map((id) => id === firstPlayId),
+  );
+
+  // Finish the entire hand and verify all 6 slots remain in place marked played
+  while (state.phase !== 'hand-over') {
+    if (state.phase === 'trick-over') {
+      state = dispatchGameAction(state, { type: 'advance-trick' });
+    } else {
+      const seat = state.turnSeat;
+      const legal = getLegalPlays(state, seat);
+      state = applyPlayCard(state, seat, legal[0].id);
+    }
+  }
+
+  assert.equal(state.hands[0].length, 0);
+  const finalSlots = getPlayerHandSlots(state, 0);
+  assert.deepEqual(
+    finalSlots.map((s) => s.card.id),
+    expectedOrder,
+  );
+  assert.ok(finalSlots.every((s) => s.played));
+});
+
+test('Touching trumps (J♣ and J♠) are graded as Best equivalents with disguise note and highlighted together', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  // Seat 0 holds J♣, J♠, 7♦, A♠, 10♠, 7♣; picker is Seat 0
+  const hands: CardId[][] = [
+    ['J-clubs', 'J-spades', '7-diamonds', 'A-spades', '10-spades', '7-clubs'],
+    ['Q-clubs', 'Q-spades', 'A-clubs', '8-clubs', '9-clubs', 'K-clubs'],
+    ['Q-hearts', 'Q-diamonds', 'A-hearts', 'K-hearts', '9-hearts', '8-hearts'],
+    ['J-hearts', 'J-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds'],
+    ['9-spades', '8-spades', '7-spades', '10-hearts', '7-hearts', '10-clubs'],
+  ];
+  const blind: CardId[] = ['A-diamonds', 'K-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['A-diamonds', 'K-spades']);
+  const callOpt = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.suit === 'clubs',
+  )!;
+  state = applyCallDecision(state, 0, callOpt);
+
+  // Set up Seat 0 following on a 9♦ lead with J♣ and J♠ both winning
+  let playState = applyPlayCard(state, 0, '7-diamonds');
+  playState = applyPlayCard(playState, 1, 'Q-clubs');
+  playState = applyPlayCard(playState, 2, 'Q-hearts');
+  playState = applyPlayCard(playState, 3, '9-diamonds');
+  playState = applyPlayCard(playState, 4, '9-spades');
+  playState = advanceAfterTrick(playState);
+  // Trick 2: Seat 3 leads 8♦, Seat 4 plays 10♣, Seat 0 follows with [J♣, J♠]
+  playState = {
+    ...playState,
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 3,
+      leadEffectiveSuit: 'trump',
+      plays: [
+        { seat: 3, card: getCard('8-diamonds') },
+        { seat: 4, card: getCard('10-clubs') },
+      ],
+      winnerSeat: null,
+      points: 10,
+    },
+  };
+  const advice = getStrategicAdvice(playState, 0);
+  assert.ok(advice);
+  assert.ok(advice.recommendedAction?.type === 'play');
+  const recId = advice.recommendedAction.cardId;
+  assert.ok(recId === 'J-clubs' || recId === 'J-spades', `Expected J♣ or J♠, got ${recId}`);
+
+  const equivs = getEquivalentLegalPlays(playState, 0, getCard(recId));
+  assert.deepEqual(
+    new Set(equivs.map((c) => c.id)),
+    new Set(['J-clubs', 'J-spades']),
+  );
+  assert.deepEqual(
+    new Set(advice.highlightedCardIds),
+    new Set(['J-clubs', 'J-spades']),
+  );
+
+  const otherId: CardId = recId === 'J-clubs' ? 'J-spades' : 'J-clubs';
+  const otherReview = evaluateHumanDecision(playState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: otherId,
+  });
+  assert.ok(otherReview);
+  assert.equal(otherReview.classification, 'best');
+  assert.equal(otherReview.accuracyScore, 100);
+  assert.equal(otherReview.bestActionLabel, otherReview.playerActionLabel);
+  assert.deepEqual(
+    new Set(otherReview.playContext?.equivalentBestCardIds),
+    new Set(['J-clubs', 'J-spades']),
+  );
+  if (otherId === 'J-spades') {
+    assert.ok(
+      otherReview.coachComment.includes('equivalent') &&
+        otherReview.coachComment.includes('disguise'),
+      otherReview.coachComment,
+    );
+  }
+});
+
+test('Played intervening cards bridge card equivalence (Q♣ & Q♥ once Q♠ is out)', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-hearts', '8-clubs', '9-clubs', '7-spades', '8-spades'],
+    ['Q-spades', 'A-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'],
+    ['Q-diamonds', 'J-clubs', 'J-spades', 'A-hearts', 'K-hearts', '9-hearts'],
+    ['J-hearts', 'J-diamonds', '10-diamonds', 'A-clubs', '10-clubs', 'K-clubs'],
+    ['10-spades', 'K-spades', '9-spades', '10-hearts', '8-hearts', '7-hearts'],
+  ];
+  const blind: CardId[] = ['7-clubs', 'A-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-clubs', 'A-spades']);
+  const callOpt = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.suit === 'clubs',
+  )!;
+  state = applyCallDecision(state, 0, callOpt);
+
+  // Before Q♠ is out: Seat 0 leads trump — Q♣ and Q♥ are NOT equivalent
+  const beforeEquivs = getEquivalentLegalPlays(state, 0, getCard('Q-clubs'));
+  assert.deepEqual(
+    beforeEquivs.map((c) => c.id),
+    ['Q-clubs'],
+  );
+
+  // Simulate Trick 1 where Q♠ was already played in completedTricks
+  const stateAfterQS = {
+    ...state,
+    hands: state.hands.map((h, idx) =>
+      idx === 1 ? h.filter((c) => c.id !== 'Q-spades') : h,
+    ),
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 1,
+        leadEffectiveSuit: 'trump' as const,
+        plays: [
+          { seat: 1, card: getCard('Q-spades') },
+          { seat: 2, card: getCard('J-spades') },
+          { seat: 3, card: getCard('J-diamonds') },
+          { seat: 4, card: getCard('7-hearts') },
+          { seat: 0, card: getCard('8-spades') },
+        ],
+        winnerSeat: 1,
+        points: 7,
+      },
+    ],
+    currentTrick: {
+      number: 2,
+      leadSeat: 0,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+
+  const afterEquivs = getEquivalentLegalPlays(stateAfterQS, 0, getCard('Q-clubs'));
+  assert.deepEqual(
+    new Set(afterEquivs.map((c) => c.id)),
+    new Set(['Q-clubs', 'Q-hearts']),
+  );
+
+  const qhReview = evaluateHumanDecision(stateAfterQS, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-hearts',
+  });
+  assert.ok(qhReview);
+  assert.equal(qhReview.classification, 'best');
+  assert.equal(qhReview.accuracyScore, 100);
+  assert.ok(qhReview.coachComment.includes('Q♠'), qhReview.coachComment);
+});
+
+test('Equivalence respects hidden partner reveal cards and point differences', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-diamonds', 'J-clubs', 'J-hearts', 'J-diamonds', 'A-clubs', '7-clubs'],
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'J-spades', 'A-spades', 'K-spades'],
+    ['A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'],
+    ['10-clubs', 'K-clubs', '9-clubs', '8-clubs', '10-spades', '9-spades'],
+    ['A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts'],
+  ];
+  const blind: CardId[] = ['8-spades', '7-spades'];
+
+  // Jack of Diamonds mode: seat 1 picks and holds J♦? No, seat 0 holds J♦!
+  let jdState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' },
+    dealerSeat: 0,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  jdState = applyPickDecision(jdState, 1, true);
+  jdState = applyBury(jdState, 1, ['8-spades', '7-spades']);
+  // Seat 1 leads Q♣; J♠ is in Seat 1's hand? Move J♠ to completedTricks so J♥ and J♦ are touching
+  jdState = {
+    ...jdState,
+    hands: jdState.hands.map((h, i) =>
+      i === 1 ? h.filter((c) => c.id !== 'J-spades') : h,
+    ),
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 1,
+        leadEffectiveSuit: 'trump',
+        plays: [{ seat: 1, card: getCard('J-spades') }],
+        winnerSeat: 1,
+        points: 2,
+      },
+    ],
+    turnSeat: 0,
+    partnerRevealed: false,
+    currentTrick: {
+      number: 2,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 1, card: getCard('Q-clubs') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+
+  // While partner is NOT revealed, J♦ (calledPartnerCardId) must NOT be treated as equivalent to J♥
+  // (J♣ is bridged to J♥ because J♠ is already out, while J♦ stays excluded)
+  const hiddenEquivs = getEquivalentLegalPlays(jdState, 0, getCard('J-hearts'));
+  assert.deepEqual(
+    new Set(hiddenEquivs.map((c) => c.id)),
+    new Set(['J-hearts', 'J-clubs']),
+  );
+
+  // Q♦ (3 pts) and J♣ (2 pts) have different point values -> NOT equivalent
+  const pointDiffEquivs = getEquivalentLegalPlays(jdState, 0, getCard('Q-diamonds'));
+  assert.deepEqual(
+    pointDiffEquivs.map((c) => c.id),
+    ['Q-diamonds'],
+  );
+
+  // Once partner IS revealed, J♥, J♣, and J♦ become equivalent (J♠ is out, same 2 pts, all lose to Q♣)
+  const revealedState = { ...jdState, partnerRevealed: true };
+  const revealedEquivs = getEquivalentLegalPlays(revealedState, 0, getCard('J-hearts'));
+  assert.deepEqual(
+    new Set(revealedEquivs.map((c) => c.id)),
+    new Set(['J-hearts', 'J-clubs', 'J-diamonds']),
+  );
+});
+
+test('Forced 10 shed does not say duck cheaply and confirmed enemy lead triggers winning over 10-dump', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  // Seat 0 holds only [A♣, 10♣] in clubs (plus trumps) and Clubs is led by Seat 1 (Picker) with A♣?
+  // Better: Seat 1 (Picker) leads Q♣ (trump) and Seat 2 holds only [A♦, 10♦] in trump!
+  const hands: CardId[][] = [
+    ['Q-spades', 'J-clubs', 'K-diamonds', '9-diamonds', '8-hearts', '7-hearts'],
+    ['Q-clubs', 'Q-hearts', 'J-spades', '7-spades', '8-spades', '9-clubs'],
+    ['A-diamonds', '10-diamonds', '9-hearts', '7-clubs', 'K-clubs', '8-clubs'],
+    ['Q-diamonds', 'J-hearts', 'A-hearts', 'A-spades', 'K-spades', '9-spades'],
+    ['J-diamonds', '8-diamonds', '10-hearts', 'K-hearts', '10-clubs', 'A-clubs'],
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 0,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['7-diamonds', '10-spades']);
+  const callOpt = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.suit === 'clubs',
+  )!;
+  state = applyCallDecision(state, 1, callOpt);
+  // Seat 1 (Picker) leads Q♣ -> Seat 2 (Defender, holds only A♦ and 10♦ in trump) is forced to shed 10♦
+  state = applyPlayCard(state, 1, 'Q-clubs');
+
+  const advice = getStrategicAdvice(state, 2);
+  assert.ok(advice);
+  assert.ok(advice.recommendedAction?.type === 'play');
+  assert.equal(advice.recommendedAction.cardId, '10-diamonds');
+  assert.equal(advice.tacticTag, 'Forced Shed');
+  assert.ok(!/duck cheaply|Duck Safely/i.test(advice.detail), advice.detail);
+
+  const forcedTenReview = evaluateHumanDecision(state, {
+    type: 'play-card',
+    seat: 2,
+    cardId: '10-diamonds',
+  });
+  assert.ok(forcedTenReview);
+  assert.equal(forcedTenReview.classification, 'best');
+  assert.ok(!/duck cheaply/i.test(forcedTenReview.coachComment), forcedTenReview.coachComment);
+
+  // Also verify confirmed enemy lead does not voluntarily dump 10♦ when Q♣ can win:
+  // Seat 0 holds [Q♣, 10♦], Seat 1 (Picker = confirmed enemy) leads J♣
+  const enemyLeadState = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('Q-clubs'), getCard('10-diamonds')] : h,
+    ),
+    turnSeat: 0,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump' as const,
+      plays: [{ seat: 1, card: getCard('J-clubs') }],
+      winnerSeat: null,
+      points: 2,
+    },
+  };
+  const choice = choosePlayCard(enemyLeadState, 0, players[0].personality, () => 0.5);
+  assert.equal(choice, 'Q-clubs');
+});
+
+test('Play review captures playContext and buildTrickReviewSnapshot replays exact trick with fallback', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const rng = createSeededRng(777);
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+    dealerSeat: 4,
+    rng,
+  });
+
+  const entries: MoveReviewEntry[] = [];
+  while (state.phase !== 'hand-over') {
+    if (state.phase === 'trick-over') {
+      state = advanceAfterTrick(state);
+      continue;
+    }
+    const seat = state.turnSeat;
+    if (state.phase === 'picking') {
+      const pick = seat === 0;
+      const action = { type: 'pick' as const, seat, pick };
+      if (seat === 0) {
+        const rev = evaluateHumanDecision(state, action);
+        if (rev) entries.push(rev);
+      }
+      state = applyPickDecision(state, seat, pick);
+    } else if (state.phase === 'burying') {
+      const cardIds: [CardId, CardId] = [state.hands[seat][6].id, state.hands[seat][7].id];
+      const action = { type: 'bury' as const, seat, cardIds };
+      if (seat === 0) {
+        const rev = evaluateHumanDecision(state, action);
+        if (rev) entries.push(rev);
+      }
+      state = applyBury(state, seat, cardIds);
+    } else if (state.phase === 'calling') {
+      const opt = getCallableOptions(state.hands[seat], state.rules, state.buried)[0];
+      const action = { type: 'call' as const, seat, option: opt };
+      if (seat === 0) {
+        const rev = evaluateHumanDecision(state, action);
+        if (rev) entries.push(rev);
+      }
+      state = applyCallDecision(state, seat, opt);
+    } else if (state.phase === 'playing') {
+      const cardId = choosePlayCard(state, seat, players[seat].personality, rng);
+      const action = { type: 'play-card' as const, seat, cardId };
+      if (seat === 0) {
+        const rev = evaluateHumanDecision(state, action);
+        if (rev) entries.push(rev);
+      }
+      state = applyPlayCard(state, seat, cardId);
+    }
+  }
+
+  const trickEntries = entries.filter((e) => e.phase === 'playing');
+  assert.equal(trickEntries.length, 6);
+  for (const e of trickEntries) {
+    assert.ok(e.playContext, `Expected playContext on trick ${e.trickNumber}`);
+    assert.equal(e.playContext.handBeforeIds.length, 7 - e.trickNumber);
+    assert.ok(e.playContext.legalPlayIds.includes(e.playContext.playedCardId));
+
+    const snap = buildTrickReviewSnapshot(state, e.trickNumber, e, 0);
+    assert.ok(snap);
+    assert.equal(snap.trickNumber, e.trickNumber);
+    assert.equal(snap.plays.length, 5);
+    assert.equal(snap.playsBefore.length, e.playContext.playsBefore.length);
+    assert.equal(snap.trickPointsBefore, e.playContext.trickPointsBefore);
+    assert.ok(snap.handAtDecision && snap.handAtDecision.length === e.playContext.handBeforeIds.length);
+    assert.equal(
+      snap.handAtDecision.filter((c) => c.isPlayed).length,
+      1,
+    );
+
+    // Legacy fallback when playContext is omitted
+    const legacyEntry: MoveReviewEntry = { ...e, playContext: undefined };
+    const legacySnap = buildTrickReviewSnapshot(state, e.trickNumber, legacyEntry, 0);
+    assert.ok(legacySnap);
+    assert.equal(legacySnap.playsBefore.length, e.playContext.playsBefore.length);
+    assert.equal(legacySnap.trickPointsBefore, e.playContext.trickPointsBefore);
+    assert.equal(legacySnap.handAtDecision, null);
+  }
+});
+
+test('Burning a higher non-equivalent trump under Picker is flagged as a blunder (while equivalent Queens stay best)', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-hearts', '9-diamonds', 'A-spades', '10-spades', '8-spades', '7-spades'], // seat 0 (defender)
+    ['Q-clubs', 'J-clubs', 'A-diamonds', '10-diamonds', '8-clubs', '9-clubs'], // seat 1 (picker)
+    ['Q-diamonds', 'J-spades', 'J-hearts', '7-hearts', '8-hearts', '9-hearts'], // seat 2
+    ['J-diamonds', '8-diamonds', '7-diamonds', 'K-hearts', '10-hearts', 'A-hearts'], // seat 3
+    ['Q-spades', 'K-diamonds', 'K-clubs', '10-clubs', 'A-clubs', '9-spades'], // seat 4
+  ];
+  const blind: CardId[] = ['7-clubs', 'K-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 0, // seat 1 acts first
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['7-clubs', 'K-spades']);
+  const callClubs = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.suit === 'clubs',
+  )!;
+  state = applyCallDecision(state, 1, callClubs);
+
+  // Picker (seat 1) leads Q♣ (or Q♠); seat 0 holds Q♥ and 9♦ and burns Q♥
+  const stateQClubsLead = applyPlayCard(state, 1, 'Q-clubs');
+  const qhState = {
+    ...stateQClubsLead,
+    turnSeat: 0,
+    currentTrick: {
+      ...stateQClubsLead.currentTrick,
+      plays: [{ seat: 1, card: getCard('Q-clubs') }],
+    },
+  };
+  const qhUnderQClubs = evaluateHumanDecision(qhState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-hearts',
+  });
+  assert.ok(qhUnderQClubs);
+  assert.equal(qhUnderQClubs.classification, 'blunder');
+  assert.ok(qhUnderQClubs.accuracyScore <= 15);
+  assert.ok(qhUnderQClubs.coachComment.includes('Play 9♦'), qhUnderQClubs.coachComment);
+
+  // Same when Picker leads Q♠
+  const qhUnderQSpadesState = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 1 ? h.map((c) => (c.id === 'Q-clubs' ? getCard('Q-spades') : c)) : h,
+    ),
+    turnSeat: 0,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump' as const,
+      plays: [{ seat: 1, card: getCard('Q-spades') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const qhUnderQSpades = evaluateHumanDecision(qhUnderQSpadesState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-hearts',
+  });
+  assert.ok(qhUnderQSpades);
+  assert.equal(qhUnderQSpades.classification, 'blunder');
+
+  // Burning J♣ over 9♦, J♣ over J♦ (with J♠/J♥ unseen), and non-equivalent 9♦ over 7♦ under Picker's Q♣ -> blunder
+  const jcVs9dState = {
+    ...qhState,
+    hands: qhState.hands.map((h, i) =>
+      i === 0 ? [getCard('J-clubs'), getCard('9-diamonds')] : h,
+    ),
+  };
+  assert.equal(
+    evaluateHumanDecision(jcVs9dState, { type: 'play-card', seat: 0, cardId: 'J-clubs' })
+      ?.classification,
+    'blunder',
+  );
+
+  const jcVsJdState = {
+    ...qhState,
+    hands: qhState.hands.map((h, i) =>
+      i === 0 ? [getCard('J-clubs'), getCard('J-diamonds')] : h,
+    ),
+  };
+  assert.equal(
+    evaluateHumanDecision(jcVsJdState, { type: 'play-card', seat: 0, cardId: 'J-clubs' })
+      ?.classification,
+    'blunder',
+  );
+
+  const d9VsD7State = {
+    ...qhState,
+    hands: qhState.hands.map((h, i) =>
+      i === 0 ? [getCard('9-diamonds'), getCard('7-diamonds')] : h,
+    ),
+  };
+  assert.equal(
+    evaluateHumanDecision(d9VsD7State, { type: 'play-card', seat: 0, cardId: '9-diamonds' })
+      ?.classification,
+    'blunder',
+  );
+
+  // Holding ONLY touching Q♠ and Q♥ under Picker's Q♣ -> playing either is still 'best' (100%)
+  const touchingQueensState = {
+    ...qhState,
+    hands: qhState.hands.map((h, i) =>
+      i === 0 ? [getCard('Q-spades'), getCard('Q-hearts')] : h,
+    ),
+  };
+  const qsReview = evaluateHumanDecision(touchingQueensState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-spades',
+  });
+  const qhEquivReview = evaluateHumanDecision(touchingQueensState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-hearts',
+  });
+  assert.equal(qsReview?.classification, 'best');
+  assert.equal(qsReview?.accuracyScore, 100);
+  assert.equal(qhEquivReview?.classification, 'best');
+  assert.equal(qhEquivReview?.accuracyScore, 100);
+
+  // Holding Q♥ and J♦ under Picker's Q♣ -> Coach recommends J♦, playing Q♥ is blunder
+  const qhVsJdState = {
+    ...qhState,
+    hands: qhState.hands.map((h, i) =>
+      i === 0 ? [getCard('Q-hearts'), getCard('J-diamonds')] : h,
+    ),
+  };
+  const jdAdvice = getStrategicAdvice(qhVsJdState, 0);
+  assert.ok(jdAdvice?.recommendedAction?.type === 'play');
+  assert.equal(jdAdvice.recommendedAction.cardId, 'J-diamonds');
+  const qhOverJdReview = evaluateHumanDecision(qhVsJdState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-hearts',
+  });
+  assert.equal(qhOverJdReview?.classification, 'blunder');
+
+  // Holding K♦ and 9♦ under Picker's Q♣ -> Coach recommends 9♦, playing K♦ is blunder
+  const kdVs9dState = {
+    ...qhState,
+    hands: qhState.hands.map((h, i) =>
+      i === 0 ? [getCard('K-diamonds'), getCard('9-diamonds')] : h,
+    ),
+  };
+  const d9Advice = getStrategicAdvice(kdVs9dState, 0);
+  assert.ok(d9Advice?.recommendedAction?.type === 'play');
+  assert.equal(d9Advice.recommendedAction.cardId, '9-diamonds');
+  const kdOver9dReview = evaluateHumanDecision(kdVs9dState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'K-diamonds',
+  });
+  assert.equal(kdOver9dReview?.classification, 'blunder');
+
+  // Under-trumping with a Queen when void in a fail suit -> blunder
+  const underTrumpState = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('Q-hearts'), getCard('7-spades')] : h,
+    ),
+    turnSeat: 0,
+    currentTrick: {
+      number: 1,
+      leadSeat: 2,
+      leadEffectiveSuit: 'clubs' as const,
+      plays: [
+        { seat: 2, card: getCard('9-clubs') },
+        { seat: 1, card: getCard('Q-clubs') },
+      ],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const underTrumpReview = evaluateHumanDecision(underTrumpState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-hearts',
+  });
+  assert.equal(underTrumpReview?.classification, 'blunder');
+
+  // Overtaking an ally's Q♠ with Q♣ while holding 9♦ -> mistake (Queen overkill)
+  const allyOverkillState = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('Q-clubs'), getCard('9-diamonds')] : h,
+    ),
+    turnSeat: 0,
+    partnerRevealed: true,
+    currentTrick: {
+      number: 1,
+      leadSeat: 2,
+      leadEffectiveSuit: 'trump' as const,
+      plays: [
+        { seat: 2, card: getCard('Q-spades') }, // defender ally (picker is seat 1, partner is seat 3)
+      ],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const overkillReview = evaluateHumanDecision(allyOverkillState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'Q-clubs',
+  });
+  assert.equal(overkillReview?.classification, 'mistake');
+  assert.ok(overkillReview?.coachComment.includes('Overkill'), overkillReview?.coachComment);
+});

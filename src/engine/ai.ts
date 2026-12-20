@@ -1,0 +1,1376 @@
+import { BOT_CATALOG, createPlayerFromBot } from './bots';
+import { formatCardShort, formatSuitWithSymbol, MASTER_DECK, TRUMP_CARDS_DESC } from './cards';
+import {
+  compareCardsInTrick,
+  getCallableOptions,
+  getLegalPlays,
+  getTrickWinningPlay,
+} from './rules';
+import {
+  AIPersonality,
+  AIPersonalityPreset,
+  CallOption,
+  Card,
+  CardId,
+  Difficulty,
+  EffectiveSuit,
+  FailSuit,
+  GameState,
+  PlayerConfig,
+  PlayerCount,
+} from './types';
+
+export interface PresetDefinition {
+  id: Exclude<AIPersonalityPreset, 'custom'>;
+  name: string;
+  tagline: string;
+  riskAppetite: number;
+  goAloneTendency: number;
+  schmearAggression: number;
+  trumpAggression: number;
+}
+
+export const PERSONALITY_PRESETS: readonly PresetDefinition[] = [
+  {
+    id: 'maverick',
+    name: 'Maverick',
+    tagline: 'Risk-taker who loves going it alone and cracking.',
+    riskAppetite: 88,
+    goAloneTendency: 86,
+    schmearAggression: 80,
+    trumpAggression: 84,
+  },
+  {
+    id: 'bold',
+    name: 'Bold',
+    tagline: 'Aggressive picker who bleeds trump and pushes advantages.',
+    riskAppetite: 72,
+    goAloneTendency: 60,
+    schmearAggression: 70,
+    trumpAggression: 74,
+  },
+  {
+    id: 'balanced',
+    name: 'Tavern Balanced',
+    tagline: 'Textbook Wisconsin tavern strategy with measured risk.',
+    riskAppetite: 50,
+    goAloneTendency: 35,
+    schmearAggression: 55,
+    trumpAggression: 55,
+  },
+  {
+    id: 'cautious',
+    name: 'Cautious',
+    tagline: 'Waits for strong hands and prefers calling a partner.',
+    riskAppetite: 28,
+    goAloneTendency: 16,
+    schmearAggression: 40,
+    trumpAggression: 38,
+  },
+  {
+    id: 'rock',
+    name: 'Safe Rock',
+    tagline: 'Ultra-conservative—only picks monsters, rarely goes alone.',
+    riskAppetite: 12,
+    goAloneTendency: 5,
+    schmearAggression: 25,
+    trumpAggression: 22,
+  },
+];
+
+export function makePersonality(
+  preset: Exclude<AIPersonalityPreset, 'custom'>,
+  difficulty: Difficulty = 'medium',
+): AIPersonality {
+  const def = PERSONALITY_PRESETS.find((p) => p.id === preset) ?? PERSONALITY_PRESETS[2];
+  return {
+    preset,
+    difficulty,
+    riskAppetite: def.riskAppetite,
+    goAloneTendency: def.goAloneTendency,
+    schmearAggression: def.schmearAggression,
+    trumpAggression: def.trumpAggression,
+  };
+}
+
+export function createDefaultPlayers(
+  playerCount: PlayerCount,
+  difficulty: Difficulty = 'medium',
+): PlayerConfig[] {
+  const seatBotIds = ['danny', 'klara', 'otto', 'greta'] as const;
+  const botProfiles = seatBotIds.map(
+    (id) => BOT_CATALOG.find((b) => b.id === id) ?? BOT_CATALOG[0],
+  );
+
+  const fullRoster: PlayerConfig[] = [
+    {
+      seat: 0,
+      id: 'local-human-0',
+      name: 'You',
+      isHuman: true,
+      seatType: 'local-human',
+      avatar: '★',
+      avatarId: 'human-classic',
+      rating: 1200,
+      region: 'WI',
+      connectionStatus: 'connected',
+      personality: makePersonality('balanced', difficulty),
+    },
+    ...botProfiles.map((bot, idx) => createPlayerFromBot(idx + 1, bot, difficulty)),
+  ];
+  return fullRoster.slice(0, playerCount).map((p, idx) => ({ ...p, seat: idx }));
+}
+
+export interface HandEvaluation {
+  score: number;
+  trumpCount: number;
+  queenCount: number;
+  jackCount: number;
+  diamondCount: number;
+  failAceCount: number;
+  voidCount: number;
+  queens: CardId[];
+  jacks: CardId[];
+  diamonds: CardId[];
+  failAces: CardId[];
+  voidSuits: FailSuit[];
+  summary: string;
+}
+
+interface FastHandMetrics {
+  score: number;
+  trumpCount: number;
+  queenCount: number;
+  jackCount: number;
+  lowTrumpCount: number;
+  failAceCount: number;
+  voidCount: number;
+  hasQueenClubs: boolean;
+}
+
+/**
+ * Single-pass allocation-free hand evaluator on a 0..110+ picking scale.
+ */
+function computeHandMetrics(
+  hand: readonly Card[],
+  playerCount: PlayerCount,
+): FastHandMetrics {
+  let score = 0;
+  let trumpCount = 0;
+  let queenCount = 0;
+  let jackCount = 0;
+  let lowTrumpCount = 0;
+  let failAceCount = 0;
+  let hasQueenClubs = false;
+
+  let clubsCount = 0;
+  let spadesCount = 0;
+  let heartsCount = 0;
+  let clubsHasAce = false;
+  let spadesHasAce = false;
+  let heartsHasAce = false;
+
+  for (let i = 0; i < hand.length; i++) {
+    const c = hand[i];
+    if (c.isTrump) {
+      trumpCount++;
+      if (c.trumpOrder >= 11) {
+        queenCount++;
+        if (c.id === 'Q-clubs') hasQueenClubs = true;
+        score += 14 + (c.trumpOrder - 11) * 2.7;
+      } else if (c.trumpOrder >= 7) {
+        jackCount++;
+        score += 7 + (c.trumpOrder - 7) * 1.1;
+      } else {
+        lowTrumpCount++;
+        score += 3.5 + c.trumpOrder * 0.45;
+      }
+    } else {
+      if (c.rank === 'A') failAceCount++;
+      if (c.effectiveSuit === 'clubs') {
+        clubsCount++;
+        if (c.rank === 'A') clubsHasAce = true;
+      } else if (c.effectiveSuit === 'spades') {
+        spadesCount++;
+        if (c.rank === 'A') spadesHasAce = true;
+      } else if (c.effectiveSuit === 'hearts') {
+        heartsCount++;
+        if (c.rank === 'A') heartsHasAce = true;
+      }
+    }
+  }
+
+  const expectedTrumps = playerCount === 5 ? 3 : 5;
+  if (trumpCount >= expectedTrumps) {
+    score += (trumpCount - expectedTrumps + 1) * 6.5;
+  } else {
+    score -= (expectedTrumps - trumpCount) * 6;
+  }
+
+  score += failAceCount * 7.5;
+
+  let voidCount = 0;
+  if (clubsCount === 0) {
+    voidCount++;
+    score += 4.5;
+  } else if (clubsCount === 1 && !clubsHasAce) {
+    score += 2.5;
+  }
+  if (spadesCount === 0) {
+    voidCount++;
+    score += 4.5;
+  } else if (spadesCount === 1 && !spadesHasAce) {
+    score += 2.5;
+  }
+  if (heartsCount === 0) {
+    voidCount++;
+    score += 4.5;
+  } else if (heartsCount === 1 && !heartsHasAce) {
+    score += 2.5;
+  }
+
+  // In 3-player (10 cards, 1 vs 2), scale appropriately and require Queen control
+  if (playerCount === 3) {
+    score = score * 0.76 - (queenCount === 0 ? 5 : 0);
+  }
+
+  return {
+    score: Math.round(score),
+    trumpCount,
+    queenCount,
+    jackCount,
+    lowTrumpCount,
+    failAceCount,
+    voidCount,
+    hasQueenClubs,
+  };
+}
+
+/**
+ * Scores a hand's picking strength on a 0..110+ scale.
+ */
+export function evaluateHandStrength(
+  hand: readonly Card[],
+  playerCount: PlayerCount,
+): HandEvaluation {
+  const m = computeHandMetrics(hand, playerCount);
+
+  const queenCards: Card[] = [];
+  const jackCards: Card[] = [];
+  const diamondCards: Card[] = [];
+  const failAces: CardId[] = [];
+  const failCounts: Record<FailSuit, number> = { clubs: 0, spades: 0, hearts: 0 };
+
+  for (let i = 0; i < hand.length; i++) {
+    const c = hand[i];
+    if (c.isTrump) {
+      if (c.rank === 'Q') queenCards.push(c);
+      else if (c.rank === 'J') jackCards.push(c);
+      else diamondCards.push(c);
+    } else {
+      const fs = c.effectiveSuit as FailSuit;
+      failCounts[fs]++;
+      if (c.rank === 'A') failAces.push(c.id);
+    }
+  }
+
+  const byTrumpDesc = (a: Card, b: Card) => b.trumpOrder - a.trumpOrder;
+  queenCards.sort(byTrumpDesc);
+  jackCards.sort(byTrumpDesc);
+  diamondCards.sort(byTrumpDesc);
+
+  const queens = queenCards.map((c) => c.id);
+  const jacks = jackCards.map((c) => c.id);
+  const diamonds = diamondCards.map((c) => c.id);
+  const diamondCount = diamonds.length;
+
+  const voidSuits: FailSuit[] = (['clubs', 'spades', 'hearts'] as const).filter(
+    (s) => failCounts[s] === 0,
+  );
+
+  const trumpHoldings = [...queens, ...jacks, ...diamonds].map(formatCardShort);
+  const trumpDesc =
+    trumpHoldings.length > 0
+      ? `${m.trumpCount} trump: ${trumpHoldings.join(' ')}`
+      : `${m.trumpCount} trump`;
+
+  const parts: string[] = [trumpDesc];
+  if (failAces.length > 0) {
+    parts.push(failAces.map(formatCardShort).join(' '));
+  }
+  if (voidSuits.length > 0) {
+    parts.push(`void in ${voidSuits.map(formatSuitWithSymbol).join(' & ')}`);
+  }
+
+  return {
+    score: m.score,
+    trumpCount: m.trumpCount,
+    queenCount: m.queenCount,
+    jackCount: m.jackCount,
+    diamondCount,
+    failAceCount: m.failAceCount,
+    voidCount: m.voidCount,
+    queens,
+    jacks,
+    diamonds,
+    failAces,
+    voidSuits,
+    summary: parts.join(' · '),
+  };
+}
+
+export function decidePick(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+  rng: () => number = Math.random,
+): boolean {
+  const hand = state.hands[seat];
+  const m = computeHandMetrics(hand, state.rules.playerCount);
+
+  const passesSoFar = state.passedSeats.length;
+  const positionBonus = passesSoFar * 2.2;
+  const baseThreshold = 70 - personality.riskAppetite * 0.34;
+  const doublerAdj =
+    state.doublerMultiplier > 1 ? (50 - personality.riskAppetite) * 0.08 : 0;
+
+  const noise =
+    personality.difficulty === 'easy'
+      ? (rng() - 0.5) * 18
+      : personality.difficulty === 'medium'
+        ? (rng() - 0.5) * 6
+        : 0;
+
+  return m.score + positionBonus + noise >= baseThreshold + doublerAdj;
+}
+
+const SUIT_INDEX: Record<FailSuit, 0 | 1 | 2> = {
+  clubs: 0,
+  spades: 1,
+  hearts: 2,
+};
+
+/**
+ * Evaluates all C(n,2) possible bury pairs with zero inner allocations.
+ */
+export function chooseBury(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+  rng: () => number = Math.random,
+): [CardId, CardId] {
+  const hand = state.hands[seat];
+  const len = hand.length;
+  const wantsAlone = personality.goAloneTendency >= 70;
+  const is5pCalledAce =
+    state.rules.playerCount === 5 && state.rules.partnerRule === 'called-ace';
+  const is5pJD = state.rules.partnerRule === 'jack-of-diamonds';
+
+  // Precompute fail suit counts, Aces, 10s, and clean low-hold counts in O(n)
+  const suitCounts = [0, 0, 0];
+  const hasAce = [false, false, false];
+  const hasTen = [false, false, false];
+  const lowCardCounts = [0, 0, 0]; // non-10 fail cards per suit
+
+  for (let k = 0; k < len; k++) {
+    const c = hand[k];
+    if (!c.isTrump) {
+      const si = SUIT_INDEX[c.effectiveSuit as FailSuit];
+      suitCounts[si]++;
+      if (c.rank === 'A') hasAce[si] = true;
+      else if (c.rank === '10') hasTen[si] = true;
+      if (c.rank !== '10') lowCardCounts[si]++;
+    }
+  }
+
+  let bestPair: [CardId, CardId] = [hand[len - 1].id, hand[len - 2].id];
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < len; i++) {
+    const a = hand[i];
+    const aSi = a.isTrump ? -1 : SUIT_INDEX[a.effectiveSuit as FailSuit];
+    for (let j = i + 1; j < len; j++) {
+      const b = hand[j];
+      const bSi = b.isTrump ? -1 : SUIT_INDEX[b.effectiveSuit as FailSuit];
+
+      let score = 0;
+
+      // Remaining counts in each fail suit after burying a and b
+      const remC = suitCounts[0] - (aSi === 0 ? 1 : 0) - (bSi === 0 ? 1 : 0);
+      const remS = suitCounts[1] - (aSi === 1 ? 1 : 0) - (bSi === 1 ? 1 : 0);
+      const remH = suitCounts[2] - (aSi === 2 ? 1 : 0) - (bSi === 2 ? 1 : 0);
+      const remBySuit = [remC, remS, remH];
+
+      const remAceC = hasAce[0] && a.id !== 'A-clubs' && b.id !== 'A-clubs';
+      const remAceS = hasAce[1] && a.id !== 'A-spades' && b.id !== 'A-spades';
+      const remAceH = hasAce[2] && a.id !== 'A-hearts' && b.id !== 'A-hearts';
+      const remAceBySuit = [remAceC, remAceS, remAceH];
+
+      // 1. Score each buried card individually
+      for (let t = 0; t < 2; t++) {
+        const c = t === 0 ? a : b;
+        const si = t === 0 ? aSi : bSi;
+        if (c.isTrump) {
+          score -= 22 + c.trumpOrder * 3.5;
+          if (is5pJD && c.id === 'J-diamonds') {
+            score -= 65;
+          }
+        } else if (c.rank === '10') {
+          // Burying an unprotected fail 10 is textbook optimal Sheepshead!
+          score += remAceBySuit[si] ? 22 : 34;
+        } else if (c.rank === 'K') {
+          score += remAceBySuit[si] ? 8 : 13;
+        } else if (c.rank === 'A') {
+          // Never bury a fail Ace while keeping unprotected losers in that suit
+          score += remBySuit[si] === 0 ? 14 : -18;
+        } else {
+          score += 1;
+        }
+      }
+
+      // 2. Void creation bonus (huge for trumping in early)
+      if (suitCounts[0] > 0 && remC === 0) score += 16;
+      if (suitCounts[1] > 0 && remS === 0) score += 16;
+      if (suitCounts[2] > 0 && remH === 0) score += 16;
+
+      // 3. In 5-player Called Ace, preserve at least one callable fail suit
+      // (Burying an Ace does NOT make that suit callable: check total `hasAce[s]`!)
+      if (is5pCalledAce) {
+        let callableAceCount = 0;
+        let hasCleanHold = false;
+        let callableTenCount = 0;
+
+        for (let s = 0; s < 3; s++) {
+          if (remBySuit[s] > 0 && !hasAce[s]) {
+            callableAceCount++;
+            if (remBySuit[s] === 1) {
+              const remLow =
+                lowCardCounts[s] -
+                (aSi === s && a.rank !== '10' ? 1 : 0) -
+                (bSi === s && b.rank !== '10' ? 1 : 0);
+              if (remLow === 1) hasCleanHold = true;
+            }
+          }
+          if (remAceBySuit[s] && !hasTen[s]) {
+            callableTenCount++;
+          }
+        }
+
+        const totalCallable =
+          callableAceCount + (callableAceCount === 0 && state.rules.allowCallTen ? callableTenCount : 0);
+        if (totalCallable === 0) {
+          score -= wantsAlone ? 4 : 32;
+        } else if (hasCleanHold) {
+          score += 9;
+        }
+      }
+
+      if (personality.difficulty === 'easy') {
+        score += (rng() - 0.5) * 28;
+      } else if (personality.difficulty === 'medium') {
+        score += (rng() - 0.5) * 4;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestPair = [a.id, b.id];
+      }
+    }
+  }
+
+  return bestPair;
+}
+
+export function chooseCallOption(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+): CallOption {
+  const hand = state.hands[seat];
+  const options = getCallableOptions(hand, state.rules, state.buried);
+  const aloneOpt = options.find((o) => o.type === 'alone')!;
+  const partnerOpts = options.filter((o) => o.type !== 'alone');
+
+  if (partnerOpts.length === 0) {
+    return aloneOpt;
+  }
+
+  // Dedicated solo-control score on the post-bury 6-card hand
+  const m = computeHandMetrics(hand, state.rules.playerCount);
+  let buryPoints = 0;
+  for (let i = 0; i < state.buried.length; i++) {
+    buryPoints += state.buried[i].points;
+  }
+
+  const soloScore =
+    m.queenCount * 17 +
+    m.jackCount * 8.5 +
+    m.lowTrumpCount * 5 +
+    m.failAceCount * 8 +
+    buryPoints * 0.45 +
+    (m.hasQueenClubs ? 7 : 0) +
+    (m.trumpCount >= 6 ? 12 : m.trumpCount === 5 ? 5 : -12);
+
+  // Calibrated so balanced goes alone ~4-9% (winning >75%), bold ~12-18%, maverick ~22-32%
+  const aloneThreshold = 104 - personality.goAloneTendency * 0.34;
+  const hasSoloControl =
+    (m.trumpCount >= 4 && m.queenCount >= 2) ||
+    (m.trumpCount >= 5 && m.queenCount >= 1);
+
+  if (hasSoloControl && soloScore >= aloneThreshold) {
+    return aloneOpt;
+  }
+
+  // Otherwise pick the best fail Ace/10 to call: prefer clean singleton low hold card
+  let bestOpt = partnerOpts[0];
+  let bestScore = -Infinity;
+  for (let i = 0; i < partnerOpts.length; i++) {
+    const opt = partnerOpts[i];
+    if (opt.type === 'call-jack-hearts') {
+      return opt;
+    }
+    if (opt.type !== 'call') continue;
+    let inSuitCount = 0;
+    let maxPts = 0;
+    for (let k = 0; k < hand.length; k++) {
+      const c = hand[k];
+      if (c.effectiveSuit === opt.suit) {
+        inSuitCount++;
+        if (c.points > maxPts) maxPts = c.points;
+      }
+    }
+    let score = 0;
+    if (inSuitCount === 1) score += 20;
+    else if (inSuitCount === 2) score += 8;
+    score -= maxPts * 0.8;
+    if (opt.rank === 'A') score += 6;
+    if (score > bestScore) {
+      bestScore = score;
+      bestOpt = opt;
+    }
+  }
+  return bestOpt;
+}
+
+export function decideCrack(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+): boolean {
+  const hand = state.hands[seat];
+  const m = computeHandMetrics(hand, state.rules.playerCount);
+  const isPickerRecrack = seat === state.pickerSeat;
+
+  // Never crack if you're the secret partner!
+  if (!isPickerRecrack && seat === state.partnerSeat) {
+    return false;
+  }
+
+  if (isPickerRecrack) {
+    const threshold = 100 - personality.riskAppetite * 0.32;
+    return m.score >= threshold && m.trumpCount >= 4 && m.queenCount >= 2;
+  }
+
+  // Defender crack: requires dominant Queens & trump control to set Picker
+  const threshold = 92 - personality.riskAppetite * 0.32;
+  return m.score >= threshold && m.queenCount >= 2 && m.trumpCount >= 3;
+}
+
+interface PlayedTracker {
+  knownOutIds: Set<CardId>;
+  voidSuits: Set<EffectiveSuit>[];
+  enemyTrumpsRemaining: number;
+  confirmedNotPartner: boolean[];
+}
+
+/**
+ * Imperfect-information card & void tracker for AI play.
+ * Only includes `state.buried` when `viewerSeat === state.pickerSeat`.
+ */
+function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker {
+  const count = state.rules.playerCount;
+  const knownOutIds = new Set<CardId>();
+  const voidSuits: Set<EffectiveSuit>[] = Array.from(
+    { length: count },
+    () => new Set<EffectiveSuit>(),
+  );
+  const confirmedNotPartner = Array<boolean>(count).fill(false);
+
+  if (state.pickerSeat !== null) {
+    confirmedNotPartner[state.pickerSeat] = true;
+  }
+  if (state.crackedBySeat !== null) {
+    confirmedNotPartner[state.crackedBySeat] = true;
+  }
+
+  let knownOutTrumps = 0;
+  const trickCount = state.completedTricks.length;
+
+  for (let ti = 0; ti <= trickCount; ti++) {
+    const trick = ti < trickCount ? state.completedTricks[ti] : state.currentTrick;
+    const leadSuit = trick.leadEffectiveSuit;
+    let pickerWinningSoFar = false;
+    let bestSoFar = trick.plays[0];
+
+    for (let pi = 0; pi < trick.plays.length; pi++) {
+      const play = trick.plays[pi];
+      knownOutIds.add(play.card.id);
+      if (play.card.isTrump) knownOutTrumps++;
+
+      if (leadSuit && play.card.effectiveSuit !== leadSuit) {
+        voidSuits[play.seat].add(leadSuit);
+      }
+
+      if (pi === 0) {
+        bestSoFar = play;
+        pickerWinningSoFar = play.seat === state.pickerSeat;
+      } else if (leadSuit && compareCardsInTrick(play.card, bestSoFar.card, leadSuit) > 0) {
+        // Overtaking Picker's winning trick with high trump strongly signals Defender
+        if (pickerWinningSoFar && play.card.isTrump && play.card.trumpOrder >= 7) {
+          confirmedNotPartner[play.seat] = true;
+        }
+        bestSoFar = play;
+        pickerWinningSoFar = play.seat === state.pickerSeat;
+      }
+    }
+  }
+
+  // Picker knows their own 2 buried cards
+  if (viewerSeat === state.pickerSeat) {
+    for (let i = 0; i < state.buried.length; i++) {
+      const bc = state.buried[i];
+      if (!knownOutIds.has(bc.id)) {
+        knownOutIds.add(bc.id);
+        if (bc.isTrump) knownOutTrumps++;
+      }
+    }
+  }
+
+  const viewerHand = state.hands[viewerSeat] ?? [];
+  let viewerTrumps = 0;
+  for (let i = 0; i < viewerHand.length; i++) {
+    if (viewerHand[i].isTrump) viewerTrumps++;
+  }
+
+  if (state.calledCard !== null) {
+    for (let s = 0; s < count; s++) {
+      if (voidSuits[s].has(state.calledCard.suit)) {
+        confirmedNotPartner[s] = true;
+      }
+    }
+  }
+
+  const enemyTrumpsRemaining = Math.max(0, 14 - knownOutTrumps - viewerTrumps);
+  return { knownOutIds, voidSuits, enemyTrumpsRemaining, confirmedNotPartner };
+}
+
+type TeamRelation = 'confirmed-ally' | 'confirmed-enemy' | 'unknown';
+
+function getTeamRelation(
+  state: GameState,
+  mySeat: number,
+  otherSeat: number,
+  tracker: PlayedTracker,
+  difficulty: Difficulty,
+): TeamRelation {
+  if (mySeat === otherSeat) return 'confirmed-ally';
+  if (state.isLeaster) return 'confirmed-enemy';
+
+  const picker = state.pickerSeat;
+  const partner = state.partnerSeat;
+
+  if (state.goingAlone || state.rules.playerCount === 3) {
+    return mySeat !== picker && otherSeat !== picker ? 'confirmed-ally' : 'confirmed-enemy';
+  }
+
+  // Partner always knows Picker is their ally and all others are enemies
+  if (mySeat === partner) {
+    return otherSeat === picker ? 'confirmed-ally' : 'confirmed-enemy';
+  }
+
+  // Picker knows revealed partner; seats proven not-partner are confirmed enemies
+  if (mySeat === picker) {
+    if (state.partnerRevealed && otherSeat === partner) return 'confirmed-ally';
+    if (state.partnerRevealed || tracker.confirmedNotPartner[otherSeat]) {
+      return 'confirmed-enemy';
+    }
+    return 'unknown';
+  }
+
+  // Defender perspective
+  if (otherSeat === picker) return 'confirmed-enemy';
+  if (state.partnerRevealed && otherSeat === partner) return 'confirmed-enemy';
+  if (state.partnerRevealed || tracker.confirmedNotPartner[otherSeat]) {
+    return 'confirmed-ally';
+  }
+
+  // Unrevealed 5-player partner game: beginners naively trust non-pickers, Club/Master treat as unknown
+  return difficulty === 'easy' ? 'confirmed-ally' : 'unknown';
+}
+
+const FAIL_CARDS_BY_SUIT: Record<FailSuit, readonly Card[]> = {
+  clubs: MASTER_DECK.filter((c) => c.effectiveSuit === 'clubs').sort(
+    (a, b) => b.failOrder - a.failOrder,
+  ),
+  spades: MASTER_DECK.filter((c) => c.effectiveSuit === 'spades').sort(
+    (a, b) => b.failOrder - a.failOrder,
+  ),
+  hearts: MASTER_DECK.filter((c) => c.effectiveSuit === 'hearts').sort(
+    (a, b) => b.failOrder - a.failOrder,
+  ),
+};
+
+function isCardAccountedFor(
+  cardId: CardId,
+  knownOutIds: Set<CardId>,
+  hand: readonly Card[],
+): boolean {
+  if (knownOutIds.has(cardId)) return true;
+  for (let i = 0; i < hand.length; i++) {
+    if (hand[i].id === cardId) return true;
+  }
+  return false;
+}
+
+function countHigherTrumpsOut(
+  card: Card,
+  knownOutIds: Set<CardId>,
+  hand: readonly Card[],
+): number {
+  if (!card.isTrump) return 0;
+  let count = 0;
+  for (let i = 0; i < TRUMP_CARDS_DESC.length; i++) {
+    const higher = TRUMP_CARDS_DESC[i];
+    if (higher.trumpOrder <= card.trumpOrder) break;
+    if (!isCardAccountedFor(higher.id, knownOutIds, hand)) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function isBossFailCard(
+  card: Card,
+  knownOutIds: Set<CardId>,
+  hand: readonly Card[],
+): boolean {
+  if (card.isTrump) return false;
+  const suitCards = FAIL_CARDS_BY_SUIT[card.effectiveSuit as FailSuit];
+  for (let i = 0; i < suitCards.length; i++) {
+    const higher = suitCards[i];
+    if (higher.failOrder <= card.failOrder) break;
+    if (!isCardAccountedFor(higher.id, knownOutIds, hand)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function countUnseenFailCards(
+  suit: FailSuit,
+  knownOutIds: Set<CardId>,
+  hand: readonly Card[],
+): number {
+  const suitCards = FAIL_CARDS_BY_SUIT[suit];
+  let count = 0;
+  for (let i = 0; i < suitCards.length; i++) {
+    if (!isCardAccountedFor(suitCards[i].id, knownOutIds, hand)) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function wasSuitPlayedInPriorTricks(state: GameState, suit: EffectiveSuit): boolean {
+  for (let ti = 0; ti < state.completedTricks.length; ti++) {
+    const plays = state.completedTricks[ti].plays;
+    for (let pi = 0; pi < plays.length; pi++) {
+      if (plays[pi].card.effectiveSuit === suit) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export type SchmearBlockReason =
+  | 'solo-picker-behind'
+  | 'picker-behind'
+  | 'threat-void-in-suit'
+  | 'suit-exhausted'
+  | 'non-boss-fail'
+  | 'repeat-fail-lead'
+  | 'weak-trump-with-threats'
+  | 'too-many-threats';
+
+export interface AllyTrickSafety {
+  safeWin: boolean;
+  canSchmearFail: boolean;
+  canSchmearDiamond: boolean;
+  blockReason: SchmearBlockReason | null;
+  threatsBehind: number[];
+  pickerBehind: boolean;
+  soloPickerBehind: boolean;
+  anyThreatKnownVoid: boolean;
+  unseenInLeadSuit: number;
+  suitPlayedEarlier: boolean;
+}
+
+function assessAllyTrickSafetyWithTracker(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+  tracker: PlayedTracker,
+): AllyTrickSafety {
+  const trick = state.currentTrick;
+  const playerCount = state.rules.playerCount;
+  const remainingCount = playerCount - 1 - trick.plays.length;
+  const threatsBehind: number[] = [];
+
+  for (let offset = 1; offset <= remainingCount; offset++) {
+    const s = (seat + offset) % playerCount;
+    if (getTeamRelation(state, seat, s, tracker, personality.difficulty) !== 'confirmed-ally') {
+      threatsBehind.push(s);
+    }
+  }
+
+  const hasNoThreatBehind = threatsBehind.length === 0;
+  const pickerBehind = state.pickerSeat !== null && threatsBehind.includes(state.pickerSeat);
+  const soloPickerBehind = pickerBehind && (state.goingAlone || playerCount === 3);
+
+  const leadSuit = trick.leadEffectiveSuit!;
+  const currentBest = getTrickWinningPlay(trick)!;
+  const viewerHand = state.hands[seat] ?? [];
+
+  const higherTrumpsOut = currentBest.card.isTrump
+    ? countHigherTrumpsOut(currentBest.card, tracker.knownOutIds, viewerHand)
+    : 0;
+  const bossFail =
+    !currentBest.card.isTrump && isBossFailCard(currentBest.card, tracker.knownOutIds, viewerHand);
+  const unseenInLeadSuit =
+    leadSuit === 'trump'
+      ? tracker.enemyTrumpsRemaining
+      : countUnseenFailCards(leadSuit, tracker.knownOutIds, viewerHand);
+  const suitPlayedEarlier = wasSuitPlayedInPriorTricks(state, leadSuit);
+  const anyThreatKnownVoid = threatsBehind.some((s) => tracker.voidSuits[s].has(leadSuit));
+
+  const safeWin =
+    hasNoThreatBehind ||
+    (currentBest.card.isTrump &&
+      (tracker.enemyTrumpsRemaining === 0 || higherTrumpsOut === 0)) ||
+    (!currentBest.card.isTrump && tracker.enemyTrumpsRemaining === 0 && bossFail);
+
+  if (safeWin) {
+    return {
+      safeWin: true,
+      canSchmearFail: true,
+      canSchmearDiamond: true,
+      blockReason: null,
+      threatsBehind,
+      pickerBehind,
+      soloPickerBehind,
+      anyThreatKnownVoid,
+      unseenInLeadSuit,
+      suitPlayedEarlier,
+    };
+  }
+
+  let canSchmearFail = false;
+  let blockReason: SchmearBlockReason | null = null;
+
+  if (!currentBest.card.isTrump) {
+    if (!bossFail) {
+      blockReason = 'non-boss-fail';
+    } else if (tracker.enemyTrumpsRemaining > 0 && anyThreatKnownVoid) {
+      blockReason = 'threat-void-in-suit';
+    } else if (tracker.enemyTrumpsRemaining > 0 && unseenInLeadSuit === 0) {
+      blockReason = 'suit-exhausted';
+    } else if (tracker.enemyTrumpsRemaining > 0 && soloPickerBehind) {
+      blockReason = 'solo-picker-behind';
+    } else if (tracker.enemyTrumpsRemaining > 0 && suitPlayedEarlier) {
+      blockReason = 'repeat-fail-lead';
+    } else {
+      const pickerMustFollowCalledSuit =
+        !state.goingAlone &&
+        state.calledCard !== null &&
+        !state.calledSuitLed &&
+        leadSuit === state.calledCard.suit;
+
+      if (tracker.enemyTrumpsRemaining > 0 && pickerBehind && !pickerMustFollowCalledSuit) {
+        if (
+          unseenInLeadSuit >= 3 &&
+          threatsBehind.length === 1 &&
+          personality.schmearAggression >= 75
+        ) {
+          canSchmearFail = true;
+        } else {
+          blockReason = 'picker-behind';
+        }
+      } else {
+        const ruffThreatCount =
+          pickerBehind && pickerMustFollowCalledSuit
+            ? threatsBehind.length - 1
+            : threatsBehind.length;
+
+        if (ruffThreatCount === 0) {
+          if (personality.schmearAggression >= 50) {
+            canSchmearFail = true;
+          } else {
+            blockReason = 'too-many-threats';
+          }
+        } else if (unseenInLeadSuit <= 1) {
+          blockReason = 'suit-exhausted';
+        } else if (ruffThreatCount === 1) {
+          if (personality.schmearAggression >= 50) {
+            canSchmearFail = true;
+          } else {
+            blockReason = 'too-many-threats';
+          }
+        } else if (ruffThreatCount === 2 && unseenInLeadSuit >= 3) {
+          if (personality.schmearAggression >= 65) {
+            canSchmearFail = true;
+          } else {
+            blockReason = 'too-many-threats';
+          }
+        } else if (unseenInLeadSuit >= 3 && personality.schmearAggression >= 80) {
+          canSchmearFail = true;
+        } else {
+          blockReason = 'too-many-threats';
+        }
+      }
+    }
+  } else {
+    // Ally is winning with trump, with higherTrumpsOut >= 1 and enemyTrumpsRemaining > 0
+    if (higherTrumpsOut === 1) {
+      if (soloPickerBehind) {
+        if (personality.schmearAggression >= 75) {
+          canSchmearFail = true;
+        } else {
+          blockReason = 'solo-picker-behind';
+        }
+      } else if (pickerBehind) {
+        if (personality.schmearAggression >= 65) {
+          canSchmearFail = true;
+        } else {
+          blockReason = 'picker-behind';
+        }
+      } else if (personality.schmearAggression >= 45) {
+        canSchmearFail = true;
+      } else {
+        blockReason = 'weak-trump-with-threats';
+      }
+    } else if (higherTrumpsOut === 2) {
+      if (soloPickerBehind) {
+        blockReason = 'solo-picker-behind';
+      } else if (pickerBehind) {
+        blockReason = 'picker-behind';
+      } else if (threatsBehind.length === 1) {
+        if (personality.schmearAggression >= 55) {
+          canSchmearFail = true;
+        } else {
+          blockReason = 'weak-trump-with-threats';
+        }
+      } else if (personality.schmearAggression >= 70) {
+        canSchmearFail = true;
+      } else {
+        blockReason = 'weak-trump-with-threats';
+      }
+    } else {
+      if (currentBest.card.trumpOrder >= 11 && !pickerBehind && threatsBehind.length === 1) {
+        if (personality.schmearAggression >= 70) {
+          canSchmearFail = true;
+        } else {
+          blockReason = 'weak-trump-with-threats';
+        }
+      } else {
+        blockReason = 'weak-trump-with-threats';
+      }
+    }
+  }
+
+  return {
+    safeWin: false,
+    canSchmearFail,
+    canSchmearDiamond: false,
+    blockReason: canSchmearFail ? null : blockReason,
+    threatsBehind,
+    pickerBehind,
+    soloPickerBehind,
+    anyThreatKnownVoid,
+    unseenInLeadSuit,
+    suitPlayedEarlier,
+  };
+}
+
+/**
+ * Assesses whether an ally's current winning trick is safe enough to schmear points into,
+ * using strictly imperfect-information knowledge available to `seat`.
+ */
+export function assessAllyTrickSafety(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+): AllyTrickSafety | null {
+  const trick = state.currentTrick;
+  if (trick.plays.length === 0 || !trick.leadEffectiveSuit) return null;
+  const currentBest = getTrickWinningPlay(trick);
+  if (!currentBest) return null;
+  const tracker = buildPlayedTracker(state, seat);
+  const relation = getTeamRelation(
+    state,
+    seat,
+    currentBest.seat,
+    tracker,
+    personality.difficulty,
+  );
+  if (relation !== 'confirmed-ally') return null;
+  return assessAllyTrickSafetyWithTracker(state, seat, personality, tracker);
+}
+
+function isBossTrump(card: Card, knownOutIds: Set<CardId>): boolean {
+  if (!card.isTrump) return false;
+  for (let i = 0; i < TRUMP_CARDS_DESC.length; i++) {
+    const higher = TRUMP_CARDS_DESC[i];
+    if (higher.trumpOrder <= card.trumpOrder) break;
+    if (!knownOutIds.has(higher.id)) return false;
+  }
+  return true;
+}
+
+function anyOpponentVoidInSuit(
+  state: GameState,
+  mySeat: number,
+  suit: EffectiveSuit,
+  tracker: PlayedTracker,
+  difficulty: Difficulty,
+): boolean {
+  const count = state.rules.playerCount;
+  for (let s = 0; s < count; s++) {
+    if (s === mySeat) continue;
+    const rel = getTeamRelation(state, mySeat, s, tracker, difficulty);
+    if (rel !== 'confirmed-ally' && tracker.voidSuits[s].has(suit)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function choosePlayCard(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+  rng: () => number = Math.random,
+): CardId {
+  const legal = getLegalPlays(state, seat);
+  if (legal.length === 1) return legal[0].id;
+
+  // Easy mode occasionally picks a suboptimal legal card
+  if (personality.difficulty === 'easy' && rng() < 0.32) {
+    return legal[Math.floor(rng() * legal.length)].id;
+  }
+
+  if (state.isLeaster) {
+    return chooseLeasterPlay(state, seat, legal);
+  }
+
+  const tracker = buildPlayedTracker(state, seat);
+  const trick = state.currentTrick;
+  const isLeading = trick.plays.length === 0;
+  const isPickerSide =
+    seat === state.pickerSeat || (!state.goingAlone && seat === state.partnerSeat);
+  const isLastToAct = trick.plays.length === state.rules.playerCount - 1;
+
+  // Medium (Club) AI occasionally makes slight suboptimal noise on close plays & skips deep card counting
+  if (personality.difficulty === 'medium' && !isLeading && rng() < 0.08 && legal.length > 1) {
+    const nonPointers = legal.filter((c) => c.points < 10);
+    if (nonPointers.length > 0 && rng() < 0.5) {
+      return nonPointers[Math.floor(rng() * nonPointers.length)].id;
+    }
+  }
+
+  if (isLeading) {
+    return chooseLeadCard(state, seat, legal, personality, isPickerSide, tracker);
+  }
+
+  const leadSuit = trick.leadEffectiveSuit!;
+  const currentBest = getTrickWinningPlay(trick)!;
+  const relation = getTeamRelation(
+    state,
+    seat,
+    currentBest.seat,
+    tracker,
+    personality.difficulty,
+  );
+
+  const winningCards = legal.filter(
+    (c) => compareCardsInTrick(c, currentBest.card, leadSuit) > 0,
+  );
+  const losingCards = legal.filter(
+    (c) => compareCardsInTrick(c, currentBest.card, leadSuit) <= 0,
+  );
+
+  // Case A: Confirmed ally is currently winning the trick -> schmear or duck cheaply
+  if (relation === 'confirmed-ally') {
+    const safety = assessAllyTrickSafetyWithTracker(state, seat, personality, tracker);
+
+    if (safety.canSchmearFail) {
+      const failPointers = legal
+        .filter((c) => !c.isTrump && c.points >= 4)
+        .sort((a, b) => b.points - a.points || a.failOrder - b.failOrder);
+      if (failPointers.length > 0) {
+        return failPointers[0].id;
+      }
+      if (safety.canSchmearDiamond) {
+        const diamondPointers = legal
+          .filter((c) => c.isTrump && c.suit === 'diamonds' && c.points >= 10)
+          .sort((a, b) => b.points - a.points);
+        if (diamondPointers.length > 0) {
+          return diamondPointers[0].id;
+        }
+      }
+    } else if (!currentBest.card.isTrump && safety.blockReason === 'non-boss-fail') {
+      const bossWin = winningCards.find(
+        (c) => !c.isTrump && isBossFailCard(c, tracker.knownOutIds, state.hands[seat]),
+      );
+      if (
+        bossWin &&
+        !safety.soloPickerBehind &&
+        !safety.pickerBehind &&
+        !safety.anyThreatKnownVoid &&
+        !safety.suitPlayedEarlier &&
+        (tracker.enemyTrumpsRemaining === 0 || safety.unseenInLeadSuit > 0)
+      ) {
+        return bossWin.id;
+      }
+    }
+
+    return pickCheapestDuck(losingCards.length > 0 ? losingCards : legal, state.hands[seat]);
+  }
+
+  // Case B: Unknown seat (unrevealed 5-player partner ambiguity) is currently winning
+  if (relation === 'unknown') {
+    // Do NOT schmear 10s/As onto an unverified partner!
+    // If last to act on a juicy trick and we can overtake cheaply with a fail Ace or low trump, take it.
+    if (isLastToAct && winningCards.length > 0 && trick.points >= 12) {
+      const cheapest = sortWinningCards(winningCards)[0];
+      if (!cheapest.isTrump || cheapest.trumpOrder <= 8) {
+        return cheapest.id;
+      }
+    }
+    return pickCheapestDuck(losingCards.length > 0 ? losingCards : legal, state.hands[seat]);
+  }
+
+  // Case C: Confirmed enemy is winning -> decide whether to take or duck
+  if (winningCards.length > 0) {
+    const sortedWinners = sortWinningCards(winningCards);
+    const cheapestWin = sortedWinners[0];
+    const trickHasJuice = trick.points >= 10 || currentBest.card.points >= 10;
+
+    // Winning with a fail card (e.g. fail Ace) is nearly always right unless an enemy behind is void & has trump
+    const canWinWithFail = !cheapestWin.isTrump;
+    const enemyMightRuffBehind =
+      canWinWithFail &&
+      !isLastToAct &&
+      tracker.enemyTrumpsRemaining > 0 &&
+      anyOpponentVoidInSuit(state, seat, leadSuit, tracker, personality.difficulty);
+
+    const shouldTake =
+      (canWinWithFail && !enemyMightRuffBehind) ||
+      (isLastToAct && (trick.points >= 4 || isPickerSide)) ||
+      trickHasJuice ||
+      (isPickerSide && trick.points >= 6) ||
+      (losingCards.length > 0 && losingCards.every((c) => c.points >= 10));
+
+    if (shouldTake) {
+      if (
+        !isLastToAct &&
+        trick.points >= 14 &&
+        personality.difficulty === 'hard' &&
+        sortedWinners.length > 1 &&
+        tracker.enemyTrumpsRemaining > 0
+      ) {
+        const strongTrump = sortedWinners.find(
+          (c) => c.isTrump && (c.trumpOrder >= 10 || isBossTrump(c, tracker.knownOutIds)),
+        );
+        if (strongTrump) return strongTrump.id;
+      }
+      return cheapestWin.id;
+    }
+  }
+
+  return pickCheapestDuck(losingCards.length > 0 ? losingCards : legal, state.hands[seat]);
+}
+
+function sortWinningCards(winningCards: readonly Card[]): Card[] {
+  return [...winningCards].sort((a, b) => {
+    if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
+    if (a.isTrump && b.isTrump) return a.trumpOrder - b.trumpOrder;
+    return a.failOrder - b.failOrder;
+  });
+}
+
+function chooseLeadCard(
+  state: GameState,
+  seat: number,
+  legal: Card[],
+  personality: AIPersonality,
+  isPickerSide: boolean,
+  tracker: PlayedTracker,
+): CardId {
+  const trumps = legal.filter((c) => c.isTrump).sort((a, b) => b.trumpOrder - a.trumpOrder);
+  const fails = legal.filter((c) => !c.isTrump);
+  const failAces = fails.filter((c) => c.rank === 'A');
+
+  // 1. On Hard, if Picker side already bled all enemy trumps, cash fail Aces/winners immediately!
+  if (
+    personality.difficulty === 'hard' &&
+    isPickerSide &&
+    tracker.enemyTrumpsRemaining === 0 &&
+    failAces.length > 0
+  ) {
+    return failAces[0].id;
+  }
+
+  // 2. Partner (secret or revealed) holding Q♣/Q♠ can lead high Queen to bleed defenders' trumps
+  if (
+    !state.goingAlone &&
+    seat === state.partnerSeat &&
+    trumps.length > 0 &&
+    trumps[0].trumpOrder >= 13 &&
+    tracker.enemyTrumpsRemaining > 0 &&
+    personality.difficulty !== 'easy'
+  ) {
+    return trumps[0].id;
+  }
+
+  // 3. Cash unplayed fail Aces that aren't visibly threatened by a known opponent void + trump
+  if (failAces.length > 0) {
+    const safeAces =
+      personality.difficulty === 'easy' || tracker.enemyTrumpsRemaining === 0
+        ? failAces
+        : failAces.filter(
+            (a) =>
+              !anyOpponentVoidInSuit(
+                state,
+                seat,
+                a.effectiveSuit,
+                tracker,
+                personality.difficulty,
+              ),
+          );
+    const pool = safeAces.length > 0 ? safeAces : failAces;
+    const preferredAce =
+      pool.find((c) => c.id !== state.calledCard?.cardId) ?? pool[0];
+    if (safeAces.length > 0 || trumps.length === 0) {
+      return preferredAce.id;
+    }
+  }
+
+  // 4. Picker side leading: bleed trump aggressively or bring out called Ace
+  if (isPickerSide) {
+    if (
+      trumps.length > 0 &&
+      tracker.enemyTrumpsRemaining > 0 &&
+      (personality.trumpAggression >= 45 || isBossTrump(trumps[0], tracker.knownOutIds))
+    ) {
+      if (isBossTrump(trumps[0], tracker.knownOutIds) || trumps[0].trumpOrder >= 12) {
+        return trumps[0].id;
+      }
+      if (state.partnerRevealed && trumps.length >= 2) {
+        return trumps[trumps.length - 1].id;
+      }
+      return trumps[0].id;
+    }
+
+    // Picker leading called suit to find Partner
+    if (seat === state.pickerSeat && state.calledCard && !state.calledSuitLed) {
+      const holdCard = fails.find((c) => c.effectiveSuit === state.calledCard!.suit);
+      if (holdCard) return holdCard.id;
+    }
+  }
+
+  // 5. Defenders leading: lead called suit to expose partner & force picker to follow
+  if (!isPickerSide) {
+    if (state.calledCard && !state.calledSuitLed) {
+      const calledSuitFail = fails
+        .filter((c) => c.effectiveSuit === state.calledCard!.suit)
+        .sort((a, b) => a.points - b.points);
+      if (calledSuitFail.length > 0) {
+        return calledSuitFail[0].id;
+      }
+    }
+    const safeFails = [...fails].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+    if (safeFails.length > 0) {
+      return safeFails[0].id;
+    }
+  }
+
+  // 6. Fallback: lead boss trump or lowest trump, else safest fail
+  if (trumps.length > 0) {
+    return isBossTrump(trumps[0], tracker.knownOutIds)
+      ? trumps[0].id
+      : trumps[trumps.length - 1].id;
+  }
+  const sortedFails = [...fails].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+  return (sortedFails[0] ?? legal[0]).id;
+}
+
+function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardId {
+  const trick = state.currentTrick;
+  const isLeading = trick.plays.length === 0;
+  const myTricks = state.trickCounts[seat];
+  const remainingCards = state.hands[seat].length;
+
+  if (isLeading) {
+    const sorted = [...legal].sort((a, b) => {
+      if (a.points !== b.points) return a.points - b.points;
+      if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
+      return a.failOrder - b.failOrder;
+    });
+    return sorted[0].id;
+  }
+
+  const leadSuit = trick.leadEffectiveSuit!;
+  const best = getTrickWinningPlay(trick)!;
+  const losers = legal.filter((c) => compareCardsInTrick(c, best.card, leadSuit) <= 0);
+  const winners = legal.filter((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
+
+  if (losers.length > 0 && (myTricks > 0 || trick.points > 4 || remainingCards > 2)) {
+    const dump = [...losers].sort((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
+    return dump[0].id;
+  }
+
+  if (myTricks === 0 && trick.points <= 4 && winners.length > 0) {
+    const cheapWin = [...winners].sort((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
+    return cheapWin[0].id;
+  }
+
+  const safest = [...legal].sort((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
+  return safest[0].id;
+}
+
+function pickCheapestDuck(cards: Card[], fullHand?: readonly Card[]): CardId {
+  // Slight preference to shed from longer fail suits while keeping singleton low protectors or 0-point trumps
+  const suitLen: Record<EffectiveSuit, number> = {
+    trump: 0,
+    clubs: 0,
+    spades: 0,
+    hearts: 0,
+  };
+  if (fullHand) {
+    for (let i = 0; i < fullHand.length; i++) {
+      suitLen[fullHand[i].effectiveSuit]++;
+    }
+  }
+
+  const sorted = [...cards].sort((a, b) => {
+    if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
+    if (a.points !== b.points) return a.points - b.points;
+    if (a.isTrump && b.isTrump) return a.trumpOrder - b.trumpOrder;
+    // Prefer shedding from longer suits when points are tied
+    const lenDiff = suitLen[b.effectiveSuit] - suitLen[a.effectiveSuit];
+    if (lenDiff !== 0) return lenDiff;
+    return a.failOrder - b.failOrder;
+  });
+  return sorted[0].id;
+}

@@ -1,0 +1,350 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { countPoints, formatCardShort } from '../../engine/cards';
+import { pluralize } from '../../engine/grammar';
+import { BuryGoAloneWarning } from '../../engine/rules';
+import { Card, DeckColorMode, DeckStyleId } from '../../engine/types';
+import { THEME } from '../../theme/colors';
+import { SvgCard } from '../cards/SvgCard';
+import { ChessButton } from '../ui/ChessButton';
+import { SuitText } from '../ui/SuitText';
+
+interface SoloBuryConfirmModalProps {
+  visible: boolean;
+  buriedCards: readonly Card[];
+  warning: BuryGoAloneWarning | null;
+  deckStyle: DeckStyleId;
+  colorMode?: DeckColorMode;
+  showTrumpBadges: boolean;
+  onCancel: () => void;
+  onConfirm: (dontShowAgain: boolean) => void;
+}
+
+export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
+  visible,
+  buriedCards,
+  warning,
+  deckStyle,
+  colorMode = '4-color',
+  showTrumpBadges,
+  onCancel,
+  onConfirm,
+}: SoloBuryConfirmModalProps) {
+  const [dontShowAgain, setDontShowAgain] = useState(false);
+
+  useEffect(() => {
+    setDontShowAgain(false);
+  }, [visible]);
+
+  if (!visible || !warning || !warning.forcesGoAlone || buriedCards.length !== 2) {
+    return null;
+  }
+
+  const buryPts = countPoints(buriedCards);
+  const isNoFail = warning.reason === 'no-fail-cards';
+  const title = isNoFail ? 'No Fail Cards Left' : 'No Callable Partner Left';
+
+  let explanation: string;
+  let tip: string;
+  if (isNoFail && warning.canAvoidGoAlone) {
+    explanation =
+      'Burying these cards leaves your hand all trump with no fail cards. In Called Ace Sheepshead, you must keep a fail card to call a partner—so you will be forced to Go It Alone (1 vs. 4) for 4x stakes.';
+    tip = 'Keep at least one fail card if you want to call a partner.';
+  } else if (isNoFail) {
+    explanation =
+      'Burying these cards leaves no fail cards, and no other bury in this hand leaves a callable partner—so you will Go It Alone (1 vs. 4) for 4x stakes.';
+    tip = 'Go back if you want to adjust which 2 cards you bury for a solo hand.';
+  } else if (warning.canAvoidGoAlone) {
+    explanation =
+      'This bury leaves no callable partner card (such as burying the Ace of your only fail suit or holding only uncallable Aces), forcing you to Go It Alone (1 vs. 4) for 4x stakes.';
+    tip = 'Change your bury if you want to call a partner.';
+  } else {
+    explanation =
+      'No partner card is callable from this hand, so you will Go It Alone (1 vs. 4) for 4x stakes.';
+    tip = 'Go back if you want to adjust which 2 cards you bury for a solo hand.';
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+      <View style={styles.backdrop}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onCancel}
+          accessibilityRole="button"
+          accessibilityLabel="Cancel bury and return to hand"
+        />
+
+        <View style={styles.sheet}>
+          <View style={styles.header}>
+            <Text style={styles.kicker}>GOING IT ALONE · 1 VS. 4 (4x STAKES)</Text>
+            <Text style={styles.title}>{title}</Text>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.content} bounces={false}>
+            {/* Selected Bury Preview */}
+            <View style={styles.previewCard}>
+              <View style={styles.cardsPair}>
+                {buriedCards.map((card) => (
+                  <SvgCard
+                    key={card.id}
+                    card={card}
+                    deckStyle={deckStyle}
+                    colorMode={colorMode}
+                    width={48}
+                    showTrumpBadge={showTrumpBadges}
+                  />
+                ))}
+              </View>
+              <View style={styles.previewTextCol}>
+                <SuitText
+                  text={`Burying ${formatCardShort(buriedCards[0])} & ${formatCardShort(buriedCards[1])}`}
+                  colorMode={colorMode}
+                  style={styles.previewTitle}
+                />
+                <View
+                  style={[
+                    styles.ptsPill,
+                    buryPts > 0 ? styles.ptsPillActive : styles.ptsPillMuted,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.ptsPillText,
+                      buryPts > 0 ? styles.ptsPillTextActive : styles.ptsPillTextMuted,
+                    ]}
+                  >
+                    {buryPts > 0
+                      ? `+${pluralize(buryPts, 'pt')} buried`
+                      : '0 pts buried'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            <Text style={styles.bodyText}>{explanation}</Text>
+            <View style={styles.tipBox}>
+              <Text style={styles.tipText}>{tip}</Text>
+            </View>
+
+            {/* Do Not Show Again Checkbox */}
+            <Pressable
+              onPress={() => setDontShowAgain((prev) => !prev)}
+              hitSlop={4}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: dontShowAgain }}
+              accessibilityLabel="Don't show this confirmation again"
+              style={({ pressed }) => [
+                styles.checkboxRow,
+                pressed && styles.checkboxRowPressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.checkboxBox,
+                  dontShowAgain && styles.checkboxBoxChecked,
+                ]}
+              >
+                {dontShowAgain ? <Text style={styles.checkboxMark}>✓</Text> : null}
+              </View>
+              <View style={styles.checkboxTextCol}>
+                <Text style={styles.checkboxLabel}>
+                  Don&apos;t show this confirmation again
+                </Text>
+                <Text style={styles.checkboxSub}>
+                  You can turn it back on anytime in Settings → Rules &amp; Coach.
+                </Text>
+              </View>
+            </Pressable>
+
+            <View style={styles.actionsRow}>
+              <ChessButton
+                title="Change Bury"
+                variant="secondary"
+                onPress={onCancel}
+                style={styles.actionBtn}
+              />
+              <ChessButton
+                title="Bury & Go Alone"
+                variant="gold"
+                onPress={() => onConfirm(dontShowAgain)}
+                style={styles.actionBtn}
+              />
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+});
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  sheet: {
+    width: '100%',
+    maxWidth: 460,
+    maxHeight: '88%',
+    backgroundColor: THEME.bgCard,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: THEME.borderGold,
+    overflow: 'hidden',
+  },
+  header: {
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.borderSubtle,
+  },
+  kicker: {
+    color: THEME.goldLight,
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 1.0,
+    marginBottom: 2,
+  },
+  title: {
+    color: THEME.textPrimary,
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  content: {
+    padding: 16,
+    gap: 12,
+  },
+  previewCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  cardsPair: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  previewTextCol: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  previewTitle: {
+    color: THEME.goldLight,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  ptsPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  ptsPillActive: {
+    backgroundColor: 'rgba(129, 182, 76, 0.2)',
+    borderColor: THEME.chessGreen,
+  },
+  ptsPillMuted: {
+    backgroundColor: THEME.bgCard,
+    borderColor: THEME.borderStrong,
+  },
+  ptsPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  ptsPillTextActive: {
+    color: THEME.chessGreenLight,
+  },
+  ptsPillTextMuted: {
+    color: THEME.textSecondary,
+  },
+  bodyText: {
+    color: THEME.textSecondary,
+    fontSize: 13.5,
+    lineHeight: 19.5,
+  },
+  tipBox: {
+    backgroundColor: 'rgba(247, 198, 49, 0.1)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  tipText: {
+    color: THEME.goldLight,
+    fontSize: 12.5,
+    fontWeight: '700',
+    lineHeight: 17.5,
+  },
+  checkboxRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingVertical: 4,
+  },
+  checkboxRowPressed: {
+    opacity: 0.8,
+  },
+  checkboxBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: THEME.borderStrong,
+    backgroundColor: THEME.bgInset,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  checkboxBoxChecked: {
+    backgroundColor: THEME.chessGreen,
+    borderColor: THEME.chessGreen,
+  },
+  checkboxMark: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
+    lineHeight: 15,
+  },
+  checkboxTextCol: {
+    flex: 1,
+    gap: 2,
+  },
+  checkboxLabel: {
+    color: THEME.textPrimary,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  checkboxSub: {
+    color: THEME.textMuted,
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 2,
+  },
+  actionBtn: {
+    flex: 1,
+    minWidth: 136,
+  },
+});

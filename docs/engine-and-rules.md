@@ -1,0 +1,58 @@
+# Engine & Rules Reference
+
+All domain logic lives in `src/engine/` with zero React Native dependencies.
+
+---
+
+## Module Map
+
+| File | Responsibility |
+| :--- | :--- |
+| `src/engine/types.ts` | Core types (`Card`, `CardId`, `GamePhase`, `GameState`, `HouseRules`, `PlayerConfig`, `AIPersonality`, `AdviceSuggestion`, `MoveReviewPlayContext`, `MoveReviewEntry`, `HandReviewSummary`) |
+| `src/engine/cards.ts` | 32-card deck (`7`–`A`), point values, 14-card `TRUMP_RANKING`, `getSuitColors` / `getDarkSurfaceSuitColors`, seeded RNG (`createSeededRng`), `sortHand`, `countPoints`, formatting helpers |
+| `src/engine/grammar.ts` | Pure TypeScript subject-verb agreement (`You` vs. named players), possessives, singular/plural inflection, name lists, dealt-log and contract-status formatting |
+| `src/engine/rules.ts` | `DEFAULT_HOUSE_RULES`, `startNewHand`, `getCallableOptions`, `analyzeBuryGoAloneWarning`, `getForcedSoloCallOption`, `applyPickDecision`, `applyBury`, `applyCallDecision`, `applyCrackDecision`, `getLegalPlays`, `applyPlayCard`, `advanceAfterTrick`, `scoreHand` |
+| `src/engine/ai.ts` | `PERSONALITY_PRESETS`, `makePersonality`, `createDefaultPlayers`, `evaluateHandStrength`, `decidePick`, `chooseBury`, `chooseCallOption`, `decideCrack`, `assessAllyTrickSafety`, `choosePlayCard` |
+| `src/engine/advisor.ts` | `getStrategicAdvice(state, seat)` for live Coach hints and Auto-Sim human-seat play; `getEquivalentLegalPlays` and `getInterveningAccountedCards` for hand- and history-aware equivalent card detection |
+| `src/engine/coachReview.ts` | `evaluateHumanDecision` (capturing `playContext` and grading equivalent plays as `best`), `summarizeHandReview`, and `buildTrickReviewSnapshot` for chronological trick replay |
+| `src/engine/bots.ts` | 5 Wisconsin heritage tiers (`backyard`, `garage`, `basement`, `bar`, `supper-club`), `BOT_CATALOG`, `HUMAN_AVATAR_OPTIONS`, rating/tier helpers, `getBotBanterLine` |
+| `src/engine/tableRoles.ts` | `canUsePartnerSuspects`, `canMarkSeatAsSuspect`, `getSeatRoleIndicator`, `togglePartnerSuspect` (safe hidden-info role badges and suspect marking) |
+| `src/engine/protocol.ts` | `GameAction`, `dispatchGameAction`, `createPlayerView`, `MatchTransport` interface |
+| `src/engine/matchController.ts` | `createPassAndPlayPlayers`, `LocalMatchTransport` (with `LocalMatchRestoreState` & `getConfirmedSeat`) |
+| `src/engine/matchSession.ts` | `ActiveMatchSnapshot` strict runtime validation (`isValidActiveMatchSnapshot` checking cards, seats, enums, bounds, and prototype-pollution keys), `hasMatchProgress`, `describeActiveMatch`, and `mergeLiveSettingsIntoMatch` |
+| `src/engine/settingsValidation.ts` | `validatePersistedSettings`, `sanitizePlayerName`, `sanitizePlayerNameInput`, `sanitizeHouseRules`, `sanitizePersonality`, and `sanitizePlayerConfig` for untrusted persisted storage and player inputs |
+
+---
+
+## Key Sheepshead Invariants
+
+- **Deck & Points**: 32 cards (`7`–`A` across 4 suits), totaling **120 points** (`A=11`, `10=10`, `K=4`, `Q=3`, `J=2`, `9/8/7=0`).
+- **Trump Hierarchy (`TRUMP_RANKING`)**: `Q♣ > Q♠ > Q♥ > Q♦ > J♣ > J♠ > J♥ > J♦ > A♦ > 10♦ > K♦ > 9♦ > 8♦ > 7♦` (14 trumps, 18 fail cards across Clubs/Spades/Hearts).
+- **Legal Play Rules (`getLegalPlays`)**:
+  - Must follow `leadEffectiveSuit` (`'trump'` or fail suit `'clubs' | 'spades' | 'hearts'`).
+  - In Called Ace mode: partner holding the called card must play it when that suit is led, cannot slough it off-suit, and picker must retain a hold card of the called suit until the called suit is led (unless no other legal play exists).
+  - `getCallableOptions` forbids calling any card that was buried by the picker.
+- **Hidden Partner Identity**:
+  - `partnerSeat` remains hidden (`partnerRevealed === false`) until the called partner card is played or `hand-over`.
+  - `tableRoles.ts` enforces that neither `getSeatRoleIndicator` nor suspect marking leaks `partnerSeat` early (and prevents marking the picker or viewer, or using suspects if the viewer is the secret partner).
+- **Zero-Sum Scoring (`scoreHand`)**: `seatDeltas` across all players always sum to `0`. Supports Called Ace / Jack of Diamonds (`J♦`, calling `J♥` if picker holds `J♦`), Go Alone, Leasters (all pass, lowest points among trick-takers wins, blind goes to last trick winner), Doublers (2x multiplier redeal), Cracking (2x) / Recracking (4x), Schneider (2x for <31 pts), and No-Tricker / Schwarz (3x for 0 tricks).
+
+---
+
+## Testing & Simulation
+
+- **Test config (`tsconfig.test.json`)**: Compiles `src/engine/**/*.ts` to `.test-dist/` with CommonJS output.
+- **Run unit tests**: `npm.cmd test` runs `tsc -p tsconfig.test.json && node --test .test-dist/engine/__tests__/*.test.js`.
+- **Test files (`src/engine/__tests__/`)**:
+  - `rules.test.ts`
+  - `ai.test.ts`
+  - `chess_alignment.test.ts`
+  - `grammar.test.ts`
+  - `matchSession.test.ts`
+  - `table_roles.test.ts`
+  - `sounds.test.ts`
+  - `security.test.ts`
+- **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.
+- **RNG & Security**: `cards.ts` provides `createSecureRng` / `secureRandomInt` using `globalThis.crypto.getRandomValues` with rejection sampling (with `Math.random` fallback if Web Crypto is unavailable). `security.test.ts` verifies name sanitization, tampered settings/snapshot validation, prototype-pollution guards, and CSPRNG shuffle invariants.
+
+- `playerNames.ts` � `disambiguateNames` / `disambiguatePlayers`: players sharing a name (case-insensitive) get numeric suffixes (`Sam (1)`, `Sam (2)`); first `You` stays second-person. Applied in `play.tsx` `activePlayers` and previewed in Settings.
