@@ -107,6 +107,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   width,
   isWinner,
   showTrumpBadge,
+  showPointBadge,
   playerName,
   compact,
   seat,
@@ -124,6 +125,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   width: number;
   isWinner: boolean;
   showTrumpBadge: boolean;
+  showPointBadge: boolean;
   playerName: string;
   compact: boolean;
   seat: number;
@@ -205,6 +207,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
         width={width}
         selected={isWinner}
         showTrumpBadge={showTrumpBadge}
+        showPointBadge={showPointBadge}
       />
       <Text
         style={[
@@ -1989,6 +1992,7 @@ function PlayTable({
                             width={trickCardWidth}
                             isWinner={isWinner}
                             showTrumpBadge={settings.showTrumpBadges}
+                            showPointBadge={settings.showPointBadges}
                             playerName={state.players[play.seat]?.name ?? ''}
                             compact={isMobile}
                             seat={play.seat}
@@ -2293,6 +2297,7 @@ function PlayTable({
                         highlighted={isSuggested && !isSelectedForBury}
                         disabled={isDisabled}
                         showTrumpBadge={settings.showTrumpBadges}
+                        showPointBadge={settings.showPointBadges}
                         onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
                       />
                     </View>
@@ -2311,6 +2316,7 @@ function PlayTable({
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}
         showTrumpBadges={settings.showTrumpBadges}
+        showPointBadges={settings.showPointBadges}
         onNextHand={handleNextHand}
         onRequestLeave={handleOpenLeaveModal}
         reviewSummary={reviewSummary}
@@ -2336,6 +2342,7 @@ function PlayTable({
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}
         showTrumpBadges={settings.showTrumpBadges}
+        showPointBadges={settings.showPointBadges}
         canToggleSuspects={pendingHandoffSeat === null}
         onToggleSuspect={handleTogglePartnerSuspect}
         onClose={handleCloseLastTrick}
@@ -2349,6 +2356,7 @@ function PlayTable({
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}
         showTrumpBadges={settings.showTrumpBadges}
+        showPointBadges={settings.showPointBadges}
         onCancel={handleCancelSoloBury}
         onConfirm={handleConfirmSoloBury}
       />

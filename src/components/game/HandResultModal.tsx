@@ -24,6 +24,7 @@ interface HandResultModalProps {
   deckStyle: DeckStyleId;
   colorMode?: DeckColorMode;
   showTrumpBadges?: boolean;
+  showPointBadges?: boolean;
   onNextHand: () => void;
   onRequestLeave?: () => void;
   reviewSummary?: HandReviewSummary | null;
@@ -39,6 +40,7 @@ export const HandResultModal = React.memo(function HandResultModal({
   deckStyle,
   colorMode = '4-color',
   showTrumpBadges = true,
+  showPointBadges = true,
   onNextHand,
   onRequestLeave,
   reviewSummary = null,
@@ -214,6 +216,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                           colorMode={colorMode}
                           width={58}
                           showTrumpBadge
+                          showPointBadge={showPointBadges}
                         />
                       ))}
                     </View>
@@ -319,6 +322,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                           deckStyle={deckStyle}
                           colorMode={colorMode}
                           showTrumpBadges={showTrumpBadges}
+                          showPointBadges={showPointBadges}
                           onBack={() => setInspectedTrickNumber(null)}
                           onSelectTrick={(n) => setInspectedTrickNumber(n)}
                         />

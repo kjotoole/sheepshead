@@ -30,6 +30,7 @@ interface LastTrickModalProps {
   deckStyle: DeckStyleId;
   colorMode?: DeckColorMode;
   showTrumpBadges: boolean;
+  showPointBadges?: boolean;
   canToggleSuspects: boolean;
   onToggleSuspect?: (seat: number) => void;
   onClose: () => void;
@@ -44,6 +45,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
   deckStyle,
   colorMode = '4-color',
   showTrumpBadges,
+  showPointBadges = true,
   canToggleSuspects,
   onToggleSuspect,
   onClose,
@@ -194,6 +196,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                       width={cardWidth}
                       selected={isWinner}
                       showTrumpBadge={showTrumpBadges}
+                      showPointBadge={showPointBadges}
                     />
 
                     <Text

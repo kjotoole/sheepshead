@@ -104,8 +104,18 @@ test('validatePersistedSettings rejects malformed root and hardens tampered fiel
   assert.equal(validated.passAndPlayHumanNames[9], undefined);
   assert.equal(validated.passAndPlayHumanAvatars[1], 'human-cap');
   assert.equal(validated.passAndPlayHumanAvatars[2], undefined);
+  assert.equal(validated.showTrumpBadges, true);
+  assert.equal(validated.showPointBadges, true);
   assert.deepEqual(validated.completedLessons, ['deck-points']);
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
+
+  const explicitOff = validatePersistedSettings({ showPointBadges: false });
+  assert.ok(explicitOff);
+  assert.equal(explicitOff.showPointBadges, false);
+
+  const tamperedBadge = validatePersistedSettings({ showPointBadges: 'yes' });
+  assert.ok(tamperedBadge);
+  assert.equal(tamperedBadge.showPointBadges, true);
 });
 
 test('isValidActiveMatchSnapshot rejects tampered cards, seats, multipliers, and prototype pollution', () => {

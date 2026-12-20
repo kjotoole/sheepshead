@@ -71,6 +71,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
                     deckStyle={deckStyle}
                     colorMode={colorMode}
                     width={54}
+                    showPointBadge
                   />
                 ))}
               </View>

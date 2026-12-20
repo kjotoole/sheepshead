@@ -49,6 +49,7 @@ export interface PersistedSettings {
   passAndPlayHumanNames: Record<number, string>;
   passAndPlayHumanAvatars: Record<number, AvatarId>;
   showTrumpBadges: boolean;
+  showPointBadges: boolean;
   soundEnabled: boolean;
   soundVolume: number; // 0..100
   animationSpeed: AnimationSpeed;
@@ -74,6 +75,7 @@ const INITIAL_SETTINGS: PersistedSettings = {
   passAndPlayHumanNames: {},
   passAndPlayHumanAvatars: {},
   showTrumpBadges: true,
+  showPointBadges: true,
   soundEnabled: true,
   soundVolume: 80,
   animationSpeed: 'normal',
@@ -105,6 +107,7 @@ interface GameSettingsContextValue {
   setPassAndPlayHumanName: (seat: number, name: string) => void;
   setPassAndPlayHumanAvatar: (seat: number, avatarId: AvatarId) => void;
   setShowTrumpBadges: (val: boolean) => void;
+  setShowPointBadges: (val: boolean) => void;
   toggleSound: () => void;
   setSoundEnabled: (val: boolean) => void;
   setSoundVolume: (vol: number) => void;
@@ -433,6 +436,11 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
+  const setShowPointBadges = useCallback(
+    (showPointBadges: boolean) => persist((prev) => ({ ...prev, showPointBadges })),
+    [persist],
+  );
+
   const toggleSound = useCallback(
     () => persist((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled })),
     [persist],
@@ -592,6 +600,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setPassAndPlayHumanName,
       setPassAndPlayHumanAvatar,
       setShowTrumpBadges,
+      setShowPointBadges,
       toggleSound,
       setSoundEnabled,
       setSoundVolume,
@@ -625,6 +634,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setPassAndPlayHumanName,
       setPassAndPlayHumanAvatar,
       setShowTrumpBadges,
+      setShowPointBadges,
       toggleSound,
       setSoundEnabled,
       setSoundVolume,

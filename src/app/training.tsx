@@ -363,6 +363,7 @@ export default function TrainingScreen() {
                         colorMode={settings.deckColorMode}
                         width={54}
                         showTrumpBadge
+                        showPointBadge
                       />
                     ))}
                   </View>

@@ -26,6 +26,7 @@ export interface SvgCardProps {
   highlighted?: boolean;
   disabled?: boolean;
   showTrumpBadge?: boolean;
+  showPointBadge?: boolean;
   onPress?: () => void;
   onPressCard?: (cardId: CardId) => void;
 }
@@ -341,6 +342,7 @@ export const SvgCard = React.memo(function SvgCard({
   highlighted = false,
   disabled = false,
   showTrumpBadge = false,
+  showPointBadge = false,
   onPress,
   onPressCard,
 }: SvgCardProps) {
@@ -370,6 +372,7 @@ export const SvgCard = React.memo(function SvgCard({
       stockColor={meta.stockColor}
       borderColor={meta.borderColor}
       showTrumpBadge={showTrumpBadge}
+      showPointBadge={showPointBadge}
       selected={selected}
       highlighted={highlighted}
     />
@@ -424,6 +427,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   stockColor,
   borderColor,
   showTrumpBadge,
+  showPointBadge,
   selected,
   highlighted,
 }: {
@@ -435,6 +439,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   stockColor: string;
   borderColor: string;
   showTrumpBadge: boolean;
+  showPointBadge: boolean;
   selected: boolean;
   highlighted: boolean;
 }) {
@@ -456,6 +461,13 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   const isAce = card.rank === 'A';
   const isPipNumber =
     card.rank === '7' || card.rank === '8' || card.rank === '9' || card.rank === '10';
+  const hasPointBadge = showPointBadge && card.points > 0;
+  const isHighPointCard = card.points >= 10;
+  const pointPillW = isHighPointCard ? 30 : isJumbo && isCourt ? 22 : 24;
+  const pointPillH = 18;
+  const pointBadgeX = isJumbo && isCourt ? 15.5 : 4.5 + pointPillW / 2;
+  const pointBadgeY = isJumbo ? 122 : 123;
+  const coachStarY = hasPointBadge ? pointBadgeY - 21 : 123;
 
   return (
     <Svg width={width} height={height} viewBox="0 0 100 140">
@@ -563,12 +575,19 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
           <SuitPip suit={card.suit} x={50} y={84} scale={2.85} geometric colorMode={colorMode} />
           {isCourt && (
             <G>
-              <Rect x={24} y={114} width={52} height={16} rx={8} fill={suitColor} />
+              <Rect
+                x={hasPointBadge ? 28.5 : 24}
+                y={114}
+                width={hasPointBadge ? 43 : 52}
+                height={16}
+                rx={8}
+                fill={suitColor}
+              />
               <SvgText
                 x={50}
-                y={125.5}
+                y={hasPointBadge ? 125 : 125.5}
                 textAnchor="middle"
-                fontSize={10}
+                fontSize={hasPointBadge ? 9 : 10}
                 fontWeight="800"
                 fill="#FFFFFF"
               >
@@ -610,17 +629,19 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
       ) : isPipNumber && isModern ? (
         <G>
           <SuitPip suit={card.suit} x={53} y={70} scale={2.1} geometric colorMode={colorMode} />
-          <SvgText
-            x={53}
-            y={109}
-            textAnchor="middle"
-            fontSize={11}
-            fontWeight="700"
-            fill={suitColor}
-            opacity={0.75}
-          >
-            {card.points > 0 ? `${card.points} PTS` : ''}
-          </SvgText>
+          {!hasPointBadge && card.points > 0 && (
+            <SvgText
+              x={53}
+              y={109}
+              textAnchor="middle"
+              fontSize={11}
+              fontWeight="700"
+              fill={suitColor}
+              opacity={0.75}
+            >
+              {`${card.points} PTS`}
+            </SvgText>
+          )}
         </G>
       ) : isPipNumber ? (
         <G>
@@ -655,9 +676,35 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
         </G>
       )}
 
+      {/* Optional Point Value Badge (A=11p, 10=10p, K=4p, Q=3p, J=2p; 9/8/7 unmarked) */}
+      {hasPointBadge && (
+        <G transform={`translate(${pointBadgeX}, ${pointBadgeY})`}>
+          <Rect
+            x={-pointPillW / 2}
+            y={-pointPillH / 2}
+            width={pointPillW}
+            height={pointPillH}
+            rx={pointPillH / 2}
+            fill={isHighPointCard ? '#1F1E1C' : '#57534E'}
+            stroke={isHighPointCard ? '#D4AF37' : '#FFFFFF'}
+            strokeWidth={isHighPointCard ? 1.3 : 1}
+          />
+          <SvgText
+            x={0}
+            y={3.7}
+            textAnchor="middle"
+            fontSize={isJumbo && isCourt ? 9.8 : 10.5}
+            fontWeight="900"
+            fill={isHighPointCard ? '#FDE68A' : '#FFFFFF'}
+          >
+            {`${card.points}p`}
+          </SvgText>
+        </G>
+      )}
+
       {/* Chess.com Coach Recommended Star Badge */}
       {highlighted && !selected && (
-        <G transform="translate(17, 123)">
+        <G transform={`translate(17, ${coachStarY})`}>
           <Circle cx={0} cy={0} r={9.5} fill="#81B64C" stroke="#FFFFFF" strokeWidth={1.4} />
           <SvgText
             x={0}

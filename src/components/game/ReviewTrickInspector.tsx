@@ -29,6 +29,7 @@ interface ReviewTrickInspectorProps {
   deckStyle: DeckStyleId;
   colorMode?: DeckColorMode;
   showTrumpBadges: boolean;
+  showPointBadges?: boolean;
   onBack: () => void;
   onSelectTrick: (trickNumber: number) => void;
 }
@@ -40,6 +41,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   deckStyle,
   colorMode = '4-color',
   showTrumpBadges,
+  showPointBadges = true,
   onBack,
   onSelectTrick,
 }: ReviewTrickInspectorProps) {
@@ -238,6 +240,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                   width={trickCardWidth}
                   selected={play.timing === 'player' || play.isFinalWinner}
                   showTrumpBadge={showTrumpBadges}
+                  showPointBadge={showPointBadges}
                 />
 
                 <Text
@@ -432,6 +435,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                     highlighted={isBestOrEquiv}
                     selected={item.isPlayed}
                     showTrumpBadge={showTrumpBadges}
+                    showPointBadge={showPointBadges}
                   />
                 </View>
               );

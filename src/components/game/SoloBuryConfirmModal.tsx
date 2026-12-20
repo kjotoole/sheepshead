@@ -23,6 +23,7 @@ interface SoloBuryConfirmModalProps {
   deckStyle: DeckStyleId;
   colorMode?: DeckColorMode;
   showTrumpBadges: boolean;
+  showPointBadges?: boolean;
   onCancel: () => void;
   onConfirm: (dontShowAgain: boolean) => void;
 }
@@ -34,6 +35,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   deckStyle,
   colorMode = '4-color',
   showTrumpBadges,
+  showPointBadges = true,
   onCancel,
   onConfirm,
 }: SoloBuryConfirmModalProps) {
@@ -99,6 +101,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
                     colorMode={colorMode}
                     width={48}
                     showTrumpBadge={showTrumpBadges}
+                    showPointBadge={showPointBadges}
                   />
                 ))}
               </View>

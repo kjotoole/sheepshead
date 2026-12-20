@@ -37,6 +37,7 @@ export interface ValidatedSettings {
   passAndPlayHumanNames: Record<number, string>;
   passAndPlayHumanAvatars: Record<number, AvatarId>;
   showTrumpBadges: boolean;
+  showPointBadges: boolean;
   soundEnabled: boolean;
   soundVolume: number;
   animationSpeed: AnimationSpeed;
@@ -327,6 +328,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     passAndPlayHumanNames: sanitizeHumanNamesMap(raw.passAndPlayHumanNames, expectedCount),
     passAndPlayHumanAvatars: sanitizeHumanAvatarsMap(raw.passAndPlayHumanAvatars, expectedCount),
     showTrumpBadges: typeof raw.showTrumpBadges === 'boolean' ? raw.showTrumpBadges : true,
+    showPointBadges: typeof raw.showPointBadges === 'boolean' ? raw.showPointBadges : true,
     soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : true,
     soundVolume: clampInt(raw.soundVolume, 0, 100, 80),
     animationSpeed,

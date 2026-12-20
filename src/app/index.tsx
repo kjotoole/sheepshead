@@ -214,6 +214,7 @@ export default function HomeScreen() {
                         colorMode={settings.deckColorMode}
                         width={cardWidth}
                         showTrumpBadge={settings.showTrumpBadges}
+                        showPointBadge={settings.showPointBadges}
                         onPress={() => {
                           triggerLightHaptic();
                           playSound('select', { pitchJitter: 0.08 });

@@ -82,6 +82,7 @@ export default function SettingsScreen() {
     setHumanAvatarId,
     assignBotToSeat,
     setShowTrumpBadges,
+    setShowPointBadges,
     setConfirmSoloBury,
     setSoundEnabled,
     setSoundVolume,
@@ -613,6 +614,7 @@ export default function SettingsScreen() {
                           colorMode={settings.deckColorMode}
                           width={68}
                           showTrumpBadge={settings.showTrumpBadges}
+                          showPointBadge={settings.showPointBadges}
                         />
                       ))}
                       <SvgCard faceDown deckStyle={deck.id} width={68} />
@@ -672,6 +674,12 @@ export default function SettingsScreen() {
                   sub="Adds a golden T badge to Queens, Jacks, and Diamonds."
                   value={settings.showTrumpBadges}
                   onValueChange={setShowTrumpBadges}
+                />
+                <ToggleRow
+                  label="Point Badges (11p, 10p, 4p…) on Cards"
+                  sub="Shows point values on scoring cards (A=11, 10=10, K=4, Q=3, J=2). Zero-point cards stay unmarked."
+                  value={settings.showPointBadges}
+                  onValueChange={setShowPointBadges}
                 />
                 <ToggleRow
                   label="Confirm Solo Bury"

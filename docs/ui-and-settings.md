@@ -16,7 +16,7 @@
 
 - **Settings (`src/state/GameSettingsContext.tsx`)**: Stored in `AsyncStorage` under key `'sheepshead_club_settings_v1'`.
 - **Active Match (`src/state/ActiveMatchContext.tsx`)**: Stored in `AsyncStorage` under key `'sheepshead_club_active_match_v1'`. Persists the validated `ActiveMatchSnapshot` (`matchId`, `mode`, `localSeats`, `viewerSeat`, `confirmedSeat`, `state`, `handReviewEntries`, `lastMoveReview`, `suspectsState`, `ratingChange`, `savedAt`) across Lobby visits, Settings trips, refreshes, and app restarts until explicitly abandoned or replaced.
-- `PersistedSettings` includes `settingsVersion` (`SETTINGS_SCHEMA_VERSION = 2`), `rules`, `players`, `deckStyle`, `deckColorMode`, `showTips`, `coachMode` (`'coach' | 'hints' | 'challenge'`), `showBotBanter`, `humanRating`, `humanAvatarId`, `passAndPlayHumanSeats`, `passAndPlayHumanNames`, `passAndPlayHumanAvatars`, `showTrumpBadges`, `confirmSoloBury`, `soundEnabled`, `soundVolume` (0–100), `animationSpeed`, `autoAdvanceTricks` (defaults to `true`; migrates pre-v2 stored payloads), `completedLessons` (strictly validated on hydration via `validatePersistedSettings`).
+- `PersistedSettings` includes `settingsVersion` (`SETTINGS_SCHEMA_VERSION = 2`), `rules`, `players`, `deckStyle`, `deckColorMode`, `showTips`, `coachMode` (`'coach' | 'hints' | 'challenge'`), `showBotBanter`, `humanRating`, `humanAvatarId`, `passAndPlayHumanSeats`, `passAndPlayHumanNames`, `passAndPlayHumanAvatars`, `showTrumpBadges`, `showPointBadges` (defaults to `true`), `confirmSoloBury`, `soundEnabled`, `soundVolume` (0–100), `animationSpeed`, `autoAdvanceTricks` (defaults to `true`; migrates pre-v2 stored payloads), `completedLessons` (strictly validated on hydration via `validatePersistedSettings`).
 - `recordHumanHandResult(seatDelta, avgOpponentRating)` updates `humanRating` (clamped 400–2600) and syncs Seat 0 metadata.
 - Syncs `soundEnabled` / `soundVolume` to `src/utils/sounds.ts` via `configureSound` and `preloadCardSounds`.
 
@@ -25,7 +25,7 @@
 ## Components, Theme & Utilities
 
 - **Cards (`src/components/cards/`)**:
-  - `SvgCard.tsx`: Pure vector card rendering (`react-native-svg`) with `deckStyle`, `colorMode` (`'4-color' | '2-color'`), `selected`, `highlighted`, `disabled`, `showTrumpBadge`, and `onPressCard`.
+  - `SvgCard.tsx`: Pure vector card rendering (`react-native-svg`) with `deckStyle`, `colorMode` (`'4-color' | '2-color'`), `selected`, `highlighted`, `disabled`, `showTrumpBadge`, `showPointBadge` (bottom-left pill for scoring cards: `11p`/`10p` charcoal-gold, `4p`/`3p`/`2p` slate-white; zero-point cards unmarked), and `onPressCard`.
   - `deckStyles.ts`: `DECK_STYLES` (`classic`, `heritage`, `modern`, `jumbo`).
 - **Game UI (`src/components/game/`)**:
   - `AdviceBanner.tsx` (exports `CoachPanel` and alias `AdviceBanner`)
