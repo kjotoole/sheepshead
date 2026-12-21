@@ -14,6 +14,13 @@ import {
   getTrickWinningPlay,
 } from './rules';
 import {
+  analyzeSuspicionThroughTrick,
+  getSuspicionBeforePlay,
+  SeatSuspicionSummary,
+  SuspicionTell,
+  TrickSuspicionAnalysis,
+} from './suspicion';
+import {
   Card,
   CardId,
   FailSuit,
@@ -447,6 +454,15 @@ export function evaluateHumanDecision(
   }
 
   // Compare playedCard against Coach's choice
+  const suspicionBefore =
+    !stateBefore.isLeaster &&
+    !stateBefore.goingAlone &&
+    stateBefore.rules.playerCount === 5 &&
+    !stateBefore.partnerRevealed &&
+    trick.plays.length > 0
+      ? getSuspicionBeforePlay(stateBefore)
+      : null;
+
   if (!stateBefore.isLeaster && trick.plays.length > 0 && recCard) {
     const leadSuit = trick.leadEffectiveSuit!;
     const currentBest = getTrickWinningPlay(trick)!;
@@ -456,6 +472,7 @@ export function evaluateHumanDecision(
     const isPickerSide =
       seat === stateBefore.pickerSeat ||
       (!stateBefore.goingAlone && seat === stateBefore.partnerSeat);
+    const winnerSuspicion = suspicionBefore?.[currentBest.seat] ?? null;
     const isAmbiguousDefender =
       !isPickerSide &&
       !stateBefore.goingAlone &&
@@ -469,6 +486,34 @@ export function evaluateHumanDecision(
         stateBefore.partnerRevealed &&
         currentBest.seat === stateBefore.partnerSeat);
     const enemyWinning = isPickerSide ? !bestIsPickerSide : bestIsPickerSide;
+
+    // Check A0: Feeding a 10 or Ace onto a seat that is already highly/moderately suspicious
+    // of being the secret partner (even before reveal)
+    if (
+      isAmbiguousDefender &&
+      !playedBeats &&
+      playedCard.points >= 10 &&
+      recCard.points <= 4 &&
+      winnerSuspicion &&
+      (winnerSuspicion.level === 'high' || winnerSuspicion.level === 'moderate') &&
+      winnerSuspicion.primaryTell
+    ) {
+      const primary = winnerSuspicion.primaryTell;
+      const qualifier = winnerSuspicion.level === 'high' ? 'highly' : 'moderately';
+      const trickRef = primary.trickNumber > 0 ? ` on Trick ${primary.trickNumber}` : '';
+      return {
+        id,
+        seat,
+        phase: stateBefore.phase,
+        trickNumber,
+        playerActionLabel,
+        bestActionLabel,
+        classification: winnerSuspicion.level === 'high' ? 'blunder' : 'mistake',
+        accuracyScore: winnerSuspicion.level === 'high' ? 18 : 44,
+        coachComment: `Risky feed! Even though the partner wasn't revealed, ${winnerSuspicion.playerName} was already ${qualifier} suspicious (${primary.shortLabel}${trickRef}). Dropping ${formatCardShort(playedCard)} (+${playedCard.points} pts) risks feeding the Picker side—${bestActionLabel} kept those points safe.`,
+        playContext,
+      };
+    }
 
     // Check A: Blunder feeding a 10 or Ace onto a losing trick when a low card was legal
     if (!playedBeats && playedCard.points >= 10 && enemyWinning && recCard.points <= 4) {
@@ -650,6 +695,29 @@ export function evaluateHumanDecision(
       ? 'mistake'
       : 'good';
 
+  let extraSuspicionNote = '';
+  if (suspicionBefore && trick.plays.length > 0 && playedCard.points >= 4) {
+    const currentBest = getTrickWinningPlay(trick);
+    const isPickerSide =
+      seat === stateBefore.pickerSeat ||
+      (!stateBefore.goingAlone && seat === stateBefore.partnerSeat);
+    if (currentBest && !isPickerSide && currentBest.seat !== stateBefore.pickerSeat) {
+      const winnerSusp = suspicionBefore[currentBest.seat];
+      if (
+        winnerSusp &&
+        (winnerSusp.level === 'high' || winnerSusp.level === 'moderate') &&
+        winnerSusp.primaryTell
+      ) {
+        const qualifier = winnerSusp.level === 'high' ? 'highly' : 'moderately';
+        const trickRef =
+          winnerSusp.primaryTell.trickNumber > 0
+            ? ` on Trick ${winnerSusp.primaryTell.trickNumber}`
+            : '';
+        extraSuspicionNote = ` Note: ${winnerSusp.playerName} already looked ${qualifier} suspicious (${winnerSusp.primaryTell.shortLabel}${trickRef}).`;
+      }
+    }
+  }
+
   return {
     id,
     seat,
@@ -660,9 +728,9 @@ export function evaluateHumanDecision(
     classification,
     accuracyScore: classification === 'good' ? 86 : 55,
     coachComment:
-      classification === 'good'
+      (classification === 'good'
         ? `Playable choice, though ${bestActionLabel} is slightly sharper.`
-        : advice?.detail ?? `${bestActionLabel} was stronger here.`,
+        : advice?.detail ?? `${bestActionLabel} was stronger here.`) + extraSuspicionNote,
     playContext,
   };
 }
@@ -719,6 +787,8 @@ export interface TrickReviewPlayItem {
   role: 'picker' | 'partner' | 'defender' | null;
   wasPartnerHiddenAtDecision: boolean;
   revealedPartnerHere: boolean;
+  suspicionTell: SuspicionTell | null;
+  suspicionBeforeTrick: SeatSuspicionSummary | null;
 }
 
 export interface TrickReviewHandCard {
@@ -747,6 +817,7 @@ export interface TrickReviewSnapshot {
   playerWasLeading: boolean;
   playsBeforeSummary: string;
   handAtDecision: TrickReviewHandCard[] | null;
+  suspicion: TrickSuspicionAnalysis | null;
 }
 
 /**
@@ -806,6 +877,7 @@ export function buildTrickReviewSnapshot(
       : 0;
 
   const partnerRevealedBefore = ctx ? ctx.partnerRevealedBefore : null;
+  const suspicion = analyzeSuspicionThroughTrick(state, trickNumber);
 
   const resolveRole = (seat: number): 'picker' | 'partner' | 'defender' | null => {
     if (state.isLeaster || state.pickerSeat === null) return null;
@@ -849,6 +921,8 @@ export function buildTrickReviewSnapshot(
       role,
       wasPartnerHiddenAtDecision,
       revealedPartnerHere,
+      suspicionTell: suspicion?.tellBySeatInTrick[play.seat] ?? null,
+      suspicionBeforeTrick: suspicion?.priorBySeat[play.seat] ?? null,
     };
   });
 
@@ -905,5 +979,6 @@ export function buildTrickReviewSnapshot(
     playerWasLeading,
     playsBeforeSummary,
     handAtDecision,
+    suspicion,
   };
 }

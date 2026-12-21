@@ -10,6 +10,7 @@ import {
 import { formatCardShort } from '../../engine/cards';
 import { TrickReviewSnapshot } from '../../engine/coachReview';
 import { objectName, pluralize } from '../../engine/grammar';
+import { SeatSuspicionSummary, SuspicionTell } from '../../engine/suspicion';
 import {
   DeckColorMode,
   DeckStyleId,
@@ -62,6 +63,92 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   }
 
   const eqIds = entry?.playContext?.equivalentBestCardIds ?? [];
+  const suspicion = snapshot.suspicion;
+  const currentTells = suspicion?.currentTrickTells ?? [];
+  const priorNotableSeats: SeatSuspicionSummary[] = suspicion
+    ? Object.values(suspicion.priorBySeat).filter(
+        (s) =>
+          s.level === 'high' ||
+          s.level === 'moderate' ||
+          s.level === 'cleared' ||
+          s.level === 'low',
+      )
+    : [];
+  const hasSuspicionPanel = currentTells.length > 0 || priorNotableSeats.length > 0;
+  const timingBySeat = new Map<number, (typeof snapshot.plays)[number]['timing']>();
+  for (const p of snapshot.plays) {
+    timingBySeat.set(p.seat, p.timing);
+  }
+
+  const getTellPillStyle = (tell: SuspicionTell) => {
+    if (tell.level === 'high') {
+      return {
+        label: 'HIGH TELL',
+        badge: 'HIGH',
+        bg: 'rgba(229, 143, 42, 0.22)',
+        border: '#E58F2A',
+        text: '#FDE68A',
+      };
+    }
+    if (tell.level === 'moderate') {
+      return {
+        label: 'SUSPECT',
+        badge: 'MOD',
+        bg: 'rgba(247, 198, 49, 0.14)',
+        border: 'rgba(247, 198, 49, 0.45)',
+        text: '#FDE68A',
+      };
+    }
+    if (tell.level === 'cleared') {
+      return {
+        label: 'NOT PART',
+        badge: 'DEF',
+        bg: 'rgba(27, 173, 166, 0.18)',
+        border: 'rgba(94, 234, 212, 0.48)',
+        text: '#99F6E4',
+      };
+    }
+    return {
+      label: 'LIKELY DEF',
+      badge: 'DEF',
+      bg: 'rgba(148, 163, 184, 0.14)',
+      border: 'rgba(148, 163, 184, 0.35)',
+      text: '#CBD5E1',
+    };
+  };
+
+  const getPriorBadgeStyle = (level: SeatSuspicionSummary['level']) => {
+    if (level === 'high') {
+      return {
+        badge: 'HIGH',
+        bg: 'rgba(229, 143, 42, 0.22)',
+        border: '#E58F2A',
+        text: '#FDE68A',
+      };
+    }
+    if (level === 'moderate') {
+      return {
+        badge: 'MOD',
+        bg: 'rgba(247, 198, 49, 0.14)',
+        border: 'rgba(247, 198, 49, 0.45)',
+        text: '#FDE68A',
+      };
+    }
+    if (level === 'cleared') {
+      return {
+        badge: 'DEF',
+        bg: 'rgba(27, 173, 166, 0.18)',
+        border: 'rgba(94, 234, 212, 0.48)',
+        text: '#99F6E4',
+      };
+    }
+    return {
+      badge: 'LIKELY DEF',
+      bg: 'rgba(148, 163, 184, 0.14)',
+      border: 'rgba(148, 163, 184, 0.35)',
+      text: '#CBD5E1',
+    };
+  };
 
   return (
     <View style={styles.container}>
@@ -271,6 +358,23 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                   ) : play.revealedPartnerHere ? (
                     <Text style={styles.revealedHereText}>REVEALED</Text>
                   ) : null}
+                  {play.suspicionTell
+                    ? (() => {
+                        const sStyle = getTellPillStyle(play.suspicionTell);
+                        return (
+                          <View
+                            style={[
+                              styles.tellCardPill,
+                              { backgroundColor: sStyle.bg, borderColor: sStyle.border },
+                            ]}
+                          >
+                            <Text style={[styles.tellCardPillText, { color: sStyle.text }]}>
+                              {sStyle.label}
+                            </Text>
+                          </View>
+                        );
+                      })()
+                    : null}
                 </View>
               </View>
             );
@@ -344,6 +448,107 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
           />
         </View>
       </View>
+
+      {/* Reasonable Suspicion / Partner Tells Box */}
+      {hasSuspicionPanel && (
+        <View style={styles.suspicionBox}>
+          <View style={styles.suspicionHeader}>
+            <Text style={styles.sectionLabel}>REASONABLE SUSPICION</Text>
+            <Text style={styles.suspicionSub}>Based on public play before reveal</Text>
+          </View>
+
+          {priorNotableSeats.length > 0 && (
+            <View style={styles.suspicionGroup}>
+              <Text style={styles.suspicionGroupLabel}>
+                ALREADY KNOWN BEFORE TRICK {trickNumber}
+              </Text>
+              {priorNotableSeats.map((s) => {
+                const pStyle = getPriorBadgeStyle(s.level);
+                const primary = s.primaryTell;
+                const refSuffix =
+                  primary && primary.trickNumber > 0
+                    ? ` (T${primary.trickNumber})`
+                    : '';
+                return (
+                  <View key={`prior-${s.seat}`} style={styles.suspicionRow}>
+                    <View
+                      style={[
+                        styles.suspicionLevelChip,
+                        { backgroundColor: pStyle.bg, borderColor: pStyle.border },
+                      ]}
+                    >
+                      <Text style={[styles.suspicionLevelText, { color: pStyle.text }]}>
+                        {pStyle.badge}
+                      </Text>
+                    </View>
+                    <SuitText
+                      text={
+                        primary
+                          ? `${s.playerName}: ${primary.shortLabel}${refSuffix}`
+                          : `${s.playerName}: ${s.level}`
+                      }
+                      colorMode={colorMode}
+                      style={styles.suspicionPriorText}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          )}
+
+          {currentTells.length > 0 && (
+            <View style={styles.suspicionGroup}>
+              {priorNotableSeats.length > 0 && (
+                <Text style={styles.suspicionGroupLabel}>
+                  IN TRICK {trickNumber}
+                </Text>
+              )}
+              {currentTells.map((tell) => {
+                const tStyle = getTellPillStyle(tell);
+                const timing = timingBySeat.get(tell.seat);
+                const timingTag =
+                  timing === 'before'
+                    ? 'BEFORE YOU'
+                    : timing === 'after'
+                      ? 'AFTER YOU'
+                      : timing === 'player'
+                        ? 'YOUR PLAY'
+                        : null;
+                return (
+                  <View
+                    key={`tell-${tell.seat}-${tell.orderIndex}-${tell.kind}`}
+                    style={[
+                      styles.tellItemCard,
+                      { borderColor: tStyle.border },
+                    ]}
+                  >
+                    <View style={styles.tellItemTop}>
+                      <View
+                        style={[
+                          styles.suspicionLevelChip,
+                          { backgroundColor: tStyle.bg, borderColor: tStyle.border },
+                        ]}
+                      >
+                        <Text style={[styles.suspicionLevelText, { color: tStyle.text }]}>
+                          {tStyle.label}
+                        </Text>
+                      </View>
+                      {timingTag ? (
+                        <Text style={styles.tellTimingTag}>{timingTag}</Text>
+                      ) : null}
+                    </View>
+                    <SuitText
+                      text={tell.reason}
+                      colorMode={colorMode}
+                      style={styles.tellReasonText}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      )}
 
       {/* Coach Analysis Box */}
       {entry ? (
@@ -636,6 +841,95 @@ const styles = StyleSheet.create({
     fontSize: 7.5,
     fontWeight: '900',
     letterSpacing: 0.3,
+  },
+  tellCardPill: {
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    marginTop: 1,
+  },
+  tellCardPillText: {
+    fontSize: 7,
+    fontWeight: '900',
+    letterSpacing: 0.25,
+  },
+  suspicionBox: {
+    backgroundColor: THEME.bgInset,
+    borderRadius: 11,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(229, 143, 42, 0.36)',
+    gap: 8,
+  },
+  suspicionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  suspicionSub: {
+    color: THEME.textMuted,
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  suspicionGroup: {
+    gap: 5,
+  },
+  suspicionGroupLabel: {
+    color: THEME.textMuted,
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  suspicionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  suspicionLevelChip: {
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+  },
+  suspicionLevelText: {
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  suspicionPriorText: {
+    flex: 1,
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  tellItemCard: {
+    backgroundColor: THEME.bgCardElevated,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    gap: 4,
+  },
+  tellItemTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tellTimingTag: {
+    color: THEME.textMuted,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  tellReasonText: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 16.5,
   },
   contextBox: {
     backgroundColor: THEME.bgInset,

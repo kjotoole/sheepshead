@@ -422,6 +422,49 @@ export const HandResultModal = React.memo(function HandResultModal({
                                     numberOfLines={1}
                                   />
                                 )}
+                                {trickPreview?.suspicion &&
+                                  trickPreview.suspicion.currentTrickTells.length > 0 &&
+                                  (() => {
+                                    const tells = trickPreview.suspicion.currentTrickTells;
+                                    const leadTell =
+                                      tells.find((t) => t.level === 'high') ??
+                                      tells.find((t) => t.level === 'moderate') ??
+                                      tells[0];
+                                    const isSuspicious = leadTell.polarity === 'suspicious';
+                                    const moreCount = tells.length - 1;
+                                    const labelPrefix =
+                                      leadTell.level === 'high'
+                                        ? 'High suspicion'
+                                        : leadTell.level === 'moderate'
+                                          ? 'Suspicious'
+                                          : leadTell.level === 'cleared'
+                                            ? 'Defender tell'
+                                            : 'Unlikely partner';
+                                    const moreSuffix =
+                                      moreCount > 0 ? ` (+${moreCount} more)` : '';
+                                    return (
+                                      <View
+                                        style={[
+                                          styles.suspicionMiniPill,
+                                          isSuspicious
+                                            ? styles.suspicionMiniPillWarn
+                                            : styles.suspicionMiniPillDef,
+                                        ]}
+                                      >
+                                        <SuitText
+                                          text={`${labelPrefix}: ${leadTell.playerName} — ${leadTell.shortLabel}${moreSuffix}`}
+                                          colorMode={colorMode}
+                                          style={[
+                                            styles.suspicionMiniPillText,
+                                            isSuspicious
+                                              ? styles.suspicionMiniPillTextWarn
+                                              : styles.suspicionMiniPillTextDef,
+                                          ]}
+                                          numberOfLines={1}
+                                        />
+                                      </View>
+                                    );
+                                  })()}
                                 {entry.classification !== 'best' &&
                                   entry.playerActionLabel !== entry.bestActionLabel && (
                                     <SuitText
@@ -885,6 +928,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     marginTop: 2,
+  },
+  suspicionMiniPill: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginTop: 3,
+    maxWidth: '100%',
+  },
+  suspicionMiniPillWarn: {
+    backgroundColor: 'rgba(229, 143, 42, 0.16)',
+    borderColor: 'rgba(229, 143, 42, 0.5)',
+  },
+  suspicionMiniPillDef: {
+    backgroundColor: 'rgba(27, 173, 166, 0.14)',
+    borderColor: 'rgba(94, 234, 212, 0.4)',
+  },
+  suspicionMiniPillText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  suspicionMiniPillTextWarn: {
+    color: '#FDE68A',
+  },
+  suspicionMiniPillTextDef: {
+    color: '#99F6E4',
   },
   reviewBestText: {
     color: THEME.chessGreenLight,

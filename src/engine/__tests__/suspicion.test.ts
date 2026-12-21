@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDefaultPlayers } from '../ai';
+import { getCard } from '../cards';
+import { buildTrickReviewSnapshot, evaluateHumanDecision } from '../coachReview';
+import {
+  advanceAfterTrick,
+  applyBury,
+  applyCallDecision,
+  applyCrackDecision,
+  applyPickDecision,
+  applyPlayCard,
+  DEFAULT_HOUSE_RULES,
+  getCallableOptions,
+  startNewHand,
+} from '../rules';
+import {
+  analyzeSuspicionThroughTrick,
+  getSuspicionBeforePlay,
+  isSuspicionApplicable,
+} from '../suspicion';
+import { CardId } from '../types';
+
+function makeScreenshotHand() {
+  // Seats: 0=You, 1=Danny (Picker), 2=Klara (Partner, holds A♠ called or J♦), 3=Otto (Lead), 4=Greta
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['7-hearts', '10-hearts', 'K-spades', '8-spades', '7-clubs', 'K-clubs'], // You (0)
+    ['Q-clubs', 'J-hearts', 'A-diamonds', '10-diamonds', '9-clubs', '7-spades'], // Danny (1, Picker)
+    ['Q-spades', 'A-clubs', 'A-spades', '8-clubs', '9-spades', 'K-diamonds'], // Klara (2, Partner)
+    ['8-hearts', 'Q-hearts', 'J-clubs', 'J-spades', '10-clubs', 'K-hearts'], // Otto (3, Lead)
+    ['9-hearts', 'Q-diamonds', 'J-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'], // Greta (4)
+  ];
+  const blind: CardId[] = ['A-hearts', '10-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
+    dealerSeat: 2, // Otto (seat 3) leads first
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+
+  // Otto(3), Greta(4), You(0) pass -> Danny(1) picks!
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, false);
+  state = applyPickDecision(state, 0, false);
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['A-hearts', '10-spades']);
+  const callSpades = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-spades',
+  )!;
+  state = applyCallDecision(state, 1, callSpades);
+  // Skip cracking
+  while (state.phase === 'cracking') {
+    state = applyCrackDecision(state, state.turnSeat, false);
+  }
+  return state;
+}
+
+test('Flags Klara schmearing A♣ off-suit to Danny (Picker) on Trick 1 as high suspicion', () => {
+  let state = makeScreenshotHand();
+  assert.equal(isSuspicionApplicable(state), true);
+  assert.equal(state.partnerSeat, 2);
+  assert.equal(state.partnerRevealed, false);
+
+  // Trick 1 matching the screenshot: Otto 8♥, Greta 9♥, You 7♥, Danny J♥, Klara A♣
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, '9-hearts');
+  const youReview = evaluateHumanDecision(state, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '7-hearts',
+  });
+  state = applyPlayCard(state, 0, '7-hearts');
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'A-clubs');
+  state = advanceAfterTrick(state);
+
+  assert.equal(state.partnerRevealed, false);
+
+  const analysis = analyzeSuspicionThroughTrick(state, 1);
+  assert.ok(analysis);
+  assert.equal(analysis.partnerUnrevealedAtStart, true);
+  assert.equal(analysis.partnerRevealedInTrick, false);
+  assert.equal(analysis.currentTrickTells.length, 1);
+
+  const tell = analysis.currentTrickTells[0];
+  assert.equal(tell.seat, 2);
+  assert.equal(tell.playerName, 'Klara');
+  assert.equal(tell.kind, 'schmear-big-offsuit-to-picker');
+  assert.equal(tell.level, 'high');
+  assert.equal(tell.polarity, 'suspicious');
+  assert.equal(tell.isOffSuit, true);
+  assert.equal(tell.isLastToAct, true);
+  assert.equal(tell.points, 11);
+  assert.ok(tell.reason.includes('Klara'));
+  assert.ok(tell.reason.includes('A♣'));
+  assert.ok(tell.reason.includes('Danny'));
+  assert.ok(tell.reason.includes('J♥'));
+  assert.ok(tell.reason.includes('suspicious'));
+  assert.equal(analysis.afterBySeat[2].level, 'high');
+
+  const snapshot = buildTrickReviewSnapshot(state, 1, youReview, 0);
+  assert.ok(snapshot);
+  assert.ok(snapshot.suspicion);
+  const klaraPlay = snapshot.plays.find((p) => p.seat === 2)!;
+  assert.equal(klaraPlay.timing, 'after');
+  assert.equal(klaraPlay.suspicionTell?.level, 'high');
+  assert.equal(klaraPlay.wasPartnerHiddenAtDecision, true);
+});
+
+test('Suspicion carries into Trick 2 and informs Coach Review when feeding a suspected partner', () => {
+  let state = makeScreenshotHand();
+
+  // Trick 1: Klara schmears A♣ (+11p) off-suit to Danny (Picker)
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, '9-hearts');
+  state = applyPlayCard(state, 0, '7-hearts');
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'A-clubs');
+  state = advanceAfterTrick(state);
+
+  // Trick 2: Danny leads Q♣, Klara takes? No, put Klara winning with Q♠ while You hold 10♥ & K♣
+  state = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('10-hearts'), getCard('K-clubs')] : h,
+    ),
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 2,
+      leadEffectiveSuit: 'trump',
+      plays: [
+        { seat: 2, card: getCard('Q-spades') },
+        { seat: 3, card: getCard('J-clubs') },
+        { seat: 4, card: getCard('7-diamonds') },
+      ],
+      winnerSeat: null,
+      points: 5,
+    },
+  };
+
+  const beforeMap = getSuspicionBeforePlay(state);
+  assert.ok(beforeMap);
+  assert.equal(beforeMap[2].level, 'high');
+
+  const feedReview = evaluateHumanDecision(state, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '10-hearts',
+  });
+  assert.ok(feedReview);
+  assert.equal(feedReview.classification, 'blunder');
+  assert.ok(feedReview.coachComment.includes('Klara'), feedReview.coachComment);
+  assert.ok(feedReview.coachComment.includes('suspicious'), feedReview.coachComment);
+  assert.ok(feedReview.coachComment.includes('Trick 1'), feedReview.coachComment);
+});
+
+test('Suspicion never peeks at state.partnerSeat (same tell fires on a real defender)', () => {
+  let state = makeScreenshotHand();
+  // Swap partnerSeat to Otto (seat 3) while Klara (seat 2) still throws A♣ off-suit to Danny!
+  state = { ...state, partnerSeat: 3 };
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, '9-hearts');
+  state = applyPlayCard(state, 0, '7-hearts');
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'A-clubs');
+  state = advanceAfterTrick(state);
+
+  const analysis = analyzeSuspicionThroughTrick(state, 1);
+  assert.ok(analysis);
+  assert.equal(analysis.tellBySeatInTrick[2]?.level, 'high');
+  assert.equal(analysis.tellBySeatInTrick[3], undefined);
+});
+
+test('Clears Defender on cracking, non-called lead in called suit, void in called suit, and overtaking Picker', () => {
+  let state = makeScreenshotHand();
+  // Seat 3 (Otto) cracks -> cleared immediately before Trick 1
+  const crackedState = { ...state, crackedBySeat: 3 };
+  const crackedMap = getSuspicionBeforePlay(crackedState);
+  assert.ok(crackedMap);
+  assert.equal(crackedMap[3].level, 'cleared');
+  assert.equal(crackedMap[3].isCleared, true);
+
+  // Otto leads 8♠ (non-called card of called suit A♠) -> cleared by rule!
+  let s1 = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 3 ? [getCard('8-spades'), ...h.slice(0, 5)] : h,
+    ),
+  };
+  s1 = applyPlayCard(s1, 3, '8-spades');
+  // Greta (4) is void in spades and throws 8♦ -> cleared by void in called suit!
+  s1 = applyPlayCard(s1, 4, '8-diamonds');
+  const midMap = getSuspicionBeforePlay(s1);
+  assert.ok(midMap);
+  assert.equal(midMap[3].level, 'cleared');
+  assert.equal(midMap[3].primaryTell?.kind, 'led-called-suit-non-card');
+  assert.equal(midMap[4].level, 'cleared');
+  assert.equal(midMap[4].primaryTell?.kind, 'void-called-suit');
+
+  // Overtaking Picker's winning trump with Q♥ signals Defender (unlikely)
+  let s2 = makeScreenshotHand();
+  s2 = {
+    ...s2,
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  s2 = applyPlayCard(s2, 1, 'J-hearts');
+  s2 = applyPlayCard(s2, 2, 'K-diamonds');
+  s2 = applyPlayCard(s2, 3, 'Q-hearts');
+  s2 = applyPlayCard(s2, 4, '9-diamonds');
+  s2 = applyPlayCard(s2, 0, '7-hearts');
+  s2 = advanceAfterTrick(s2);
+
+  const overtakeAnalysis = analyzeSuspicionThroughTrick(s2, 1);
+  assert.ok(overtakeAnalysis);
+  assert.equal(overtakeAnalysis.tellBySeatInTrick[3]?.kind, 'overtook-picker-trump');
+  assert.equal(overtakeAnalysis.tellBySeatInTrick[3]?.polarity, 'unlikely');
+  assert.equal(overtakeAnalysis.afterBySeat[3].level, 'low');
+});
+
+test('Stops recording new tells once the partner card is revealed mid-trick', () => {
+  let state = makeScreenshotHand();
+  // Seat 1 (Danny, Picker) leads 7♠ (called suit) -> Klara (2) reveals A♠ immediately at #2!
+  // Any subsequent big off-suit throws by Otto(3), Greta(4), or You(0) must NOT record suspicion tells.
+  state = {
+    ...state,
+    hands: state.hands.map((h, i) => {
+      if (i === 3) return [getCard('A-hearts'), getCard('Q-hearts'), getCard('J-clubs'), getCard('J-spades'), getCard('10-clubs'), getCard('K-hearts')];
+      return h;
+    }),
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  state = applyPlayCard(state, 1, '7-spades');
+  state = applyPlayCard(state, 2, 'A-spades'); // reveals partner!
+  state = applyPlayCard(state, 3, 'A-hearts'); // off-suit 11p AFTER reveal -> ignored
+  state = applyPlayCard(state, 4, '9-diamonds'); // void AFTER reveal -> ignored
+  state = applyPlayCard(state, 0, '8-spades');
+  state = advanceAfterTrick(state);
+
+  assert.equal(state.partnerRevealed, true);
+  const analysis = analyzeSuspicionThroughTrick(state, 1);
+  assert.ok(analysis);
+  assert.equal(analysis.partnerRevealedInTrick, true);
+  assert.equal(analysis.currentTrickTells.length, 0);
+  assert.equal(analysis.afterBySeat[2].level, 'revealed');
+  assert.equal(analysis.afterBySeat[3].level, 'none');
+});
+
+test('Classifies off-suit King, on-suit 10, trump pointer, and cumulative escalation', () => {
+  // 1) Off-suit King (moderate +30) on Trick 1 -> then off-suit A♣ (+75) on Trick 2 escalates to high!
+  let state = makeScreenshotHand();
+  state = {
+    ...state,
+    hands: state.hands.map((h, i) => {
+      if (i === 2) return [getCard('K-clubs'), getCard('A-clubs'), getCard('A-spades'), getCard('7-clubs'), getCard('8-clubs'), getCard('9-spades')];
+      if (i === 4) return [getCard('A-diamonds'), getCard('9-hearts'), getCard('Q-diamonds'), getCard('J-diamonds'), getCard('8-diamonds'), getCard('7-diamonds')];
+      if (i === 1) return [getCard('Q-clubs'), getCard('J-hearts'), getCard('10-diamonds'), getCard('9-clubs'), getCard('7-spades'), getCard('K-diamonds')];
+      if (i === 0) return [getCard('7-hearts'), getCard('10-hearts'), getCard('K-spades'), getCard('8-spades'), getCard('Q-spades'), getCard('9-diamonds')];
+      return h;
+    }),
+  };
+
+  // Trick 1: Danny winning with J♥; Klara throws off-suit K♣ (moderate +30)
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, '9-hearts');
+  state = applyPlayCard(state, 0, '7-hearts');
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'K-clubs');
+  state = advanceAfterTrick(state);
+
+  const t1 = analyzeSuspicionThroughTrick(state, 1)!;
+  assert.equal(t1.tellBySeatInTrick[2]?.kind, 'schmear-king-offsuit-to-picker');
+  assert.equal(t1.tellBySeatInTrick[2]?.level, 'moderate');
+  assert.equal(t1.afterBySeat[2].level, 'moderate');
+
+  // Trick 2: Danny leads Q♣ (trump); Klara void in trump drops A♣ (high +65 -> escalates!); Greta drops A♦ (high +55 on T2)
+  state = applyPlayCard(state, 1, 'Q-clubs');
+  state = applyPlayCard(state, 2, 'A-clubs');
+  state = applyPlayCard(state, 3, 'J-clubs');
+  state = applyPlayCard(state, 4, 'A-diamonds');
+  state = applyPlayCard(state, 0, '9-diamonds');
+  state = advanceAfterTrick(state);
+
+  const t2 = analyzeSuspicionThroughTrick(state, 2)!;
+  assert.equal(t2.priorBySeat[2].level, 'moderate');
+  assert.equal(t2.tellBySeatInTrick[2]?.kind, 'schmear-big-offsuit-to-picker');
+  assert.equal(t2.tellBySeatInTrick[2]?.level, 'high');
+  assert.equal(t2.afterBySeat[2].level, 'high');
+  assert.equal(t2.tellBySeatInTrick[4]?.kind, 'schmear-trump-pointer-to-picker');
+  assert.equal(t2.tellBySeatInTrick[4]?.level, 'high');
+
+  // 2) On-suit 10 fed under Picker's winning trump (moderate)
+  let onSuit = makeScreenshotHand();
+  onSuit = {
+    ...onSuit,
+    hands: onSuit.hands.map((h, i) => {
+      if (i === 0) return [getCard('7-hearts'), getCard('K-spades'), getCard('8-spades'), getCard('7-clubs'), getCard('K-clubs'), getCard('9-spades')];
+      if (i === 2) return [getCard('10-hearts'), getCard('Q-spades'), getCard('A-clubs'), getCard('A-spades'), getCard('8-clubs'), getCard('K-diamonds')];
+      return h;
+    }),
+  };
+  onSuit = applyPlayCard(onSuit, 3, '8-hearts');
+  onSuit = applyPlayCard(onSuit, 4, '9-hearts');
+  onSuit = applyPlayCard(onSuit, 0, '7-hearts');
+  onSuit = applyPlayCard(onSuit, 1, 'J-hearts');
+  onSuit = applyPlayCard(onSuit, 2, '10-hearts');
+  onSuit = advanceAfterTrick(onSuit);
+
+  const os = analyzeSuspicionThroughTrick(onSuit, 1)!;
+  assert.equal(os.tellBySeatInTrick[2]?.kind, 'schmear-big-onsuit-to-picker');
+  assert.equal(os.tellBySeatInTrick[2]?.level, 'moderate');
+  assert.equal(os.tellBySeatInTrick[2]?.isOffSuit, false);
+});
+
+test('Returns null for non-applicable modes (3-player, going alone, leasters)', () => {
+  // 3-player
+  const players3 = createDefaultPlayers(3, 'medium');
+  let s3 = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 },
+    dealerSeat: 2,
+  });
+  s3 = applyPickDecision(s3, 0, true);
+  s3 = applyBury(s3, 0, [s3.hands[0][0].id, s3.hands[0][1].id]);
+  assert.equal(isSuspicionApplicable(s3), false);
+  assert.equal(getSuspicionBeforePlay(s3), null);
+
+  // Leaster
+  const players5 = createDefaultPlayers(5, 'medium');
+  let leaster = startNewHand({
+    players: players5,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+  });
+  for (let i = 0; i < 5; i++) {
+    leaster = applyPickDecision(leaster, leaster.turnSeat, false);
+  }
+  assert.equal(isSuspicionApplicable(leaster), false);
+  assert.equal(getSuspicionBeforePlay(leaster), null);
+});
