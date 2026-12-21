@@ -37,6 +37,7 @@ export default function HomeScreen() {
     setPlayerCount,
     toggleTips,
     toggleSound,
+    toggleBotBanter,
     setDeckStyle,
     toggleDeckColorMode,
   } = useGameSettings();
@@ -328,6 +329,26 @@ export default function HomeScreen() {
               <Text style={styles.quickPillLabel}>Sound:</Text>
               <Text style={styles.quickPillValue}>
                 {settings.soundEnabled ? '🔊 ON' : '🔇 OFF'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                toggleBotBanter();
+              }}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: settings.showBotBanter }}
+              accessibilityLabel={
+                settings.showBotBanter
+                  ? 'Table talk on. Tap to disable bot chat and banter'
+                  : 'Table talk off. Tap to enable bot chat and banter'
+              }
+              style={[styles.quickPill, settings.showBotBanter && styles.quickPillActive]}
+            >
+              <Text style={styles.quickPillLabel}>Talk:</Text>
+              <Text style={styles.quickPillValue}>
+                {settings.showBotBanter ? '💬 ON' : 'OFF'}
               </Text>
             </Pressable>
 

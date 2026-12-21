@@ -421,6 +421,7 @@ function PlayTable({
     settings,
     toggleTips,
     toggleSound,
+    toggleBotBanter,
     setDeckStyle,
     setAnimationSpeed,
     toggleAutoAdvanceTricks,
@@ -432,6 +433,7 @@ function PlayTable({
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const isMobile = width < 600;
+  const isVeryNarrow = width < 420;
   const isWide = width >= 820;
   const isShort = height < 790;
   const isVeryShort = height < 680;
@@ -550,6 +552,7 @@ function PlayTable({
   );
   const isExitingRef = useRef(false);
   const banterCounterRef = useRef<number>(1);
+  const showBotBanterRef = useRef<boolean>(settings.showBotBanter);
   const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handStyleObsRef = useRef<HandStyleObservation>(createEmptyHandObservation(0));
   const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
@@ -694,6 +697,45 @@ function PlayTable({
     }
   }, []);
 
+  const clearBanterState = useCallback(() => {
+    if (hoverCloseTimerRef.current) {
+      clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    setBotBanter(null);
+    setLastBanterBySeat({});
+    setHoveredBanterSeat(null);
+    setIsBanterBubbleHovered(false);
+    setExpandedBanterId(null);
+  }, []);
+
+  const [prevShowBotBanter, setPrevShowBotBanter] = useState(settings.showBotBanter);
+  if (prevShowBotBanter !== settings.showBotBanter) {
+    setPrevShowBotBanter(settings.showBotBanter);
+    if (!settings.showBotBanter) {
+      setBotBanter(null);
+      setLastBanterBySeat({});
+      setHoveredBanterSeat(null);
+      setIsBanterBubbleHovered(false);
+      setExpandedBanterId(null);
+    }
+  }
+
+  // Keep ref in sync and cancel pending hover-close timer when table talk is disabled
+  useEffect(() => {
+    showBotBanterRef.current = settings.showBotBanter;
+    if (!settings.showBotBanter && hoverCloseTimerRef.current) {
+      clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, [settings.showBotBanter]);
+
+  const handleToggleBotBanter = useCallback(() => {
+    triggerLightHaptic();
+    clearBanterState();
+    toggleBotBanter();
+  }, [clearBanterState, toggleBotBanter]);
+
   const triggerBanter = useCallback(
     (
       seat: number,
@@ -701,7 +743,7 @@ function PlayTable({
       currentState: GameState,
       highlight?: PlayerHandHighlight | null,
     ) => {
-      if (!settings.showBotBanter) return;
+      if (!transport.capabilities.supportsBotBanter || !settings.showBotBanter) return;
       const p = currentState.players[seat];
       if (!p || p.isHuman) return;
       const style = analyzePlayerStyle(settings.playerMemory);
@@ -720,7 +762,7 @@ function PlayTable({
         setLastBanterBySeat((prev) => ({ ...prev, [seat]: line }));
       }
     },
-    [settings.showBotBanter, settings.playerMemory],
+    [transport.capabilities.supportsBotBanter, settings.showBotBanter, settings.playerMemory],
   );
 
   // Shuffle + staggered card deal sound whenever a new hand is dealt
@@ -735,7 +777,7 @@ function PlayTable({
     playShuffleAndDeal(dealBurstCount);
 
     let greetingTimer: ReturnType<typeof setTimeout> | undefined;
-    if (settings.showBotBanter) {
+    if (transport.capabilities.supportsBotBanter && settings.showBotBanter) {
       const adaptiveBot = state.players.find(
         (p) => !p.isHuman && getBotById(p.botId)?.isAdaptive,
       );
@@ -756,6 +798,7 @@ function PlayTable({
         );
         if (line) {
           greetingTimer = setTimeout(() => {
+            if (!showBotBanterRef.current) return;
             banterCounterRef.current++;
             setBotBanter({ seat: speaker.seat, text: line, key: banterCounterRef.current });
             setLastBanterBySeat((prev) => ({ ...prev, [speaker.seat]: line }));
@@ -995,7 +1038,7 @@ function PlayTable({
   );
 
   const activeBanterId = useMemo(() => {
-    if (!settings.showBotBanter) return null;
+    if (!transport.capabilities.supportsBotBanter || !settings.showBotBanter) return null;
     if (hoveredBanterSeat !== null && lastBanterBySeat[hoveredBanterSeat]) {
       return `hover:${hoveredBanterSeat}:${lastBanterBySeat[hoveredBanterSeat]}`;
     }
@@ -1003,7 +1046,7 @@ function PlayTable({
       return `live:${botBanter.key}`;
     }
     return null;
-  }, [settings.showBotBanter, hoveredBanterSeat, lastBanterBySeat, botBanter]);
+  }, [transport.capabilities.supportsBotBanter, settings.showBotBanter, hoveredBanterSeat, lastBanterBySeat, botBanter]);
 
   const isBanterExpanded = activeBanterId !== null && expandedBanterId === activeBanterId;
 
@@ -1783,6 +1826,7 @@ function PlayTable({
 
   const activeBanter = useMemo(() => {
     if (
+      !transport.capabilities.supportsBotBanter ||
       !settings.showBotBanter ||
       pendingHandoffSeat !== null ||
       state.phase === 'hand-over' ||
@@ -1837,6 +1881,7 @@ function PlayTable({
       anchorBottomY: rowY + rowH,
     };
   }, [
+    transport.capabilities.supportsBotBanter,
     settings.showBotBanter,
     pendingHandoffSeat,
     state.phase,
@@ -1878,17 +1923,33 @@ function PlayTable({
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Top Navigation & Table HUD Bar */}
-      <View style={[styles.topBar, (isMobile || isLandscapeShort) && styles.topBarMobile]}>
-        <View style={styles.topLeft}>
+      <View
+        style={[
+          styles.topBar,
+          (isMobile || isLandscapeShort) && styles.topBarMobile,
+          isVeryNarrow && styles.topBarTight,
+        ]}
+      >
+        <View style={[styles.topLeft, isVeryNarrow && styles.topLeftTight]}>
           <Pressable
             onPress={handleOpenLeaveModal}
-            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            style={[
+              styles.topBtn,
+              isMobile && styles.topBtnCompact,
+              isVeryNarrow && styles.topBtnTight,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Leave or pause match"
           >
             <Text style={styles.topBtnText}>{isMobile ? '←' : '← Lobby'}</Text>
           </Pressable>
-          <View style={[styles.handPill, isMobile && styles.handPillCompact]}>
+          <View
+            style={[
+              styles.handPill,
+              isMobile && styles.handPillCompact,
+              isVeryNarrow && styles.handPillTight,
+            ]}
+          >
             <Text style={styles.handPillText}>
               {isMobile ? `#${state.handNumber}` : `Hand #${state.handNumber}`}
             </Text>
@@ -1904,13 +1965,14 @@ function PlayTable({
           )}
         </View>
 
-        <View style={styles.topRight}>
+        <View style={[styles.topRight, isVeryNarrow && styles.topRightTight]}>
           {transport.capabilities.supportsAutoSim && (
             <Pressable
               onPress={handleToggleAutoPlay}
               style={[
                 styles.topBtn,
                 isMobile && styles.topBtnCompact,
+                isVeryNarrow && styles.topBtnTight,
                 autoPlay && styles.topBtnAutoActive,
               ]}
               accessibilityRole="button"
@@ -1934,6 +1996,7 @@ function PlayTable({
             style={[
               styles.topBtn,
               isMobile && styles.topBtnCompact,
+              isVeryNarrow && styles.topBtnTight,
               settings.soundEnabled && styles.topBtnActive,
             ]}
             accessibilityRole="switch"
@@ -1944,6 +2007,49 @@ function PlayTable({
               {settings.soundEnabled ? '🔊' : '🔇'}
             </Text>
           </Pressable>
+          {transport.capabilities.supportsBotBanter && (
+            <Pressable
+              onPress={handleToggleBotBanter}
+              style={[
+                styles.topBtn,
+                isMobile && styles.topBtnCompact,
+                isVeryNarrow && styles.topBtnTight,
+                settings.showBotBanter && styles.topBtnActive,
+              ]}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: settings.showBotBanter }}
+              accessibilityLabel={
+                settings.showBotBanter
+                  ? 'Table talk on. Tap to disable bot chat and banter'
+                  : 'Table talk off. Tap to enable bot chat and banter'
+              }
+            >
+              {isMobile ? (
+                <View style={styles.talkIconWrap}>
+                  <Text
+                    style={[
+                      styles.topBtnText,
+                      settings.showBotBanter ? styles.topBtnTextActive : styles.talkIconOff,
+                    ]}
+                  >
+                    💬
+                  </Text>
+                  {!settings.showBotBanter && (
+                    <View style={styles.talkSlash} pointerEvents="none" />
+                  )}
+                </View>
+              ) : (
+                <Text
+                  style={[
+                    styles.topBtnText,
+                    settings.showBotBanter ? styles.topBtnTextActive : styles.talkTextOff,
+                  ]}
+                >
+                  {settings.showBotBanter ? '💬 Talk' : '💬 Off'}
+                </Text>
+              )}
+            </Pressable>
+          )}
           {transport.capabilities.supportsCoachLive && (
             <Pressable
               onPress={() => {
@@ -1953,6 +2059,7 @@ function PlayTable({
               style={[
                 styles.topBtn,
                 isMobile && styles.topBtnCompact,
+                isVeryNarrow && styles.topBtnTight,
                 settings.coachMode !== 'challenge' && styles.topBtnActive,
               ]}
               accessibilityRole="button"
@@ -1970,7 +2077,11 @@ function PlayTable({
           )}
           <Pressable
             onPress={handleCycleDeck}
-            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            style={[
+              styles.topBtn,
+              isMobile && styles.topBtnCompact,
+              isVeryNarrow && styles.topBtnTight,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Cycle card deck style"
           >
@@ -1978,7 +2089,11 @@ function PlayTable({
           </Pressable>
           <Pressable
             onPress={() => setShowRulesModal(true)}
-            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            style={[
+              styles.topBtn,
+              isMobile && styles.topBtnCompact,
+              isVeryNarrow && styles.topBtnTight,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Open quick rules reference"
           >
@@ -1986,7 +2101,11 @@ function PlayTable({
           </Pressable>
           <Pressable
             onPress={() => router.push('/settings?from=play')}
-            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
+            style={[
+              styles.topBtn,
+              isMobile && styles.topBtnCompact,
+              isVeryNarrow && styles.topBtnTight,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Open settings"
           >
@@ -2061,7 +2180,13 @@ function PlayTable({
                   pendingHandoffSeat === null && canMarkSeatAsSuspect(state, viewerSeat, opp.seat)
                 }
                 onToggleSuspect={handleTogglePartnerSuspect}
-                onHoverChange={!opp.isHuman && settings.showBotBanter ? handleSeatHoverChange : undefined}
+                onHoverChange={
+                  !opp.isHuman &&
+                  transport.capabilities.supportsBotBanter &&
+                  settings.showBotBanter
+                    ? handleSeatHoverChange
+                    : undefined
+                }
               />
             </View>
           ))}
@@ -2735,16 +2860,26 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     gap: 4,
   },
+  topBarTight: {
+    paddingHorizontal: 6,
+    gap: 3,
+  },
   topLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexShrink: 1,
   },
+  topLeftTight: {
+    gap: 4,
+  },
   topRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+  },
+  topRightTight: {
+    gap: 3,
   },
   topBtn: {
     backgroundColor: THEME.bgCard,
@@ -2761,6 +2896,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     minWidth: 32,
+  },
+  topBtnTight: {
+    paddingHorizontal: 5,
+    minWidth: 28,
+  },
+  talkIconWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  talkIconOff: {
+    opacity: 0.48,
+  },
+  talkSlash: {
+    position: 'absolute',
+    width: 18,
+    height: 2,
+    backgroundColor: THEME.textMuted,
+    borderRadius: 1,
+    transform: [{ rotate: '-45deg' }],
+  },
+  talkTextOff: {
+    color: THEME.textMuted,
   },
   topBtnActive: {
     backgroundColor: 'rgba(129, 182, 76, 0.22)',
@@ -2793,6 +2951,9 @@ const styles = StyleSheet.create({
   handPillCompact: {
     paddingHorizontal: 7,
     paddingVertical: 4,
+  },
+  handPillTight: {
+    paddingHorizontal: 6,
   },
   handPillText: {
     color: THEME.goldLight,

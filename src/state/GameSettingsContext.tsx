@@ -106,6 +106,7 @@ interface GameSettingsContextValue {
   setShowTips: (val: boolean) => void;
   setCoachMode: (mode: CoachAssistMode) => void;
   setShowBotBanter: (val: boolean) => void;
+  toggleBotBanter: () => void;
   setHumanAvatarId: (avatarId: AvatarId) => void;
   assignBotToSeat: (seat: number, botId: string) => void;
   recordHumanHandResult: (seatDelta: number, avgOpponentRating: number) => {
@@ -329,6 +330,11 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
 
   const setShowBotBanter = useCallback(
     (showBotBanter: boolean) => persist((prev) => ({ ...prev, showBotBanter })),
+    [persist],
+  );
+
+  const toggleBotBanter = useCallback(
+    () => persist((prev) => ({ ...prev, showBotBanter: !prev.showBotBanter })),
     [persist],
   );
 
@@ -630,6 +636,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setShowTips,
       setCoachMode,
       setShowBotBanter,
+      toggleBotBanter,
       setHumanAvatarId,
       assignBotToSeat,
       recordHumanHandResult,
@@ -666,6 +673,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setShowTips,
       setCoachMode,
       setShowBotBanter,
+      toggleBotBanter,
       setHumanAvatarId,
       assignBotToSeat,
       recordHumanHandResult,

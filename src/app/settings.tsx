@@ -717,8 +717,8 @@ export default function SettingsScreen() {
                 </View>
 
                 <ToggleRow
-                  label="Bot Chat & Banter"
-                  sub="Bots drop short reactive comments on picks, cracks, reveals, and big tricks."
+                  label="Table Talk"
+                  sub="Show bot chat and banter bubbles on picks, cracks, reveals, and big tricks. Turn off to disable all table talk."
                   value={settings.showBotBanter}
                   onValueChange={setShowBotBanter}
                 />
