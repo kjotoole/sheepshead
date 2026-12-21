@@ -1,5 +1,11 @@
 import { formatCardShort, formatSuitWithSymbol } from './cards';
-import { isSecondPerson, objectName, possessiveName, subjectName } from './grammar';
+import {
+  formatNameList,
+  isSecondPerson,
+  objectName,
+  possessiveName,
+  subjectName,
+} from './grammar';
 import { compareCardsInTrick, getTrickWinningPlay } from './rules';
 import { Card, CardId, GameState, Trick } from './types';
 
@@ -23,7 +29,8 @@ export type SuspicionTellKind =
   | 'led-called-suit-non-card'
   | 'void-called-suit'
   | 'overtook-picker-trump'
-  | 'schmeared-to-cleared-defender';
+  | 'schmeared-to-cleared-defender'
+  | 'eliminated-by-defenders';
 
 export interface SuspicionTell {
   seat: number;
@@ -218,6 +225,164 @@ interface PlayEvaluationContext {
   card: Card;
   calledSuitLedBeforePlay: boolean;
   map: Record<number, SeatSuspicionSummary>;
+}
+
+function isLikelyDefenderSummary(summary: SeatSuspicionSummary): boolean {
+  return !summary.isRevealed && (summary.isCleared || summary.level === 'low');
+}
+
+/**
+ * Returns true when `viewerSeat` knows they are a Defender (self-knowledge only,
+ * matching `tableRoles.ts`—never reveals which other seat holds the called card).
+ */
+function isViewerKnownDefender(
+  state: GameState,
+  viewerSeat: number | undefined,
+): boolean {
+  if (viewerSeat === undefined) return false;
+  if (viewerSeat < 0 || viewerSeat >= state.rules.playerCount) return false;
+  if (viewerSeat === state.pickerSeat) return false;
+  return state.partnerSeat !== viewerSeat;
+}
+
+interface EliminationCandidate {
+  seat: number;
+  defenderSeats: number[];
+  allCleared: boolean;
+  viewerIsDefender: boolean;
+  trickNumber: number;
+  orderIndex: number;
+}
+
+/**
+ * Detects when all other non-picker candidate seats are noted as likely/cleared Defenders,
+ * leaving a single remaining seat as the likely partner by elimination.
+ * - From a Defender viewer's perspective: 2 of 3 other non-picker seats → 1 remaining.
+ * - From the table/Picker perspective: 3 of 4 non-picker seats → 1 remaining.
+ */
+function findEliminationCandidate(
+  state: GameState,
+  baseMap: Record<number, SeatSuspicionSummary>,
+  viewerSeat: number | undefined,
+  partnerRevealed: boolean,
+  trickNumber: number,
+  orderIndex: number,
+): EliminationCandidate | null {
+  if (partnerRevealed) return null;
+  const pickerSeat = state.pickerSeat!;
+  const viewerIsDefender = isViewerKnownDefender(state, viewerSeat);
+
+  const candidates: number[] = [];
+  for (let s = 0; s < state.rules.playerCount; s++) {
+    if (s === pickerSeat) continue;
+    if (viewerIsDefender && s === viewerSeat) continue;
+    candidates.push(s);
+  }
+
+  if (candidates.length < 2) return null;
+
+  const defenderSeats: number[] = [];
+  const remainingSeats: number[] = [];
+  for (const s of candidates) {
+    const summary = baseMap[s];
+    if (!summary || summary.isRevealed) return null;
+    if (isLikelyDefenderSummary(summary)) {
+      defenderSeats.push(s);
+    } else {
+      remainingSeats.push(s);
+    }
+  }
+
+  if (remainingSeats.length !== 1 || defenderSeats.length !== candidates.length - 1) {
+    return null;
+  }
+
+  const allCleared = defenderSeats.every((s) => baseMap[s]?.isCleared === true);
+  return {
+    seat: remainingSeats[0],
+    defenderSeats,
+    allCleared,
+    viewerIsDefender,
+    trickNumber,
+    orderIndex,
+  };
+}
+
+function buildEliminationTell(
+  baseMap: Record<number, SeatSuspicionSummary>,
+  elim: EliminationCandidate,
+): SuspicionTell {
+  const targetName = baseMap[elim.seat].playerName;
+  const targetIsYou = isSecondPerson(targetName);
+  const defNames = elim.defenderSeats.map((s) => baseMap[s].playerName);
+  const defListSubject = formatNameList(defNames, 'subject');
+  const defListObject = formatNameList(defNames, 'object');
+  const shortStatus = elim.allCleared ? 'cleared as Defenders' : 'likely Defenders';
+  const shortNames =
+    defNames.length === 2
+      ? `${subjectName(defNames[0])} & ${subjectName(defNames[1])}`
+      : defListSubject;
+  const statusVerb = elim.allCleared
+    ? defNames.length === 2
+      ? 'both cleared as Defenders'
+      : 'all cleared as Defenders'
+    : defNames.length === 2
+      ? 'both reading as Defenders'
+      : 'all reading as Defenders';
+  const selfNote = elim.viewerIsDefender ? ' (and you defending)' : '';
+
+  const reason = targetIsYou
+    ? `With ${defListSubject} ${statusVerb}, you are the only remaining option—looking like the partner to the table.`
+    : elim.allCleared
+      ? `With ${defListObject} ${statusVerb}${selfNote}, ${targetName} is the only remaining option—almost certainly the partner.`
+      : `With ${defListObject} ${statusVerb}${selfNote}, ${targetName} is the only remaining option—likely the partner.`;
+
+  return {
+    seat: elim.seat,
+    playerName: targetName,
+    trickNumber: elim.trickNumber,
+    orderIndex: elim.orderIndex,
+    kind: 'eliminated-by-defenders',
+    polarity: 'suspicious',
+    level: elim.allCleared ? 'high' : 'moderate',
+    scoreDelta: elim.allCleared ? 60 : 40,
+    cardId: null,
+    points: 0,
+    isOffSuit: false,
+    isLastToAct: false,
+    shortLabel: `${shortNames} ${shortStatus}`,
+    reason,
+  };
+}
+
+function applyEliminationToSnapshot(
+  baseMap: Record<number, SeatSuspicionSummary>,
+  state: GameState,
+  viewerSeat: number | undefined,
+  partnerRevealed: boolean,
+  fallbackTrickNumber: number,
+  fallbackOrderIndex: number,
+  lastElimMeta: { seat: number; allCleared: boolean; trickNumber: number; orderIndex: number } | null,
+): Record<number, SeatSuspicionSummary> {
+  const map = cloneSeatMap(baseMap);
+  const elim = findEliminationCandidate(
+    state,
+    baseMap,
+    viewerSeat,
+    partnerRevealed,
+    fallbackTrickNumber,
+    fallbackOrderIndex,
+  );
+  if (!elim) return map;
+
+  if (lastElimMeta && lastElimMeta.seat === elim.seat) {
+    elim.trickNumber = lastElimMeta.trickNumber;
+    elim.orderIndex = lastElimMeta.orderIndex;
+  }
+
+  const tell = buildEliminationTell(baseMap, elim);
+  recordTell(map, state.pickerSeat!, tell);
+  return map;
 }
 
 /**
@@ -475,19 +640,28 @@ function evaluatePlayTell(ctx: PlayEvaluationContext): SuspicionTell | null {
 
 /**
  * Analyzes publicly observable partner suspicion tells across tricks 1..trickNumber.
- * Strictly NEVER reads `state.partnerSeat` or opponents' hidden hands.
+ * Direct play tells never read `state.partnerSeat`. When `viewerSeat` is supplied and is
+ * a Defender, elimination narrows the remaining seat once the other 2 non-picker seats
+ * read as likely/cleared Defenders (or 3 of 4 from the table/Picker perspective).
  */
 export function analyzeSuspicionThroughTrick(
   state: GameState,
   trickNumber: number,
+  viewerSeat?: number,
 ): TrickSuspicionAnalysis | null {
   if (!isSuspicionApplicable(state)) return null;
 
   const pickerSeat = state.pickerSeat!;
   const revealCardId = getRevealCardId(state);
-  const map = createInitialSeatMap(state);
+  const baseMap = createInitialSeatMap(state);
   let partnerRevealed = false;
   let calledSuitLed = false;
+  let lastElimMeta: {
+    seat: number;
+    allCleared: boolean;
+    trickNumber: number;
+    orderIndex: number;
+  } | null = null;
 
   const targetTrick = state.completedTricks.find((t) => t.number === trickNumber);
   if (!targetTrick) return null;
@@ -496,7 +670,7 @@ export function analyzeSuspicionThroughTrick(
     .filter((t) => t.number <= trickNumber)
     .sort((a, b) => a.number - b.number);
 
-  let priorBySeat = cloneSeatMap(map);
+  let priorBySeat = cloneSeatMap(baseMap);
   let partnerUnrevealedAtStart = true;
   let partnerRevealedInTrick = false;
   const currentTrickTells: SuspicionTell[] = [];
@@ -505,7 +679,15 @@ export function analyzeSuspicionThroughTrick(
   for (const trick of orderedTricks) {
     const isTarget = trick.number === trickNumber;
     if (isTarget) {
-      priorBySeat = cloneSeatMap(map);
+      priorBySeat = applyEliminationToSnapshot(
+        baseMap,
+        state,
+        viewerSeat,
+        partnerRevealed,
+        Math.max(0, trickNumber - 1),
+        -1,
+        lastElimMeta,
+      );
       partnerUnrevealedAtStart = !partnerRevealed;
     }
 
@@ -517,7 +699,8 @@ export function analyzeSuspicionThroughTrick(
         const isRevealPlay = revealCardId !== null && play.card.id === revealCardId;
         if (isRevealPlay) {
           partnerRevealed = true;
-          const entry = map[play.seat];
+          lastElimMeta = null;
+          const entry = baseMap[play.seat];
           if (entry) {
             entry.isRevealed = true;
             entry.level = 'revealed';
@@ -533,13 +716,41 @@ export function analyzeSuspicionThroughTrick(
             seat: play.seat,
             card: play.card,
             calledSuitLedBeforePlay: calledSuitLedAtTrickStart,
-            map,
+            map: baseMap,
           });
           if (tell) {
-            recordTell(map, pickerSeat, tell);
+            recordTell(baseMap, pickerSeat, tell);
             if (isTarget) {
               currentTrickTells.push(tell);
               tellBySeatInTrick[play.seat] = tell;
+            }
+          }
+
+          const nextElim = findEliminationCandidate(
+            state,
+            baseMap,
+            viewerSeat,
+            partnerRevealed,
+            trick.number,
+            i,
+          );
+          if (!nextElim) {
+            lastElimMeta = null;
+          } else {
+            const isNewOrUpgraded =
+              !lastElimMeta ||
+              lastElimMeta.seat !== nextElim.seat ||
+              (nextElim.allCleared && !lastElimMeta.allCleared);
+            if (isNewOrUpgraded) {
+              lastElimMeta = {
+                seat: nextElim.seat,
+                allCleared: nextElim.allCleared,
+                trickNumber: trick.number,
+                orderIndex: i,
+              };
+              if (isTarget) {
+                currentTrickTells.push(buildEliminationTell(baseMap, nextElim));
+              }
             }
           }
         }
@@ -563,7 +774,15 @@ export function analyzeSuspicionThroughTrick(
     priorBySeat,
     currentTrickTells,
     tellBySeatInTrick,
-    afterBySeat: cloneSeatMap(map),
+    afterBySeat: applyEliminationToSnapshot(
+      baseMap,
+      state,
+      viewerSeat,
+      partnerRevealed,
+      trickNumber,
+      -1,
+      lastElimMeta,
+    ),
   };
 }
 
@@ -573,14 +792,48 @@ export function analyzeSuspicionThroughTrick(
  */
 export function getSuspicionBeforePlay(
   state: GameState,
+  viewerSeat?: number,
 ): Record<number, SeatSuspicionSummary> | null {
   if (!isSuspicionApplicable(state)) return null;
   if (state.partnerRevealed) return null;
 
   const pickerSeat = state.pickerSeat!;
   const revealCardId = getRevealCardId(state);
-  const map = createInitialSeatMap(state);
+  const baseMap = createInitialSeatMap(state);
   let calledSuitLed = false;
+  let lastElimMeta: {
+    seat: number;
+    allCleared: boolean;
+    trickNumber: number;
+    orderIndex: number;
+  } | null = null;
+
+  const trackElimination = (trickNumber: number, orderIndex: number) => {
+    const nextElim = findEliminationCandidate(
+      state,
+      baseMap,
+      viewerSeat,
+      false,
+      trickNumber,
+      orderIndex,
+    );
+    if (!nextElim) {
+      lastElimMeta = null;
+      return;
+    }
+    const isNewOrUpgraded =
+      !lastElimMeta ||
+      lastElimMeta.seat !== nextElim.seat ||
+      (nextElim.allCleared && !lastElimMeta.allCleared);
+    if (isNewOrUpgraded) {
+      lastElimMeta = {
+        seat: nextElim.seat,
+        allCleared: nextElim.allCleared,
+        trickNumber,
+        orderIndex,
+      };
+    }
+  };
 
   const orderedTricks = [...state.completedTricks].sort((a, b) => a.number - b.number);
   for (const trick of orderedTricks) {
@@ -597,11 +850,12 @@ export function getSuspicionBeforePlay(
         seat: play.seat,
         card: play.card,
         calledSuitLedBeforePlay: calledSuitLedAtTrickStart,
-        map,
+        map: baseMap,
       });
       if (tell) {
-        recordTell(map, pickerSeat, tell);
+        recordTell(baseMap, pickerSeat, tell);
       }
+      trackElimination(trick.number, i);
       if (
         state.calledCard !== null &&
         !calledSuitLed &&
@@ -627,12 +881,21 @@ export function getSuspicionBeforePlay(
       seat: play.seat,
       card: play.card,
       calledSuitLedBeforePlay: calledSuitLedAtTrickStart,
-      map,
+      map: baseMap,
     });
     if (tell) {
-      recordTell(map, pickerSeat, tell);
+      recordTell(baseMap, pickerSeat, tell);
     }
+    trackElimination(trick.number, i);
   }
 
-  return map;
+  return applyEliminationToSnapshot(
+    baseMap,
+    state,
+    viewerSeat,
+    false,
+    trick.number,
+    -1,
+    lastElimMeta,
+  );
 }

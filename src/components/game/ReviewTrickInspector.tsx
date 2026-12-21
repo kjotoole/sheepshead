@@ -81,6 +81,24 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   }
 
   const getTellPillStyle = (tell: SuspicionTell) => {
+    if (tell.kind === 'eliminated-by-defenders') {
+      if (tell.level === 'high') {
+        return {
+          label: 'LIKELY PART',
+          badge: 'HIGH',
+          bg: 'rgba(229, 143, 42, 0.22)',
+          border: '#E58F2A',
+          text: '#FDE68A',
+        };
+      }
+      return {
+        label: 'LIKELY PART',
+        badge: 'MOD',
+        bg: 'rgba(247, 198, 49, 0.14)',
+        border: 'rgba(247, 198, 49, 0.45)',
+        text: '#FDE68A',
+      };
+    }
     if (tell.level === 'high') {
       return {
         label: 'HIGH TELL',
@@ -507,13 +525,15 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                 const tStyle = getTellPillStyle(tell);
                 const timing = timingBySeat.get(tell.seat);
                 const timingTag =
-                  timing === 'before'
-                    ? 'BEFORE YOU'
-                    : timing === 'after'
-                      ? 'AFTER YOU'
-                      : timing === 'player'
-                        ? 'YOUR PLAY'
-                        : null;
+                  tell.kind === 'eliminated-by-defenders'
+                    ? 'BY ELIMINATION'
+                    : timing === 'before'
+                      ? 'BEFORE YOU'
+                      : timing === 'after'
+                        ? 'AFTER YOU'
+                        : timing === 'player'
+                          ? 'YOUR PLAY'
+                          : null;
                 return (
                   <View
                     key={`tell-${tell.seat}-${tell.orderIndex}-${tell.kind}`}

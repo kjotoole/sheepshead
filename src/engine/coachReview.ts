@@ -460,7 +460,7 @@ export function evaluateHumanDecision(
     stateBefore.rules.playerCount === 5 &&
     !stateBefore.partnerRevealed &&
     trick.plays.length > 0
-      ? getSuspicionBeforePlay(stateBefore)
+      ? getSuspicionBeforePlay(stateBefore, seat)
       : null;
 
   if (!stateBefore.isLeaster && trick.plays.length > 0 && recCard) {
@@ -501,6 +501,10 @@ export function evaluateHumanDecision(
       const primary = winnerSuspicion.primaryTell;
       const qualifier = winnerSuspicion.level === 'high' ? 'highly' : 'moderately';
       const trickRef = primary.trickNumber > 0 ? ` on Trick ${primary.trickNumber}` : '';
+      const suspReason =
+        primary.kind === 'eliminated-by-defenders'
+          ? `a likely partner by elimination (${primary.shortLabel})`
+          : `${qualifier} suspicious (${primary.shortLabel}${trickRef})`;
       return {
         id,
         seat,
@@ -510,7 +514,7 @@ export function evaluateHumanDecision(
         bestActionLabel,
         classification: winnerSuspicion.level === 'high' ? 'blunder' : 'mistake',
         accuracyScore: winnerSuspicion.level === 'high' ? 18 : 44,
-        coachComment: `Risky feed! Even though the partner wasn't revealed, ${winnerSuspicion.playerName} was already ${qualifier} suspicious (${primary.shortLabel}${trickRef}). Dropping ${formatCardShort(playedCard)} (+${playedCard.points} pts) risks feeding the Picker side—${bestActionLabel} kept those points safe.`,
+        coachComment: `Risky feed! Even though the partner wasn't revealed, ${winnerSuspicion.playerName} was already ${suspReason}. Dropping ${formatCardShort(playedCard)} (+${playedCard.points} pts) risks feeding the Picker side—${bestActionLabel} kept those points safe.`,
         playContext,
       };
     }
@@ -713,7 +717,10 @@ export function evaluateHumanDecision(
           winnerSusp.primaryTell.trickNumber > 0
             ? ` on Trick ${winnerSusp.primaryTell.trickNumber}`
             : '';
-        extraSuspicionNote = ` Note: ${winnerSusp.playerName} already looked ${qualifier} suspicious (${winnerSusp.primaryTell.shortLabel}${trickRef}).`;
+        extraSuspicionNote =
+          winnerSusp.primaryTell.kind === 'eliminated-by-defenders'
+            ? ` Note: ${winnerSusp.playerName} already looked like a likely partner by elimination (${winnerSusp.primaryTell.shortLabel}).`
+            : ` Note: ${winnerSusp.playerName} already looked ${qualifier} suspicious (${winnerSusp.primaryTell.shortLabel}${trickRef}).`;
       }
     }
   }
@@ -877,7 +884,7 @@ export function buildTrickReviewSnapshot(
       : 0;
 
   const partnerRevealedBefore = ctx ? ctx.partnerRevealedBefore : null;
-  const suspicion = analyzeSuspicionThroughTrick(state, trickNumber);
+  const suspicion = analyzeSuspicionThroughTrick(state, trickNumber, actorSeat);
 
   const resolveRole = (seat: number): 'picker' | 'partner' | 'defender' | null => {
     if (state.isLeaster || state.pickerSeat === null) return null;

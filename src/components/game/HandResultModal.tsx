@@ -433,13 +433,15 @@ export const HandResultModal = React.memo(function HandResultModal({
                                     const isSuspicious = leadTell.polarity === 'suspicious';
                                     const moreCount = tells.length - 1;
                                     const labelPrefix =
-                                      leadTell.level === 'high'
-                                        ? 'High suspicion'
-                                        : leadTell.level === 'moderate'
-                                          ? 'Suspicious'
-                                          : leadTell.level === 'cleared'
-                                            ? 'Defender tell'
-                                            : 'Unlikely partner';
+                                      leadTell.kind === 'eliminated-by-defenders'
+                                        ? 'Likely partner'
+                                        : leadTell.level === 'high'
+                                          ? 'High suspicion'
+                                          : leadTell.level === 'moderate'
+                                            ? 'Suspicious'
+                                            : leadTell.level === 'cleared'
+                                              ? 'Defender tell'
+                                              : 'Unlikely partner';
                                     const moreSuffix =
                                       moreCount > 0 ? ` (+${moreCount} more)` : '';
                                     return (

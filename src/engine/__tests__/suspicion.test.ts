@@ -359,3 +359,382 @@ test('Returns null for non-applicable modes (3-player, going alone, leasters)', 
   assert.equal(isSuspicionApplicable(leaster), false);
   assert.equal(getSuspicionBeforePlay(leaster), null);
 });
+
+test('Eliminates remaining seat as likely partner when 2 others are likely Defenders (Defender view)', () => {
+  // Base hand: 0=You (Defender), 1=Danny (Picker), 2=Klara (Partner), 3=Otto, 4=Greta
+  let state = makeScreenshotHand();
+  // Otto (3) cracks -> cleared Defender pre-play
+  // Give seat 0 (You) a trump so You can legally follow Danny's J♥ lead
+  state = {
+    ...state,
+    crackedBySeat: 3,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('7-diamonds'), ...h.filter((c) => c.id !== '7-hearts')] : h,
+    ),
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  // Trick 1: Danny leads J♥ (trump), Klara follows K♦ (harmless), Otto plays 8♥ (void in trump), Greta overtakes w/ Q♥, You follow 7♦
+  state = {
+    ...state,
+    hands: state.hands.map((h, i) => {
+      if (i === 4) return [getCard('Q-hearts'), getCard('Q-diamonds'), getCard('J-diamonds'), getCard('9-diamonds'), getCard('8-diamonds'), getCard('7-hearts')];
+      if (i === 3) return [getCard('8-hearts'), getCard('K-hearts'), getCard('10-clubs'), getCard('7-clubs'), getCard('9-clubs'), getCard('8-clubs')];
+      if (i === 2) return [getCard('K-diamonds'), getCard('Q-spades'), getCard('A-spades'), getCard('A-clubs'), getCard('9-spades'), getCard('8-spades')];
+      if (i === 0) return [getCard('7-diamonds'), getCard('10-hearts'), getCard('K-spades'), getCard('K-clubs'), getCard('9-hearts'), getCard('J-clubs')];
+      if (i === 1) return [getCard('Q-clubs'), getCard('J-hearts'), getCard('A-diamonds'), getCard('10-diamonds'), getCard('J-spades'), getCard('7-spades')];
+      return h;
+    }),
+  };
+
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'K-diamonds');
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, 'Q-hearts');
+  state = applyPlayCard(state, 0, '7-diamonds');
+  state = advanceAfterTrick(state);
+
+  // From Defender You (seat 0): Otto cleared + Greta low => Klara is likely partner (moderate)
+  const analysis = analyzeSuspicionThroughTrick(state, 1, 0)!;
+  assert.ok(analysis);
+  const elimTell = analysis.currentTrickTells.find(
+    (t) => t.kind === 'eliminated-by-defenders',
+  );
+  assert.ok(elimTell, 'Expected eliminated-by-defenders tell in Trick 1');
+  assert.equal(elimTell.seat, 2);
+  assert.equal(elimTell.level, 'moderate');
+  assert.equal(elimTell.polarity, 'suspicious');
+  assert.ok(elimTell.shortLabel.includes('Otto'));
+  assert.ok(elimTell.shortLabel.includes('Greta'));
+  assert.ok(elimTell.reason.includes('Klara'));
+  assert.equal(analysis.afterBySeat[2].level, 'moderate');
+  // Must NOT pollute tellBySeatInTrick on Klara's harmless K♦ card
+  assert.equal(analysis.tellBySeatInTrick[2], undefined);
+  assert.equal(analysis.tellBySeatInTrick[4]?.kind, 'overtook-picker-trump');
+
+  // Table/neutral view (no viewerSeat) or Picker view (seat 1): only 2 of 4 non-picker seats are defenders
+  const neutralAnalysis = analyzeSuspicionThroughTrick(state, 1)!;
+  assert.equal(
+    neutralAnalysis.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+  assert.equal(neutralAnalysis.afterBySeat[2].level, 'none');
+
+  // Coach Review on Trick 2 warns You when feeding Klara (flagged by elimination)
+  const trick2State = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('10-hearts'), getCard('K-clubs')] : h,
+    ),
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 2,
+      leadEffectiveSuit: 'trump' as const,
+      plays: [
+        { seat: 2, card: getCard('Q-spades') },
+        { seat: 3, card: getCard('K-hearts') },
+        { seat: 4, card: getCard('9-diamonds') },
+      ],
+      winnerSeat: null,
+      points: 7,
+    },
+  };
+
+  const beforeMap = getSuspicionBeforePlay(trick2State, 0)!;
+  assert.equal(beforeMap[2].level, 'moderate');
+  assert.equal(beforeMap[2].primaryTell?.kind, 'eliminated-by-defenders');
+
+  const feedReview = evaluateHumanDecision(trick2State, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '10-hearts',
+  });
+  assert.ok(feedReview);
+  assert.equal(feedReview.classification, 'mistake');
+  assert.ok(feedReview.coachComment.includes('Klara'), feedReview.coachComment);
+  assert.ok(feedReview.coachComment.includes('by elimination'), feedReview.coachComment);
+
+  // buildTrickReviewSnapshot passes actorSeat (0) and surfaces elimination in snapshot
+  const snapshot = buildTrickReviewSnapshot(state, 1, null, 0)!;
+  assert.ok(
+    snapshot.suspicion?.currentTrickTells.some(
+      (t) => t.kind === 'eliminated-by-defenders' && t.seat === 2,
+    ),
+  );
+});
+
+test('Elimination upgrades to high when both defenders are cleared, and warns as blunder', () => {
+  let state = makeScreenshotHand();
+  // Both Otto (3) and Greta (4) are cleared on Trick 1 before Klara acts:
+  // Otto leads 8♠ (non-called spade) and Greta plays 8♦ (void in called suit).
+  state = {
+    ...state,
+    crackedBySeat: 3,
+    hands: state.hands.map((h, i) =>
+      i === 3 ? [getCard('8-spades'), ...h.slice(0, 5)] : h,
+    ),
+    turnSeat: 3,
+    currentTrick: {
+      number: 1,
+      leadSeat: 3,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+
+  state = applyPlayCard(state, 3, '8-spades'); // Otto cleared (cracked + non-called lead)
+  state = applyPlayCard(state, 4, '8-diamonds'); // Greta cleared (void in called suit)
+  // Right before You (0) act on Trick 1, both Otto & Greta are cleared!
+  const midMap = getSuspicionBeforePlay(state, 0)!;
+  assert.equal(midMap[2].level, 'high');
+  assert.equal(midMap[2].primaryTell?.kind, 'eliminated-by-defenders');
+  assert.ok(midMap[2].primaryTell?.shortLabel.includes('cleared as Defenders'));
+
+  // Now check Coach Review blunder when Klara is winning Trick 2 (e.g. a trump trick) while Otto & Greta were cleared on Trick 1
+  const blunderState: typeof state = {
+    ...state,
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 3,
+        leadEffectiveSuit: 'spades',
+        plays: [
+          { seat: 3, card: getCard('8-spades') },
+          { seat: 4, card: getCard('8-diamonds') },
+          { seat: 0, card: getCard('K-spades') },
+          { seat: 1, card: getCard('7-spades') },
+          { seat: 2, card: getCard('9-spades') },
+        ],
+        winnerSeat: 4,
+        points: 4,
+      },
+    ],
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('10-hearts'), getCard('7-clubs')] : h,
+    ),
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 2,
+      leadEffectiveSuit: 'trump',
+      plays: [
+        { seat: 2, card: getCard('Q-spades') },
+        { seat: 3, card: getCard('J-clubs') },
+        { seat: 4, card: getCard('7-diamonds') },
+      ],
+      winnerSeat: null,
+      points: 5,
+    },
+  };
+  const review = evaluateHumanDecision(blunderState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '10-hearts',
+  });
+  assert.ok(review);
+  assert.equal(review.classification, 'blunder');
+  assert.ok(review.coachComment.includes('by elimination'), review.coachComment);
+  assert.ok(review.coachComment.includes('cleared as Defenders'), review.coachComment);
+});
+
+test('Elimination clears dynamically if a likely defender flips, and upgrades moderate → high', () => {
+  let state = makeScreenshotHand();
+  // Trick 1: Otto (3) cracks (cleared), Greta (4) overtakes Danny w/ Q♥ (low) => Klara (2) moderate elim on T1
+  state = {
+    ...state,
+    crackedBySeat: 3,
+    hands: state.hands.map((h, i) => {
+      if (i === 4) return [getCard('Q-hearts'), getCard('A-hearts'), getCard('J-diamonds'), getCard('9-diamonds'), getCard('8-diamonds'), getCard('7-diamonds')];
+      if (i === 3) return [getCard('8-hearts'), getCard('9-spades'), getCard('10-clubs'), getCard('K-hearts'), getCard('7-clubs'), getCard('8-clubs')];
+      if (i === 1) return [getCard('Q-clubs'), getCard('J-hearts'), getCard('10-diamonds'), getCard('9-clubs'), getCard('7-spades'), getCard('K-diamonds')];
+      if (i === 2) return [getCard('K-diamonds'), getCard('Q-spades'), getCard('A-spades'), getCard('J-clubs'), getCard('A-clubs'), getCard('8-spades')];
+      if (i === 0) return [getCard('7-diamonds'), getCard('9-hearts'), getCard('K-spades'), getCard('J-spades'), getCard('K-clubs'), getCard('10-hearts')];
+      return h;
+    }),
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'K-diamonds');
+  state = applyPlayCard(state, 3, '8-hearts'); // Otto void in trump
+  state = applyPlayCard(state, 4, 'Q-hearts'); // Greta overtakes Danny (low)
+  state = applyPlayCard(state, 0, '7-diamonds');
+  state = advanceAfterTrick(state);
+
+  // Trick 2: Danny leads Q♣; Greta (void in trump!) throws off-suit A♥ (+65) -> Greta flips from -40 (low) to +25 (moderate)!
+  let flippedState: typeof state = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 4 ? [getCard('A-hearts'), getCard('10-hearts'), getCard('7-hearts'), getCard('9-clubs'), getCard('8-clubs')] : h,
+    ),
+    turnSeat: 1,
+    currentTrick: {
+      number: 2,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  flippedState = applyPlayCard(flippedState, 1, 'Q-clubs');
+  flippedState = applyPlayCard(flippedState, 2, 'Q-spades');
+  flippedState = applyPlayCard(flippedState, 3, 'K-hearts');
+  flippedState = applyPlayCard(flippedState, 4, 'A-hearts');
+  flippedState = applyPlayCard(flippedState, 0, 'J-spades');
+  flippedState = advanceAfterTrick(flippedState);
+
+  const t2Flipped = analyzeSuspicionThroughTrick(flippedState, 2, 0)!;
+  assert.equal(t2Flipped.priorBySeat[2].level, 'moderate');
+  assert.equal(t2Flipped.afterBySeat[4].level, 'moderate');
+  assert.equal(t2Flipped.afterBySeat[2].level, 'none', 'Stale elimination must clear when Greta flips');
+
+  // Upgrade path: Trick 2 Otto leads 9♠, Greta is void in spades (cleared) => upgrades Klara from moderate -> high!
+  let upgradeState: typeof state = {
+    ...state,
+    turnSeat: 3,
+    currentTrick: {
+      number: 2,
+      leadSeat: 3,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  upgradeState = applyPlayCard(upgradeState, 3, '9-spades');
+  upgradeState = applyPlayCard(upgradeState, 4, '9-diamonds');
+  const upgradedMap = getSuspicionBeforePlay(upgradeState, 0)!;
+  assert.equal(upgradedMap[2].level, 'high');
+  assert.equal(upgradedMap[2].primaryTell?.kind, 'eliminated-by-defenders');
+  assert.equal(upgradedMap[2].primaryTell?.trickNumber, 2);
+});
+
+test('Partner viewer is not misled by 2 other defenders; 3 defenders point to the viewer', () => {
+  let state = makeScreenshotHand();
+  // Swap partnerSeat to You (seat 0)
+  state = {
+    ...state,
+    partnerSeat: 0,
+    crackedBySeat: 3, // Otto cleared
+    hands: state.hands.map((h, i) => {
+      if (i === 4) return [getCard('Q-hearts'), getCard('Q-diamonds'), getCard('J-diamonds'), getCard('9-diamonds'), getCard('8-diamonds'), getCard('7-diamonds')];
+      if (i === 3) return [getCard('8-hearts'), getCard('K-hearts'), getCard('10-clubs'), getCard('7-clubs'), getCard('9-clubs'), getCard('8-clubs')];
+      if (i === 2) return [getCard('K-diamonds'), getCard('Q-spades'), getCard('A-spades'), getCard('A-clubs'), getCard('9-spades'), getCard('8-spades')];
+      if (i === 0) return [getCard('7-diamonds'), getCard('9-hearts'), getCard('K-spades'), getCard('J-clubs'), getCard('K-clubs'), getCard('10-hearts')];
+      if (i === 1) return [getCard('Q-clubs'), getCard('J-hearts'), getCard('10-diamonds'), getCard('A-diamonds'), getCard('J-spades'), getCard('7-spades')];
+      return h;
+    }),
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  // Trick 1: Danny leads J♥, Klara plays K♦, Otto plays 8♥ (void in trump), Greta overtakes w/ Q♥ (low), You follow 7♦
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'K-diamonds');
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, 'Q-hearts');
+  state = applyPlayCard(state, 0, '7-diamonds');
+  state = advanceAfterTrick(state);
+
+  // You ARE the partner -> 2 other defenders (Otto, Greta) must NOT flag Klara!
+  const t1 = analyzeSuspicionThroughTrick(state, 1, 0)!;
+  assert.equal(t1.afterBySeat[2].level, 'none');
+  assert.equal(
+    t1.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+
+  // Trick 2: Klara also overtakes Danny w/ Q♠ -> all 3 others (Klara, Otto, Greta) look like Defenders => points to You!
+  state = {
+    ...state,
+    turnSeat: 1,
+    currentTrick: {
+      number: 2,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  state = applyPlayCard(state, 1, '10-diamonds');
+  state = applyPlayCard(state, 2, 'Q-spades');
+  state = applyPlayCard(state, 3, 'K-hearts');
+  state = applyPlayCard(state, 4, '9-diamonds');
+  state = applyPlayCard(state, 0, 'J-clubs');
+  state = advanceAfterTrick(state);
+
+  const t2 = analyzeSuspicionThroughTrick(state, 2, 0)!;
+  const selfElim = t2.currentTrickTells.find(
+    (t) => t.kind === 'eliminated-by-defenders',
+  );
+  assert.ok(selfElim);
+  assert.equal(selfElim.seat, 0);
+  assert.ok(selfElim.reason.includes('you are the only remaining option'));
+  assert.equal(t2.afterBySeat[0].level, 'moderate');
+});
+
+test('Direct high schmear stays primaryTell when elimination also applies to the same seat', () => {
+  let state = makeScreenshotHand();
+  state = {
+    ...state,
+    crackedBySeat: 3, // Otto cleared
+    hands: state.hands.map((h, i) => {
+      if (i === 4) return [getCard('Q-hearts'), getCard('Q-diamonds'), getCard('J-diamonds'), getCard('9-diamonds'), getCard('8-diamonds'), getCard('7-diamonds')];
+      if (i === 3) return [getCard('8-hearts'), getCard('K-hearts'), getCard('10-clubs'), getCard('7-clubs'), getCard('9-clubs'), getCard('8-clubs')];
+      if (i === 2) return [getCard('A-clubs'), getCard('A-spades'), getCard('9-spades'), getCard('8-spades'), getCard('K-spades'), getCard('7-spades')];
+      if (i === 0) return [getCard('7-diamonds'), getCard('9-hearts'), getCard('J-clubs'), getCard('K-clubs'), getCard('10-hearts'), getCard('Q-spades')];
+      if (i === 1) return [getCard('Q-clubs'), getCard('J-hearts'), getCard('10-diamonds'), getCard('A-diamonds'), getCard('J-spades'), getCard('K-diamonds')];
+      return h;
+    }),
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'A-clubs'); // Klara void in trump -> schmears A♣ (+65 high)
+  state = applyPlayCard(state, 3, '8-hearts'); // Otto void in trump
+  state = applyPlayCard(state, 4, 'Q-hearts'); // Greta overtakes Danny (low) -> also eliminates Klara!
+  state = applyPlayCard(state, 0, '7-diamonds');
+  state = advanceAfterTrick(state);
+
+  const t1 = analyzeSuspicionThroughTrick(state, 1, 0)!;
+  assert.equal(t1.tellBySeatInTrick[2]?.kind, 'schmear-big-offsuit-to-picker');
+  assert.ok(
+    t1.currentTrickTells.some(
+      (t) => t.kind === 'eliminated-by-defenders' && t.seat === 2,
+    ),
+  );
+  assert.equal(t1.afterBySeat[2].level, 'high');
+  assert.equal(t1.afterBySeat[2].primaryTell?.kind, 'schmear-big-offsuit-to-picker');
+});
