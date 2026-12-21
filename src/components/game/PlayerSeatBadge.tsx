@@ -14,11 +14,11 @@ interface PlayerSeatBadgeProps {
   compact?: boolean;
   ultraCompact?: boolean;
   slim?: boolean;
-  banterText?: string | null;
   isThinking?: boolean;
   isPartnerSuspect?: boolean;
   canToggleSuspect?: boolean;
   onToggleSuspect?: (seat: number) => void;
+  onHoverChange?: (seat: number, hovered: boolean) => void;
   width?: number;
 }
 
@@ -29,11 +29,11 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
     prev.compact !== next.compact ||
     prev.ultraCompact !== next.ultraCompact ||
     prev.slim !== next.slim ||
-    prev.banterText !== next.banterText ||
     prev.isThinking !== next.isThinking ||
     Boolean(prev.isPartnerSuspect) !== Boolean(next.isPartnerSuspect) ||
     Boolean(prev.canToggleSuspect) !== Boolean(next.canToggleSuspect) ||
     prev.onToggleSuspect !== next.onToggleSuspect ||
+    prev.onHoverChange !== next.onHoverChange ||
     prev.width !== next.width
   ) {
     return false;
@@ -64,11 +64,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   compact = false,
   ultraCompact = false,
   slim = false,
-  banterText = null,
   isThinking = false,
   isPartnerSuspect = false,
   canToggleSuspect = false,
   onToggleSuspect,
+  onHoverChange,
   width,
 }: PlayerSeatBadgeProps) {
   const seat = player.seat;
@@ -260,7 +260,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   );
 
   return (
-    <View style={styles.outerWrap}>
+    <View
+      style={styles.outerWrap}
+      onPointerEnter={onHoverChange ? () => onHoverChange(seat, true) : undefined}
+      onPointerLeave={onHoverChange ? () => onHoverChange(seat, false) : undefined}
+    >
       {isInteractive ? (
         <Pressable
           onPress={() => onToggleSuspect?.(seat)}
@@ -278,17 +282,6 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
       ) : (
         <View style={badgeCardStyle}>{badgeContent}</View>
       )}
-
-      {banterText ? (
-        <View
-          pointerEvents="none"
-          style={[styles.banterBubble, (ultraCompact || slim) && styles.banterBubbleCompact]}
-        >
-          <Text style={styles.banterText} numberOfLines={2}>
-            “{banterText}”
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 }, areBadgePropsEqual);
@@ -516,35 +509,5 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 8,
     fontWeight: '900',
-  },
-  banterBubble: {
-    position: 'absolute',
-    top: '100%',
-    marginTop: 4,
-    zIndex: 30,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 9,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    minWidth: 112,
-    maxWidth: 176,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 4,
-    elevation: 8,
-  },
-  banterBubbleCompact: {
-    maxWidth: 120,
-    minWidth: 88,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-  },
-  banterText: {
-    color: '#1F1E1C',
-    fontSize: 10.5,
-    fontWeight: '700',
-    lineHeight: 13.5,
-    textAlign: 'center',
   },
 });

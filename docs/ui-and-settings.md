@@ -34,7 +34,8 @@
   - `LastTrickModal.tsx` (previous completed trick inspector: lead/winner summary, ordered plays, card points, and safe role/suspect badges)
   - `LeaveMatchModal.tsx` (in-table exit modal: Keep Playing, Save & Go to Lobby, or two-step Abandon/End Match confirmation)
   - `AbandonMatchModal.tsx` (Lobby/Multiplayer confirmation modal before discarding a saved match)
-  - `PlayerSeatBadge.tsx` (fixed-height player box with stacked vertical `ultraCompact` layout on narrow phones `< 600px`, slim horizontal bar on compact landscape heights, reserved role/suspect `pillRow`, `tabular-nums`, and floating `banterBubble`)
+  - `BotBanterBubble.tsx` (arena-level speech callout overlay clamped horizontally within the viewport with upward caret aligned to the speaking bot; shows full untruncated quotes when space permits, caps to 2 lines on compact landscape heights with hover/tap expansion, pauses auto-clear while hovered/expanded, and replays a bot's last quote when hovering its seat badge)
+  - `PlayerSeatBadge.tsx` (fixed-height player box with stacked vertical `ultraCompact` layout on narrow phones `< 600px`, slim horizontal bar on compact landscape heights, reserved role/suspect `pillRow`, `tabular-nums`, and pointer hover callbacks for bot banter)
   - `QuickRulesModal.tsx`, `RoleBadge.tsx`, `MoveBadge.tsx`, `SoloBuryConfirmModal.tsx`
 - **Avatars & Shared UI**:
   - `src/components/avatars/PlayerAvatar.tsx`

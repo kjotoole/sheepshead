@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AccessibilityInfo,
   Animated,
+  LayoutChangeEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +17,11 @@ import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
 import { CoachPanel } from '../components/game/AdviceBanner';
+import {
+  BotBanterBubble,
+  getBanterDurationMs,
+  RectLayout,
+} from '../components/game/BotBanterBubble';
 import { HandResultModal } from '../components/game/HandResultModal';
 import { LastTrickModal } from '../components/game/LastTrickModal';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
@@ -529,6 +535,12 @@ function PlayTable({
     text: string;
     key: number;
   } | null>(null);
+  const [lastBanterBySeat, setLastBanterBySeat] = useState<Record<number, string>>({});
+  const [hoveredBanterSeat, setHoveredBanterSeat] = useState<number | null>(null);
+  const [isBanterBubbleHovered, setIsBanterBubbleHovered] = useState(false);
+  const [expandedBanterId, setExpandedBanterId] = useState<string | null>(null);
+  const [opponentsRowLayout, setOpponentsRowLayout] = useState<RectLayout | null>(null);
+  const [opponentSeatLayouts, setOpponentSeatLayouts] = useState<Record<number, RectLayout>>({});
 
   const announcedHandRef = useRef<number>(
     initialSnapshot?.state.phase === 'hand-over' ? initialSnapshot.state.handNumber : 0,
@@ -538,6 +550,7 @@ function PlayTable({
   );
   const isExitingRef = useRef(false);
   const banterCounterRef = useRef<number>(1);
+  const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handStyleObsRef = useRef<HandStyleObservation>(createEmptyHandObservation(0));
   const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
   const hintRequested = hintTurnKey === currentTurnKey;
@@ -642,12 +655,44 @@ function PlayTable({
     });
   }, [currentSnapshot, saveActiveMatch]);
 
-  // Auto-clear bot banter bubble after 3.2s
+  // Clear hover-close timer on unmount
   useEffect(() => {
-    if (!botBanter) return;
-    const t = setTimeout(() => setBotBanter(null), 3200);
-    return () => clearTimeout(t);
-  }, [botBanter]);
+    return () => {
+      if (hoverCloseTimerRef.current) {
+        clearTimeout(hoverCloseTimerRef.current);
+        hoverCloseTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleSeatHoverChange = useCallback((seat: number, hovered: boolean) => {
+    if (hoverCloseTimerRef.current) {
+      clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (hovered) {
+      setHoveredBanterSeat(seat);
+    } else {
+      hoverCloseTimerRef.current = setTimeout(() => {
+        setHoveredBanterSeat((cur) => (cur === seat ? null : cur));
+      }, 120);
+    }
+  }, []);
+
+  const handleBanterBubbleHoverChange = useCallback((hovered: boolean) => {
+    if (hoverCloseTimerRef.current) {
+      clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (hovered) {
+      setIsBanterBubbleHovered(true);
+    } else {
+      hoverCloseTimerRef.current = setTimeout(() => {
+        setIsBanterBubbleHovered(false);
+        setHoveredBanterSeat(null);
+      }, 120);
+    }
+  }, []);
 
   const triggerBanter = useCallback(
     (
@@ -672,6 +717,7 @@ function PlayTable({
       if (line) {
         banterCounterRef.current++;
         setBotBanter({ seat, text: line, key: banterCounterRef.current });
+        setLastBanterBySeat((prev) => ({ ...prev, [seat]: line }));
       }
     },
     [settings.showBotBanter, settings.playerMemory],
@@ -712,6 +758,7 @@ function PlayTable({
           greetingTimer = setTimeout(() => {
             banterCounterRef.current++;
             setBotBanter({ seat: speaker.seat, text: line, key: banterCounterRef.current });
+            setLastBanterBySeat((prev) => ({ ...prev, [speaker.seat]: line }));
           }, 350);
         }
       }
@@ -755,6 +802,10 @@ function PlayTable({
         setLastMoveReview(null);
         setRatingChange(null);
         setBotBanter(null);
+        setLastBanterBySeat({});
+        setHoveredBanterSeat(null);
+        setIsBanterBubbleHovered(false);
+        setExpandedBanterId(null);
         handStyleObsRef.current = createEmptyHandObservation(transport.getViewerSeat());
       }
       if (
@@ -942,6 +993,37 @@ function PlayTable({
       isHumanTurn &&
       !autoPlay,
   );
+
+  const activeBanterId = useMemo(() => {
+    if (!settings.showBotBanter) return null;
+    if (hoveredBanterSeat !== null && lastBanterBySeat[hoveredBanterSeat]) {
+      return `hover:${hoveredBanterSeat}:${lastBanterBySeat[hoveredBanterSeat]}`;
+    }
+    if (botBanter) {
+      return `live:${botBanter.key}`;
+    }
+    return null;
+  }, [settings.showBotBanter, hoveredBanterSeat, lastBanterBySeat, botBanter]);
+
+  const isBanterExpanded = activeBanterId !== null && expandedBanterId === activeBanterId;
+
+  const isBanterTimerPaused =
+    isBanterBubbleHovered ||
+    isBanterExpanded ||
+    (botBanter !== null && hoveredBanterSeat === botBanter.seat) ||
+    !isFocused ||
+    showLeaveModal ||
+    lastTrickModalVisible ||
+    showRulesModal ||
+    soloBuryModalVisible ||
+    pendingHandoffSeat !== null;
+
+  // Auto-clear bot banter bubble after reading-time-adjusted duration (paused while hovering/expanded)
+  useEffect(() => {
+    if (!settings.showBotBanter || !botBanter || isBanterTimerPaused) return;
+    const t = setTimeout(() => setBotBanter(null), getBanterDurationMs(botBanter.text));
+    return () => clearTimeout(t);
+  }, [settings.showBotBanter, botBanter, isBanterTimerPaused]);
 
   const trickPolicy = useMemo(
     () =>
@@ -1695,6 +1777,104 @@ function PlayTable({
   const handoffPlayer =
     pendingHandoffSeat !== null ? state.players[pendingHandoffSeat] : null;
 
+  const banterHorizontalPad = isMobile || isLandscapeShort ? 8 : 10;
+  const banterContainerWidth =
+    opponentsRowLayout && opponentsRowLayout.width > 0 ? opponentsRowLayout.width : width;
+
+  const activeBanter = useMemo(() => {
+    if (
+      !settings.showBotBanter ||
+      pendingHandoffSeat !== null ||
+      state.phase === 'hand-over' ||
+      showRulesModal ||
+      lastTrickModalVisible ||
+      soloBuryModalVisible ||
+      showLeaveModal
+    ) {
+      return null;
+    }
+
+    let seat: number | null = null;
+    let text: string | null = null;
+    let isReplay = false;
+
+    if (hoveredBanterSeat !== null && lastBanterBySeat[hoveredBanterSeat]) {
+      seat = hoveredBanterSeat;
+      text = lastBanterBySeat[hoveredBanterSeat];
+      isReplay = botBanter?.seat !== hoveredBanterSeat;
+    } else if (botBanter) {
+      seat = botBanter.seat;
+      text = botBanter.text;
+    }
+
+    if (seat === null || !text) return null;
+
+    const oppIndex = opponents.findIndex((o) => o.seat === seat);
+    if (oppIndex < 0) return null;
+
+    const seatLayout = opponentSeatLayouts[seat];
+    const rowY = opponentsRowLayout?.y ?? (isShort ? 5 : 8);
+    const rowH =
+      opponentsRowLayout?.height ??
+      (isMobile ? 78 : isLandscapeShort ? 44 : !isWide ? 62 : 70);
+    const rowX = opponentsRowLayout?.x ?? 0;
+
+    let anchorCenterX: number;
+    if (seatLayout && seatLayout.width > 0) {
+      anchorCenterX = rowX + seatLayout.x + seatLayout.width / 2;
+    } else {
+      const gap = isMobile ? 4 : isLandscapeShort ? 6 : 8;
+      const totalRowW = opponents.length * opponentBadgeWidth + Math.max(0, opponents.length - 1) * gap;
+      const startX = (banterContainerWidth - totalRowW) / 2;
+      anchorCenterX = startX + oppIndex * (opponentBadgeWidth + gap) + opponentBadgeWidth / 2;
+    }
+
+    return {
+      seat,
+      text,
+      isReplay,
+      anchorCenterX,
+      anchorBottomY: rowY + rowH,
+    };
+  }, [
+    settings.showBotBanter,
+    pendingHandoffSeat,
+    state.phase,
+    showRulesModal,
+    lastTrickModalVisible,
+    soloBuryModalVisible,
+    showLeaveModal,
+    hoveredBanterSeat,
+    lastBanterBySeat,
+    botBanter,
+    opponents,
+    opponentSeatLayouts,
+    opponentsRowLayout,
+    isShort,
+    isMobile,
+    isLandscapeShort,
+    isWide,
+    opponentBadgeWidth,
+    banterContainerWidth,
+  ]);
+
+  const handleBanterBubblePress = useCallback(() => {
+    if (isLandscapeShort && activeBanterId && !isBanterExpanded && !isBanterBubbleHovered) {
+      setExpandedBanterId(activeBanterId);
+      return;
+    }
+    if (hoverCloseTimerRef.current) {
+      clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+    if (activeBanter && !activeBanter.isReplay) {
+      setBotBanter(null);
+    }
+    setExpandedBanterId(null);
+    setIsBanterBubbleHovered(false);
+    setHoveredBanterSeat(null);
+  }, [isLandscapeShort, activeBanterId, isBanterExpanded, isBanterBubbleHovered, activeBanter]);
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Top Navigation & Table HUD Bar */}
@@ -1835,34 +2015,55 @@ function PlayTable({
       >
         {/* Opponents Row (clockwise from viewerSeat) */}
         <View
+          onLayout={(e: LayoutChangeEvent) => {
+            const { x, y, width: w, height: h } = e.nativeEvent.layout;
+            setOpponentsRowLayout((prev) =>
+              prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
+                ? prev
+                : { x, y, width: w, height: h },
+            );
+          }}
           style={[
             styles.opponentsRow,
             (isMobile || isLandscapeShort) && styles.opponentsRowMobile,
           ]}
         >
           {opponents.map((opp) => (
-            <PlayerSeatBadge
+            <View
               key={opp.seat}
-              player={opp}
-              state={state}
-              viewerSeat={viewerSeat}
-              compact={!isWide}
-              ultraCompact={isMobile}
-              slim={isLandscapeShort}
-              width={opponentBadgeWidth}
-              banterText={botBanter?.seat === opp.seat ? botBanter.text : null}
-              isThinking={
-                !opp.isHuman &&
-                state.turnSeat === opp.seat &&
-                state.phase !== 'trick-over' &&
-                state.phase !== 'hand-over'
-              }
-              isPartnerSuspect={suspectMarkingEnabled && viewerSuspectSeats.has(opp.seat)}
-              canToggleSuspect={
-                pendingHandoffSeat === null && canMarkSeatAsSuspect(state, viewerSeat, opp.seat)
-              }
-              onToggleSuspect={handleTogglePartnerSuspect}
-            />
+              onLayout={(e: LayoutChangeEvent) => {
+                const { x, y, width: w, height: h } = e.nativeEvent.layout;
+                setOpponentSeatLayouts((prev) => {
+                  const cur = prev[opp.seat];
+                  if (cur && cur.x === x && cur.y === y && cur.width === w && cur.height === h) {
+                    return prev;
+                  }
+                  return { ...prev, [opp.seat]: { x, y, width: w, height: h } };
+                });
+              }}
+            >
+              <PlayerSeatBadge
+                player={opp}
+                state={state}
+                viewerSeat={viewerSeat}
+                compact={!isWide}
+                ultraCompact={isMobile}
+                slim={isLandscapeShort}
+                width={opponentBadgeWidth}
+                isThinking={
+                  !opp.isHuman &&
+                  state.turnSeat === opp.seat &&
+                  state.phase !== 'trick-over' &&
+                  state.phase !== 'hand-over'
+                }
+                isPartnerSuspect={suspectMarkingEnabled && viewerSuspectSeats.has(opp.seat)}
+                canToggleSuspect={
+                  pendingHandoffSeat === null && canMarkSeatAsSuspect(state, viewerSeat, opp.seat)
+                }
+                onToggleSuspect={handleTogglePartnerSuspect}
+                onHoverChange={!opp.isHuman && settings.showBotBanter ? handleSeatHoverChange : undefined}
+              />
+            </View>
           ))}
         </View>
 
@@ -2426,6 +2627,26 @@ function PlayTable({
             </View>
           </>
         )}
+
+        {activeBanter && (
+          <BotBanterBubble
+            text={activeBanter.text}
+            speakerName={state.players[activeBanter.seat]?.name}
+            showSpeakerName={activeBanter.isReplay}
+            containerWidth={banterContainerWidth}
+            horizontalPad={banterHorizontalPad}
+            anchorCenterX={activeBanter.anchorCenterX}
+            anchorBottomY={activeBanter.anchorBottomY}
+            isWide={isWide}
+            compactMode={isLandscapeShort}
+            isExpanded={isBanterExpanded}
+            isHovered={
+              isBanterBubbleHovered || hoveredBanterSeat === activeBanter.seat
+            }
+            onHoverChange={handleBanterBubbleHoverChange}
+            onPress={handleBanterBubblePress}
+          />
+        )}
       </ScrollView>
 
       {/* End-of-Hand Scoring + Coach Game Review Modal */}
@@ -2606,6 +2827,7 @@ const styles = StyleSheet.create({
   },
   arena: {
     flexGrow: 1,
+    position: 'relative',
     backgroundColor: THEME.bgFelt,
     justifyContent: 'space-between',
     paddingTop: 8,
