@@ -6,6 +6,7 @@ import {
   applyCrackDecision,
   applyPickDecision,
   applyPlayCard,
+  getIllegalPlayReasons,
   getLegalPlays,
   startNewHand,
 } from './rules';
@@ -84,6 +85,7 @@ export interface PlayerGameView {
   canSeeBuried: boolean;
   isViewerTurn: boolean;
   legalPlayIds: Set<CardId>;
+  illegalPlayReasons: Partial<Record<CardId, string>>;
 }
 
 export function createPlayerView(state: GameState, viewerSeat: number): PlayerGameView {
@@ -109,10 +111,13 @@ export function createPlayerView(state: GameState, viewerSeat: number): PlayerGa
     state.phase !== 'trick-over' &&
     state.phase !== 'hand-over';
 
-  const legalPlayIds =
-    isViewerTurn && state.phase === 'playing'
-      ? new Set(getLegalPlays(state, safeViewer).map((c) => c.id))
-      : new Set<CardId>();
+  const isPlayingTurn = isViewerTurn && state.phase === 'playing';
+  const legalPlayIds = isPlayingTurn
+    ? new Set(getLegalPlays(state, safeViewer).map((c) => c.id))
+    : new Set<CardId>();
+  const illegalPlayReasons = isPlayingTurn
+    ? getIllegalPlayReasons(state, safeViewer)
+    : {};
 
   return {
     viewerSeat: safeViewer,
@@ -123,6 +128,7 @@ export function createPlayerView(state: GameState, viewerSeat: number): PlayerGa
     canSeeBuried,
     isViewerTurn,
     legalPlayIds,
+    illegalPlayReasons,
   };
 }
 

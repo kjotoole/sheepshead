@@ -25,7 +25,7 @@
 ## Components, Theme & Utilities
 
 - **Cards (`src/components/cards/`)**:
-  - `SvgCard.tsx`: Pure vector card rendering (`react-native-svg`) with `deckStyle`, `colorMode` (`'4-color' | '2-color'`), `selected`, `highlighted`, `disabled`, `showTrumpBadge`, `showPointBadge` (bottom-left pill for scoring cards: `11p`/`10p` charcoal-gold, `4p`/`3p`/`2p` slate-white; zero-point cards unmarked), and `onPressCard`.
+  - `SvgCard.tsx`: Pure vector card rendering (`react-native-svg`) with `deckStyle`, `colorMode` (`'4-color' | '2-color'`), `selected`, `highlighted`, `disabled`, `disabledReason` (`accessibilityHint`), `showTrumpBadge`, `showPointBadge` (bottom-left pill for scoring cards: `11p`/`10p` charcoal-gold, `4p`/`3p`/`2p` slate-white; zero-point cards unmarked), and `onPressCard`.
   - `deckStyles.ts`: `DECK_STYLES` (`classic`, `heritage`, `modern`, `jumbo`).
 - **Game UI (`src/components/game/`)**:
   - `AdviceBanner.tsx` (exports `CoachPanel` and alias `AdviceBanner`)
@@ -35,6 +35,7 @@
   - `LeaveMatchModal.tsx` (in-table exit modal: Keep Playing, Save & Go to Lobby, or two-step Abandon/End Match confirmation)
   - `AbandonMatchModal.tsx` (Lobby/Multiplayer confirmation modal before discarding a saved match)
   - `BotBanterBubble.tsx` (arena-level speech callout overlay clamped horizontally within the viewport with upward caret aligned to the speaking bot; shows full untruncated quotes when space permits, caps to 2 lines on compact landscape heights with hover/tap expansion, pauses auto-clear while hovered/expanded, and replays a bot's last quote when hovering its seat badge)
+  - `IllegalPlayTooltip.tsx` (arena-level dark charcoal tooltip with gold border and downward caret anchored above a hovered illegal hand card, horizontally clamped, rendered with `SuitText` and `pointerEvents="none"`)
   - `PlayerSeatBadge.tsx` (fixed-height player box with stacked vertical `ultraCompact` layout on narrow phones `< 600px`, slim horizontal bar on compact landscape heights, reserved role/suspect `pillRow`, `tabular-nums`, and pointer hover callbacks for bot banter)
   - `QuickRulesModal.tsx`, `RoleBadge.tsx`, `MoveBadge.tsx`, `SoloBuryConfirmModal.tsx`
 - **Avatars & Shared UI**:

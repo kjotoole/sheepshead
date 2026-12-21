@@ -25,6 +25,7 @@ export interface SvgCardProps {
   selected?: boolean;
   highlighted?: boolean;
   disabled?: boolean;
+  disabledReason?: string;
   showTrumpBadge?: boolean;
   showPointBadge?: boolean;
   onPress?: () => void;
@@ -341,6 +342,7 @@ export const SvgCard = React.memo(function SvgCard({
   selected = false,
   highlighted = false,
   disabled = false,
+  disabledReason,
   showTrumpBadge = false,
   showPointBadge = false,
   onPress,
@@ -412,6 +414,7 @@ export const SvgCard = React.memo(function SvgCard({
           ? `${card.rank} of ${card.suit}${card.isTrump ? ', trump' : ''}${card.points > 0 ? `, ${card.points} points` : ''}`
           : 'Face down card'
       }
+      accessibilityHint={disabled && disabledReason ? disabledReason : undefined}
     >
       {cardNode}
     </Pressable>

@@ -4,6 +4,7 @@ import {
   createSecureRng,
   FAIL_SUITS,
   formatCardShort,
+  formatSuitWithSymbol,
   MASTER_DECK,
   shuffleDeck,
   sortHand,
@@ -757,21 +758,20 @@ export function applyCrackDecision(
   };
 }
 
-/**
- * Computes all legal cards a player can play right now, enforcing:
- * - Follow effective suit (trump vs fail)
- * - Partner must play called Ace/10 when called suit is led (first time)
- * - Partner cannot slough called Ace/10 off-suit while other cards are legal
- * - Picker must hold onto at least one fail card of the called suit until called suit is led
- */
-export function getLegalPlays(state: GameState, seat: number): Card[] {
+function evaluateLegalPlays(
+  state: GameState,
+  seat: number,
+  collectReasons: boolean,
+): { legal: Card[]; reasons: Partial<Record<CardId, string>> } {
   const hand = state.hands[seat];
-  if (!hand || hand.length === 0) return [];
-  if (hand.length === 1) return hand;
+  const reasons: Partial<Record<CardId, string>> = {};
+  if (!hand || hand.length === 0) return { legal: [], reasons };
+  if (hand.length === 1) return { legal: hand, reasons };
 
   const trick = state.currentTrick;
   const isLeading = trick.plays.length === 0;
   const leadSuit = trick.leadEffectiveSuit;
+  const leadCard = trick.plays[0]?.card;
 
   const called = !state.goingAlone && !state.isLeaster ? state.calledCard : null;
   const calledActive = called !== null && !state.calledSuitLed;
@@ -779,11 +779,40 @@ export function getLegalPlays(state: GameState, seat: number): Card[] {
     calledActive && seat === state.partnerSeat && hand.some((c) => c.id === called.cardId);
   const isPickerWithCalled = calledActive && seat === state.pickerSeat;
 
+  const calledShort = called ? formatCardShort(called.cardId) : '';
+  const calledSuitLabel = called ? formatSuitWithSymbol(called.suit) : '';
+
+  const explainLeadMismatch = (card: Card): string => {
+    if (!leadSuit) return 'This card cannot be played right now.';
+    if (leadSuit === 'trump') {
+      if (leadCard && leadCard.suit !== 'diamonds') {
+        return `Must follow Trump (${formatCardShort(leadCard)} counts as Trump).`;
+      }
+      return 'Must follow suit — Trump was led.';
+    }
+    if (card.isTrump && card.suit === leadSuit) {
+      return `${formatCardShort(card)} is Trump, not ${SUIT_NAMES[leadSuit]} — must follow ${formatSuitWithSymbol(leadSuit)}.`;
+    }
+    return `Must follow suit — ${formatSuitWithSymbol(leadSuit)} was led.`;
+  };
+
   // Step 1: Must follow effective suit if not leading
   let candidates: Card[];
   if (!isLeading && leadSuit) {
     const matching = hand.filter((c) => c.effectiveSuit === leadSuit);
     candidates = matching.length > 0 ? matching : hand;
+    if (collectReasons && matching.length > 0) {
+      for (const card of hand) {
+        if (card.effectiveSuit !== leadSuit) {
+          reasons[card.id] =
+            isPartnerHoldingCalled && called && leadSuit === called.suit
+              ? card.isTrump && card.suit === called.suit
+                ? `${formatCardShort(card)} is Trump, not ${SUIT_NAMES[called.suit]} — must play called ${calledShort}.`
+                : `Must play called ${calledShort} when ${calledSuitLabel} is led.`
+              : explainLeadMismatch(card);
+        }
+      }
+    }
   } else {
     candidates = hand;
   }
@@ -793,18 +822,40 @@ export function getLegalPlays(state: GameState, seat: number): Card[] {
     const calledCardObj = hand.find((c) => c.id === called.cardId)!;
     if (!isLeading && leadSuit === called.suit) {
       // Called suit was led -> Partner MUST play the called Ace/10
-      return [calledCardObj];
+      if (collectReasons) {
+        for (const card of candidates) {
+          if (card.id !== called.cardId) {
+            reasons[card.id] = `Must play called ${calledShort} when ${calledSuitLabel} is led.`;
+          }
+        }
+      }
+      return { legal: [calledCardObj], reasons };
     }
     if (isLeading) {
       // If partner leads the called suit, they must lead the called Ace/10 (not another fail card of that suit)
       const filtered = candidates.filter(
         (c) => c.effectiveSuit !== called.suit || c.id === called.cardId,
       );
-      if (filtered.length > 0) candidates = filtered;
+      if (filtered.length > 0) {
+        if (collectReasons) {
+          for (const card of candidates) {
+            if (card.effectiveSuit === called.suit && card.id !== called.cardId) {
+              reasons[card.id] = `When leading ${calledSuitLabel}, must lead called ${calledShort}.`;
+            }
+          }
+        }
+        candidates = filtered;
+      }
     } else {
       // Called suit was NOT led -> Partner cannot slough the called card if another legal card exists
       const withoutCalled = candidates.filter((c) => c.id !== called.cardId);
-      if (withoutCalled.length > 0) candidates = withoutCalled;
+      if (withoutCalled.length > 0) {
+        if (collectReasons) {
+          reasons[called.cardId] =
+            `Cannot slough called ${calledShort} before ${calledSuitLabel} is led.`;
+        }
+        candidates = withoutCalled;
+      }
     }
   }
 
@@ -813,12 +864,53 @@ export function getLegalPlays(state: GameState, seat: number): Card[] {
     const holdCards = hand.filter((c) => c.effectiveSuit === called.suit);
     if (!isLeading && leadSuit !== called.suit && holdCards.length === 1) {
       // Cannot slough the last hold card off-suit if another legal card exists
-      const withoutHold = candidates.filter((c) => c.id !== holdCards[0].id);
-      if (withoutHold.length > 0) candidates = withoutHold;
+      const holdCard = holdCards[0];
+      const withoutHold = candidates.filter((c) => c.id !== holdCard.id);
+      if (withoutHold.length > 0) {
+        if (collectReasons && candidates.some((c) => c.id === holdCard.id)) {
+          reasons[holdCard.id] =
+            `Must keep last ${calledSuitLabel} hold card for called ${calledShort}.`;
+        }
+        candidates = withoutHold;
+      }
     }
   }
 
-  return candidates;
+  return { legal: candidates, reasons };
+}
+
+/**
+ * Computes all legal cards a player can play right now, enforcing:
+ * - Follow effective suit (trump vs fail)
+ * - Partner must play called Ace/10 when called suit is led (first time)
+ * - Partner cannot slough called Ace/10 off-suit while other cards are legal
+ * - Picker must hold onto at least one fail card of the called suit until called suit is led
+ */
+export function getLegalPlays(state: GameState, seat: number): Card[] {
+  return evaluateLegalPlays(state, seat, false).legal;
+}
+
+/**
+ * Returns a map from illegal CardId -> human-readable rule explanation for cards
+ * currently in `seat`'s hand that cannot be legally played.
+ */
+export function getIllegalPlayReasons(
+  state: GameState,
+  seat: number,
+): Partial<Record<CardId, string>> {
+  return evaluateLegalPlays(state, seat, true).reasons;
+}
+
+/**
+ * Returns the human-readable rule reason why `cardId` cannot currently be played
+ * by `seat`, or `null` if it is legal (or not in `seat`'s hand).
+ */
+export function getIllegalPlayReason(
+  state: GameState,
+  seat: number,
+  cardId: CardId,
+): string | null {
+  return evaluateLegalPlays(state, seat, true).reasons[cardId] ?? null;
 }
 
 export function applyPlayCard(

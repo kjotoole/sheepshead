@@ -19,6 +19,8 @@ import {
   DEFAULT_HOUSE_RULES,
   getCallableOptions,
   getForcedSoloCallOption,
+  getIllegalPlayReason,
+  getIllegalPlayReasons,
   getLegalPlays,
   scoreHand,
   startNewHand,
@@ -746,4 +748,190 @@ test('Double on the Bump doubles stakes only when Picker side loses and stacks w
   });
   assert.equal(leasterResult.isLeaster, true);
   assert.equal(leasterResult.multiplier, 1);
+});
+
+test('getIllegalPlayReasons explains every illegal play rule accurately', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-hearts', '8-spades'], // seat 0 (picker after bury)
+    ['A-hearts', '9-hearts', 'Q-hearts', '7-clubs', '9-spades', '10-spades'], // seat 1 (partner with A♥ + Q♥)
+    ['K-hearts', '10-hearts', 'K-clubs', '9-clubs', 'A-spades', 'K-spades'], // seat 2
+    ['J-spades', '10-diamonds', 'K-diamonds', '8-hearts', 'A-clubs', '8-clubs'], // seat 3
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '9-diamonds', '8-diamonds', '10-clubs'], // seat 4
+  ];
+  const blind: CardId[] = ['7-diamonds', '7-spades'];
+
+  // Hand A: Seat 0 leads Q♣ (trump) -> seat 1 has Q♥ (trump) only, so all fail cards must follow Trump
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '7-spades']);
+  const callHearts = getCallableOptions(state.hands[0], state.rules).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts',
+  )!;
+  state = applyCallDecision(state, 0, callHearts);
+
+  state = applyPlayCard(state, 0, 'Q-clubs');
+  assert.equal(getIllegalPlayReason(state, 1, 'Q-hearts'), null);
+  assert.ok(
+    /Must follow Trump \(Q♣ counts as Trump\)/.test(getIllegalPlayReason(state, 1, '7-clubs') ?? ''),
+  );
+
+  // Hand B: Seat 0 leads 7♥ (called suit) -> partner (seat 1) must play A♥, cannot play 9♥ or Q♥
+  let stateB = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  stateB = applyPickDecision(stateB, 0, true);
+  stateB = applyBury(stateB, 0, ['7-diamonds', '7-spades']);
+  stateB = applyCallDecision(stateB, 0, callHearts);
+  stateB = applyPlayCard(stateB, 0, '7-hearts');
+  assert.equal(getIllegalPlayReason(stateB, 1, 'A-hearts'), null);
+  assert.ok(
+    /Must play called A♥ when ♥ Hearts is led/.test(getIllegalPlayReason(stateB, 1, '9-hearts') ?? ''),
+  );
+  assert.ok(
+    /Q♥ is Trump, not Hearts — must play called A♥/.test(getIllegalPlayReason(stateB, 1, 'Q-hearts') ?? ''),
+  );
+
+  // Hand C: Partner leading called suit must lead called Ace (not 9♥)
+  let stateC = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 0, // seat 1 acts first and leads
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  stateC = applyPickDecision(stateC, 1, false);
+  stateC = applyPickDecision(stateC, 2, false);
+  stateC = applyPickDecision(stateC, 3, false);
+  stateC = applyPickDecision(stateC, 4, false);
+  stateC = applyPickDecision(stateC, 0, true);
+  stateC = applyBury(stateC, 0, ['7-diamonds', '7-spades']);
+  stateC = applyCallDecision(stateC, 0, callHearts);
+  assert.equal(getIllegalPlayReason(stateC, 1, 'A-hearts'), null);
+  assert.ok(
+    /When leading ♥ Hearts, must lead called A♥/.test(getIllegalPlayReason(stateC, 1, '9-hearts') ?? ''),
+  );
+
+  // Hand D: Partner void in lead suit cannot slough called A♥; picker void in lead suit cannot slough last hold card 7♥
+  const handsD: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-hearts', '8-spades'], // seat 0 (picker, 1 heart hold card, void in clubs)
+    ['A-hearts', '9-hearts', '7-spades', '8-hearts', '9-spades', '10-spades'], // seat 1 (partner, void in clubs)
+    ['K-hearts', '10-hearts', 'K-clubs', '9-clubs', 'A-spades', 'K-spades'], // seat 2
+    ['Q-hearts', 'J-spades', '10-diamonds', 'K-diamonds', 'A-clubs', '8-clubs'], // seat 3
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '9-diamonds', '8-diamonds', '10-clubs'], // seat 4
+  ];
+  let stateD = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 1, // seat 2 leads
+    customDeal: {
+      hands: handsD.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', '7-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  stateD = applyPickDecision(stateD, 2, false);
+  stateD = applyPickDecision(stateD, 3, false);
+  stateD = applyPickDecision(stateD, 4, false);
+  stateD = applyPickDecision(stateD, 0, true);
+  stateD = applyBury(stateD, 0, ['7-diamonds', '7-clubs']);
+  stateD = applyCallDecision(stateD, 0, callHearts);
+  stateD = applyPlayCard(stateD, 2, 'K-clubs');
+  stateD = applyPlayCard(stateD, 3, 'A-clubs');
+  stateD = applyPlayCard(stateD, 4, '10-clubs');
+  assert.ok(
+    /Must keep last ♥ Hearts hold card for called A♥/.test(getIllegalPlayReason(stateD, 0, '7-hearts') ?? ''),
+  );
+  stateD = applyPlayCard(stateD, 0, '8-spades');
+  assert.ok(
+    /Cannot slough called A♥ before ♥ Hearts is led/.test(getIllegalPlayReason(stateD, 1, 'A-hearts') ?? ''),
+  );
+
+  // Hand E: Non-partner holding Q♣ when fail clubs is led sees trump clarification
+  const handsE: CardId[][] = [
+    ['7-clubs', 'Q-clubs', '8-hearts', '9-hearts', '10-hearts', 'K-hearts'], // seat 0 (has 7♣ and Q♣)
+    ['K-clubs', '9-clubs', '8-clubs', '10-clubs', 'A-spades', 'K-spades'], // seat 1
+    ['Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds'], // seat 2
+    ['Q-hearts', 'J-spades', '8-diamonds', '7-diamonds', '9-spades', '10-spades'], // seat 3
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', 'A-hearts', '8-spades', '7-spades'], // seat 4
+  ];
+  let stateE = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 0, // seat 1 leads
+    customDeal: {
+      hands: handsE.map((h) => h.map(getCard)),
+      blind: (['A-clubs', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  stateE = applyPickDecision(stateE, 1, false);
+  stateE = applyPickDecision(stateE, 2, true);
+  stateE = applyBury(stateE, 2, ['A-clubs', '7-hearts']);
+  stateE = applyCallDecision(stateE, 2, { type: 'alone', label: 'Go It Alone', description: '' });
+  stateE = applyPlayCard(stateE, 1, 'K-clubs');
+  stateE = applyPlayCard(stateE, 2, 'Q-spades');
+  stateE = applyPlayCard(stateE, 3, 'Q-hearts');
+  stateE = applyPlayCard(stateE, 4, 'Q-diamonds');
+  assert.equal(getIllegalPlayReason(stateE, 0, '7-clubs'), null);
+  assert.ok(
+    /Q♣ is Trump, not Clubs — must follow ♣ Clubs/.test(getIllegalPlayReason(stateE, 0, 'Q-clubs') ?? ''),
+  );
+  assert.ok(
+    /Must follow suit — ♣ Clubs was led/.test(getIllegalPlayReason(stateE, 0, '8-hearts') ?? ''),
+  );
+});
+
+test('getIllegalPlayReasons matches exact complement of getLegalPlays across simulated hands', () => {
+  const players = makePlayers(5);
+  for (let seed = 1; seed <= 40; seed++) {
+    const rng = createSeededRng(seed * 997);
+    let state = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, rng });
+    state = applyPickDecision(state, state.turnSeat, true);
+    const picker = state.pickerSeat!;
+    const hand = state.hands[picker];
+    state = applyBury(state, picker, [hand[hand.length - 1].id, hand[hand.length - 2].id]);
+    const callOpts = getCallableOptions(state.hands[picker], state.rules, state.buried);
+    state = applyCallDecision(state, picker, callOpts[0]);
+
+    for (let t = 0; t < 6; t++) {
+      for (let p = 0; p < 5; p++) {
+        const seat = state.turnSeat;
+        const legal = getLegalPlays(state, seat);
+        const legalSet = new Set(legal.map((c) => c.id));
+        const reasons = getIllegalPlayReasons(state, seat);
+
+        for (const card of state.hands[seat]) {
+          if (legalSet.has(card.id)) {
+            assert.equal(
+              reasons[card.id],
+              undefined,
+              `Seed ${seed} trick ${t + 1}: legal card ${card.id} must not have an illegal reason`,
+            );
+          } else {
+            assert.ok(
+              typeof reasons[card.id] === 'string' && reasons[card.id]!.length > 0,
+              `Seed ${seed} trick ${t + 1}: illegal card ${card.id} must have a reason`,
+            );
+          }
+        }
+        state = applyPlayCard(state, seat, legal[0].id);
+      }
+      state = advanceAfterTrick(state);
+    }
+  }
 });

@@ -11,6 +11,7 @@ import {
   Text,
   useWindowDimensions,
   View,
+  ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
@@ -23,6 +24,7 @@ import {
   RectLayout,
 } from '../components/game/BotBanterBubble';
 import { HandResultModal } from '../components/game/HandResultModal';
+import { IllegalPlayTooltip } from '../components/game/IllegalPlayTooltip';
 import { LastTrickModal } from '../components/game/LastTrickModal';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
 import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
@@ -122,6 +124,8 @@ import {
 
 const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+const ILLEGAL_CARD_WEB_STYLE =
+  Platform.OS === 'web' ? ({ cursor: 'not-allowed' } as unknown as ViewStyle) : null;
 
 const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   card,
@@ -543,6 +547,10 @@ function PlayTable({
   const [expandedBanterId, setExpandedBanterId] = useState<string | null>(null);
   const [opponentsRowLayout, setOpponentsRowLayout] = useState<RectLayout | null>(null);
   const [opponentSeatLayouts, setOpponentSeatLayouts] = useState<Record<number, RectLayout>>({});
+  const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
+  const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
+  const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
+  const [handSlotLayouts, setHandSlotLayouts] = useState<Partial<Record<CardId, RectLayout>>>({});
 
   const announcedHandRef = useRef<number>(
     initialSnapshot?.state.phase === 'hand-over' ? initialSnapshot.state.handNumber : 0,
@@ -1827,6 +1835,60 @@ function PlayTable({
   const handoffPlayer =
     pendingHandoffSeat !== null ? state.players[pendingHandoffSeat] : null;
 
+  const handleCardPointerEnter = useCallback((cardId: CardId) => {
+    setHoveredHandCardId(cardId);
+  }, []);
+
+  const handleCardPointerLeave = useCallback((cardId: CardId) => {
+    setHoveredHandCardId((cur) => (cur === cardId ? null : cur));
+  }, []);
+
+  const activeIllegalTooltip = useMemo(() => {
+    if (
+      !hoveredHandCardId ||
+      pendingHandoffSeat !== null ||
+      autoPlay ||
+      !isHumanTurn ||
+      state.phase !== 'playing' ||
+      showRulesModal ||
+      lastTrickModalVisible ||
+      soloBuryModalVisible ||
+      showLeaveModal
+    ) {
+      return null;
+    }
+    const reason = view.illegalPlayReasons[hoveredHandCardId];
+    if (!reason) return null;
+    const slotLayout = handSlotLayouts[hoveredHandCardId];
+    if (!humanZoneLayout || !handFanLayout || !slotLayout) return null;
+    const arenaBottomPad = isShort ? 5 : 8;
+    const anchorCenterX =
+      humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2;
+    const anchorBottomOffset =
+      arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6;
+    return {
+      cardId: hoveredHandCardId,
+      reason,
+      anchorCenterX,
+      anchorBottomOffset,
+    };
+  }, [
+    hoveredHandCardId,
+    pendingHandoffSeat,
+    autoPlay,
+    isHumanTurn,
+    state.phase,
+    showRulesModal,
+    lastTrickModalVisible,
+    soloBuryModalVisible,
+    showLeaveModal,
+    view.illegalPlayReasons,
+    handSlotLayouts,
+    humanZoneLayout,
+    handFanLayout,
+    isShort,
+  ]);
+
   const banterHorizontalPad = isMobile || isLandscapeShort ? 8 : 10;
   const banterContainerWidth =
     opponentsRowLayout && opponentsRowLayout.width > 0 ? opponentsRowLayout.width : width;
@@ -2639,6 +2701,14 @@ function PlayTable({
 
             {/* Viewer Seat + Fanned Hand */}
             <View
+              onLayout={(e: LayoutChangeEvent) => {
+                const { x, y, width: w, height: h } = e.nativeEvent.layout;
+                setHumanZoneLayout((prev) =>
+                  prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
+                    ? prev
+                    : { x, y, width: w, height: h },
+                );
+              }}
               style={[
                 styles.humanZone,
                 isShort && styles.humanZoneShort,
@@ -2691,6 +2761,14 @@ function PlayTable({
               )}
 
               <View
+                onLayout={(e: LayoutChangeEvent) => {
+                  const { x, y, width: w, height: h } = e.nativeEvent.layout;
+                  setHandFanLayout((prev) =>
+                    prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
+                      ? prev
+                      : { x, y, width: w, height: h },
+                  );
+                }}
                 style={[
                   styles.handFan,
                   isShort && styles.handFanShort,
@@ -2729,16 +2807,40 @@ function PlayTable({
                     isHumanTurn && state.phase === 'playing' && view.legalPlayIds.has(card.id);
                   const isDisabled =
                     !autoPlay && isHumanTurn && state.phase === 'playing' && !isLegalPlay;
+                  const illegalReason = isDisabled
+                    ? view.illegalPlayReasons[card.id]
+                    : undefined;
                   const isSuggested =
                     showCoachAdvice && !autoPlay && highlightedIds.has(card.id);
 
                   return (
                     <View
                       key={card.id}
-                      style={{
-                        marginLeft: idx === 0 ? 0 : handOverlap,
-                        zIndex: isSelectedForBury ? 40 : idx + 1,
+                      onLayout={(e: LayoutChangeEvent) => {
+                        const { x, y, width: w, height: h } = e.nativeEvent.layout;
+                        setHandSlotLayouts((prev) => {
+                          const cur = prev[card.id];
+                          if (
+                            cur &&
+                            cur.x === x &&
+                            cur.y === y &&
+                            cur.width === w &&
+                            cur.height === h
+                          ) {
+                            return prev;
+                          }
+                          return { ...prev, [card.id]: { x, y, width: w, height: h } };
+                        });
                       }}
+                      onPointerEnter={() => handleCardPointerEnter(card.id)}
+                      onPointerLeave={() => handleCardPointerLeave(card.id)}
+                      style={[
+                        {
+                          marginLeft: idx === 0 ? 0 : handOverlap,
+                          zIndex: isSelectedForBury ? 40 : idx + 1,
+                        },
+                        isDisabled && illegalReason ? ILLEGAL_CARD_WEB_STYLE : null,
+                      ]}
                     >
                       <SvgCard
                         card={card}
@@ -2748,6 +2850,7 @@ function PlayTable({
                         selected={isSelectedForBury}
                         highlighted={isSuggested && !isSelectedForBury}
                         disabled={isDisabled}
+                        disabledReason={illegalReason}
                         showTrumpBadge={settings.showTrumpBadges}
                         showPointBadge={settings.showPointBadges}
                         onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
@@ -2777,6 +2880,17 @@ function PlayTable({
             }
             onHoverChange={handleBanterBubbleHoverChange}
             onPress={handleBanterBubblePress}
+          />
+        )}
+        {activeIllegalTooltip && (
+          <IllegalPlayTooltip
+            reason={activeIllegalTooltip.reason}
+            colorMode={settings.deckColorMode}
+            containerWidth={banterContainerWidth}
+            horizontalPad={banterHorizontalPad}
+            anchorCenterX={activeIllegalTooltip.anchorCenterX}
+            anchorBottomOffset={activeIllegalTooltip.anchorBottomOffset}
+            isWide={isWide}
           />
         )}
       </ScrollView>
