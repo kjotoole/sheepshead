@@ -886,6 +886,12 @@ export default function SettingsScreen() {
                   value={settings.rules.noTrickerBonus}
                   onValueChange={(v) => updateRules({ noTrickerBonus: v })}
                 />
+                <ToggleRow
+                  label="Double on the Bump (2x)"
+                  sub="Double stakes whenever the Picker side loses (under 61 points)."
+                  value={settings.rules.doubleOnTheBump}
+                  onValueChange={(v) => updateRules({ doubleOnTheBump: v })}
+                />
               </View>
 
               <View style={styles.card}>

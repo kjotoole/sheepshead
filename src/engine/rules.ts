@@ -40,6 +40,7 @@ export const DEFAULT_HOUSE_RULES: HouseRules = {
   allowCallTen: true,
   schneiderBonus: true,
   noTrickerBonus: true,
+  doubleOnTheBump: false,
 };
 
 let logCounter = 1;
@@ -1086,6 +1087,10 @@ export function scoreHand(state: GameState): HandScoreBreakdown {
   if (state.recracked) {
     totalMult *= 2;
     reasons.push(`Recracked by ${objectName(state.players[pickerSeat].name)} (2x)`);
+  }
+  if (!pickerWon && state.rules.doubleOnTheBump) {
+    totalMult *= 2;
+    reasons.push(`Double on the Bump — Picker side loses (2x)`);
   }
   if (state.doublerMultiplier > 1) {
     totalMult *= state.doublerMultiplier;

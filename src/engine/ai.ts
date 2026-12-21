@@ -339,6 +339,9 @@ export function decidePick(
     : (personality.difficulty === 'easy' ? 70 : 67.5) - personality.riskAppetite * 0.34;
   const doublerAdj =
     state.doublerMultiplier > 1 ? (50 - personality.riskAppetite) * 0.08 : 0;
+  const bumpAdj = state.rules.doubleOnTheBump
+    ? (is3p ? 4.5 : 3.5) + (50 - personality.riskAppetite) * 0.04
+    : 0;
 
   const noise =
     personality.difficulty === 'easy'
@@ -347,7 +350,7 @@ export function decidePick(
         ? (rng() - 0.5) * 6
         : 0;
 
-  return m.score + positionBonus + noise >= baseThreshold + doublerAdj;
+  return m.score + positionBonus + noise >= baseThreshold + doublerAdj + bumpAdj;
 }
 
 const SUIT_INDEX: Record<FailSuit, 0 | 1 | 2> = {

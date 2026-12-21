@@ -68,6 +68,7 @@ export default function HomeScreen() {
       : '1 vs. 2',
     settings.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
     settings.rules.allowCracking ? 'Cracking On' : null,
+    settings.rules.doubleOnTheBump ? 'Double on Bump' : null,
   ]
     .filter(Boolean)
     .join(' · ');

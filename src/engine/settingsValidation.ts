@@ -171,6 +171,8 @@ export function sanitizeHouseRules(
     allowCallTen: typeof raw.allowCallTen === 'boolean' ? raw.allowCallTen : fallback.allowCallTen,
     schneiderBonus: typeof raw.schneiderBonus === 'boolean' ? raw.schneiderBonus : fallback.schneiderBonus,
     noTrickerBonus: typeof raw.noTrickerBonus === 'boolean' ? raw.noTrickerBonus : fallback.noTrickerBonus,
+    doubleOnTheBump:
+      typeof raw.doubleOnTheBump === 'boolean' ? raw.doubleOnTheBump : fallback.doubleOnTheBump,
   };
 }
 

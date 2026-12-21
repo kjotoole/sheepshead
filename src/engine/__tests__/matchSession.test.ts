@@ -294,3 +294,50 @@ test('LocalMatchTransport restores mid-hand snapshots and enforces Pass & Play p
   restoredPnp.confirmHandoff(1);
   assert.equal(restoredPnp.getPendingHandoffSeat(), null);
 });
+
+test('doubleOnTheBump shows in summary, merges live, and keeps legacy snapshots valid', () => {
+  const base = makeSnapshot();
+  const bumpSummary = describeActiveMatch(
+    makeSnapshot({
+      state: {
+        ...base.state,
+        rules: { ...base.state.rules, doubleOnTheBump: true },
+      },
+    }),
+  );
+  assert.equal(bumpSummary.rulesSummary, '5-Player · Called Ace · Leasters · Double on Bump');
+
+  const merged = mergeLiveSettingsIntoMatch({
+    matchPlayers: base.state.players,
+    matchRules: base.state.rules,
+    livePlayers: base.state.players,
+    liveRules: { ...base.state.rules, doubleOnTheBump: true },
+    mode: 'solo-bots',
+    localSeats: [0],
+  });
+  assert.equal(merged.coreRulesDiffer, false);
+  assert.equal(merged.rules.doubleOnTheBump, true);
+
+  // Legacy snapshot omitting doubleOnTheBump stays valid and normalizes to false
+  const legacyRules = { ...base.state.rules } as Record<string, unknown>;
+  delete legacyRules.doubleOnTheBump;
+  const legacySnap = {
+    ...base,
+    state: { ...base.state, rules: legacyRules },
+  };
+  assert.equal(isValidActiveMatchSnapshot(legacySnap), true);
+  assert.equal(
+    (legacySnap.state.rules as { doubleOnTheBump?: boolean }).doubleOnTheBump,
+    false,
+  );
+
+  // Non-boolean doubleOnTheBump is rejected
+  const badSnap = {
+    ...base,
+    state: {
+      ...base.state,
+      rules: { ...base.state.rules, doubleOnTheBump: 'yes' },
+    },
+  };
+  assert.equal(isValidActiveMatchSnapshot(badSnap), false);
+});

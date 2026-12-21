@@ -20,6 +20,7 @@ import {
   getCallableOptions,
   getForcedSoloCallOption,
   getLegalPlays,
+  scoreHand,
   startNewHand,
 } from '../rules';
 import { CardId, HouseRules, PlayerConfig } from '../types';
@@ -554,4 +555,195 @@ test('getForcedSoloCallOption returns the alone option only when calling has no 
   const afterPartnerBury = applyBury(state, 0, ['10-diamonds', '7-diamonds']);
   assert.equal(afterPartnerBury.phase, 'calling');
   assert.equal(getForcedSoloCallOption(afterPartnerBury, 0), null);
+});
+
+test('Double on the Bump doubles stakes only when Picker side loses and stacks with other multipliers', () => {
+  const players5 = makePlayers(5);
+  const bumpRules: HouseRules = { ...DEFAULT_HOUSE_RULES, doubleOnTheBump: true };
+
+  // Helper to construct a completed 5-player hand state ready for scoreHand
+  const makeCompleted5p = (overrides: {
+    rules?: HouseRules;
+    pickerSeat?: number;
+    partnerSeat?: number | null;
+    goingAlone?: boolean;
+    buryIds?: CardId[];
+    trickPoints: number[];
+    trickCounts: number[];
+    crackedBySeat?: number | null;
+    recracked?: boolean;
+    doublerMultiplier?: number;
+    isLeaster?: boolean;
+  }) => {
+    const base = startNewHand({
+      players: players5,
+      rules: overrides.rules ?? bumpRules,
+      dealerSeat: 4,
+      doublerMultiplier: overrides.doublerMultiplier ?? 1,
+      rng: createSeededRng(12),
+    });
+    const buryIds = overrides.buryIds ?? (['7-clubs', '8-clubs'] as CardId[]);
+    return {
+      ...base,
+      pickerSeat: overrides.pickerSeat ?? 0,
+      partnerSeat: overrides.partnerSeat === undefined ? 1 : overrides.partnerSeat,
+      goingAlone: overrides.goingAlone ?? false,
+      isLeaster: overrides.isLeaster ?? false,
+      buried: buryIds.map(getCard),
+      trickPoints: overrides.trickPoints,
+      trickCounts: overrides.trickCounts,
+      crackedBySeat: overrides.crackedBySeat ?? null,
+      recracked: overrides.recracked ?? false,
+      completedTricks: base.completedTricks,
+    };
+  };
+
+  // 1. Default rule (off): picker loss stays 1x
+  const offLoss = scoreHand(
+    makeCompleted5p({
+      rules: { ...DEFAULT_HOUSE_RULES, doubleOnTheBump: false },
+      trickPoints: [30, 20, 30, 20, 20],
+      trickCounts: [1, 1, 2, 1, 1],
+    }),
+  );
+  assert.equal(offLoss.pickerWon, false);
+  assert.equal(offLoss.multiplier, 1);
+  assert.deepEqual(offLoss.seatDeltas, [-2, -1, 1, 1, 1]);
+
+  // 2. Bump ON, picker wins (61-59): NOT doubled
+  const winState = scoreHand(
+    makeCompleted5p({
+      trickPoints: [40, 21, 29, 15, 15],
+      trickCounts: [2, 1, 1, 1, 1],
+    }),
+  );
+  assert.equal(winState.pickerWon, true);
+  assert.equal(winState.multiplier, 1);
+  assert.deepEqual(winState.seatDeltas, [2, 1, -1, -1, -1]);
+
+  // 3. Bump ON, picker wins with Schneider: NOT doubled (stays 2x)
+  const defSchneider = scoreHand(
+    makeCompleted5p({
+      trickPoints: [60, 35, 10, 10, 5],
+      trickCounts: [3, 2, 1, 0, 0],
+    }),
+  );
+  assert.equal(defSchneider.pickerWon, true);
+  assert.equal(defSchneider.multiplier, 2);
+  assert.deepEqual(defSchneider.seatDeltas, [4, 2, -2, -2, -2]);
+
+  // 4. Bump ON, picker bumped with 31-60 (50-70): 2x
+  const bumped = scoreHand(
+    makeCompleted5p({
+      trickPoints: [30, 20, 30, 20, 20],
+      trickCounts: [1, 1, 2, 1, 1],
+    }),
+  );
+  assert.equal(bumped.pickerWon, false);
+  assert.equal(bumped.multiplier, 2);
+  assert.deepEqual(bumped.seatDeltas, [-4, -2, 2, 2, 2]);
+  assert.ok(bumped.reasons.some((r) => r.includes('Double on the Bump')));
+
+  // 5. Bump ON, 60-60 tie counts as picker loss -> bumped (2x)
+  const tieLoss = scoreHand(
+    makeCompleted5p({
+      trickPoints: [30, 30, 20, 20, 20],
+      trickCounts: [2, 1, 1, 1, 1],
+    }),
+  );
+  assert.equal(tieLoss.pickerWon, false);
+  assert.equal(tieLoss.multiplier, 2);
+  assert.deepEqual(tieLoss.seatDeltas, [-4, -2, 2, 2, 2]);
+
+  // 6. Bump ON + Schneider loss (<31 pts): 2x * 2x = 4x
+  const bumpedSchneider = scoreHand(
+    makeCompleted5p({
+      trickPoints: [15, 10, 40, 30, 25],
+      trickCounts: [1, 1, 2, 1, 1],
+    }),
+  );
+  assert.equal(bumpedSchneider.pickerWon, false);
+  assert.equal(bumpedSchneider.multiplier, 4);
+  assert.deepEqual(bumpedSchneider.seatDeltas, [-8, -4, 4, 4, 4]);
+
+  // 7. Bump ON + No-Tricker / Schwarz loss (0 tricks): 3x * 2x = 6x
+  const bumpedSchwarz = scoreHand(
+    makeCompleted5p({
+      trickPoints: [0, 0, 50, 40, 30],
+      trickCounts: [0, 0, 2, 2, 2],
+    }),
+  );
+  assert.equal(bumpedSchwarz.pickerWon, false);
+  assert.equal(bumpedSchwarz.multiplier, 6);
+  assert.deepEqual(bumpedSchwarz.seatDeltas, [-12, -6, 6, 6, 6]);
+
+  // 8. Bump ON + Going Alone loss: picker pays 4 * 2 = 8
+  const bumpedAlone = scoreHand(
+    makeCompleted5p({
+      partnerSeat: null,
+      goingAlone: true,
+      trickPoints: [40, 20, 20, 20, 20],
+      trickCounts: [2, 1, 1, 1, 1],
+    }),
+  );
+  assert.equal(bumpedAlone.pickerWon, false);
+  assert.equal(bumpedAlone.multiplier, 2);
+  assert.deepEqual(bumpedAlone.seatDeltas, [-8, 2, 2, 2, 2]);
+
+  // 9. Bump ON + Crack (2x) + Recrack (2x) + Doubler (2x): 2 * 2 * 2 * 2 = 16x
+  const stacked = scoreHand(
+    makeCompleted5p({
+      trickPoints: [30, 20, 30, 20, 20],
+      trickCounts: [1, 1, 2, 1, 1],
+      crackedBySeat: 2,
+      recracked: true,
+      doublerMultiplier: 2,
+    }),
+  );
+  assert.equal(stacked.multiplier, 16);
+  assert.equal(stacked.seatDeltas.reduce((a, b) => a + b, 0), 0);
+
+  // 10. Bump ON in 3-player mode: picker loses -4, defenders +2 each
+  const players3 = makePlayers(3);
+  const base3 = startNewHand({
+    players: players3,
+    rules: { ...bumpRules, playerCount: 3 },
+    dealerSeat: 2,
+    rng: createSeededRng(15),
+  });
+  const bumped3p = scoreHand({
+    ...base3,
+    pickerSeat: 0,
+    partnerSeat: null,
+    goingAlone: true,
+    buried: [getCard('7-clubs'), getCard('8-clubs')],
+    trickPoints: [45, 40, 35],
+    trickCounts: [4, 3, 3],
+  });
+  assert.equal(bumped3p.pickerWon, false);
+  assert.equal(bumped3p.multiplier, 2);
+  assert.deepEqual(bumped3p.seatDeltas, [-4, 2, 2]);
+
+  // 11. Bump ON does NOT affect Leasters
+  const leasterState = makeCompleted5p({
+    isLeaster: true,
+    trickPoints: [10, 25, 30, 30, 25],
+    trickCounts: [1, 2, 1, 1, 1],
+  });
+  const leasterResult = scoreHand({
+    ...leasterState,
+    blind: [getCard('7-hearts'), getCard('8-hearts')],
+    completedTricks: [
+      {
+        number: 6,
+        leadSeat: 0,
+        leadEffectiveSuit: 'hearts',
+        plays: [],
+        winnerSeat: 4,
+        points: 0,
+      },
+    ],
+  });
+  assert.equal(leasterResult.isLeaster, true);
+  assert.equal(leasterResult.multiplier, 1);
 });

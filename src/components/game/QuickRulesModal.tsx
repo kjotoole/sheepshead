@@ -88,6 +88,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
               • The Picker side needs 61+ points (tricks + 2 buried cards) to win.{'\n'}
               • Schneider (losing side &lt; 31 pts) doubles the stakes (2x).{'\n'}
               • No-Tricker / Schwarz (0 tricks for the losing side) triples the stakes (3x).{'\n'}
+              • Double on the Bump (optional): doubles the stakes (2x) whenever the Picker side loses.{'\n'}
               • Leasters (all pass): take at least 1 trick with the fewest points; the blind goes to the last trick winner.
             </Text>
 

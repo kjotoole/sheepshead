@@ -249,14 +249,22 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         label: `Void ${formatSuitWithSymbol(s)}`,
         tone: s,
       })),
+      ...(state.rules.doubleOnTheBump
+        ? [{ label: 'Double on Bump', tone: 'neutral' as const }]
+        : []),
     ];
+
+    const bumpNote = state.rules.doubleOnTheBump
+      ? ' Double on the Bump is on, so losing as picker costs 2x.'
+      : '';
 
     if (shouldPick) {
       const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
       const detail =
-        state.rules.playerCount === 3
+        (state.rules.playerCount === 3
           ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—simulations peak around a ~16% pick rate.`
-          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—simulations favor taking playable blinds in 5-player.`;
+          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—simulations favor taking playable blinds in 5-player.`) +
+        bumpNote;
       return {
         headline: 'Recommended: Pick Up the Blind',
         detail,
@@ -273,9 +281,10 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     return {
       headline: 'Recommended: Pass',
       detail:
-        state.rules.playerCount === 3
+        (state.rules.playerCount === 3
           ? `${evalResult.summary}. In 3-player, over-picking gets punished hard—wait for stronger Queen/trump control.`
-          : `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`,
+          : `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`) +
+        bumpNote,
       badges,
       recommendedAction: { type: 'pass' },
       highlightedCardIds: [],

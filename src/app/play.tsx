@@ -1770,9 +1770,13 @@ function PlayTable({
     const modeTag = mode === 'pass-and-play' ? 'PASS & PLAY · ' : autoPlay ? 'AUTO-SIM · ' : '';
     if (state.isLeaster) return `${modeTag}LEASTER (Lowest Total Wins)`;
     if (state.pickerSeat === null) {
-      return state.doublerMultiplier > 1
-        ? `${modeTag}Picking · ${state.doublerMultiplier}x Doubler`
-        : `${modeTag}Picking Phase`;
+      if (state.doublerMultiplier <= 1 && !state.rules.doubleOnTheBump) {
+        return `${modeTag}Picking Phase`;
+      }
+      const parts: string[] = ['Picking'];
+      if (state.doublerMultiplier > 1) parts.push(`${state.doublerMultiplier}x Doubler`);
+      if (state.rules.doubleOnTheBump) parts.push('Bump 2x');
+      return `${modeTag}${parts.join(' · ')}`;
     }
     const pickerName = state.players[state.pickerSeat].name;
     const parts: string[] = [];
@@ -1793,6 +1797,9 @@ function PlayTable({
       parts.push(state.recracked ? 'Recracked 4x' : 'Cracked 2x');
     } else if (state.doublerMultiplier > 1) {
       parts.push(`${state.doublerMultiplier}x Doubler`);
+    }
+    if (state.rules.doubleOnTheBump) {
+      parts.push('Bump 2x');
     }
     return `${modeTag}${parts.join(' · ')}`;
   }, [state, autoPlay, mode]);

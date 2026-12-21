@@ -116,6 +116,14 @@ test('validatePersistedSettings rejects malformed root and hardens tampered fiel
   const tamperedBadge = validatePersistedSettings({ showPointBadges: 'yes' });
   assert.ok(tamperedBadge);
   assert.equal(tamperedBadge.showPointBadges, true);
+
+  const bumpOn = validatePersistedSettings({ rules: { doubleOnTheBump: true } });
+  assert.ok(bumpOn);
+  assert.equal(bumpOn.rules.doubleOnTheBump, true);
+
+  const tamperedBump = validatePersistedSettings({ rules: { doubleOnTheBump: 'yes' } });
+  assert.ok(tamperedBump);
+  assert.equal(tamperedBump.rules.doubleOnTheBump, false);
 });
 
 test('isValidActiveMatchSnapshot rejects tampered cards, seats, multipliers, and prototype pollution', () => {

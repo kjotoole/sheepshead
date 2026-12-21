@@ -611,3 +611,41 @@ test('Ally leads Q♠ with Q♣ unseen and solo Picker behind: holds 10 and warn
   assert.ok(/higher trump/i.test(advice.detail), advice.detail);
   assert.ok(!/void in/i.test(advice.detail), advice.detail);
 });
+
+test('Double on the Bump tightens AI picking rate and adds coach warning', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const balanced = makePersonality('balanced', 'hard');
+  let picksStandard = 0;
+  let picksBump = 0;
+
+  for (let seed = 1; seed <= 200; seed++) {
+    const stdState = startNewHand({
+      players,
+      rules: { ...DEFAULT_HOUSE_RULES, doubleOnTheBump: false },
+      dealerSeat: 4,
+      rng: createSeededRng(seed),
+    });
+    const bumpState = {
+      ...stdState,
+      rules: { ...stdState.rules, doubleOnTheBump: true },
+    };
+    if (decidePick(stdState, 0, balanced, () => 0.5)) picksStandard++;
+    if (decidePick(bumpState, 0, balanced, () => 0.5)) picksBump++;
+  }
+
+  assert.ok(
+    picksBump < picksStandard,
+    `Expected fewer picks with Double on the Bump (${picksBump} vs ${picksStandard})`,
+  );
+
+  const sampleBump = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, doubleOnTheBump: true },
+    dealerSeat: 4,
+    rng: createSeededRng(42),
+  });
+  const advice = getStrategicAdvice(sampleBump, 0);
+  assert.ok(advice);
+  assert.ok(/Double on the Bump/i.test(advice.detail), advice.detail);
+  assert.ok(advice.badges?.some((b) => b.label === 'Double on Bump'));
+});

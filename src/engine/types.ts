@@ -95,6 +95,7 @@ export interface HouseRules {
   allowCallTen: boolean;
   schneiderBonus: boolean;
   noTrickerBonus: boolean;
+  doubleOnTheBump: boolean;
 }
 
 export type GamePhase =

@@ -122,7 +122,9 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     typeof state.rules.allowCracking !== 'boolean' ||
     typeof state.rules.allowCallTen !== 'boolean' ||
     typeof state.rules.schneiderBonus !== 'boolean' ||
-    typeof state.rules.noTrickerBonus !== 'boolean'
+    typeof state.rules.noTrickerBonus !== 'boolean' ||
+    (state.rules.doubleOnTheBump !== undefined &&
+      typeof state.rules.doubleOnTheBump !== 'boolean')
   ) {
     return false;
   }
@@ -336,6 +338,8 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     }
   }
 
+  state.rules.doubleOnTheBump = state.rules.doubleOnTheBump === true;
+
   // Normalize player display names in-place only via safe bounds check (reject control chars in saved names)
   for (const p of state.players) {
     const clean = sanitizePlayerName((p as PlayerConfig).name, 'Player');
@@ -378,6 +382,7 @@ export function describeActiveMatch(snapshot: ActiveMatchSnapshot): ActiveMatchS
       : '1 vs. 2',
     rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
     rules.allowCracking ? 'Cracking On' : null,
+    rules.doubleOnTheBump ? 'Double on Bump' : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -465,6 +470,7 @@ export function mergeLiveSettingsIntoMatch(params: {
     allowCallTen: liveRules.allowCallTen,
     schneiderBonus: liveRules.schneiderBonus,
     noTrickerBonus: liveRules.noTrickerBonus,
+    doubleOnTheBump: liveRules.doubleOnTheBump,
   };
 
   if (livePlayers.length !== matchPlayers.length) {
