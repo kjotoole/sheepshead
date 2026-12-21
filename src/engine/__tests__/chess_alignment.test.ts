@@ -1184,4 +1184,218 @@ test('Burning a higher non-equivalent trump under Picker is flagged as a blunder
   });
   assert.equal(overkillReview?.classification, 'mistake');
   assert.ok(overkillReview?.coachComment.includes('Overkill'), overkillReview?.coachComment);
+  assert.ok(overkillReview?.coachComment.includes('Play 9♦'), overkillReview?.coachComment);
+});
+
+test('Coach review gives unambiguous explanations across burying, picking, calling, cracking, and play comparisons', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const forbiddenVague = /squeezes out maximum value|slightly sharper|was stronger here|or a key void|Coach preferred|Coach leaned/i;
+
+  // 1. Screenshot bury scenario: A♣ & 10♣ (21 pts) vs recommended 10♣ & 8♣ (10 pts)
+  const screenshotHands: CardId[][] = [
+    ['Q-spades', 'J-spades', 'A-diamonds', '9-diamonds', '7-diamonds', '8-clubs'],
+    ['Q-clubs', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-hearts', 'J-diamonds'],
+    ['10-diamonds', 'K-diamonds', '8-diamonds', '7-diamonds', 'K-clubs', '9-clubs'],
+    ['A-spades', '10-spades', 'K-spades', '9-spades', '8-spades', '7-spades'],
+    ['A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts'],
+  ];
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: screenshotHands.map((h) => h.map(getCard)),
+      blind: (['A-clubs', '10-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+
+  const aTenReview = evaluateHumanDecision(state, {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['A-clubs', '10-clubs'],
+  });
+  assert.ok(aTenReview);
+  assert.equal(aTenReview.bestActionLabel, 'Bury 10♣ & 8♣');
+  assert.ok(!forbiddenVague.test(aTenReview.coachComment), aTenReview.coachComment);
+  assert.ok(aTenReview.coachComment.includes('21 vs. 10'), aTenReview.coachComment);
+  assert.ok(aTenReview.coachComment.includes('A♣'), aTenReview.coachComment);
+  assert.ok(aTenReview.coachComment.includes('8♣'), aTenReview.coachComment);
+  assert.ok(aTenReview.coachComment.includes('3 ♣ cards left among 4 other players'), aTenReview.coachComment);
+
+  // Burying A♣ & 8♣ leaves 10♣ as the highest club in play — must NOT call 10♣ "without the Ace"
+  const aEightReview = evaluateHumanDecision(state, {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['A-clubs', '8-clubs'],
+  });
+  assert.ok(aEightReview);
+  assert.ok(!forbiddenVague.test(aEightReview.coachComment), aEightReview.coachComment);
+  assert.ok(aEightReview.coachComment.includes('10♣ becomes the highest'), aEightReview.coachComment);
+  assert.ok(!aEightReview.coachComment.includes('without the Ace'), aEightReview.coachComment);
+
+  // 2. Burying that leaves no callable partner suit (forcing Go It Alone) vs keeping a callable suit
+  const callPreserveHands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-spades', '8-spades'],
+    ['Q-hearts', 'Q-diamonds', 'J-spades', 'J-hearts', 'J-diamonds', '10-diamonds'],
+    ['K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds', 'A-clubs', '10-clubs'],
+    ['A-spades', '10-spades', 'K-spades', '9-spades', 'A-hearts', 'K-hearts'],
+    ['K-clubs', '9-clubs', '8-clubs', '7-clubs', '9-hearts', '8-hearts'],
+  ];
+  let callBuryState = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: callPreserveHands.map((h) => h.map(getCard)),
+      blind: (['10-hearts', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  callBuryState = applyPickDecision(callBuryState, 0, true);
+  // Burying 7-spades & 8-spades voids spades and leaves hearts as callable,
+  // while burying 10-hearts & 7-hearts voids hearts and leaves spades callable.
+  // Burying 7-spades & 8-spades vs burying 10-hearts & 7-hearts: check explicit void/points explanation
+  const missedTenBury = evaluateHumanDecision(callBuryState, {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['7-spades', '8-spades'],
+  });
+  assert.ok(missedTenBury);
+  assert.ok(!forbiddenVague.test(missedTenBury.coachComment), missedTenBury.coachComment);
+  assert.ok(
+    missedTenBury.coachComment.includes('10♥') && missedTenBury.coachComment.includes('0 pts vs. 10'),
+    missedTenBury.coachComment,
+  );
+
+  // 3. Picking close judgment call / mistake explains exact strengths & weaknesses
+  const marginalPickState = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'J-diamonds', '9-diamonds', 'A-hearts', '8-clubs', '7-spades'] as CardId[]).map(getCard),
+        (['Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'K-clubs', '9-clubs'] as CardId[]).map(getCard),
+        (['Q-hearts', 'J-spades', 'K-diamonds', '8-diamonds', 'A-spades', '10-spades'] as CardId[]).map(getCard),
+        (['Q-diamonds', 'J-hearts', '7-diamonds', '10-clubs', 'K-spades', '9-spades'] as CardId[]).map(getCard),
+        (['A-clubs', '7-clubs', '8-spades', '10-hearts', 'K-hearts', '9-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['8-hearts', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  const passReview = evaluateHumanDecision(marginalPickState, {
+    type: 'pick',
+    seat: 0,
+    pick: false,
+  });
+  assert.ok(passReview);
+  assert.ok(!forbiddenVague.test(passReview.coachComment), passReview.coachComment);
+  assert.ok(passReview.coachComment.includes('Q♣'), passReview.coachComment);
+
+  // 4. Calling comparison contrasts hold-card counts and points risked
+  const callCompHands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-clubs', 'K-spades'],
+    ['Q-hearts', 'Q-diamonds', 'J-spades', 'J-hearts', 'J-diamonds', '10-diamonds'],
+    ['K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds', 'A-clubs', '10-clubs'],
+    ['A-spades', '10-spades', '9-spades', '8-spades', '7-spades', '9-clubs'],
+    ['A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts'],
+  ];
+  let callState = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: callCompHands.map((h) => h.map(getCard)),
+      blind: (['8-clubs', '7-spades'] as CardId[]).map(getCard),
+    },
+  });
+  callState = applyPickDecision(callState, 0, true);
+  callState = applyBury(callState, 0, ['8-clubs', '7-spades']);
+  const callOptions = getCallableOptions(callState.hands[0], callState.rules, callState.buried);
+  const callSpades = callOptions.find((o) => o.type === 'call' && o.suit === 'spades')!;
+  const callReview = evaluateHumanDecision(callState, {
+    type: 'call',
+    seat: 0,
+    option: callSpades,
+  });
+  assert.ok(callReview);
+  assert.ok(!forbiddenVague.test(callReview.coachComment), callReview.coachComment);
+  assert.ok(callReview.coachComment.includes('K♠'), callReview.coachComment);
+
+  // 5. Cracking mistake explains exact Queen/trump count vs threshold
+  const crackState = {
+    ...callState,
+    phase: 'cracking' as const,
+    turnSeat: 1,
+    crackingQueue: [1, 2, 3, 4],
+    hands: callState.hands.map((h, i) =>
+      i === 1
+        ? (['J-clubs', 'J-spades', '9-diamonds', 'A-clubs', '8-clubs', '7-clubs'] as CardId[]).map(getCard)
+        : h,
+    ),
+  };
+  const crackReview = evaluateHumanDecision(crackState, {
+    type: 'crack',
+    seat: 1,
+    crack: true,
+  });
+  assert.ok(crackReview);
+  assert.equal(crackReview.classification, 'mistake');
+  assert.ok(!forbiddenVague.test(crackReview.coachComment), crackReview.coachComment);
+  assert.ok(
+    crackReview.coachComment.includes('0 Queens') && crackReview.coachComment.includes('3 trumps'),
+    crackReview.coachComment,
+  );
+
+  // 6. Sweep 20 simulated hands of evaluateHumanDecision to verify zero vague fallback copy
+  const rng = createSeededRng(90210);
+  for (let h = 0; h < 20; h++) {
+    let sim = startNewHand({
+      players,
+      rules: DEFAULT_HOUSE_RULES,
+      dealerSeat: h % 5,
+      rng,
+    });
+    while (sim.phase !== 'hand-over') {
+      const seat = sim.turnSeat;
+      if (sim.phase === 'trick-over') {
+        sim = advanceAfterTrick(sim);
+      } else if (sim.phase === 'picking') {
+        const rev = evaluateHumanDecision(sim, { type: 'pick', seat, pick: true });
+        assert.ok(rev && !forbiddenVague.test(rev.coachComment), rev?.coachComment);
+        const revPass = evaluateHumanDecision(sim, { type: 'pick', seat, pick: false });
+        assert.ok(revPass && !forbiddenVague.test(revPass.coachComment), revPass?.coachComment);
+        sim = applyPickDecision(sim, seat, seat === 0);
+      } else if (sim.phase === 'burying') {
+        const hand = sim.hands[seat];
+        const rev = evaluateHumanDecision(sim, {
+          type: 'bury',
+          seat,
+          cardIds: [hand[0].id, hand[1].id],
+        });
+        assert.ok(rev && !forbiddenVague.test(rev.coachComment), rev?.coachComment);
+        sim = applyBury(sim, seat, [hand[0].id, hand[1].id]);
+      } else if (sim.phase === 'calling') {
+        const opts = getCallableOptions(sim.hands[seat], sim.rules, sim.buried);
+        for (const opt of opts) {
+          const rev = evaluateHumanDecision(sim, { type: 'call', seat, option: opt });
+          assert.ok(rev && !forbiddenVague.test(rev.coachComment), rev?.coachComment);
+        }
+        sim = applyCallDecision(sim, seat, opts[0]);
+      } else if (sim.phase === 'cracking') {
+        for (const crack of [true, false]) {
+          const rev = evaluateHumanDecision(sim, { type: 'crack', seat, crack });
+          assert.ok(rev && !forbiddenVague.test(rev.coachComment), rev?.coachComment);
+        }
+        sim = { ...sim, crackingQueue: sim.crackingQueue.slice(1), turnSeat: sim.crackingQueue[1] ?? sim.dealerSeat, phase: sim.crackingQueue.length > 1 ? 'cracking' : 'playing' };
+      } else if (sim.phase === 'playing') {
+        const legal = getLegalPlays(sim, seat);
+        for (const card of legal) {
+          const rev = evaluateHumanDecision(sim, { type: 'play-card', seat, cardId: card.id });
+          assert.ok(rev && !forbiddenVague.test(rev.coachComment), rev?.coachComment);
+        }
+        sim = applyPlayCard(sim, seat, legal[0].id);
+      }
+    }
+  }
 });
