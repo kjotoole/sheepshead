@@ -26,12 +26,12 @@ import {
 import { HandResultModal } from '../components/game/HandResultModal';
 import { IllegalPlayTooltip } from '../components/game/IllegalPlayTooltip';
 import { LastTrickModal } from '../components/game/LastTrickModal';
-import { LeasterRulesModal } from '../components/game/LeasterRulesModal';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
 import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
 import { MobileTableMenuModal } from '../components/game/MobileTableMenuModal';
 import { QuickRulesModal } from '../components/game/QuickRulesModal';
 import { RoleBadge } from '../components/game/RoleBadge';
+import { RuleReminderModal } from '../components/game/RuleReminderModal';
 import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
 import { ChessButton } from '../components/ui/ChessButton';
 import { SuitText } from '../components/ui/SuitText';
@@ -62,6 +62,12 @@ import {
   recordPickDecisionObservation,
   recordPlayObservation,
 } from '../engine/playerMemory';
+import {
+  getRuleReminderContent,
+  makeHandReminderKey,
+  resolveActiveRuleReminder,
+  RuleReminderId,
+} from '../engine/ruleReminders';
 import { countPoints, formatCardShort, getCard } from '../engine/cards';
 import {
   formatContractStatusAction,
@@ -434,7 +440,7 @@ function PlayTable({
     setAnimationSpeed,
     toggleAutoAdvanceTricks,
     setConfirmSoloBury,
-    setShowLeasterRules,
+    setRuleReminderEnabled,
     recordHumanHandResult,
     recordHandMemory,
   } = useGameSettings();
@@ -521,7 +527,7 @@ function PlayTable({
   const [handoffTick, setHandoffTick] = useState(0);
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingSoloBuryIds, setPendingSoloBuryIds] = useState<[CardId, CardId] | null>(null);
-  const [dismissedLeasterHand, setDismissedLeasterHand] = useState<number | null>(null);
+  const [dismissedReminderKeys, setDismissedReminderKeys] = useState<string[]>([]);
   const [suspectsState, setSuspectsState] = useState<{
     handNumber: number;
     byViewer: Record<number, number[]>;
@@ -857,7 +863,7 @@ function PlayTable({
       const before = transport.getState();
       if (action.type === 'start-next-hand') {
         setPendingSoloBuryIds(null);
-        setDismissedLeasterHand(null);
+        setDismissedReminderKeys([]);
         setHandReviewEntries([]);
         setLastMoveReview(null);
         setRatingChange(null);
@@ -1054,23 +1060,39 @@ function PlayTable({
       !autoPlay,
   );
 
-  const shouldPromptLeasterRules = Boolean(
-    state.isLeaster &&
-      state.phase === 'playing' &&
-      settings.showLeasterRules &&
-      !autoPlay &&
-      pendingHandoffSeat === null &&
-      dismissedLeasterHand !== state.handNumber &&
-      state.completedTricks.length === 0 &&
-      state.currentTrick.plays.length === 0,
+  const disabledReminderSet = useMemo(
+    () => new Set<RuleReminderId>(settings.disabledRuleReminders),
+    [settings.disabledRuleReminders],
+  );
+  const dismissedReminderKeySet = useMemo(
+    () => new Set<string>(dismissedReminderKeys),
+    [dismissedReminderKeys],
   );
 
-  const leasterModalVisible =
-    shouldPromptLeasterRules &&
+  const activeRuleReminderId = useMemo(() => {
+    if (autoPlay || pendingHandoffSeat !== null) return null;
+    return resolveActiveRuleReminder({
+      state,
+      viewerSeat,
+      disabledReminders: disabledReminderSet,
+      dismissedForHand: dismissedReminderKeySet,
+    });
+  }, [autoPlay, pendingHandoffSeat, state, viewerSeat, disabledReminderSet, dismissedReminderKeySet]);
+
+  const shouldPromptRuleReminder = activeRuleReminderId !== null;
+
+  const ruleReminderModalVisible =
+    shouldPromptRuleReminder &&
     !showLeaveModal &&
     !showMobileMenu &&
     !showRulesModal &&
-    !lastTrickModalVisible;
+    !lastTrickModalVisible &&
+    !soloBuryModalVisible;
+
+  const activeRuleReminderContent = useMemo(
+    () => (activeRuleReminderId ? getRuleReminderContent(activeRuleReminderId, state) : null),
+    [activeRuleReminderId, state],
+  );
 
   const activeBanterId = useMemo(() => {
     if (!transport.capabilities.supportsBotBanter || !settings.showBotBanter) return null;
@@ -1095,7 +1117,7 @@ function PlayTable({
     lastTrickModalVisible ||
     showRulesModal ||
     soloBuryModalVisible ||
-    leasterModalVisible ||
+    ruleReminderModalVisible ||
     pendingHandoffSeat !== null;
 
   // Auto-clear bot banter bubble after reading-time-adjusted duration (paused while hovering/expanded)
@@ -1131,7 +1153,7 @@ function PlayTable({
       showMobileMenu ||
       lastTrickModalVisible ||
       soloBuryModalVisible ||
-      shouldPromptLeasterRules
+      shouldPromptRuleReminder
     ) return;
     const timing = TABLE_PACE_MS[settings.animationSpeed];
     const allowSim = transport.capabilities.supportsAutoSim && autoPlay;
@@ -1267,7 +1289,7 @@ function PlayTable({
     showMobileMenu,
     lastTrickModalVisible,
     soloBuryModalVisible,
-    shouldPromptLeasterRules,
+    shouldPromptRuleReminder,
     settings.animationSpeed,
     settings.playerMemory,
     trickPolicy.shouldAutoAdvanceTrick,
@@ -1400,26 +1422,33 @@ function PlayTable({
     setPendingSoloBuryIds(null);
   }, []);
 
+  const dismissReminderForHand = useCallback((handNumber: number, id: RuleReminderId) => {
+    const key = makeHandReminderKey(handNumber, id);
+    setDismissedReminderKeys((prev) => (prev.includes(key) ? prev : [...prev, key]));
+  }, []);
+
   const handleConfirmSoloBury = useCallback(
     (dontShowAgain: boolean) => {
       if (!pendingSoloBuryIds) return;
       if (dontShowAgain) {
         setConfirmSoloBury(false);
       }
+      dismissReminderForHand(state.handNumber, 'going-alone');
       executeBury(pendingSoloBuryIds);
     },
-    [pendingSoloBuryIds, setConfirmSoloBury, executeBury],
+    [pendingSoloBuryIds, setConfirmSoloBury, dismissReminderForHand, state.handNumber, executeBury],
   );
 
-  const handleDismissLeasterRules = useCallback(
+  const handleDismissRuleReminder = useCallback(
     (dontShowAgain: boolean) => {
+      if (!activeRuleReminderId) return;
       triggerLightHaptic();
       if (dontShowAgain) {
-        setShowLeasterRules(false);
+        setRuleReminderEnabled(activeRuleReminderId, false);
       }
-      setDismissedLeasterHand(state.handNumber);
+      dismissReminderForHand(state.handNumber, activeRuleReminderId);
     },
-    [setShowLeasterRules, state.handNumber],
+    [activeRuleReminderId, setRuleReminderEnabled, dismissReminderForHand, state.handNumber],
   );
 
   const handleCallOption = useCallback(
@@ -1428,9 +1457,12 @@ function PlayTable({
       if (cur.phase !== 'calling' || cur.pickerSeat !== viewerSeat) return;
       triggerMediumHaptic();
       playSound(opt.type === 'alone' ? 'trumpSlam' : 'select', { volumeScale: 0.8 });
+      if (opt.type === 'alone') {
+        dismissReminderForHand(cur.handNumber, 'going-alone');
+      }
       dispatchAction({ type: 'call', seat: viewerSeat, option: opt }, true);
     },
-    [transport, dispatchAction, viewerSeat],
+    [transport, dispatchAction, viewerSeat, dismissReminderForHand],
   );
 
   const handleCrack = useCallback(
@@ -1439,9 +1471,14 @@ function PlayTable({
       if (cur.phase !== 'cracking' || cur.turnSeat !== viewerSeat) return;
       triggerMediumHaptic();
       playSound(crack ? 'trumpSlam' : 'pass', { volumeScale: crack ? 1.0 : 0.7 });
+      if (cur.pickerSeat === viewerSeat) {
+        dismissReminderForHand(cur.handNumber, 'recrack');
+      } else if (crack) {
+        dismissReminderForHand(cur.handNumber, 'crack');
+      }
       dispatchAction({ type: 'crack', seat: viewerSeat, crack }, true);
     },
-    [transport, dispatchAction, viewerSeat],
+    [transport, dispatchAction, viewerSeat, dismissReminderForHand],
   );
 
   const handlePlayCard = useCallback(
@@ -1495,7 +1532,7 @@ function PlayTable({
     triggerMediumHaptic();
     setSelectedBuryIds([]);
     setPendingSoloBuryIds(null);
-    setDismissedLeasterHand(null);
+    setDismissedReminderKeys([]);
     dispatchAction({ type: 'start-next-hand' });
   }, [dispatchAction]);
 
@@ -1571,8 +1608,8 @@ function PlayTable({
       setPendingSoloBuryIds(null);
       return;
     }
-    if (leasterModalVisible) {
-      handleDismissLeasterRules(false);
+    if (ruleReminderModalVisible) {
+      handleDismissRuleReminder(false);
       return;
     }
     triggerLightHaptic();
@@ -1583,8 +1620,8 @@ function PlayTable({
     showRulesModal,
     showLastTrickModal,
     soloBuryModalVisible,
-    leasterModalVisible,
-    handleDismissLeasterRules,
+    ruleReminderModalVisible,
+    handleDismissRuleReminder,
   ]);
 
   // Only engage usePreventRemove on native iOS/Android; web auto-saves locally so
@@ -1637,8 +1674,8 @@ function PlayTable({
           setShowLastTrickModal(false);
         } else if (soloBuryModalVisible) {
           setPendingSoloBuryIds(null);
-        } else if (leasterModalVisible) {
-          handleDismissLeasterRules(false);
+        } else if (ruleReminderModalVisible) {
+          handleDismissRuleReminder(false);
         } else if (showLeaveModal) {
           setShowLeaveModal(false);
         } else {
@@ -1652,7 +1689,7 @@ function PlayTable({
         showRulesModal ||
         showLastTrickModal ||
         soloBuryModalVisible ||
-        leasterModalVisible ||
+        ruleReminderModalVisible ||
         showLeaveModal
       ) {
         if (e.key.toLowerCase() === 'r' && showRulesModal) setShowRulesModal(false);
@@ -1731,7 +1768,7 @@ function PlayTable({
     showRulesModal,
     showLastTrickModal,
     soloBuryModalVisible,
-    leasterModalVisible,
+    ruleReminderModalVisible,
     showLeaveModal,
     pendingHandoffSeat,
     transport,
@@ -1750,7 +1787,7 @@ function PlayTable({
     handleNextHand,
     handlePick,
     handleConfirmBury,
-    handleDismissLeasterRules,
+    handleDismissRuleReminder,
     handleHandCardPress,
   ]);
   const selectedBuryCards = useMemo(
@@ -2074,7 +2111,7 @@ function PlayTable({
       showMobileMenu ||
       lastTrickModalVisible ||
       soloBuryModalVisible ||
-      leasterModalVisible ||
+      ruleReminderModalVisible ||
       showLeaveModal
     ) {
       return null;
@@ -2104,7 +2141,7 @@ function PlayTable({
     showMobileMenu,
     lastTrickModalVisible,
     soloBuryModalVisible,
-    leasterModalVisible,
+    ruleReminderModalVisible,
     showLeaveModal,
     view.illegalPlayReasons,
     handSlotLayouts,
@@ -2127,7 +2164,7 @@ function PlayTable({
       showMobileMenu ||
       lastTrickModalVisible ||
       soloBuryModalVisible ||
-      leasterModalVisible ||
+      ruleReminderModalVisible ||
       showLeaveModal
     ) {
       return null;
@@ -2184,7 +2221,7 @@ function PlayTable({
     showMobileMenu,
     lastTrickModalVisible,
     soloBuryModalVisible,
-    leasterModalVisible,
+    ruleReminderModalVisible,
     showLeaveModal,
     hoveredBanterSeat,
     lastBanterBySeat,
@@ -3344,13 +3381,12 @@ function PlayTable({
         onConfirm={handleConfirmSoloBury}
       />
 
-      {/* Leaster Rules Reminder Modal (When Everyone Passes) */}
-      <LeasterRulesModal
-        visible={leasterModalVisible}
-        playerCount={state.rules.playerCount}
-        doublerMultiplier={state.doublerMultiplier}
-        blindCount={state.blind.length}
-        onDismiss={handleDismissLeasterRules}
+      {/* Rare Rule Reminder Modal (Leaster, Doubler, Crack, Recrack, Going Alone, Call-10, Call J♥) */}
+      <RuleReminderModal
+        visible={ruleReminderModalVisible}
+        reminder={activeRuleReminderContent}
+        colorMode={settings.deckColorMode}
+        onDismiss={handleDismissRuleReminder}
       />
 
       {/* Leave / Pause / Two-Step Abandon Match Modal */}

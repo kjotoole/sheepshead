@@ -31,6 +31,7 @@ import { getCard } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
 import { disambiguateNames } from '../engine/playerNames';
 import { analyzePlayerStyle } from '../engine/playerMemory';
+import { RULE_REMINDER_CATALOG } from '../engine/ruleReminders';
 import {
   ANIMATION_SPEED_ORDER,
   formatAnimationSpeedLabel,
@@ -85,7 +86,8 @@ export default function SettingsScreen() {
     setShowTrumpBadges,
     setShowPointBadges,
     setConfirmSoloBury,
-    setShowLeasterRules,
+    setRuleReminderEnabled,
+    resetRuleReminders,
     setSoundEnabled,
     setSoundVolume,
     setAnimationSpeed,
@@ -741,12 +743,42 @@ export default function SettingsScreen() {
                   value={settings.confirmSoloBury}
                   onValueChange={setConfirmSoloBury}
                 />
-                <ToggleRow
-                  label="Explain Leaster Rules"
-                  sub="Show a rules reminder dialog whenever all players pass and a Leaster begins."
-                  value={settings.showLeasterRules}
-                  onValueChange={setShowLeasterRules}
-                />
+              </View>
+
+              <View style={styles.card}>
+                <View style={styles.reminderHeaderRow}>
+                  <Text style={styles.cardTitle}>Rule Clarification Reminders</Text>
+                  {settings.disabledRuleReminders.length > 0 && (
+                    <Pressable
+                      onPress={() => {
+                        triggerLightHaptic();
+                        resetRuleReminders();
+                      }}
+                      style={[styles.pillBtn, styles.pillBtnActive, styles.resetRemindersBtn]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show all rule reminders again"
+                    >
+                      <Text style={[styles.pillBtnText, styles.pillBtnTextActive, styles.resetRemindersText]}>
+                        Show All Again
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+                <Text style={styles.cardSub}>
+                  Pop up a concise rules dialog when rare situations occur. Toggle any off to skip automatically.
+                </Text>
+                {RULE_REMINDER_CATALOG.map((item) => {
+                  const enabled = !settings.disabledRuleReminders.includes(item.id);
+                  return (
+                    <ToggleRow
+                      key={item.id}
+                      label={item.label}
+                      sub={item.description}
+                      value={enabled}
+                      onValueChange={(next) => setRuleReminderEnabled(item.id, next)}
+                    />
+                  );
+                })}
               </View>
 
               <View style={styles.card}>
@@ -1122,6 +1154,20 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 18.5,
     marginTop: 3,
+  },
+  reminderHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  resetRemindersBtn: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+  },
+  resetRemindersText: {
+    fontSize: 11.5,
   },
   deckFooterNote: {
     color: THEME.textMuted,

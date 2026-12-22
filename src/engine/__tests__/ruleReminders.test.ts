@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDefaultPlayers } from '../ai';
+import {
+  getRuleReminderContent,
+  makeHandReminderKey,
+  resolveActiveRuleReminder,
+  RULE_REMINDER_IDS,
+  RuleReminderId,
+  sanitizeRuleReminderIds,
+} from '../ruleReminders';
+import {
+  applyPickDecision,
+  DEFAULT_HOUSE_RULES,
+  startNewHand,
+} from '../rules';
+import { validatePersistedSettings } from '../settingsValidation';
+import { GameState } from '../types';
+
+function makeBaseState(overrides: Partial<GameState> = {}): GameState {
+  const players = createDefaultPlayers(5, 'medium');
+  const base = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES },
+    handNumber: 1,
+    dealerSeat: 0,
+  });
+  return {
+    ...base,
+    ...overrides,
+  };
+}
+
+test('resolveActiveRuleReminder triggers doubler at picking start only when multiplier > 1 and no passes yet', () => {
+  const state = makeBaseState({ doublerMultiplier: 2, phase: 'picking', passedSeats: [] });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'doubler',
+  );
+  // Not after someone passed
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: { ...state, passedSeats: [1] },
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    null,
+  );
+  // Disabled suppresses it
+  assert.equal(
+    resolveActiveRuleReminder({
+      state,
+      viewerSeat: 0,
+      disabledReminders: new Set<RuleReminderId>(['doubler']),
+      dismissedForHand: new Set(),
+    }),
+    null,
+  );
+  // Content reflects exact multiplier
+  const content = getRuleReminderContent('doubler', { ...state, doublerMultiplier: 4 });
+  assert.ok(/4× DOUBLER/.test(content.kicker));
+  assert.ok(/4×/.test(content.title));
+});
+
+test('resolveActiveRuleReminder handles leaster and respects hand dismissal and play progress', () => {
+  const players = createDefaultPlayers(5, 'medium');
+  let leaster = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allPassRule: 'leasters' },
+    handNumber: 4,
+    dealerSeat: 0,
+  });
+  for (let i = 0; i < 5; i++) {
+    leaster = applyPickDecision(leaster, leaster.turnSeat, false);
+  }
+  assert.equal(leaster.isLeaster, true);
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: leaster,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'leaster',
+  );
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: leaster,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set([makeHandReminderKey(4, 'leaster')]),
+    }),
+    null,
+  );
+  // Mid-hand resumed Leaster (1 card played) does NOT pop up
+  const midPlay: GameState = {
+    ...leaster,
+    currentTrick: {
+      ...leaster.currentTrick,
+      plays: [{ seat: leaster.turnSeat, card: leaster.hands[leaster.turnSeat][0] }],
+    },
+  };
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: midPlay,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    null,
+  );
+});
+
+test('resolveActiveRuleReminder handles crack and recrack in both decision and playing phases', () => {
+  // Human Defender decision to Crack
+  const crackDecision = makeBaseState({
+    phase: 'cracking',
+    pickerSeat: 2,
+    turnSeat: 0,
+    crackedBySeat: null,
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: crackDecision,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'crack',
+  );
+  const crackDecisionContent = getRuleReminderContent('crack', crackDecision);
+  assert.ok(/Cracking Rules/.test(crackDecisionContent.title));
+
+  // Human Picker decision to Recrack after a bot cracked
+  const recrackDecision = makeBaseState({
+    phase: 'cracking',
+    pickerSeat: 0,
+    turnSeat: 0,
+    crackedBySeat: 2,
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: recrackDecision,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'recrack',
+  );
+  const recrackDecisionContent = getRuleReminderContent('recrack', recrackDecision);
+  assert.ok(/Recrack\?/.test(recrackDecisionContent.title));
+
+  // In-play cracked (accepted, no recrack)
+  const crackedPlay = makeBaseState({
+    phase: 'playing',
+    pickerSeat: 2,
+    crackedBySeat: 1,
+    recracked: false,
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: crackedPlay,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'crack',
+  );
+  assert.ok(/2×/.test(getRuleReminderContent('crack', crackedPlay).title));
+
+  // In-play recracked takes priority over crack and going-alone
+  const recrackedPlay = makeBaseState({
+    phase: 'playing',
+    pickerSeat: 2,
+    crackedBySeat: 1,
+    recracked: true,
+    goingAlone: true,
+    doublerMultiplier: 2,
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: recrackedPlay,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'recrack',
+  );
+  const recrackedContent = getRuleReminderContent('recrack', recrackedPlay);
+  assert.ok(/8×/.test(recrackedContent.title)); // 4x * 2x doubler
+});
+
+test('resolveActiveRuleReminder handles going-alone, call-ten, and call-jack-hearts in 5P mode', () => {
+  const soloState = makeBaseState({
+    phase: 'playing',
+    pickerSeat: 1,
+    goingAlone: true,
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: soloState,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'going-alone',
+  );
+  assert.ok(/1 VS\. 4/.test(getRuleReminderContent('going-alone', soloState).kicker));
+
+  // 3P mode never triggers 5P going-alone reminder
+  const threePlayer = makeBaseState({
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 },
+    phase: 'playing',
+    pickerSeat: 1,
+    goingAlone: true,
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: threePlayer,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    null,
+  );
+
+  // Called 10 with name ending in 's' checks possessive grammar
+  const playersWithS = createDefaultPlayers(5, 'medium').map((p, i) =>
+    i === 1 ? { ...p, name: 'Lukas' } : p,
+  );
+  const callTenState = makeBaseState({
+    players: playersWithS,
+    phase: 'playing',
+    pickerSeat: 1,
+    goingAlone: false,
+    calledCard: { suit: 'clubs', rank: '10', cardId: '10-clubs' },
+    calledPartnerCardId: '10-clubs',
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: callTenState,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'call-ten',
+  );
+  const callTenContent = getRuleReminderContent('call-ten', callTenState);
+  assert.ok(/10♣/.test(callTenContent.intro));
+  assert.ok(/Lukas' hidden partner/.test(callTenContent.rules[1].text));
+  assert.ok(!/Lukas's/.test(callTenContent.rules[1].text));
+
+  // Call up J♥ in J♦ mode
+  const callJHState = makeBaseState({
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' },
+    phase: 'playing',
+    pickerSeat: 0,
+    goingAlone: false,
+    calledCard: null,
+    calledPartnerCardId: 'J-hearts',
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: callJHState,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'call-jack-hearts',
+  );
+  const callJHContent = getRuleReminderContent('call-jack-hearts', callJHState);
+  assert.ok(/J♥/.test(callJHContent.title));
+  assert.ok(/You hold J♦/.test(callJHContent.intro));
+});
+
+test('sanitizeRuleReminderIds and validatePersistedSettings keep showLeasterRules and disabledRuleReminders synced', () => {
+  assert.deepEqual(
+    sanitizeRuleReminderIds(['doubler', 'bogus', 42, 'doubler', 'crack']),
+    ['doubler', 'crack'],
+  );
+
+  // Legacy showLeasterRules: false migrates cleanly into disabledRuleReminders
+  const legacyOff = validatePersistedSettings({ showLeasterRules: false });
+  assert.ok(legacyOff);
+  assert.equal(legacyOff.showLeasterRules, false);
+  assert.deepEqual(legacyOff.disabledRuleReminders, ['leaster']);
+
+  // disabledRuleReminders containing 'leaster' syncs showLeasterRules to false
+  const listOff = validatePersistedSettings({
+    disabledRuleReminders: ['leaster', 'recrack', 'not-real'],
+  });
+  assert.ok(listOff);
+  assert.equal(listOff.showLeasterRules, false);
+  assert.deepEqual(listOff.disabledRuleReminders, ['leaster', 'recrack']);
+
+  // All IDs in RULE_REMINDER_IDS are valid
+  assert.deepEqual(sanitizeRuleReminderIds([...RULE_REMINDER_IDS]), [...RULE_REMINDER_IDS]);
+});

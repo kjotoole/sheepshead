@@ -21,6 +21,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/playerMemory.ts` | Persistent `PlayerStyleMemory` tracking Mauerer passes/wins, picking looseness, solo tendencies, cracking, schmearing, and early trump leads; `analyzePlayerStyle`, `adaptPersonalityToPlayer`, and `sanitizePlayerStyleMemory` |
 | `src/engine/tableRoles.ts` | `canUsePartnerSuspects`, `canMarkSeatAsSuspect`, `getSeatRoleIndicator`, `togglePartnerSuspect` (safe hidden-info role badges and suspect marking) |
 | `src/engine/tablePace.ts` | `ANIMATION_SPEED_ORDER`, `TABLE_PACE_MS`, speed/pause formatters, `getNextAnimationSpeed`, and `resolveTrickProgressionPolicy` (auto-advance default for local games, forced auto-advance for online multiplayer) |
+| `src/engine/ruleReminders.ts` | `RULE_REMINDER_IDS`, `RULE_REMINDER_CATALOG`, `resolveActiveRuleReminder`, and `getRuleReminderContent` for skippable rare-rule clarification dialogs (`leaster`, `doubler`, `crack`, `recrack`, `going-alone`, `call-ten`, `call-jack-hearts`) |
 | `src/engine/protocol.ts` | `GameAction`, `dispatchGameAction`, `createPlayerView`, `MatchTransport` interface |
 | `src/engine/matchController.ts` | `createPassAndPlayPlayers`, `LocalMatchTransport` (with `LocalMatchRestoreState` & `getConfirmedSeat`) |
 | `src/engine/matchSession.ts` | `ActiveMatchSnapshot` strict runtime validation (`isValidActiveMatchSnapshot` checking cards, seats, enums, bounds, and prototype-pollution keys), `hasMatchProgress`, `describeActiveMatch`, and `mergeLiveSettingsIntoMatch` |
@@ -57,6 +58,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
   - `table_pace.test.ts`
   - `sounds.test.ts`
   - `security.test.ts`
+  - `ruleReminders.test.ts`
   - `suspicion.test.ts`
   - `adaptive_and_banter.test.ts`
 - **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.

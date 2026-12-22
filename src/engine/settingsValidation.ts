@@ -5,6 +5,7 @@ import {
   PlayerStyleMemory,
   sanitizePlayerStyleMemory,
 } from './playerMemory';
+import { RuleReminderId, sanitizeRuleReminderIds } from './ruleReminders';
 import { DEFAULT_HOUSE_RULES } from './rules';
 import {
   AIPersonality,
@@ -50,6 +51,7 @@ export interface ValidatedSettings {
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
   showLeasterRules: boolean;
+  disabledRuleReminders: RuleReminderId[];
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
 }
@@ -325,6 +327,17 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
       ? raw.autoAdvanceTricks
       : true;
 
+  const rawShowLeaster =
+    typeof raw.showLeasterRules === 'boolean' ? raw.showLeasterRules : true;
+  const disabledSet = new Set<RuleReminderId>(
+    sanitizeRuleReminderIds(raw.disabledRuleReminders),
+  );
+  if (!rawShowLeaster) {
+    disabledSet.add('leaster');
+  }
+  const disabledRuleReminders = Array.from(disabledSet);
+  const showLeasterRules = !disabledSet.has('leaster');
+
   return {
     settingsVersion: SETTINGS_SCHEMA_VERSION,
     rules,
@@ -347,7 +360,8 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     animationSpeed,
     autoAdvanceTricks,
     confirmSoloBury: typeof raw.confirmSoloBury === 'boolean' ? raw.confirmSoloBury : true,
-    showLeasterRules: typeof raw.showLeasterRules === 'boolean' ? raw.showLeasterRules : true,
+    showLeasterRules,
+    disabledRuleReminders,
     completedLessons,
     playerMemory: raw.playerMemory
       ? sanitizePlayerStyleMemory(raw.playerMemory)

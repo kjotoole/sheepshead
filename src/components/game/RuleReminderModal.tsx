@@ -7,64 +7,34 @@ import {
   Text,
   View,
 } from 'react-native';
-import { pluralize } from '../../engine/grammar';
-import { PlayerCount } from '../../engine/types';
+import { RuleReminderContent } from '../../engine/ruleReminders';
+import { DeckColorMode } from '../../engine/types';
 import { THEME } from '../../theme/colors';
 import { ChessButton } from '../ui/ChessButton';
+import { SuitText } from '../ui/SuitText';
 
-interface LeasterRulesModalProps {
+interface RuleReminderModalProps {
   visible: boolean;
-  playerCount: PlayerCount;
-  doublerMultiplier?: number;
-  blindCount?: number;
+  reminder: RuleReminderContent | null;
+  colorMode?: DeckColorMode;
   onDismiss: (dontShowAgain: boolean) => void;
 }
 
-export const LeasterRulesModal = React.memo(function LeasterRulesModal({
+export const RuleReminderModal = React.memo(function RuleReminderModal({
   visible,
-  playerCount,
-  doublerMultiplier = 1,
-  blindCount = 2,
+  reminder,
+  colorMode = '4-color',
   onDismiss,
-}: LeasterRulesModalProps) {
+}: RuleReminderModalProps) {
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   useEffect(() => {
     setDontShowAgain(false);
-  }, [visible]);
+  }, [visible, reminder?.id]);
 
-  if (!visible) {
+  if (!visible || !reminder) {
     return null;
   }
-
-  const totalTricks = playerCount === 5 ? 6 : 10;
-  const opponents = playerCount - 1;
-  const safeMult = doublerMultiplier > 1 ? doublerMultiplier : 1;
-  const totalPayout = opponents * safeMult;
-  const kicker =
-    safeMult > 1 ? `ALL PASSED · LEASTER · ${safeMult}× DOUBLER` : 'ALL PASSED · LEASTER';
-
-  const rules: { label: string; text: string }[] = [
-    {
-      label: 'Goal: Lowest Points',
-      text: 'Take at least 1 trick with the fewest points. Taking 0 tricks disqualifies you.',
-    },
-    {
-      label: 'The Blind',
-      text: `The ${pluralize(blindCount, 'card')} go to the winner of the last trick (trick ${totalTricks}).`,
-    },
-    {
-      label: 'Scoring',
-      text:
-        safeMult > 1
-          ? `Winner collects ${safeMult} from each of the other ${opponents} players (+${totalPayout} total).`
-          : `Winner collects 1 from each of the other ${opponents} players (+${totalPayout} total).`,
-    },
-    {
-      label: 'Ties & Bonuses',
-      text: 'Point ties break by fewest tricks (exact tie is a push). Schneider, Schwarz, cracking, and Bump do not apply.',
-    },
-  ];
 
   return (
     <Modal
@@ -78,36 +48,52 @@ export const LeasterRulesModal = React.memo(function LeasterRulesModal({
           style={StyleSheet.absoluteFill}
           onPress={() => onDismiss(false)}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss Leaster rules"
+          accessibilityLabel={`Dismiss ${reminder.title}`}
         />
 
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <Text style={styles.kicker}>{kicker}</Text>
-            <Text style={styles.title}>Leaster Rules</Text>
+            <Text style={styles.kicker}>{reminder.kicker}</Text>
+            <SuitText
+              text={reminder.title}
+              colorMode={colorMode}
+              style={styles.title}
+            />
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
-            <Text style={styles.bodyText}>
-              Everyone passed—every player for themselves. No teams, no partner, no cracking.
-            </Text>
+            <SuitText
+              text={reminder.intro}
+              colorMode={colorMode}
+              style={styles.bodyText}
+            />
 
             <View style={styles.rulesCard}>
-              {rules.map((rule, idx) => (
+              {reminder.rules.map((rule, idx) => (
                 <View
                   key={rule.label}
                   style={[styles.ruleRow, idx > 0 && styles.ruleRowBorder]}
                 >
-                  <Text style={styles.ruleLabel}>{rule.label}</Text>
-                  <Text style={styles.ruleText}>{rule.text}</Text>
+                  <SuitText
+                    text={rule.label}
+                    colorMode={colorMode}
+                    style={styles.ruleLabel}
+                  />
+                  <SuitText
+                    text={rule.text}
+                    colorMode={colorMode}
+                    style={styles.ruleText}
+                  />
                 </View>
               ))}
             </View>
 
             <View style={styles.tipBox}>
-              <Text style={styles.tipText}>
-                Tip: Shed A, 10, and K onto tricks others are winning, and avoid taking the last trick with a loaded blind.
-              </Text>
+              <SuitText
+                text={reminder.tip}
+                colorMode={colorMode}
+                style={styles.tipText}
+              />
             </View>
           </ScrollView>
 
@@ -144,7 +130,7 @@ export const LeasterRulesModal = React.memo(function LeasterRulesModal({
 
             <View style={styles.actionsRow}>
               <ChessButton
-                title="Got It — Play Leaster"
+                title={reminder.ctaLabel}
                 variant="gold"
                 onPress={() => onDismiss(dontShowAgain)}
                 style={styles.actionBtn}

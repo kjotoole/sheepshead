@@ -18,6 +18,7 @@ import {
   PlayerHandHighlight,
   PlayerStyleMemory,
 } from '../engine/playerMemory';
+import { RuleReminderId } from '../engine/ruleReminders';
 import { DEFAULT_HOUSE_RULES } from '../engine/rules';
 import {
   AnimationSpeed,
@@ -66,6 +67,7 @@ export interface PersistedSettings {
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
   showLeasterRules: boolean;
+  disabledRuleReminders: RuleReminderId[];
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
 }
@@ -101,6 +103,7 @@ function createInitialSettings(): PersistedSettings {
     autoAdvanceTricks: true,
     confirmSoloBury: true,
     showLeasterRules: true,
+    disabledRuleReminders: [],
     completedLessons: [],
     playerMemory: createEmptyPlayerMemory(),
   };
@@ -139,6 +142,8 @@ interface GameSettingsContextValue {
   toggleAutoAdvanceTricks: () => void;
   setConfirmSoloBury: (val: boolean) => void;
   setShowLeasterRules: (val: boolean) => void;
+  setRuleReminderEnabled: (id: RuleReminderId, enabled: boolean) => void;
+  resetRuleReminders: () => void;
   setAllCpuDifficulty: (difficulty: Difficulty) => void;
   updatePlayerPersonality: (seat: number, patch: Partial<AIPersonality>) => void;
   applyPlayerPreset: (seat: number, preset: Exclude<AIPersonalityPreset, 'custom'>) => void;
@@ -536,8 +541,37 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
+  const setRuleReminderEnabled = useCallback(
+    (id: RuleReminderId, enabled: boolean) =>
+      persist((prev) => {
+        const nextSet = new Set<RuleReminderId>(prev.disabledRuleReminders);
+        if (enabled) {
+          nextSet.delete(id);
+        } else {
+          nextSet.add(id);
+        }
+        const disabledRuleReminders = Array.from(nextSet);
+        return {
+          ...prev,
+          disabledRuleReminders,
+          showLeasterRules: !nextSet.has('leaster'),
+        };
+      }),
+    [persist],
+  );
+
   const setShowLeasterRules = useCallback(
-    (showLeasterRules: boolean) => persist((prev) => ({ ...prev, showLeasterRules })),
+    (showLeasterRules: boolean) => setRuleReminderEnabled('leaster', showLeasterRules),
+    [setRuleReminderEnabled],
+  );
+
+  const resetRuleReminders = useCallback(
+    () =>
+      persist((prev) => ({
+        ...prev,
+        disabledRuleReminders: [],
+        showLeasterRules: true,
+      })),
     [persist],
   );
 
@@ -681,6 +715,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       toggleAutoAdvanceTricks,
       setConfirmSoloBury,
       setShowLeasterRules,
+      setRuleReminderEnabled,
+      resetRuleReminders,
       setAllCpuDifficulty,
       updatePlayerPersonality,
       applyPlayerPreset,
@@ -719,6 +755,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       toggleAutoAdvanceTricks,
       setConfirmSoloBury,
       setShowLeasterRules,
+      setRuleReminderEnabled,
+      resetRuleReminders,
       setAllCpuDifficulty,
       updatePlayerPersonality,
       applyPlayerPreset,
