@@ -85,6 +85,7 @@ export default function SettingsScreen() {
     setShowTrumpBadges,
     setShowPointBadges,
     setConfirmSoloBury,
+    setShowLeasterRules,
     setSoundEnabled,
     setSoundVolume,
     setAnimationSpeed,
@@ -739,6 +740,12 @@ export default function SettingsScreen() {
                   sub="Warn before burying when no fail cards (or callable partner) remain, forcing Going It Alone (4x)."
                   value={settings.confirmSoloBury}
                   onValueChange={setConfirmSoloBury}
+                />
+                <ToggleRow
+                  label="Explain Leaster Rules"
+                  sub="Show a rules reminder dialog whenever all players pass and a Leaster begins."
+                  value={settings.showLeasterRules}
+                  onValueChange={setShowLeasterRules}
                 />
               </View>
 

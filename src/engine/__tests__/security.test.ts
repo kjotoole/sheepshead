@@ -106,16 +106,19 @@ test('validatePersistedSettings rejects malformed root and hardens tampered fiel
   assert.equal(validated.passAndPlayHumanAvatars[2], undefined);
   assert.equal(validated.showTrumpBadges, true);
   assert.equal(validated.showPointBadges, true);
+  assert.equal(validated.showLeasterRules, true);
   assert.deepEqual(validated.completedLessons, ['deck-points']);
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
 
-  const explicitOff = validatePersistedSettings({ showPointBadges: false });
+  const explicitOff = validatePersistedSettings({ showPointBadges: false, showLeasterRules: false });
   assert.ok(explicitOff);
   assert.equal(explicitOff.showPointBadges, false);
+  assert.equal(explicitOff.showLeasterRules, false);
 
-  const tamperedBadge = validatePersistedSettings({ showPointBadges: 'yes' });
+  const tamperedBadge = validatePersistedSettings({ showPointBadges: 'yes', showLeasterRules: 'no' });
   assert.ok(tamperedBadge);
   assert.equal(tamperedBadge.showPointBadges, true);
+  assert.equal(tamperedBadge.showLeasterRules, true);
 
   const bumpOn = validatePersistedSettings({ rules: { doubleOnTheBump: true } });
   assert.ok(bumpOn);

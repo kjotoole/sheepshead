@@ -49,6 +49,7 @@ export interface ValidatedSettings {
   animationSpeed: AnimationSpeed;
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
+  showLeasterRules: boolean;
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
 }
@@ -346,6 +347,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     animationSpeed,
     autoAdvanceTricks,
     confirmSoloBury: typeof raw.confirmSoloBury === 'boolean' ? raw.confirmSoloBury : true,
+    showLeasterRules: typeof raw.showLeasterRules === 'boolean' ? raw.showLeasterRules : true,
     completedLessons,
     playerMemory: raw.playerMemory
       ? sanitizePlayerStyleMemory(raw.playerMemory)

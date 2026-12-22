@@ -65,6 +65,7 @@ export interface PersistedSettings {
   animationSpeed: AnimationSpeed;
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
+  showLeasterRules: boolean;
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
 }
@@ -99,6 +100,7 @@ function createInitialSettings(): PersistedSettings {
     animationSpeed: 'normal',
     autoAdvanceTricks: true,
     confirmSoloBury: true,
+    showLeasterRules: true,
     completedLessons: [],
     playerMemory: createEmptyPlayerMemory(),
   };
@@ -136,6 +138,7 @@ interface GameSettingsContextValue {
   setAutoAdvanceTricks: (val: boolean) => void;
   toggleAutoAdvanceTricks: () => void;
   setConfirmSoloBury: (val: boolean) => void;
+  setShowLeasterRules: (val: boolean) => void;
   setAllCpuDifficulty: (difficulty: Difficulty) => void;
   updatePlayerPersonality: (seat: number, patch: Partial<AIPersonality>) => void;
   applyPlayerPreset: (seat: number, preset: Exclude<AIPersonalityPreset, 'custom'>) => void;
@@ -533,6 +536,11 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
+  const setShowLeasterRules = useCallback(
+    (showLeasterRules: boolean) => persist((prev) => ({ ...prev, showLeasterRules })),
+    [persist],
+  );
+
   const setAllCpuDifficulty = useCallback(
     (difficulty: Difficulty) =>
       persist((prev) => ({
@@ -672,6 +680,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setAutoAdvanceTricks,
       toggleAutoAdvanceTricks,
       setConfirmSoloBury,
+      setShowLeasterRules,
       setAllCpuDifficulty,
       updatePlayerPersonality,
       applyPlayerPreset,
@@ -709,6 +718,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setAutoAdvanceTricks,
       toggleAutoAdvanceTricks,
       setConfirmSoloBury,
+      setShowLeasterRules,
       setAllCpuDifficulty,
       updatePlayerPersonality,
       applyPlayerPreset,
