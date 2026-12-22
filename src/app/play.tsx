@@ -2435,6 +2435,7 @@ function PlayTable({
             isMobile && styles.feltCenterMobile,
           ]}
         >
+          <View style={styles.feltCenterInner}>
           <View
             style={[
               styles.feltOval,
@@ -2781,7 +2782,12 @@ function PlayTable({
                   pointerEvents="none"
                 >
                   {isTrickOver && (
-                    <View style={styles.tapAdvanceBtn}>
+                    <View
+                      style={[
+                        styles.tapAdvanceBtn,
+                        isMobile && !isLandscapeShort && activeBanter && styles.tapAdvanceBtnHidden,
+                      ]}
+                    >
                       <Text style={styles.tapAdvanceText} numberOfLines={1}>
                         {formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} ·{' '}
                         {!trickPolicy.canSkipTrickWait
@@ -2799,21 +2805,7 @@ function PlayTable({
 
           {!isLandscapeShort && (
             <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]}>
-              {isMobile && activeBanter ? (
-                <Pressable
-                  onPress={handleBanterBubblePress}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${state.players[activeBanter.seat]?.name ?? 'Bot'} says: ${activeBanter.text}. Tap to dismiss.`}
-                  style={styles.mobileBanterPill}
-                >
-                  <Text style={styles.mobileBanterText} numberOfLines={1}>
-                    <Text style={styles.mobileBanterSpeaker}>
-                      {state.players[activeBanter.seat]?.name ?? 'Bot'}:{' '}
-                    </Text>
-                    “{activeBanter.text}”
-                  </Text>
-                </Pressable>
-              ) : latestLog && !(isMobile && isTrickOver) ? (
+              {!(isMobile && activeBanter) && latestLog && !(isMobile && isTrickOver) ? (
                 <View style={[styles.ticker, isMobile && styles.tickerMobile]}>
                   <SuitText
                     text={latestLog.text}
@@ -2825,6 +2817,27 @@ function PlayTable({
               ) : null}
             </View>
           )}
+          {isMobile && !isLandscapeShort && activeBanter ? (
+            <View style={styles.mobileBanterAnchor} pointerEvents="box-none">
+              <Pressable
+                onPress={handleBanterBubblePress}
+                accessibilityRole="button"
+                accessibilityLabel={`${state.players[activeBanter.seat]?.name ?? 'Bot'} says: ${activeBanter.text}. Tap to dismiss.`}
+                style={({ pressed }) => [
+                  styles.mobileBanterPill,
+                  pressed && styles.mobileBanterPillPressed,
+                ]}
+              >
+                <Text style={[styles.mobileBanterText, isVeryShort && styles.mobileBanterTextShort]}>
+                  <Text style={styles.mobileBanterSpeaker}>
+                    {state.players[activeBanter.seat]?.name ?? 'Bot'}:{' '}
+                  </Text>
+                  “{activeBanter.text}”
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+          </View>
         </View>
 
         {/* Pass & Play Privacy Handoff Curtain OR Active Human Controls + Hand */}
@@ -3533,6 +3546,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     paddingVertical: 2,
   },
+  feltCenterInner: {
+    width: '100%',
+    alignItems: 'center',
+    position: 'relative',
+  },
   feltOval: {
     width: '100%',
     maxWidth: 740,
@@ -3794,6 +3812,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4.5,
     borderRadius: 999,
   },
+  tapAdvanceBtnHidden: {
+    opacity: 0,
+  },
   tapAdvanceBtnPressed: {
     opacity: 0.78,
   },
@@ -3831,20 +3852,43 @@ const styles = StyleSheet.create({
   tickerTextMobile: {
     fontSize: 10.5,
   },
+  mobileBanterAnchor: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    zIndex: 40,
+  },
   mobileBanterPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    borderWidth: 1,
+    backgroundColor: 'rgba(255, 255, 255, 0.98)',
+    borderWidth: 1.5,
     borderColor: THEME.borderGold,
-    paddingHorizontal: 10,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    maxWidth: '96%',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    maxWidth: '98%',
     alignSelf: 'center',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.28,
+    shadowRadius: 6,
+    elevation: 10,
+  },
+  mobileBanterPillPressed: {
+    opacity: 0.86,
   },
   mobileBanterText: {
     color: '#1F1E1C',
-    fontSize: 10.5,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '700',
+    textAlign: 'center',
+    flexShrink: 1,
+  },
+  mobileBanterTextShort: {
+    fontSize: 12.5,
+    lineHeight: 16.5,
   },
   mobileBanterSpeaker: {
     color: '#14532D',
