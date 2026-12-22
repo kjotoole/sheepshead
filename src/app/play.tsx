@@ -13,7 +13,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
@@ -439,6 +439,7 @@ function PlayTable({
   const { saveActiveMatch, clearActiveMatch } = useActiveMatch();
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isMobile = width < 600;
   const isVeryNarrow = width < 420;
   const isWide = width >= 820;
@@ -1769,8 +1770,56 @@ function PlayTable({
 
   const useLeftAlignedHandIndices = handOverlap < -6;
 
+  const showCoachSlot =
+    transport.capabilities.supportsCoachLive &&
+    !autoPlay &&
+    !isLandscapeShort &&
+    settings.coachMode !== 'challenge';
+  const coachSlotHeight = isVeryShort ? 58 : isMobile ? 68 : 78;
+
+  const mobileHandFanChromeH = useTwoRowHand ? 24 : 16;
+  const mobileAvailableForFelt = useMemo(() => {
+    if (!isMobile || isLandscapeShort) return 0;
+    const topBarH = 44;
+    const arenaPadV = 6;
+    const opponentsRowH = 68;
+    const feltCenterPadV = 4;
+    const tickerSlotH = 20;
+    const coachH = showCoachSlot ? coachSlotHeight : 0;
+    const humanHeaderH = 44;
+    const handAreaH = useTwoRowHand
+      ? handCardHeight * 2 + mobileHandFanChromeH
+      : handCardHeight + mobileHandFanChromeH;
+    const used =
+      insets.top +
+      insets.bottom +
+      topBarH +
+      arenaPadV +
+      opponentsRowH +
+      feltCenterPadV +
+      tickerSlotH +
+      coachH +
+      humanHeaderH +
+      handAreaH;
+    return Math.max(0, height - used);
+  }, [
+    isMobile,
+    isLandscapeShort,
+    showCoachSlot,
+    coachSlotHeight,
+    useTwoRowHand,
+    handCardHeight,
+    mobileHandFanChromeH,
+    insets.top,
+    insets.bottom,
+    height,
+  ]);
+
   const useTwoRowTrick =
-    isMobile && !isLandscapeShort && !isVeryShort && state.rules.playerCount === 5;
+    isMobile &&
+    !isLandscapeShort &&
+    state.rules.playerCount === 5 &&
+    mobileAvailableForFelt >= 316;
 
   const trickCardWidth = useMemo(() => {
     if (isLandscapeShort) return 44;
@@ -1780,29 +1829,40 @@ function PlayTable({
     if (isMobile) {
       if (useTwoRowTrick) {
         const gap = 8;
-        const maxRowWidth = width - 24;
-        const maxPerCol = Math.floor((maxRowWidth - gap * 2) / 3);
-        const heightCap = height >= 820 ? 84 : height >= 760 ? 72 : 64;
-        return Math.max(62, Math.min(heightCap, maxPerCol));
+        const maxPerCol = Math.floor((width - 20 - gap * 2) / 3);
+        const feltOverhead = 26 + 30 + 18 + 4 + 42 * 2;
+        const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
+        const maxByHeight = Math.floor(maxCardH / 1.4);
+        const targetCap = Math.min(104, handCardWidth + 4);
+        return Math.max(60, Math.min(maxByHeight, maxPerCol, targetCap));
       }
-      const gap = 4;
+      const gap = playerCount === 3 ? 6 : 4;
       const maxRowWidth = width - 20;
       const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-      const ceiling = isVeryShort
-        ? playerCount === 3
-          ? 78
-          : 64
-        : playerCount === 3
-          ? 104
-          : 76;
-      return Math.max(52, Math.min(ceiling, maxPerSlot));
+      const feltOverhead = 26 + 30 + 18 + 42;
+      const maxByHeight =
+        mobileAvailableForFelt > feltOverhead
+          ? Math.floor((mobileAvailableForFelt - feltOverhead) / 1.4)
+          : 64;
+      const ceiling = playerCount === 3 ? 110 : 76;
+      return Math.max(52, Math.min(ceiling, maxPerSlot, maxByHeight));
     }
     const gap = 10;
     const maxRowWidth = Math.min(width - 64, 700);
     const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
     const ceiling = isShort ? 58 : 72;
     return Math.max(46, Math.min(ceiling, maxPerSlot));
-  }, [isLandscapeShort, isVeryShort, isWide, isMobile, isShort, width, height, state.rules.playerCount, useTwoRowTrick]);
+  }, [
+    isLandscapeShort,
+    isWide,
+    isMobile,
+    isShort,
+    width,
+    state.rules.playerCount,
+    useTwoRowTrick,
+    mobileAvailableForFelt,
+    handCardWidth,
+  ]);
 
   const opponentBadgeWidth = useMemo(() => {
     const count = Math.max(opponents.length, 1);
@@ -1818,27 +1878,21 @@ function PlayTable({
 
   const trickCardHeight = Math.round(trickCardWidth * 1.4);
   const trickRowHeight =
-    trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 44 : isVeryShort ? 40 : 46);
+    trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 42 : isVeryShort ? 40 : 46);
   const trickRowGap = 4;
   const trickCardsAreaHeight = useTwoRowTrick
     ? trickRowHeight * 2 + trickRowGap
     : trickRowHeight;
-  const trickFooterHeight = isLandscapeShort ? 26 : 32;
+  const trickFooterHeight = isLandscapeShort ? 26 : isMobile ? 30 : 32;
   const trickHeaderHeight = isLandscapeShort ? 22 : 26;
   const feltOvalFixedHeight = useMemo(() => {
-    const chromeH = isLandscapeShort ? 14 : isMobile ? 20 : isShort ? 26 : 34;
+    const chromeH = isLandscapeShort ? 14 : isMobile ? 18 : isShort ? 26 : 34;
     return trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
   }, [isLandscapeShort, isMobile, isShort, trickHeaderHeight, trickCardsAreaHeight, trickFooterHeight]);
   const nonTrickFeltMinHeight = useMemo(() => {
     return isLandscapeShort ? 104 : isVeryShort ? 128 : isMobile ? 210 : isShort ? 148 : 184;
   }, [isLandscapeShort, isVeryShort, isMobile, isShort]);
   const isTrickPhase = state.phase === 'playing' || state.phase === 'trick-over';
-  const showCoachSlot =
-    transport.capabilities.supportsCoachLive &&
-    !autoPlay &&
-    !isLandscapeShort &&
-    settings.coachMode !== 'challenge';
-  const coachSlotHeight = isVeryShort ? 58 : isMobile ? 68 : 78;
 
   const isTrickOver = state.phase === 'trick-over';
 
@@ -2305,7 +2359,11 @@ function PlayTable({
       {/* Main Tournament Green Felt Arena */}
       <ScrollView
         style={styles.arenaScrollView}
-        contentContainerStyle={[styles.arena, isShort && styles.arenaShort]}
+        contentContainerStyle={[
+          styles.arena,
+          isShort && styles.arenaShort,
+          isMobile && styles.arenaMobile,
+        ]}
         bounces={false}
         showsVerticalScrollIndicator={false}
       >
@@ -3013,7 +3071,7 @@ function PlayTable({
                   {
                     minHeight: useTwoRowHand
                       ? handCardHeight * 2 + 24
-                      : handCardHeight + (isLandscapeShort ? 8 : isMobile ? 22 : isShort ? 10 : 16),
+                      : handCardHeight + (isLandscapeShort ? 8 : isMobile ? 14 : isShort ? 10 : 16),
                   },
                 ]}
               >
@@ -3269,7 +3327,7 @@ const styles = StyleSheet.create({
   },
   topBarMobile: {
     paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingVertical: 4,
     gap: 4,
   },
   topBarTight: {
@@ -3443,6 +3501,10 @@ const styles = StyleSheet.create({
     paddingTop: 5,
     paddingBottom: 5,
   },
+  arenaMobile: {
+    paddingTop: 3,
+    paddingBottom: 3,
+  },
   opponentsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -3491,7 +3553,7 @@ const styles = StyleSheet.create({
   },
   feltOvalMobile: {
     paddingHorizontal: 6,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: 14,
   },
   feltOvalLandscape: {
@@ -3658,7 +3720,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'flex-end',
     gap: 8,
-    paddingTop: 10,
+    paddingTop: 8,
   },
   trickFooterSlot: {
     width: '100%',
@@ -3747,7 +3809,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tickerSlotMobile: {
-    height: 22,
+    height: 20,
   },
   ticker: {
     backgroundColor: 'rgba(33, 32, 29, 0.85)',
@@ -3847,7 +3909,7 @@ const styles = StyleSheet.create({
   humanZoneMobile: {
     paddingHorizontal: 6,
     paddingTop: 0,
-    paddingBottom: 4,
+    paddingBottom: 2,
   },
   humanZoneLandscape: {
     flexDirection: 'row',
@@ -3875,7 +3937,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   humanHeaderRowTight: {
-    height: 48,
+    height: 44,
     marginBottom: 0,
   },
   yourTurnPill: {
@@ -3934,8 +3996,8 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   handFanMobile: {
-    paddingTop: 14,
-    paddingBottom: 8,
+    paddingTop: 10,
+    paddingBottom: 4,
   },
   handFanLandscape: {
     paddingTop: 4,
