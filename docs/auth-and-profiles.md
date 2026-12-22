@@ -1,0 +1,78 @@
+# User Profiles, Google OAuth & Google Play Linking
+
+The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2.0 + PKCE**, optional **Google Play Games linking** (`games_lite`), and **zero-friction Guest bot play**.
+
+## Architecture
+
+1. **Pure Domain & Security Layer (`src/engine/profiles.ts`)**:
+   - RFC 7636 PKCE (`S256`) verifier/challenge generation + FIPS 180-4 SHA-256 fallback.
+   - Constant-time CSRF `state` and `nonce` verification (`verifyConstantTimeEqual`).
+   - Open-redirect protection (`getSafeReturnRoute`).
+   - Google avatar host allowlist (`*.googleusercontent.com`, `*.ggpht.com`) & HTTPS enforcement.
+   - Email sanitization & optional privacy masking (`maskEmailForDisplay`).
+   - Deterministic opaque profile IDs derived from Google `sub` via SHA-256 (never storing raw `sub` as a storage key).
+   - Strict runtime schema validator (`validateProfileStore`) rejecting prototype-pollution keys and malformed records.
+   - **Per-profile isolated storage keys** (`getProfileStorageKeys`):
+     - Guest uses legacy keys (`sheepshead_club_settings_v1`, `sheepshead_club_active_match_v1`) so existing players keep all progress.
+     - Signed-in profiles use `sheepshead_club_profile_<opaqueId>_settings_v1` and `sheepshead_club_profile_<opaqueId>_active_match_v1`.
+2. **Auth & Sync API Server (`server/authServer.mjs`, `server/index.mjs`)**:
+   - Zero-dependency Node.js 22+ HTTP service (`npm run server`).
+   - Keeps `GOOGLE_CLIENT_SECRET` strictly server-side (Google requires `client_secret` on token exchange for Web/Desktop OAuth clients even when using PKCE).
+   - Cryptographically verifies Google ID Token **RS256 signatures** against Google's live JWKS (`https://www.googleapis.com/oauth2/v3/certs`, cached by `Cache-Control`).
+   - Issues HMAC-SHA256 signed opaque sessions:
+     - **Web**: `HttpOnly; Secure; SameSite=Lax` cookie (never exposed to `localStorage` or JS).
+     - **Native**: Bearer token returned only for `clientType: 'native'` and encrypted in `expo-secure-store` (iOS Keychain / Android Keystore).
+   - Endpoints:
+     - `GET /health` / `GET /api/health`
+     - `POST /api/auth/google/exchange`
+     - `GET /api/auth/session`
+     - `POST /api/auth/logout`
+     - `GET /api/profile`
+     - `PUT /api/profile` (optimistic concurrency via `expectedSyncVersion` returning `409 Conflict`)
+     - `POST /api/profile/link/google-play` (verifies `games_lite` / `games` scope and queries `games.googleapis.com/games/v1/players/me`; prevents duplicate Play ID hijacking with `409`)
+     - `DELETE /api/profile/link/google-play`
+     - `DELETE /api/profile` (permanent account & data erasure)
+3. **Client Auth & Storage Layer**:
+   - `src/utils/secureStorage.ts` — `expo-secure-store` on native; tab-scoped `sessionStorage` only for ephemeral PKCE pending state on web (one-time-use consume-on-read).
+   - `src/utils/authConfig.ts` — Reads `EXPO_PUBLIC_*` variables and enforces HTTPS outside `localhost`.
+   - `src/utils/oauthClient.ts` — Cross-platform OAuth 2.0 + PKCE launcher (`expo-web-browser` on native, top-level redirect + URL scrubbing on `/auth/callback` on web).
+   - `src/state/AuthContext.tsx` — Manages active profile, profile switching, guest progress import prompt, career stats, and debounced cloud sync.
+   - `src/app/profile.tsx` & `src/app/auth/callback.tsx` — Account management, Google sign-in, Play Games link/unlink, career stats, saved profile switcher, privacy/security summary, and two-step account deletion.
+
+## Setup (Google Cloud Console & Play Console)
+
+1. **Create OAuth 2.0 Credentials** in Google Cloud Console (`APIs & Services → Credentials`):
+   - **Web Application Client ID**:
+     - Authorized JavaScript origins: `http://localhost:8081` (dev) and your Cloud Run/custom domain (prod).
+     - Authorized redirect URIs: `http://localhost:8081/auth/callback` and `https://<your-domain>/auth/callback`.
+   - **Android / iOS Client IDs** (for native EAS dev builds):
+     - Package name: `com.sheepsheadfold.app` (with upload & Play App Signing SHA-1 fingerprints).
+     - Bundle ID: `com.sheepsheadfold.app`.
+2. **Configure Google Play Games Services** (optional, for Play linking):
+   - Enable **Google Play Game Services API** in your linked GCP project.
+   - Configure Play Games Services in Google Play Console and link your Web + Android OAuth clients.
+   - Add `https://www.googleapis.com/auth/games_lite` to your OAuth consent screen scopes (non-sensitive scope for player identity/gamer tag).
+3. **Configure Environment Variables**:
+   - Copy `.env.example` to `.env.local` for the Expo client (`EXPO_PUBLIC_GOOGLE_CLIENT_ID`, `EXPO_PUBLIC_AUTH_API_URL`, optional native IDs).
+   - Set server secrets (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `ALLOWED_ORIGINS`, `ALLOWED_REDIRECT_URIS`) on the Auth API runtime — **never** in `EXPO_PUBLIC_*`.
+4. **Run Locally**:
+   - Start Auth API: `npm run server`
+   - Start Expo Web/App: `npm run web`
+   - Run Auth API integration tests: `npm run test:server`
+
+## Security Checklist
+
+- [x] PKCE (`S256`) + CSPRNG `state` (CSRF) + `nonce` (replay) with 10-minute TTL and one-time consumption.
+- [x] `GOOGLE_CLIENT_SECRET` never bundled in the client.
+- [x] Server-side RS256 ID token verification against Google JWKS.
+- [x] Web sessions use `HttpOnly; SameSite=Lax` cookies (+ `Secure` in production); native uses `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`).
+- [x] Strict CORS origin allowlist + `X-Requested-With: SheepsheadFold` CSRF guard on cookie mutations.
+- [x] Rate limiting on auth/link endpoints + payload size caps (`8 KB` auth / `256 KB` profile).
+- [x] Authorization code scrubbed immediately from browser history via `window.history.replaceState` on `/auth/callback`.
+- [x] Open-redirect prevention via `getSafeReturnRoute` allowlist.
+- [x] Prototype-pollution rejection across `profiles.ts` and `server/authServer.mjs`.
+- [x] Optimistic concurrency (`expectedSyncVersion` → `409 Conflict`) to avoid silently overwriting newer multi-device saves.
+- [x] Unique Play Games `playerId` index preventing cross-account hijacking.
+- [x] Two-step permanent account & data deletion (`DELETE /api/profile`).
+- [x] Guest bot play always available without authentication.
+- [x] CSP `script-src 'self'` preserved; `img-src` allows only Google's HTTPS avatar hosts (`*.googleusercontent.com`, `*.ggpht.com`).

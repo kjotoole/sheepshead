@@ -38,7 +38,9 @@ import {
   formatTrickPauseLabel,
 } from '../engine/tablePace';
 import { CoachAssistMode, DeckColorMode, Difficulty } from '../engine/types';
+import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
+import { useAuth } from '../state/AuthContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
@@ -71,6 +73,8 @@ export default function SettingsScreen() {
   const [showFineTune, setShowFineTune] = useState(false);
 
   const { activeMatch } = useActiveMatch();
+  const { activeProfile, isAuthenticated, isGuest, updateProfileDisplayName } = useAuth();
+  const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
 
   const {
@@ -207,7 +211,10 @@ export default function SettingsScreen() {
                     <TextInput
                       id="human-player-name"
                       value={humanPlayer?.name ?? 'You'}
-                      onChangeText={(txt) => updatePlayerName(0, txt)}
+                      onChangeText={(txt) => {
+                        updatePlayerName(0, txt);
+                        updateProfileDisplayName(txt);
+                      }}
                       style={styles.nameInput}
                       maxLength={16}
                       placeholder="Your Name"
@@ -245,6 +252,49 @@ export default function SettingsScreen() {
                     );
                   })}
                 </View>
+
+                <Pressable
+                  onPress={() => {
+                    triggerLightHaptic();
+                    router.push('/profile');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage Google account and Google Play linking"
+                  style={({ pressed }) => [
+                    {
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      marginTop: 12,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      borderRadius: 10,
+                      backgroundColor: THEME.bgInset,
+                      borderWidth: 1,
+                      borderColor: isAuthenticated ? THEME.chessGreen : THEME.borderStrong,
+                    },
+                    pressed && { opacity: 0.88 },
+                  ]}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ color: THEME.textPrimary, fontSize: 13, fontWeight: '800' }}>
+                      {isGuest
+                        ? 'Sign in with Google or Link Google Play'
+                        : `Signed in as ${activeProfile.displayName}`}
+                    </Text>
+                    <Text style={{ color: THEME.textSecondary, fontSize: 11.5 }}>
+                      {isGuest
+                        ? 'Remember your rating, stats & paused games (guest play always stays open)'
+                        : playLinked
+                          ? 'Google Verified · Google Play Games Linked · Career Stats'
+                          : 'Google Verified · Tap to link Google Play Games or view Career Stats'}
+                    </Text>
+                  </View>
+                  <Text style={{ color: THEME.goldLight, fontSize: 12, fontWeight: '900' }}>
+                    {isGuest ? 'Account →' : 'Manage →'}
+                  </Text>
+                </Pressable>
               </View>
 
               {/* Active Bot Table Lineup */}

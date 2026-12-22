@@ -2,9 +2,10 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 
 ## Project Map
 
-- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`). Keep non-route code outside `src/app/`.
-- `src/engine/` — Pure TypeScript game engine (cards, rules, AI, advisor, coach review, bots, table roles, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
-- `src/state/` — Global persisted state (`GameSettingsContext.tsx` via `AsyncStorage`).
+- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`). Keep non-route code outside `src/app/`.
+- `src/engine/` — Pure TypeScript game engine (cards, rules, AI, advisor, coach review, bots, table roles, profiles/OAuth security, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
+- `src/state/` — Global persisted state (`AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
+- `server/` — Zero-dependency Node.js 22+ Auth & Profile Sync API (`authServer.mjs`, `index.mjs`, `__tests__/authServer.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, and profile persistence.
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
 - `assets/sounds/`, `public/`, `deploy/` & `scripts/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), sound generator (`generate-card-sounds.mjs`), brand asset generator (`generate-brand-assets.mjs`), and headless simulator (`simulate-game.mjs`).
@@ -17,6 +18,7 @@ Keep this file lean; consult these focused docs when working in an area:
 - `docs/engine-and-rules.md` — `src/engine/` module guide, 32-card & Called-Ace/J♦ invariants, zero-sum scoring, and unit test setup.
 - `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, responsive breakpoints, and mobile-first table/zero-shift guidelines.
 - `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, troubleshooting, phone PWA testing).
+- `docs/auth-and-profiles.md` — Persistable user profiles, Google OAuth 2.0 + PKCE setup, Google Play Games `games_lite` linking, Auth API endpoints, and security checklist.
 
 ## Expo has changed — do not trust your training data
 
@@ -34,6 +36,8 @@ Use `bunx` instead of `npx` if `bun.lock` is present. On Windows PowerShell with
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
 npx expo start              # start the dev server (or npm run web)
 npm test                    # compile engine via tsconfig.test.json & run node --test
+npm run test:server         # run Auth API integration tests (RS256 JWKS, Play linking, CSRF, sync)
+npm run server              # start optional local Auth & Profile Sync API server (server/index.mjs)
 npm run typecheck           # tsc --noEmit
 npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)
 npm run build:web           # expo export --platform web (outputs to dist/; set CI=1 EXPO_NO_TELEMETRY=1 if ~/.expo is read-only)

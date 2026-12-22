@@ -5,14 +5,14 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
   ActiveMatchSnapshot,
   isValidActiveMatchSnapshot,
 } from '../engine/matchSession';
-
-const ACTIVE_MATCH_STORAGE_KEY = 'sheepshead_club_active_match_v1';
+import { useAuth } from './AuthContext';
 
 interface ActiveMatchContextValue {
   activeMatch: ActiveMatchSnapshot | null;
@@ -25,44 +25,91 @@ interface ActiveMatchContextValue {
 const ActiveMatchContext = createContext<ActiveMatchContextValue | null>(null);
 
 export function ActiveMatchProvider({ children }: { children: React.ReactNode }) {
+  const {
+    storageKeys,
+    hydrated: authHydrated,
+    registerMatchSync,
+    scheduleCloudSync,
+  } = useAuth();
+  const storageKey = storageKeys.activeMatchKey;
+  const storageKeyRef = useRef(storageKey);
   const [activeMatch, setActiveMatch] = useState<ActiveMatchSnapshot | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const activeMatchRef = useRef<ActiveMatchSnapshot | null>(null);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const hydrated = authHydrated && hydratedKey === storageKey;
 
   useEffect(() => {
+    storageKeyRef.current = storageKey;
+  }, [storageKey]);
+
+  useEffect(() => {
+    activeMatchRef.current = activeMatch;
+  }, [activeMatch]);
+
+  useEffect(() => {
+    if (!authHydrated) return;
     let active = true;
-    AsyncStorage.getItem(ACTIVE_MATCH_STORAGE_KEY)
+    const keyToLoad = storageKey;
+    AsyncStorage.getItem(keyToLoad)
       .then((raw) => {
-        if (!active || !raw) return;
+        if (!active) return;
+        if (!raw) {
+          activeMatchRef.current = null;
+          setActiveMatch(null);
+          return;
+        }
         try {
           const parsed: unknown = JSON.parse(raw);
           if (isValidActiveMatchSnapshot(parsed)) {
+            activeMatchRef.current = parsed;
             setActiveMatch(parsed);
           } else {
-            AsyncStorage.removeItem(ACTIVE_MATCH_STORAGE_KEY).catch(() => {});
+            AsyncStorage.removeItem(keyToLoad).catch(() => {});
+            activeMatchRef.current = null;
+            setActiveMatch(null);
           }
         } catch {
-          AsyncStorage.removeItem(ACTIVE_MATCH_STORAGE_KEY).catch(() => {});
+          AsyncStorage.removeItem(keyToLoad).catch(() => {});
+          activeMatchRef.current = null;
+          setActiveMatch(null);
         }
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setHydrated(true);
+        if (active) setHydratedKey(keyToLoad);
       });
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [authHydrated, storageKey]);
 
-  const saveActiveMatch = useCallback((snapshot: ActiveMatchSnapshot) => {
-    setActiveMatch(snapshot);
-    AsyncStorage.setItem(ACTIVE_MATCH_STORAGE_KEY, JSON.stringify(snapshot)).catch(() => {});
-  }, []);
+  useEffect(() => {
+    return registerMatchSync({
+      getSnapshot: () => activeMatchRef.current,
+      applySnapshot: (raw) => {
+        activeMatchRef.current = raw;
+        setActiveMatch(raw);
+      },
+    });
+  }, [registerMatchSync]);
+
+  const saveActiveMatch = useCallback(
+    (snapshot: ActiveMatchSnapshot) => {
+      activeMatchRef.current = snapshot;
+      setActiveMatch(snapshot);
+      AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(snapshot)).catch(() => {});
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync],
+  );
 
   const clearActiveMatch = useCallback(() => {
+    activeMatchRef.current = null;
     setActiveMatch(null);
-    AsyncStorage.removeItem(ACTIVE_MATCH_STORAGE_KEY).catch(() => {});
-  }, []);
+    AsyncStorage.removeItem(storageKeyRef.current).catch(() => {});
+    scheduleCloudSync();
+  }, [scheduleCloudSync]);
 
   const createMatchId = useCallback(() => {
     const gCrypto = (

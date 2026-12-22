@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ChessButton } from '../components/ui/ChessButton';
 import { ActiveMatchProvider } from '../state/ActiveMatchContext';
+import { AuthProvider } from '../state/AuthContext';
 import { GameSettingsProvider } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 
@@ -45,20 +46,22 @@ export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <GameSettingsProvider>
-        <ActiveMatchProvider>
-          <StatusBar style="light" />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: THEME.bgDeep },
-              animation: 'fade',
-            }}
-          >
-            <Stack.Screen name="play" options={{ gestureEnabled: false }} />
-          </Stack>
-        </ActiveMatchProvider>
-      </GameSettingsProvider>
+      <AuthProvider>
+        <GameSettingsProvider>
+          <ActiveMatchProvider>
+            <StatusBar style="light" />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: THEME.bgDeep },
+                animation: 'fade',
+              }}
+            >
+              <Stack.Screen name="play" options={{ gestureEnabled: false }} />
+            </Stack>
+          </ActiveMatchProvider>
+        </GameSettingsProvider>
+      </AuthProvider>
     </SafeAreaProvider>
   );
 }

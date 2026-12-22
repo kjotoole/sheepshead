@@ -1,0 +1,1060 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+
+export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
+export const GOOGLE_PLAY_PLAYER_ME_ENDPOINT = 'https://games.googleapis.com/games/v1/players/me';
+export const ALLOWED_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
+export const SESSION_COOKIE_NAME = 'sheepshead_session';
+export const CSRF_HEADER_NAME = 'x-requested-with';
+export const CSRF_HEADER_VALUE = 'SheepsheadFold';
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_AVATAR_HOSTS = new Set([
+  'lh3.googleusercontent.com',
+  'lh4.googleusercontent.com',
+  'lh5.googleusercontent.com',
+  'lh6.googleusercontent.com',
+  'googleusercontent.com',
+  'ggpht.com',
+]);
+const SAFE_ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const SAFE_EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,190}\.[^\s@<>()[\]\\,;:"]{2,24}$/;
+const UNSAFE_TEXT_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+function hasForbiddenKeysDeep(value, depth = 0) {
+  if (depth > 16) return true;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenKeysDeep(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      if (FORBIDDEN_KEYS.has(key)) return true;
+      if (hasForbiddenKeysDeep(value[key], depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeDisplayName(raw, fallback = 'Player') {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw.replace(UNSAFE_TEXT_RE, '').replace(/\s+/g, ' ').trim();
+  return cleaned ? cleaned.slice(0, 16) : fallback;
+}
+
+function sanitizeEmail(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(UNSAFE_TEXT_RE, '').trim().toLowerCase();
+  if (!cleaned || cleaned.length > 254 || !SAFE_EMAIL_RE.test(cleaned)) return undefined;
+  return cleaned;
+}
+
+function sanitizeGoogleAvatarUrl(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 || UNSAFE_TEXT_RE.test(trimmed)) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return undefined;
+    const host = parsed.hostname.toLowerCase();
+    const ok =
+      ALLOWED_AVATAR_HOSTS.has(host) ||
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.ggpht.com');
+    if (!ok) return undefined;
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function deriveProfileId(googleSub) {
+  const hash = crypto
+    .createHash('sha256')
+    .update(`sheepshead-fold:google:v1:${googleSub}`)
+    .digest('hex');
+  return `google_${hash.slice(0, 24)}`;
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function base64UrlDecode(str) {
+  if (typeof str !== 'string' || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
+  const rem = str.length % 4;
+  if (rem === 1) return null;
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + (rem === 0 ? '' : '='.repeat(4 - rem));
+  return Buffer.from(padded, 'base64');
+}
+
+function parseCookies(cookieHeader) {
+  const out = Object.create(null);
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (!FORBIDDEN_KEYS.has(name)) {
+      out[name] = val;
+    }
+  }
+  return out;
+}
+
+function sanitizeCareerStats(raw) {
+  const empty = {
+    handsPlayed: 0,
+    handsWon: 0,
+    picks: 0,
+    pickWins: 0,
+    solos: 0,
+    soloWins: 0,
+    leastersWon: 0,
+    totalPoints: 0,
+    netScore: 0,
+    bestHandScore: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    lastPlayedAt: null,
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
+  const clamp = (v, min, max) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.floor(v))) : 0;
+  const handsPlayed = clamp(raw.handsPlayed, 0, 1_000_000);
+  const handsWon = clamp(raw.handsWon, 0, handsPlayed);
+  const picks = clamp(raw.picks, 0, handsPlayed);
+  const pickWins = clamp(raw.pickWins, 0, picks);
+  const solos = clamp(raw.solos, 0, picks);
+  const soloWins = clamp(raw.soloWins, 0, solos);
+  const leastersWon = clamp(raw.leastersWon, 0, handsWon);
+  const currentStreak = clamp(raw.currentStreak, 0, handsWon);
+  const bestStreak = clamp(raw.bestStreak, currentStreak, Math.max(handsWon, currentStreak));
+  return {
+    handsPlayed,
+    handsWon,
+    picks,
+    pickWins,
+    solos,
+    soloWins,
+    leastersWon,
+    totalPoints: clamp(raw.totalPoints, 0, 120_000_000),
+    netScore: clamp(raw.netScore, -10_000_000, 10_000_000),
+    bestHandScore: clamp(raw.bestHandScore, -10_000, 10_000),
+    currentStreak,
+    bestStreak,
+    lastPlayedAt:
+      typeof raw.lastPlayedAt === 'number' && Number.isFinite(raw.lastPlayedAt) && raw.lastPlayedAt >= 0
+        ? raw.lastPlayedAt
+        : null,
+  };
+}
+
+function createFileStore(dataDir) {
+  const dbPath = path.join(dataDir, 'profiles-db.json');
+
+  function load() {
+    try {
+      const raw = fs.readFileSync(dbPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.users && parsed.playIdIndex) {
+        return {
+          users: parsed.users,
+          playIdIndex: parsed.playIdIndex,
+          sessions: parsed.sessions || {},
+        };
+      }
+    } catch {
+      // Fresh store
+    }
+    return { users: {}, playIdIndex: {}, sessions: {} };
+  }
+
+  function save(db) {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const tmpPath = `${dbPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(db), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, dbPath);
+  }
+
+  return { load, save };
+}
+
+function createMemoryStore() {
+  let db = { users: {}, playIdIndex: {}, sessions: {} };
+  return {
+    load: () => db,
+    save: (next) => {
+      db = next;
+    },
+  };
+}
+
+/**
+ * Verifies a Google ID Token's RS256 signature against Google's JWKS keys and checks standard OIDC claims.
+ */
+export async function verifyGoogleIdToken(idToken, opts) {
+  const {
+    expectedClientIds,
+    expectedNonce,
+    fetchImpl = fetch,
+    jwksCache,
+    nowSeconds = Math.floor(Date.now() / 1000),
+    clockSkewSeconds = 60,
+  } = opts;
+
+  if (typeof idToken !== 'string') {
+    return { ok: false, error: 'Missing ID token' };
+  }
+  const parts = idToken.split('.');
+  if (parts.length !== 3 || parts.some((p) => !p)) {
+    return { ok: false, error: 'Malformed ID token' };
+  }
+
+  const headerBuf = base64UrlDecode(parts[0]);
+  const payloadBuf = base64UrlDecode(parts[1]);
+  const sigBuf = base64UrlDecode(parts[2]);
+  if (!headerBuf || !payloadBuf || !sigBuf) {
+    return { ok: false, error: 'Invalid base64url in ID token' };
+  }
+
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(headerBuf.toString('utf8'));
+    payload = JSON.parse(payloadBuf.toString('utf8'));
+  } catch {
+    return { ok: false, error: 'Invalid JSON in ID token' };
+  }
+
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return { ok: false, error: 'Unsupported ID token signing algorithm or missing kid' };
+  }
+
+  // Fetch / cache Google JWKS
+  const nowMs = nowSeconds * 1000;
+  let keys = jwksCache?.keys;
+  if (!keys || (jwksCache.expiresAt ?? 0) <= nowMs || !keys.some((k) => k.kid === header.kid)) {
+    const resp = await fetchImpl(GOOGLE_JWKS_ENDPOINT);
+    if (!resp.ok) {
+      return { ok: false, error: 'Failed to load Google public keys' };
+    }
+    const body = await resp.json();
+    if (!body || !Array.isArray(body.keys)) {
+      return { ok: false, error: 'Invalid JWKS response' };
+    }
+    const cc = resp.headers?.get?.('cache-control') || '';
+    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+    const maxAgeSec = maxAgeMatch ? Math.min(86400, Math.max(60, Number(maxAgeMatch[1]))) : 3600;
+    keys = body.keys;
+    if (jwksCache) {
+      jwksCache.keys = keys;
+      jwksCache.expiresAt = nowMs + maxAgeSec * 1000;
+    }
+  }
+
+  const jwk = keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+  if (!jwk) {
+    return { ok: false, error: 'Signing key not found in Google JWKS' };
+  }
+
+  let publicKey;
+  try {
+    publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+  } catch {
+    return { ok: false, error: 'Invalid RSA public key in JWKS' };
+  }
+
+  const signedContent = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
+  const validSig = crypto.verify('RSA-SHA256', signedContent, publicKey, sigBuf);
+  if (!validSig) {
+    return { ok: false, error: 'ID token signature verification failed' };
+  }
+
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, error: 'Invalid ID token payload' };
+  }
+  if (!ALLOWED_ISSUERS.has(payload.iss)) {
+    return { ok: false, error: 'Invalid token issuer' };
+  }
+  const audSet = new Set(expectedClientIds.filter(Boolean));
+  if (typeof payload.aud !== 'string' || !audSet.has(payload.aud)) {
+    return { ok: false, error: 'Token audience mismatch' };
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSeconds - clockSkewSeconds) {
+    return { ok: false, error: 'ID token expired' };
+  }
+  if (typeof payload.iat === 'number' && payload.iat > nowSeconds + clockSkewSeconds) {
+    return { ok: false, error: 'ID token issued in the future' };
+  }
+  if (expectedNonce) {
+    if (typeof payload.nonce !== 'string' || !timingSafeEqualStr(payload.nonce, expectedNonce)) {
+      return { ok: false, error: 'ID token nonce mismatch' };
+    }
+  }
+  if (typeof payload.sub !== 'string' || !SAFE_ACCOUNT_ID_RE.test(payload.sub)) {
+    return { ok: false, error: 'Invalid subject identifier' };
+  }
+  const email = sanitizeEmail(payload.email);
+  if (email && payload.email_verified === false) {
+    return { ok: false, error: 'Google email is not verified' };
+  }
+
+  return {
+    ok: true,
+    claims: {
+      sub: payload.sub,
+      email,
+      emailVerified: payload.email_verified === true,
+      name: sanitizeDisplayName(payload.name, 'Player'),
+      avatarUrl: sanitizeGoogleAvatarUrl(payload.picture),
+    },
+  };
+}
+
+/**
+ * Creates the hardened Auth & Profile Sync HTTP server.
+ */
+export function createAuthServer(config = {}) {
+  const googleClientId = (config.googleClientId || process.env.GOOGLE_CLIENT_ID || '').trim();
+  const googleClientSecret = (config.googleClientSecret || process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  const extraClientIds = (config.extraGoogleClientIds || [])
+    .concat(
+      (process.env.GOOGLE_ALLOWED_CLIENT_IDS || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+    .filter(Boolean);
+  const allowedClientIds = [googleClientId, ...extraClientIds].filter(Boolean);
+
+  const allowedOrigins = new Set(
+    (
+      config.allowedOrigins ||
+      (process.env.ALLOWED_ORIGINS || 'http://localhost:8081,http://localhost:19006')
+        .split(',')
+        .map((s) => s.trim())
+    ).filter(Boolean),
+  );
+  const allowedRedirectUris = new Set(
+    (
+      config.allowedRedirectUris ||
+      (process.env.ALLOWED_REDIRECT_URIS || 'http://localhost:8081/auth/callback,sheepshead://auth/callback')
+        .split(',')
+        .map((s) => s.trim())
+    ).filter(Boolean),
+  );
+
+  const sessionSecret =
+    config.sessionSecret ||
+    process.env.SESSION_SECRET ||
+    crypto.randomBytes(32).toString('base64url');
+  const sessionTtlMs = config.sessionTtlMs ?? 30 * 24 * 60 * 60 * 1000; // 30 days
+  const secureCookie =
+    config.secureCookie !== undefined
+      ? Boolean(config.secureCookie)
+      : process.env.NODE_ENV === 'production';
+  const fetchImpl = config.fetchImpl || fetch;
+  const nowFn = config.nowFn || (() => Date.now());
+  const rateLimitMax = config.rateLimitMax ?? 30;
+  const rateLimitWindowMs = config.rateLimitWindowMs ?? 60_000;
+  const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
+  const jwksCache = { keys: null, expiresAt: 0 };
+  const rateBuckets = new Map();
+
+  function signSessionToken(sessionId) {
+    const mac = crypto
+      .createHmac('sha256', sessionSecret)
+      .update(sessionId)
+      .digest('base64url');
+    return `${sessionId}.${mac}`;
+  }
+
+  function verifySessionToken(token) {
+    if (typeof token !== 'string') return null;
+    const dot = token.indexOf('.');
+    if (dot <= 0) return null;
+    const sessionId = token.slice(0, dot);
+    const mac = token.slice(dot + 1);
+    if (!/^[A-Za-z0-9_-]{32,64}$/.test(sessionId)) return null;
+    const expectedMac = crypto
+      .createHmac('sha256', sessionSecret)
+      .update(sessionId)
+      .digest('base64url');
+    if (!timingSafeEqualStr(mac, expectedMac)) return null;
+    return sessionId;
+  }
+
+  function createSessionCookie(token, maxAgeSec) {
+    const parts = [
+      `${SESSION_COOKIE_NAME}=${token}`,
+      `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+    ];
+    if (secureCookie) parts.push('Secure');
+    return parts.join('; ');
+  }
+
+  function sendJson(res, status, payload, extraHeaders = {}) {
+    const body = JSON.stringify(payload);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      ...extraHeaders,
+    });
+    res.end(body);
+  }
+
+  function getCorsHeaders(req) {
+    const origin = req.headers.origin;
+    if (!origin || !allowedOrigins.has(origin)) return {};
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': `Content-Type, Authorization, ${CSRF_HEADER_NAME}`,
+      Vary: 'Origin',
+    };
+  }
+
+  function checkRateLimit(req) {
+    const ip =
+      (req.headers['x-forwarded-for'] && String(req.headers['x-forwarded-for']).split(',')[0].trim()) ||
+      req.socket?.remoteAddress ||
+      'unknown';
+    const now = nowFn();
+    let bucket = rateBuckets.get(ip);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + rateLimitWindowMs };
+      rateBuckets.set(ip, bucket);
+    }
+    bucket.count += 1;
+    // Periodically prune expired buckets
+    if (rateBuckets.size > 1000) {
+      for (const [k, v] of rateBuckets.entries()) {
+        if (v.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
+    return bucket.count <= rateLimitMax;
+  }
+
+  function isCsrfSafeMutation(req) {
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigins.has(origin)) {
+      return false;
+    }
+    const authHeader = req.headers.authorization;
+    // Bearer token requests (native app using expo-secure-store) are immune to cookie CSRF
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      return true;
+    }
+    const csrfHeader = req.headers[CSRF_HEADER_NAME];
+    return typeof csrfHeader === 'string' && timingSafeEqualStr(csrfHeader, CSRF_HEADER_VALUE);
+  }
+
+  function readJsonBody(req, maxBytes) {
+    return new Promise((resolve, reject) => {
+      let total = 0;
+      const chunks = [];
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          reject(Object.assign(new Error('Payload too large'), { status: 413 }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (total === 0) {
+          resolve({});
+          return;
+        }
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || hasForbiddenKeysDeep(parsed)) {
+            reject(Object.assign(new Error('Invalid JSON payload'), { status: 400 }));
+            return;
+          }
+          resolve(parsed);
+        } catch {
+          reject(Object.assign(new Error('Malformed JSON'), { status: 400 }));
+        }
+      });
+      req.on('error', () => reject(Object.assign(new Error('Request read error'), { status: 400 })));
+    });
+  }
+
+  function authenticateRequest(req) {
+    const authHeader = req.headers.authorization;
+    let rawToken = null;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      rawToken = authHeader.slice(7).trim();
+    } else {
+      const cookies = parseCookies(req.headers.cookie);
+      rawToken = cookies[SESSION_COOKIE_NAME] || null;
+    }
+    if (!rawToken) return null;
+    const sessionId = verifySessionToken(rawToken);
+    if (!sessionId) return null;
+
+    const db = store.load();
+    const sess = db.sessions[sessionId];
+    if (!sess) return null;
+    if (sess.expiresAt <= nowFn()) {
+      delete db.sessions[sessionId];
+      store.save(db);
+      return null;
+    }
+    const userRecord = db.users[sess.profileId];
+    if (!userRecord) return null;
+    return { sessionId, session: sess, userRecord, db };
+  }
+
+  async function exchangeCodeWithGoogle({ code, codeVerifier, redirectUri }) {
+    if (!googleClientId || !googleClientSecret) {
+      return { ok: false, status: 503, error: 'Google OAuth server credentials are not configured' };
+    }
+    const body = new URLSearchParams({
+      code,
+      client_id: googleClientId,
+      client_secret: googleClientSecret,
+      grant_type: 'authorization_code',
+      ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
+    });
+
+    const resp = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (!resp.ok) {
+      return { ok: false, status: 401, error: 'Google authorization code exchange failed' };
+    }
+    const tokens = await resp.json();
+    if (!tokens || typeof tokens !== 'object') {
+      return { ok: false, status: 502, error: 'Invalid Google token response' };
+    }
+    return { ok: true, tokens };
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const corsHeaders = getCorsHeaders(req);
+    const urlObj = new URL(req.url || '/', 'http://localhost');
+    const pathname = urlObj.pathname;
+    const method = (req.method || 'GET').toUpperCase();
+
+    if (method === 'OPTIONS') {
+      if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
+        sendJson(res, 403, { error: 'Origin not allowed' });
+        return;
+      }
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+
+    if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
+      sendJson(res, 200, { ok: true, service: 'sheepshead-auth-api' }, corsHeaders);
+      return;
+    }
+
+    if (method !== 'GET' && !isCsrfSafeMutation(req)) {
+      sendJson(res, 403, { error: 'CSRF check failed' }, corsHeaders);
+      return;
+    }
+
+    try {
+      // 1. POST /api/auth/google/exchange
+      if (pathname === '/api/auth/google/exchange' && method === 'POST') {
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
+          return;
+        }
+        const body = await readJsonBody(req, 8 * 1024);
+        const code = typeof body.code === 'string' ? body.code.trim() : '';
+        const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
+        const redirectUri = typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
+        const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
+        const clientType = body.clientType === 'native' ? 'native' : 'web';
+
+        if (!code || code.length > 2048) {
+          sendJson(res, 400, { error: 'Invalid authorization code' }, corsHeaders);
+          return;
+        }
+        if (codeVerifier.length < 43 || codeVerifier.length > 128) {
+          sendJson(res, 400, { error: 'Invalid PKCE codeVerifier' }, corsHeaders);
+          return;
+        }
+        if (!allowedRedirectUris.has(redirectUri)) {
+          sendJson(res, 400, { error: 'Redirect URI is not allowlisted' }, corsHeaders);
+          return;
+        }
+        if (!nonce || nonce.length < 16 || nonce.length > 128) {
+          sendJson(res, 400, { error: 'Invalid OAuth nonce' }, corsHeaders);
+          return;
+        }
+
+        const exchange = await exchangeCodeWithGoogle({ code, codeVerifier, redirectUri });
+        if (!exchange.ok) {
+          sendJson(res, exchange.status, { error: exchange.error }, corsHeaders);
+          return;
+        }
+
+        const verified = await verifyGoogleIdToken(exchange.tokens.id_token, {
+          expectedClientIds: allowedClientIds,
+          expectedNonce: nonce,
+          fetchImpl,
+          jwksCache,
+          nowSeconds: Math.floor(nowFn() / 1000),
+        });
+        if (!verified.ok) {
+          sendJson(res, 401, { error: verified.error }, corsHeaders);
+          return;
+        }
+
+        const { claims } = verified;
+        const now = nowFn();
+        const profileId = deriveProfileId(claims.sub);
+        const db = store.load();
+        const existing = db.users[profileId];
+
+        const googleAccount = {
+          provider: 'google',
+          providerAccountId: claims.sub,
+          displayName: claims.name,
+          ...(claims.email ? { email: claims.email } : {}),
+          ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+          linkedAt: existing?.profile.linkedAccounts.find((a) => a.provider === 'google')?.linkedAt ?? now,
+          verified: true,
+          scopes: typeof exchange.tokens.scope === 'string'
+            ? exchange.tokens.scope.split(/\s+/).filter(Boolean).slice(0, 12)
+            : ['openid', 'email', 'profile'],
+        };
+
+        const profile = existing
+          ? {
+              ...existing.profile,
+              displayName: existing.profile.displayName || claims.name,
+              ...(claims.email ? { email: claims.email } : {}),
+              ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+              lastActiveAt: now,
+              linkedAccounts: [
+                googleAccount,
+                ...existing.profile.linkedAccounts.filter((a) => a.provider !== 'google'),
+              ],
+            }
+          : {
+              id: profileId,
+              kind: 'registered',
+              displayName: claims.name,
+              ...(claims.email ? { email: claims.email } : {}),
+              ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+              createdAt: now,
+              lastActiveAt: now,
+              linkedAccounts: [googleAccount],
+              stats: sanitizeCareerStats(null),
+              syncVersion: 1,
+            };
+
+        db.users[profileId] = {
+          profile,
+          settings: existing?.settings ?? null,
+          activeMatch: existing?.activeMatch ?? null,
+          updatedAt: now,
+        };
+
+        const sessionId = crypto.randomBytes(32).toString('base64url');
+        const expiresAt = now + sessionTtlMs;
+        db.sessions[sessionId] = { profileId, createdAt: now, expiresAt };
+        store.save(db);
+
+        const signedToken = signSessionToken(sessionId);
+        const setCookie = createSessionCookie(signedToken, sessionTtlMs / 1000);
+        const payload = {
+          authenticated: true,
+          profile,
+          settings: db.users[profileId].settings,
+          activeMatch: db.users[profileId].activeMatch,
+          syncVersion: profile.syncVersion,
+          sessionExpiresAt: expiresAt,
+          ...(clientType === 'native' ? { sessionToken: signedToken } : {}),
+        };
+        sendJson(res, 200, payload, { ...corsHeaders, 'Set-Cookie': setCookie });
+        return;
+      }
+
+      // 2. GET /api/auth/session
+      if (pathname === '/api/auth/session' && method === 'GET') {
+        const auth = authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 200, { authenticated: false }, corsHeaders);
+          return;
+        }
+        sendJson(
+          res,
+          200,
+          {
+            authenticated: true,
+            profile: auth.userRecord.profile,
+            syncVersion: auth.userRecord.profile.syncVersion,
+            sessionExpiresAt: auth.session.expiresAt,
+          },
+          corsHeaders,
+        );
+        return;
+      }
+
+      // 3. POST /api/auth/logout
+      if (pathname === '/api/auth/logout' && method === 'POST') {
+        const auth = authenticateRequest(req);
+        if (auth) {
+          delete auth.db.sessions[auth.sessionId];
+          store.save(auth.db);
+        }
+        sendJson(
+          res,
+          200,
+          { ok: true },
+          { ...corsHeaders, 'Set-Cookie': createSessionCookie('', 0) },
+        );
+        return;
+      }
+
+      // 4. GET /api/profile
+      if (pathname === '/api/profile' && method === 'GET') {
+        const auth = authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        sendJson(
+          res,
+          200,
+          {
+            profile: auth.userRecord.profile,
+            settings: auth.userRecord.settings,
+            activeMatch: auth.userRecord.activeMatch,
+            updatedAt: auth.userRecord.updatedAt,
+            syncVersion: auth.userRecord.profile.syncVersion,
+          },
+          corsHeaders,
+        );
+        return;
+      }
+
+      // 5. PUT /api/profile (optimistic concurrency control via expectedSyncVersion)
+      if (pathname === '/api/profile' && method === 'PUT') {
+        const auth = authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const body = await readJsonBody(req, 256 * 1024);
+        const current = auth.userRecord.profile;
+
+        if (
+          typeof body.expectedSyncVersion === 'number' &&
+          body.expectedSyncVersion !== current.syncVersion
+        ) {
+          sendJson(
+            res,
+            409,
+            {
+              error: 'Profile sync conflict',
+              serverSyncVersion: current.syncVersion,
+              profile: current,
+              settings: auth.userRecord.settings,
+              activeMatch: auth.userRecord.activeMatch,
+            },
+            corsHeaders,
+          );
+          return;
+        }
+
+        const now = nowFn();
+        const nextProfile = {
+          ...current,
+          displayName:
+            body.displayName !== undefined
+              ? sanitizeDisplayName(body.displayName, current.displayName)
+              : current.displayName,
+          stats: body.stats !== undefined ? sanitizeCareerStats(body.stats) : current.stats,
+          lastActiveAt: now,
+          syncVersion: current.syncVersion + 1,
+        };
+
+        if (
+          body.settings !== undefined &&
+          body.settings !== null &&
+          (typeof body.settings !== 'object' || Array.isArray(body.settings))
+        ) {
+          sendJson(res, 400, { error: 'Invalid settings payload' }, corsHeaders);
+          return;
+        }
+        if (
+          body.activeMatch !== undefined &&
+          body.activeMatch !== null &&
+          (typeof body.activeMatch !== 'object' || Array.isArray(body.activeMatch))
+        ) {
+          sendJson(res, 400, { error: 'Invalid activeMatch payload' }, corsHeaders);
+          return;
+        }
+
+        const nextSettings =
+          body.settings === undefined ? auth.userRecord.settings : body.settings;
+        const nextActiveMatch =
+          body.activeMatch === undefined ? auth.userRecord.activeMatch : body.activeMatch;
+
+        auth.db.users[current.id] = {
+          profile: nextProfile,
+          settings: nextSettings,
+          activeMatch: nextActiveMatch,
+          updatedAt: now,
+        };
+        store.save(auth.db);
+
+        sendJson(
+          res,
+          200,
+          {
+            profile: nextProfile,
+            syncVersion: nextProfile.syncVersion,
+            updatedAt: now,
+          },
+          corsHeaders,
+        );
+        return;
+      }
+
+      // 6. POST /api/profile/link/google-play
+      if (pathname === '/api/profile/link/google-play' && method === 'POST') {
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
+        const auth = authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const body = await readJsonBody(req, 8 * 1024);
+        const code = typeof body.code === 'string' ? body.code.trim() : '';
+        const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
+        const redirectUri =
+          typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
+        const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
+
+        if (!code || code.length > 2048) {
+          sendJson(res, 400, { error: 'Invalid Google Play authorization code' }, corsHeaders);
+          return;
+        }
+        if (redirectUri && !allowedRedirectUris.has(redirectUri)) {
+          sendJson(res, 400, { error: 'Redirect URI is not allowlisted' }, corsHeaders);
+          return;
+        }
+
+        const exchange = await exchangeCodeWithGoogle({
+          code,
+          codeVerifier: codeVerifier || undefined,
+          redirectUri: redirectUri || '',
+        });
+        if (!exchange.ok) {
+          sendJson(res, exchange.status, { error: exchange.error }, corsHeaders);
+          return;
+        }
+
+        // If an OIDC ID token is returned during Play Games OAuth linking, verify its signature & nonce
+        if (exchange.tokens.id_token) {
+          const verifiedLink = await verifyGoogleIdToken(exchange.tokens.id_token, {
+            expectedClientIds: allowedClientIds,
+            expectedNonce: nonce || undefined,
+            fetchImpl,
+            jwksCache,
+            nowSeconds: Math.floor(nowFn() / 1000),
+          });
+          if (!verifiedLink.ok) {
+            sendJson(res, 401, { error: verifiedLink.error }, corsHeaders);
+            return;
+          }
+        }
+
+        const scopeStr = typeof exchange.tokens.scope === 'string' ? exchange.tokens.scope : '';
+        const scopes = scopeStr.split(/\s+/).filter(Boolean);
+        const hasPlayScope =
+          scopes.includes('https://www.googleapis.com/auth/games_lite') ||
+          scopes.includes('https://www.googleapis.com/auth/games');
+        if (!hasPlayScope) {
+          sendJson(res, 403, { error: 'Google Play Games scope (games_lite) was not granted' }, corsHeaders);
+          return;
+        }
+
+        const playerResp = await fetchImpl(GOOGLE_PLAY_PLAYER_ME_ENDPOINT, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${exchange.tokens.access_token}` },
+        });
+        if (!playerResp.ok) {
+          sendJson(res, 502, { error: 'Failed to retrieve Google Play player profile' }, corsHeaders);
+          return;
+        }
+        const playerData = await playerResp.json();
+        const playerId =
+          playerData && typeof playerData.playerId === 'string' && SAFE_ACCOUNT_ID_RE.test(playerData.playerId)
+            ? playerData.playerId
+            : null;
+        if (!playerId) {
+          sendJson(res, 502, { error: 'Invalid Google Play player identifier' }, corsHeaders);
+          return;
+        }
+
+        const existingOwner = auth.db.playIdIndex[playerId];
+        if (existingOwner && existingOwner !== auth.userRecord.profile.id) {
+          sendJson(
+            res,
+            409,
+            { error: 'This Google Play account is already linked to another profile' },
+            corsHeaders,
+          );
+          return;
+        }
+
+        const now = nowFn();
+        const displayName = sanitizeDisplayName(
+          playerData.displayName,
+          auth.userRecord.profile.displayName,
+        );
+        const avatarUrl = sanitizeGoogleAvatarUrl(playerData.avatarImageUrl);
+
+        // Clean up previous play ID mapping if user re-linked a different Play account
+        const oldPlay = auth.userRecord.profile.linkedAccounts.find(
+          (a) => a.provider === 'google-play',
+        );
+        if (oldPlay && oldPlay.providerAccountId !== playerId) {
+          delete auth.db.playIdIndex[oldPlay.providerAccountId];
+        }
+
+        const playLink = {
+          provider: 'google-play',
+          providerAccountId: playerId,
+          displayName,
+          gamerTag: displayName,
+          ...(avatarUrl ? { avatarUrl } : {}),
+          linkedAt: now,
+          verified: true,
+          scopes: scopes.slice(0, 12),
+        };
+
+        const nextProfile = {
+          ...auth.userRecord.profile,
+          lastActiveAt: now,
+          linkedAccounts: [
+            ...auth.userRecord.profile.linkedAccounts.filter((a) => a.provider !== 'google-play'),
+            playLink,
+          ],
+          syncVersion: auth.userRecord.profile.syncVersion + 1,
+        };
+
+        auth.db.playIdIndex[playerId] = nextProfile.id;
+        auth.db.users[nextProfile.id] = {
+          ...auth.userRecord,
+          profile: nextProfile,
+          updatedAt: now,
+        };
+        store.save(auth.db);
+
+        sendJson(
+          res,
+          200,
+          { profile: nextProfile, syncVersion: nextProfile.syncVersion },
+          corsHeaders,
+        );
+        return;
+      }
+
+      // 7. DELETE /api/profile/link/google-play
+      if (pathname === '/api/profile/link/google-play' && method === 'DELETE') {
+        const auth = authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const current = auth.userRecord.profile;
+        const oldPlay = current.linkedAccounts.find((a) => a.provider === 'google-play');
+        if (oldPlay) {
+          delete auth.db.playIdIndex[oldPlay.providerAccountId];
+        }
+        const now = nowFn();
+        const nextProfile = {
+          ...current,
+          lastActiveAt: now,
+          linkedAccounts: current.linkedAccounts.filter((a) => a.provider !== 'google-play'),
+          syncVersion: current.syncVersion + 1,
+        };
+        auth.db.users[current.id] = {
+          ...auth.userRecord,
+          profile: nextProfile,
+          updatedAt: now,
+        };
+        store.save(auth.db);
+        sendJson(
+          res,
+          200,
+          { profile: nextProfile, syncVersion: nextProfile.syncVersion },
+          corsHeaders,
+        );
+        return;
+      }
+
+      // 8. DELETE /api/profile (right-to-erasure)
+      if (pathname === '/api/profile' && method === 'DELETE') {
+        const auth = authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const profileId = auth.userRecord.profile.id;
+        for (const link of auth.userRecord.profile.linkedAccounts) {
+          if (link.provider === 'google-play') {
+            delete auth.db.playIdIndex[link.providerAccountId];
+          }
+        }
+        delete auth.db.users[profileId];
+        for (const [sid, sess] of Object.entries(auth.db.sessions)) {
+          if (sess.profileId === profileId) {
+            delete auth.db.sessions[sid];
+          }
+        }
+        store.save(auth.db);
+        sendJson(
+          res,
+          200,
+          { deleted: true },
+          { ...corsHeaders, 'Set-Cookie': createSessionCookie('', 0) },
+        );
+        return;
+      }
+
+      sendJson(res, 404, { error: 'Not found' }, corsHeaders);
+    } catch (err) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      const message = status < 500 ? err.message : 'Internal server error';
+      sendJson(res, status, { error: message }, corsHeaders);
+    }
+  });
+
+  return server;
+}

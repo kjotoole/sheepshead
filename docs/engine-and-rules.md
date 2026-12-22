@@ -26,6 +26,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/matchController.ts` | `createPassAndPlayPlayers`, `LocalMatchTransport` (with `LocalMatchRestoreState` & `getConfirmedSeat`) |
 | `src/engine/matchSession.ts` | `ActiveMatchSnapshot` strict runtime validation (`isValidActiveMatchSnapshot` checking cards, seats, enums, bounds, and prototype-pollution keys), `hasMatchProgress`, `describeActiveMatch`, and `mergeLiveSettingsIntoMatch` |
 | `src/engine/settingsValidation.ts` | `validatePersistedSettings`, `sanitizePlayerName`, `sanitizePlayerNameInput`, `sanitizeHouseRules`, `sanitizePersonality`, and `sanitizePlayerConfig` for untrusted persisted storage and player inputs |
+| `src/engine/profiles.ts` | Persistable user profiles, PKCE (`S256`) + pure FIPS 180-4 SHA-256 helpers, constant-time CSRF `state`/`nonce` checks, ID token claim validation, Google avatar host allowlist, open-redirect guard, career stats, guest progress import/merge, Google Play Games account linking, and profile-scoped storage key isolation |
 
 ---
 

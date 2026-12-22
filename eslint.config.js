@@ -8,7 +8,7 @@ module.exports = defineConfig([
     ignores: ['dist/*', '.test-dist/*'],
   },
   {
-    files: ['scripts/**/*.mjs'],
+    files: ['scripts/**/*.mjs', 'server/**/*.mjs'],
     languageOptions: {
       globals: {
         Buffer: 'readonly',

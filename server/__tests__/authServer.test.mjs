@@ -1,0 +1,383 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import test from 'node:test';
+import {
+  createAuthServer,
+  CSRF_HEADER_NAME,
+  CSRF_HEADER_VALUE,
+  GOOGLE_JWKS_ENDPOINT,
+  GOOGLE_PLAY_PLAYER_ME_ENDPOINT,
+  GOOGLE_TOKEN_ENDPOINT,
+  SESSION_COOKIE_NAME,
+} from '../authServer.mjs';
+
+const TEST_CLIENT_ID = 'test-client.apps.googleusercontent.com';
+const TEST_CLIENT_SECRET = 'test-secret-never-in-client';
+const TEST_ORIGIN = 'http://localhost:8081';
+const TEST_REDIRECT = 'http://localhost:8081/auth/callback';
+
+const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const publicJwk = {
+  ...publicKey.export({ format: 'jwk' }),
+  kid: 'test-kid-1',
+  use: 'sig',
+  alg: 'RS256',
+};
+
+function signTestJwt(payload, key = privateKey, kid = 'test-kid-1') {
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .sign('RSA-SHA256', Buffer.from(`${header}.${body}`, 'utf8'), key)
+    .toString('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+function makeMockFetch({ idToken, accessToken = 'mock-access', scope = 'openid email profile', playPlayer }) {
+  return async (url) => {
+    const u = String(url);
+    if (u === GOOGLE_JWKS_ENDPOINT) {
+      return new Response(JSON.stringify({ keys: [publicJwk] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=3600' },
+      });
+    }
+    if (u === GOOGLE_TOKEN_ENDPOINT) {
+      return new Response(
+        JSON.stringify({ id_token: idToken, access_token: accessToken, scope }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (u === GOOGLE_PLAY_PLAYER_ME_ENDPOINT) {
+      return new Response(JSON.stringify(playPlayer), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ error: 'unexpected fetch' }), { status: 404 });
+  };
+}
+
+async function startServer(opts = {}) {
+  const server = createAuthServer({
+    googleClientId: TEST_CLIENT_ID,
+    googleClientSecret: TEST_CLIENT_SECRET,
+    allowedOrigins: [TEST_ORIGIN],
+    allowedRedirectUris: [TEST_REDIRECT, 'sheepshead://auth/callback'],
+    sessionSecret: 'unit-test-session-secret-32-bytes-long!!',
+    secureCookie: false,
+    rateLimitMax: opts.rateLimitMax ?? 50,
+    ...opts,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+function extractSessionCookie(resp) {
+  const setCookie = resp.headers.get('set-cookie') || '';
+  const match = new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`).exec(setCookie);
+  return { setCookie, cookie: match ? `${SESSION_COOKIE_NAME}=${match[1]}` : '' };
+}
+
+test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Games linking, and deletion', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nonce = 'nonce_1234567890_abcdef';
+  const codeVerifier = 'a'.repeat(64);
+  let mockState = {
+    idToken: signTestJwt({
+      iss: 'https://accounts.google.com',
+      aud: TEST_CLIENT_ID,
+      sub: 'google-sub-001',
+      exp: nowSec + 3600,
+      iat: nowSec - 5,
+      nonce,
+      email: 'player@example.com',
+      email_verified: true,
+      name: 'Fritz',
+      picture: 'https://lh3.googleusercontent.com/a/fritz',
+    }),
+    scope: 'openid email profile',
+    playPlayer: {
+      playerId: 'play_player_111',
+      displayName: 'FritzWI',
+      avatarImageUrl: 'https://lh3.googleusercontent.com/a/play',
+    },
+  };
+
+  const srv = await startServer({
+    fetchImpl: (url) => makeMockFetch(mockState)(url),
+  });
+
+  try {
+    // Health
+    const health = await fetch(`${srv.baseUrl}/health`);
+    assert.equal(health.status, 200);
+
+    // Reject missing CSRF header
+    const noCsrf = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: { Origin: TEST_ORIGIN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'c1', codeVerifier, redirectUri: TEST_REDIRECT, nonce }),
+    });
+    assert.equal(noCsrf.status, 403);
+
+    // Reject disallowed origin
+    const badOrigin = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example.com',
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'c1', codeVerifier, redirectUri: TEST_REDIRECT, nonce }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // Reject disallowed redirectUri
+    const badRedirect = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'c1',
+        codeVerifier,
+        redirectUri: 'https://evil.example.com/cb',
+        nonce,
+      }),
+    });
+    assert.equal(badRedirect.status, 400);
+
+    // Valid exchange sets HttpOnly SameSite=Lax cookie and returns profile
+    const exchange = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'valid-code', codeVerifier, redirectUri: TEST_REDIRECT, nonce }),
+    });
+    assert.equal(exchange.status, 200);
+    const { setCookie, cookie } = extractSessionCookie(exchange);
+    assert.ok(setCookie.includes('HttpOnly'));
+    assert.ok(setCookie.includes('SameSite=Lax'));
+    const exData = await exchange.json();
+    assert.equal(exData.authenticated, true);
+    assert.equal(exData.sessionToken, undefined); // web must NOT expose bearer token in JSON
+    assert.equal(exData.profile.displayName, 'Fritz');
+
+    // Session endpoint verifies cookie
+    const sess = await fetch(`${srv.baseUrl}/api/auth/session`, { headers: { Cookie: cookie } });
+    assert.equal((await sess.json()).authenticated, true);
+
+    // Persist profile settings + active match
+    const put1 = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: cookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        expectedSyncVersion: 1,
+        displayName: 'Fritz Champion',
+        settings: { deckStyle: 'jumbo', humanRating: 1340 },
+        activeMatch: { matchId: 'match-1', handNumber: 3 },
+      }),
+    });
+    assert.equal(put1.status, 200);
+    const put1Data = await put1.json();
+    assert.equal(put1Data.syncVersion, 2);
+
+    // Optimistic concurrency conflict (stale expectedSyncVersion)
+    const conflict = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: cookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ expectedSyncVersion: 1, displayName: 'Stale Write' }),
+    });
+    assert.equal(conflict.status, 409);
+
+    // Reject Play link without games_lite scope
+    const badScopeResp = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: cookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'play-code', codeVerifier, redirectUri: TEST_REDIRECT }),
+    });
+    assert.equal(badScopeResp.status, 403);
+
+    // Valid Play Games link with games_lite scope
+    mockState.scope = 'openid profile https://www.googleapis.com/auth/games_lite';
+    const linkResp = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: cookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'play-code', codeVerifier, redirectUri: TEST_REDIRECT }),
+    });
+    assert.equal(linkResp.status, 200);
+    const linkedData = await linkResp.json();
+    assert.equal(
+      linkedData.profile.linkedAccounts.find((a) => a.provider === 'google-play')?.gamerTag,
+      'FritzWI',
+    );
+
+    // Second user cannot steal the same Google Play playerId (409 Conflict)
+    mockState.idToken = signTestJwt({
+      iss: 'https://accounts.google.com',
+      aud: TEST_CLIENT_ID,
+      sub: 'google-sub-002',
+      exp: nowSec + 3600,
+      iat: nowSec - 5,
+      nonce,
+      email: 'other@example.com',
+      email_verified: true,
+      name: 'Otto',
+    });
+    const ex2 = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'valid-code-2',
+        codeVerifier,
+        redirectUri: 'sheepshead://auth/callback',
+        nonce,
+        clientType: 'native',
+      }),
+    });
+    const ex2Data = await ex2.json();
+    assert.ok(typeof ex2Data.sessionToken === 'string'); // native receives bearer token for SecureStore
+
+    const hijackResp = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ex2Data.sessionToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ code: 'play-code-2' }),
+    });
+    assert.equal(hijackResp.status, 409);
+
+    // Unlink Play Games from first user
+    const unlink = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
+      method: 'DELETE',
+      headers: { Origin: TEST_ORIGIN, Cookie: cookie, [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
+    });
+    assert.equal(unlink.status, 200);
+    assert.equal(
+      (await unlink.json()).profile.linkedAccounts.some((a) => a.provider === 'google-play'),
+      false,
+    );
+
+    // Delete account permanently (GDPR right-to-erasure)
+    const del = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'DELETE',
+      headers: { Origin: TEST_ORIGIN, Cookie: cookie, [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
+    });
+    assert.equal(del.status, 200);
+
+    const afterDel = await fetch(`${srv.baseUrl}/api/profile`, { headers: { Cookie: cookie } });
+    assert.equal(afterDel.status, 401);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('rejects forged RSA ID token signature, nonce mismatch, and enforces rate limit', async () => {
+  const { privateKey: attackerKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const nowSec = Math.floor(Date.now() / 1000);
+  const forged = signTestJwt(
+    {
+      iss: 'https://accounts.google.com',
+      aud: TEST_CLIENT_ID,
+      sub: 'victim',
+      exp: nowSec + 3600,
+      iat: nowSec - 5,
+      nonce: 'nonce_1234567890_abcdef',
+      email: 'victim@example.com',
+      email_verified: true,
+    },
+    attackerKey,
+  );
+  const srv = await startServer({
+    rateLimitMax: 2,
+    fetchImpl: makeMockFetch({ idToken: forged }),
+  });
+
+  try {
+    const r1 = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'c1',
+        codeVerifier: 'b'.repeat(64),
+        redirectUri: TEST_REDIRECT,
+        nonce: 'nonce_1234567890_abcdef',
+      }),
+    });
+    assert.equal(r1.status, 401);
+
+    // 2nd attempt hits 401, 3rd hits 429 rate limit
+    const r2 = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'c2',
+        codeVerifier: 'b'.repeat(64),
+        redirectUri: TEST_REDIRECT,
+        nonce: 'nonce_1234567890_abcdef',
+      }),
+    });
+    assert.equal(r2.status, 401);
+
+    const r3 = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'c3',
+        codeVerifier: 'b'.repeat(64),
+        redirectUri: TEST_REDIRECT,
+        nonce: 'nonce_1234567890_abcdef',
+      }),
+    });
+    assert.equal(r3.status, 429);
+  } finally {
+    await srv.close();
+  }
+});

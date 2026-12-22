@@ -1,0 +1,131 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ChessButton } from '../../components/ui/ChessButton';
+import { getSafeReturnRoute } from '../../engine/profiles';
+import { useAuth } from '../../state/AuthContext';
+import { THEME } from '../../theme/colors';
+
+WebBrowser.maybeCompleteAuthSession();
+
+export default function OAuthCallbackScreen() {
+  const params = useLocalSearchParams<{
+    code?: string;
+    state?: string;
+    error?: string;
+  }>();
+  const { completeOAuthCallback } = useAuth();
+  const handledRef = useRef(false);
+  const [phase, setPhase] = useState<'verifying' | 'error'>('verifying');
+  const [errorMessage, setErrorMessage] = useState<string>('');
+
+  useEffect(() => {
+    if (handledRef.current) return;
+    handledRef.current = true;
+
+    const code = typeof params.code === 'string' ? params.code : undefined;
+    const state = typeof params.state === 'string' ? params.state : undefined;
+    const oauthError = typeof params.error === 'string' ? params.error : undefined;
+
+    // Immediately scrub OAuth authorization codes and state from the browser address bar & history
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    completeOAuthCallback({ code, state, error: oauthError })
+      .then((res) => {
+        if (res.ok) {
+          router.replace(getSafeReturnRoute(res.returnTo, '/profile') as never);
+          return;
+        }
+        setErrorMessage(res.error);
+        setPhase('error');
+      })
+      .catch(() => {
+        setErrorMessage('Unexpected error while verifying your Google sign-in.');
+        setPhase('error');
+      });
+  }, [completeOAuthCallback, params.code, params.error, params.state]);
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <View style={styles.card}>
+        {phase === 'verifying' ? (
+          <>
+            <ActivityIndicator size="large" color={THEME.chessGreenLight} />
+            <Text style={styles.title}>Verifying Google Sign-In…</Text>
+            <Text style={styles.body}>
+              Completing PKCE security check and loading your saved profile.
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.kicker}>SIGN-IN NOT COMPLETED</Text>
+            <Text style={styles.title}>Could Not Sign In</Text>
+            <Text style={styles.body}>{errorMessage}</Text>
+            <View style={styles.actions}>
+              <ChessButton
+                title="Back to Account"
+                variant="primary"
+                size="md"
+                onPress={() => router.replace('/profile')}
+              />
+              <ChessButton
+                title="Play Bots as Guest"
+                variant="secondary"
+                size="md"
+                onPress={() => router.replace('/play?mode=solo-bots')}
+              />
+            </View>
+          </>
+        )}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: {
+    flex: 1,
+    backgroundColor: THEME.bgDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  card: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1.5,
+    borderColor: THEME.borderStrong,
+    borderRadius: 16,
+    padding: 24,
+    alignItems: 'center',
+    gap: 12,
+  },
+  kicker: {
+    color: '#F87171',
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 1.0,
+  },
+  title: {
+    color: THEME.textPrimary,
+    fontSize: 20,
+    fontWeight: '900',
+    textAlign: 'center',
+  },
+  body: {
+    color: THEME.textSecondary,
+    fontSize: 13.5,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  actions: {
+    width: '100%',
+    gap: 9,
+    marginTop: 6,
+  },
+});

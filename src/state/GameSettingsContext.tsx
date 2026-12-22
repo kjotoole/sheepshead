@@ -41,6 +41,7 @@ import {
   PlayerCount,
 } from '../engine/types';
 import { configureSound, preloadCardSounds } from '../utils/sounds';
+import { useAuth } from './AuthContext';
 
 export type { AnimationSpeed };
 
@@ -71,8 +72,6 @@ export interface PersistedSettings {
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
 }
-
-const STORAGE_KEY = 'sheepshead_club_settings_v1';
 
 function getDefaultDeckStyleForViewport(): DeckStyleId {
   const { width } = Dimensions.get('window');
@@ -214,24 +213,60 @@ function applyPlayerCountChange(prev: PersistedSettings, count: PlayerCount): Pe
 }
 
 export function GameSettingsProvider({ children }: { children: React.ReactNode }) {
+  const {
+    storageKeys,
+    hydrated: authHydrated,
+    isGuest,
+    activeProfile,
+    registerSettingsSync,
+    scheduleCloudSync,
+  } = useAuth();
+  const storageKey = storageKeys.settingsKey;
+  const storageKeyRef = useRef(storageKey);
   const [settings, setSettings] = useState<PersistedSettings>(() => createInitialSettings());
   const settingsRef = useRef<PersistedSettings>(settings);
-  const [hydrated, setHydrated] = useState(false);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const hydrated = authHydrated && hydratedKey === storageKey;
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
   useEffect(() => {
+    storageKeyRef.current = storageKey;
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!authHydrated) return;
     let active = true;
-    AsyncStorage.getItem(STORAGE_KEY)
+    const keyToLoad = storageKey;
+    AsyncStorage.getItem(keyToLoad)
       .then((raw) => {
-        if (!active || !raw) return;
+        if (!active) return;
+        const fallbackInitial = createInitialSettings();
+        if (!raw) {
+          // Seed registered profile Seat 0 display name from profile if fresh
+          const seeded = !isGuest
+            ? {
+                ...fallbackInitial,
+                players: fallbackInitial.players.map((p) =>
+                  p.seat === 0 && p.isHuman
+                    ? { ...p, name: activeProfile.displayName }
+                    : p,
+                ),
+              }
+            : fallbackInitial;
+          settingsRef.current = seeded;
+          setSettings(seeded);
+          return;
+        }
         try {
           const parsed: unknown = JSON.parse(raw);
           const validated = validatePersistedSettings(parsed);
           if (!validated) {
-            AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+            AsyncStorage.removeItem(keyToLoad).catch(() => {});
+            settingsRef.current = fallbackInitial;
+            setSettings(fallbackInitial);
             return;
           }
           const viewportDefaultDeck = getDefaultDeckStyleForViewport();
@@ -251,29 +286,55 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
           settingsRef.current = synced;
           setSettings(synced);
           if (shouldPromoteMobileJumbo) {
-            AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(synced)).catch(() => {});
+            AsyncStorage.setItem(keyToLoad, JSON.stringify(synced)).catch(() => {});
           }
         } catch {
-          AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+          AsyncStorage.removeItem(keyToLoad).catch(() => {});
+          settingsRef.current = fallbackInitial;
+          setSettings(fallbackInitial);
         }
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setHydrated(true);
+        if (active) setHydratedKey(keyToLoad);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeProfile.displayName, authHydrated, isGuest, storageKey]);
 
-  const persist = useCallback((updater: (prev: PersistedSettings) => PersistedSettings) => {
-    setSettings((prev) => {
-      const next = updater(prev);
-      settingsRef.current = next;
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
+  useEffect(() => {
+    return registerSettingsSync({
+      getSnapshot: () => settingsRef.current,
+      applySnapshot: (raw) => {
+        const validated = validatePersistedSettings(raw);
+        if (!validated) return;
+        const synced: PersistedSettings = {
+          ...validated,
+          players: syncHumanMetadata(
+            validated.players,
+            validated.humanRating,
+            validated.humanAvatarId,
+          ),
+        };
+        settingsRef.current = synced;
+        setSettings(synced);
+      },
     });
-  }, []);
+  }, [registerSettingsSync]);
+
+  const persist = useCallback(
+    (updater: (prev: PersistedSettings) => PersistedSettings) => {
+      setSettings((prev) => {
+        const next = updater(prev);
+        settingsRef.current = next;
+        AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync],
+  );
 
   const setPlayerCount = useCallback(
     (count: PlayerCount) => {

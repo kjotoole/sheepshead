@@ -118,6 +118,7 @@ import {
 } from '../engine/types';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { disambiguatePlayers } from '../engine/playerNames';
+import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import {
@@ -455,6 +456,7 @@ function PlayTable({
     recordHandMemory,
   } = useGameSettings();
   const { saveActiveMatch, clearActiveMatch } = useActiveMatch();
+  const { recordProfileHandResult } = useAuth();
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -956,6 +958,12 @@ function PlayTable({
         setRatingChange(recordHumanHandResult(delta, avgOpp));
         if (!autoPlay) {
           handHighlight = recordHandMemory(handStyleObsRef.current, next);
+          recordProfileHandResult(delta, {
+            isPicker: next.pickerSeat === viewer,
+            isSolo: next.pickerSeat === viewer && next.goingAlone,
+            isLeaster: next.lastHandResult.isLeaster,
+            trickPoints: next.trickPoints[viewer] ?? 0,
+          });
         }
       }
 
@@ -1025,7 +1033,15 @@ function PlayTable({
 
       return next;
     },
-    [transport, autoPlay, triggerBanter, mode, recordHumanHandResult, recordHandMemory],
+    [
+      transport,
+      autoPlay,
+      triggerBanter,
+      mode,
+      recordHumanHandResult,
+      recordHandMemory,
+      recordProfileHandResult,
+    ],
   );
 
   const view = useMemo(() => createPlayerView(state, viewerSeat), [state, viewerSeat]);

@@ -18,7 +18,9 @@ import { ChessButton } from '../components/ui/ChessButton';
 import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
+import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
+import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
@@ -42,6 +44,8 @@ export default function HomeScreen() {
     toggleDeckColorMode,
   } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, clearActiveMatch } = useActiveMatch();
+  const { activeProfile, isAuthenticated, isGuest } = useAuth();
+  const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
   const [abandonIntent, setAbandonIntent] = useState<'start-new' | 'abandon-only' | null>(null);
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
   const suitColors = getSuitColors(settings.deckColorMode);
@@ -116,26 +120,26 @@ export default function HomeScreen() {
             <Pressable
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/settings?tab=cpu');
+                router.push('/profile');
               }}
               accessibilityRole="button"
-              accessibilityLabel={`Profile: ${humanPlayer?.name ?? 'You'}, ${humanTier.label}, rating ${settings.humanRating}`}
+              accessibilityLabel={`Account: ${isGuest ? 'Guest Player' : activeProfile.displayName}, ${humanTier.label}, rating ${settings.humanRating}. Tap to manage profile or sign in with Google`}
               style={({ pressed }) => [styles.profileChip, isNarrow && styles.profileChipCompact, pressed && styles.btnPressed]}
             >
               <PlayerAvatar
                 avatarId={settings.humanAvatarId}
                 size={isNarrow ? 30 : 34}
-                connectionStatus="connected"
+                connectionStatus={isAuthenticated ? 'connected' : undefined}
               />
               {isNarrow ? (
                 <Text style={styles.profileRatingCompact}>{settings.humanRating}</Text>
               ) : (
                 <View>
                   <Text style={styles.profileName} numberOfLines={1}>
-                    {humanPlayer?.name ?? 'You'}
+                    {isGuest ? (humanPlayer?.name ?? 'Guest') : activeProfile.displayName}
                   </Text>
                   <Text style={styles.profileRating}>
-                    {humanTier.label} · {settings.humanRating}
+                    {isAuthenticated ? (playLinked ? 'Google + Play' : 'Google') : 'Guest'} · {settings.humanRating}
                   </Text>
                 </View>
               )}

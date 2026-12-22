@@ -4,6 +4,7 @@ dist
 web-build
 .expo
 .test-dist
+.auth-data
 *.tsbuildinfo
 
 # Version control and OS noise
