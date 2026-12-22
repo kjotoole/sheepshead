@@ -35,6 +35,51 @@ For production Google OAuth & Play Games linking on Cloud Run:
 - Serving `/api/*` through `nginx` on the **same origin** eliminates cross-site `*.run.app` cookie issues (since `run.app` is on the Public Suffix List) and keeps `HttpOnly; Secure; SameSite=Lax` cookies and `connect-src 'self'` strict.
 - **Persistence note**: `server/authServer.mjs` currently writes JSON to `DATA_DIR` (ephemeral on Cloud Run container restart/scale-to-zero). For durable multi-revision cloud persistence across scale-to-zero, mount a Cloud Storage FUSE volume or swap the store adapter in `server/authServer.mjs` to Firestore / Cloud SQL.
 
+### Current Secret Manager & Runtime Identity Setup
+
+- **Runtime service account**: `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` (least-privilege; holds `roles/secretmanager.secretAccessor` only on the two secrets below).
+- **Secrets** (region `us-central1`, `user-managed` replication):
+  - `session-secret-name` — mounted as `SESSION_SECRET` (`:latest`).
+  - `google-client-secret-name` — mounted as `GOOGLE_CLIENT_SECRET` (`:latest`).
+- **Non-secret Cloud Run env vars**: `ALLOWED_ORIGINS`, `ALLOWED_REDIRECT_URIS`, `GOOGLE_CLIENT_ID`, `ALLOW_DEGRADED_AUTH=0`.
+- **Cloud Build image**: built via `deploy/cloudbuild.yaml` with **only public** `EXPO_PUBLIC_GOOGLE_CLIENT_ID` and `EXPO_PUBLIC_AUTH_API_URL` baked into `dist/`.
+
+### Repeatable Runbook: Adding or Rotating OAuth Secrets
+
+Never commit secrets or paste them into chat/build args. To update or rotate:
+
+1. **Add a new version of `google-client-secret-name` from stdin** (PowerShell, no echo/history):
+   ```powershell
+   $s = Read-Host "Paste GOOGLE_CLIENT_SECRET" -AsSecureString
+   $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
+   try {
+     $env:TMP_OAUTH_SECRET = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)
+     node -e "process.stdout.write(process.env.TMP_OAUTH_SECRET)" | & "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd" secrets versions add google-client-secret-name --project=your-gcp-project-id --data-file=- --quiet
+   } finally {
+     Remove-Item Env:TMP_OAUTH_SECRET -ErrorAction SilentlyContinue
+     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)
+     Remove-Variable s, b -ErrorAction SilentlyContinue
+   }
+   ```
+   *(To rotate `session-secret-name`, pipe a new CSPRNG value directly: `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))" | gcloud secrets versions add session-secret-name --project=your-gcp-project-id --data-file=- --quiet`.)*
+2. **If `GOOGLE_CLIENT_ID` (or optional Play Games App ID) changed**, rebuild the web image with public substitutions only:
+   ```powershell
+   & "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd" builds submit . --project=your-gcp-project-id --region=us-central1 --config=deploy/cloudbuild.yaml --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=YOUR_CLIENT_ID,_EXPO_PUBLIC_AUTH_API_URL=https://your-service.example.run.app,_IMAGE=us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:oauth-YYYYMMDD" --quiet
+   ```
+3. **Roll out a new Cloud Run revision** (use `--env-vars-file` on Windows to avoid `cmd.exe` escaping commas/`|`):
+   ```powershell
+   & "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd" run services update the-sheepshead-fold --project=your-gcp-project-id --region=us-central1 --image=us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:oauth-YYYYMMDD --service-account=runtime-sa@your-gcp-project-id.iam.gserviceaccount.com --set-secrets=SESSION_SECRET=session-secret-name:latest,GOOGLE_CLIENT_SECRET=google-client-secret-name:latest --env-vars-file=path\to\non-secret-env.yaml --quiet
+   ```
+4. **Verify live deployment** (no secrets printed):
+   - `GET /api/auth/config` → `200` `{"ok":true,"oauthConfigured":true}`
+   - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`
+   - `GET /api/auth/session` → `200` `{"authenticated":false}`
+   - `GET /`, `/profile`, `/auth/callback`, `/play` → `200`
+   - If using a temporary `.env.gcloud.local` file, delete it immediately after step 1.
+   - Check in Cloud Run Console (`gcloud run services describe`) that `SESSION_SECRET` and `GOOGLE_CLIENT_SECRET` appear only as `secretKeyRef`, never plaintext `value`.
+
+*(Console links: [Secret Manager](https://console.cloud.google.com/security/secret-manager?project=your-gcp-project-id) · [OAuth Credentials](https://console.cloud.google.com/apis/credentials?project=your-gcp-project-id))*
+
 ## First-Time Setup
 
 1. Install the Google Cloud CLI (`gcloud`) and restart your shell:
