@@ -113,9 +113,16 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
   });
 
   try {
-    // Health
+    // Health & public non-secret config
     const health = await fetch(`${srv.baseUrl}/health`);
     assert.equal(health.status, 200);
+
+    const cfgResp = await fetch(`${srv.baseUrl}/api/auth/config`);
+    assert.equal(cfgResp.status, 200);
+    const cfgBody = await cfgResp.text();
+    assert.ok(!cfgBody.includes(TEST_CLIENT_SECRET));
+    assert.ok(!cfgBody.includes('unit-test-session-secret'));
+    assert.equal(JSON.parse(cfgBody).oauthConfigured, true);
 
     // Reject missing CSRF header
     const noCsrf = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {

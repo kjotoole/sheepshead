@@ -17,10 +17,23 @@ Why Cloud Run:
 
 ## Files
 
-- `Dockerfile` — Multi-stage build (`node:22-alpine` with `CI=1` and `EXPO_NO_TELEMETRY=1` runs `expo export --platform web`; `nginx:1.27-alpine` serves `dist/` on `$PORT`).
-- `.dockerignore` — Excludes `node_modules`, `.git`, `dist`, `.expo`, `.test-dist`, native folders, and docs from Cloud Build uploads.
-- `deploy/nginx.conf.template` — IPv4-only `listen ${PORT}` nginx config template (`NGINX_ENVSUBST_FILTER=PORT` prevents `envsubst` from altering nginx variables like `$uri`).
-- `deploy/security-headers.conf` — Shared CSP, HSTS, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy` headers included in each `location` block that sets `Cache-Control` (prevents nginx `add_header` inheritance loss).
+- `Dockerfile` — Multi-stage build (`node:22-alpine` with `CI=1` and `EXPO_NO_TELEMETRY=1` runs `expo export --platform web`; `nginx:1.27-alpine` + `nodejs` serves `dist/` on `$PORT` and reverse-proxies `/api/*` to the loopback-only Auth API on `127.0.0.1:8787` running as `nobody`).
+- `deploy/start.sh` — Starts the unprivileged loopback Auth API (`AUTH_HOST=127.0.0.1`, `AUTH_PORT=8787`, `ALLOW_DEGRADED_AUTH=1` until Secret Manager secrets are attached) and execs `nginx`.
+- `deploy/cloudbuild.yaml` — Optional Cloud Build config for passing **public** `EXPO_PUBLIC_*` build args (never secrets!) into the web bundle while keeping secrets strictly in Secret Manager at runtime.
+- `.dockerignore` — Excludes `node_modules`, `.git`, `dist`, `.expo`, `.test-dist`, `.auth-data`, native folders, and docs from Cloud Build uploads.
+- `deploy/nginx.conf.template` — IPv4-only `listen ${PORT}` nginx config template (`NGINX_ENVSUBST_FILTER=PORT` prevents `envsubst` from altering nginx variables like `$uri`), `client_max_body_size 300k`, and `/api/` loopback proxy to `127.0.0.1:8787`.
+- `deploy/security-headers.conf` — Shared CSP (`script-src 'self'`, Google HTTPS avatar `img-src`), HSTS, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy` headers included in each `location` block that sets `Cache-Control` (prevents nginx `add_header` inheritance loss).
+
+## Secure Secret Configuration (Secret Manager + Least-Privilege SA)
+
+For production Google OAuth & Play Games linking on Cloud Run:
+
+- **Never** pass `GOOGLE_CLIENT_SECRET` or `SESSION_SECRET` via `--set-env-vars`, `Dockerfile` `ARG`/`ENV`, or `.env` files committed to git.
+- Store secrets in **Google Cloud Secret Manager** (`session-secret-name`, `google-client-secret-name`).
+- Run Cloud Run as a **dedicated least-privilege service account** (`runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`), NOT the default Compute Engine SA, granting `roles/secretmanager.secretAccessor` *only* on those specific secrets.
+- Mount secrets via `--set-secrets="SESSION_SECRET=session-secret-name:latest,GOOGLE_CLIENT_SECRET=google-client-secret-name:latest"`.
+- Serving `/api/*` through `nginx` on the **same origin** eliminates cross-site `*.run.app` cookie issues (since `run.app` is on the Public Suffix List) and keeps `HttpOnly; Secure; SameSite=Lax` cookies and `connect-src 'self'` strict.
+- **Persistence note**: `server/authServer.mjs` currently writes JSON to `DATA_DIR` (ephemeral on Cloud Run container restart/scale-to-zero). For durable multi-revision cloud persistence across scale-to-zero, mount a Cloud Storage FUSE volume or swap the store adapter in `server/authServer.mjs` to Firestore / Cloud SQL.
 
 ## First-Time Setup
 

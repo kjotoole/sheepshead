@@ -1,0 +1,25 @@
+# Optional Cloud Build config for baking PUBLIC EXPO_PUBLIC_* values into the web bundle
+# while keeping ALL secrets (GOOGLE_CLIENT_SECRET, SESSION_SECRET) strictly in Secret Manager
+# at Cloud Run runtime (--set-secrets).
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '--build-arg'
+      - 'EXPO_PUBLIC_GOOGLE_CLIENT_ID=${_EXPO_PUBLIC_GOOGLE_CLIENT_ID}'
+      - '--build-arg'
+      - 'EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID=${_EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID}'
+      - '--build-arg'
+      - 'EXPO_PUBLIC_AUTH_API_URL=${_EXPO_PUBLIC_AUTH_API_URL}'
+      - '-t'
+      - '${_IMAGE}'
+      - '.'
+
+images:
+  - '${_IMAGE}'
+
+substitutions:
+  _EXPO_PUBLIC_GOOGLE_CLIENT_ID: ''
+  _EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID: ''
+  _EXPO_PUBLIC_AUTH_API_URL: 'https://your-service.example.run.app'
+  _IMAGE: 'us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/the-sheepshead-fold:$BUILD_ID'

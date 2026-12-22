@@ -353,10 +353,14 @@ export function createAuthServer(config = {}) {
     ).filter(Boolean),
   );
 
-  const sessionSecret =
+  const rawSessionSecret = (
     config.sessionSecret ||
     process.env.SESSION_SECRET ||
-    crypto.randomBytes(32).toString('base64url');
+    ''
+  ).trim();
+  const hasExplicitSessionSecret = Boolean(rawSessionSecret);
+  const sessionSecret = rawSessionSecret || crypto.randomBytes(32).toString('base64url');
+  const authReady = Boolean(googleClientId && googleClientSecret && (hasExplicitSessionSecret || process.env.NODE_ENV !== 'production'));
   const sessionTtlMs = config.sessionTtlMs ?? 30 * 24 * 60 * 60 * 1000; // 30 days
   const secureCookie =
     config.secureCookie !== undefined
@@ -525,7 +529,7 @@ export function createAuthServer(config = {}) {
   }
 
   async function exchangeCodeWithGoogle({ code, codeVerifier, redirectUri }) {
-    if (!googleClientId || !googleClientSecret) {
+    if (!authReady) {
       return { ok: false, status: 503, error: 'Google OAuth server credentials are not configured' };
     }
     const body = new URLSearchParams({
@@ -570,6 +574,19 @@ export function createAuthServer(config = {}) {
 
     if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
       sendJson(res, 200, { ok: true, service: 'sheepshead-auth-api' }, corsHeaders);
+      return;
+    }
+
+    if (pathname === '/api/auth/config' && method === 'GET') {
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          oauthConfigured: authReady,
+        },
+        corsHeaders,
+      );
       return;
     }
 
