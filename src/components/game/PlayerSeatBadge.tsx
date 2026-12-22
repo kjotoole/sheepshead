@@ -14,6 +14,7 @@ interface PlayerSeatBadgeProps {
   compact?: boolean;
   ultraCompact?: boolean;
   slim?: boolean;
+  showPillsInSlim?: boolean;
   isThinking?: boolean;
   isPartnerSuspect?: boolean;
   canToggleSuspect?: boolean;
@@ -29,6 +30,7 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
     prev.compact !== next.compact ||
     prev.ultraCompact !== next.ultraCompact ||
     prev.slim !== next.slim ||
+    Boolean(prev.showPillsInSlim) !== Boolean(next.showPillsInSlim) ||
     prev.isThinking !== next.isThinking ||
     Boolean(prev.isPartnerSuspect) !== Boolean(next.isPartnerSuspect) ||
     Boolean(prev.canToggleSuspect) !== Boolean(next.canToggleSuspect) ||
@@ -64,6 +66,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   compact = false,
   ultraCompact = false,
   slim = false,
+  showPillsInSlim = false,
   isThinking = false,
   isPartnerSuspect = false,
   canToggleSuspect = false,
@@ -91,8 +94,9 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   const avatarId = getPlayerAvatarId(player);
   const rating = getPlayerRating(player);
   const seatType = getSeatType(player);
-  const avatarSize = ultraCompact ? 22 : slim ? 26 : compact ? 32 : 40;
+  const avatarSize = ultraCompact ? 18 : slim ? (showPillsInSlim ? 24 : 26) : compact ? 32 : 40;
   const isInteractive = Boolean(canToggleSuspect && onToggleSuspect);
+  const avatarConnectionStatus = seatType === 'bot' ? undefined : player.connectionStatus;
 
   const badgeCardStyle = [
     styles.badge,
@@ -155,7 +159,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     </View>
   );
 
-  // Stacked vertical layout for narrow phones so names, scores, tricks & card counts never truncate
+  // Compact 3-row layout for narrow phones: avatar + name + score on top, stats below, reserved role pills
   const badgeContent = ultraCompact ? (
     <View style={styles.stackedCol}>
       <View style={styles.stackedTopRow}>
@@ -163,8 +167,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           avatarId={avatarId}
           size={avatarSize}
           active={isTurn}
-          connectionStatus={player.connectionStatus}
+          connectionStatus={avatarConnectionStatus}
         />
+        <Text style={styles.nameStacked} numberOfLines={1}>
+          {player.name}
+        </Text>
         <Text
           style={[
             styles.score,
@@ -176,10 +183,6 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           {score > 0 ? `+${score}` : score}
         </Text>
       </View>
-
-      <Text style={styles.nameStacked} numberOfLines={1}>
-        {player.name}
-      </Text>
 
       <View style={styles.stackedStatsRow}>
         <Text style={styles.statsStacked} numberOfLines={1}>
@@ -209,7 +212,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
                 ? 'YOU'
                 : 'HUMAN'
         }
-        connectionStatus={player.connectionStatus}
+        connectionStatus={avatarConnectionStatus}
       />
 
       <View style={styles.infoCol}>
@@ -217,6 +220,34 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           <Text style={[styles.name, slim && styles.nameSlim]} numberOfLines={1}>
             {player.name}
           </Text>
+          {slim && showPillsInSlim && (
+            <View style={styles.inlinePillsWrap}>
+              {isDealer && (
+                <View style={[styles.pill, styles.pillDealer]}>
+                  <Text style={styles.pillTextDark}>D</Text>
+                </View>
+              )}
+              {isPicker && (
+                <View style={[styles.pill, styles.pillPicker]}>
+                  <RoleIcon role="picker" size={8} color="#1F1E1C" />
+                  <Text style={styles.pillTextDark}>
+                    {state.goingAlone ? 'SOLO' : 'PICK'}
+                  </Text>
+                </View>
+              )}
+              {isKnownPartner && (
+                <View style={[styles.pill, styles.pillPartner]}>
+                  <RoleIcon role="partner" size={8} color="#FFFFFF" />
+                  <Text style={styles.pillTextLight}>PART</Text>
+                </View>
+              )}
+              {isCracker && (
+                <View style={[styles.pill, styles.pillCrack]}>
+                  <Text style={styles.pillTextLight}>2x</Text>
+                </View>
+              )}
+            </View>
+          )}
           <Text
             style={[
               styles.score,
@@ -309,15 +340,15 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   badgeSlim: {
-    height: 44,
+    height: 40,
     paddingHorizontal: 6,
     paddingVertical: 3,
     borderRadius: 9,
   },
   badgeUltraCompact: {
-    height: 78,
-    paddingHorizontal: 5,
-    paddingVertical: 4,
+    height: 56,
+    paddingHorizontal: 4,
+    paddingVertical: 3,
     borderRadius: 9,
   },
   activeTurn: {
@@ -347,18 +378,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 4,
-    height: 22,
+    gap: 3,
+    height: 19,
   },
   scoreStacked: {
-    fontSize: 11,
+    fontSize: 10.5,
+    flexShrink: 0,
     fontVariant: ['tabular-nums'],
   },
   nameStacked: {
     color: THEME.textPrimary,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
-    lineHeight: 14,
+    lineHeight: 13,
+    flex: 1,
+    minWidth: 0,
+  },
+  inlinePillsWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2.5,
+    flexShrink: 0,
   },
   stackedStatsRow: {
     flexDirection: 'row',

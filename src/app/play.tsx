@@ -28,6 +28,7 @@ import { IllegalPlayTooltip } from '../components/game/IllegalPlayTooltip';
 import { LastTrickModal } from '../components/game/LastTrickModal';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
 import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
+import { MobileTableMenuModal } from '../components/game/MobileTableMenuModal';
 import { QuickRulesModal } from '../components/game/QuickRulesModal';
 import { RoleBadge } from '../components/game/RoleBadge';
 import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
@@ -522,6 +523,7 @@ function PlayTable({
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showLastTrickModal, setShowLastTrickModal] = useState(false);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
   const [autoPlay, setAutoPlay] = useState(false);
   const [hintTurnKey, setHintTurnKey] = useState<string | null>(null);
@@ -1064,6 +1066,7 @@ function PlayTable({
     (botBanter !== null && hoveredBanterSeat === botBanter.seat) ||
     !isFocused ||
     showLeaveModal ||
+    showMobileMenu ||
     lastTrickModalVisible ||
     showRulesModal ||
     soloBuryModalVisible ||
@@ -1096,7 +1099,7 @@ function PlayTable({
 
   // Automated CPU turns, live Auto-Sim for human seat (solo-bots only), & trick-clear / hand-over timers
   useEffect(() => {
-    if (!isFocused || showLeaveModal || lastTrickModalVisible || soloBuryModalVisible) return;
+    if (!isFocused || showLeaveModal || showMobileMenu || lastTrickModalVisible || soloBuryModalVisible) return;
     const timing = TABLE_PACE_MS[settings.animationSpeed];
     const allowSim = transport.capabilities.supportsAutoSim && autoPlay;
 
@@ -1228,6 +1231,7 @@ function PlayTable({
     autoPlay,
     isFocused,
     showLeaveModal,
+    showMobileMenu,
     lastTrickModalVisible,
     soloBuryModalVisible,
     settings.animationSpeed,
@@ -1495,6 +1499,7 @@ function PlayTable({
     playSound('select', { pitchJitter: 0.04, volumeScale: 0.65 });
     setShowRulesModal(false);
     setShowLastTrickModal(false);
+    setShowMobileMenu(false);
     setShowLeaveModal(true);
   }, []);
 
@@ -1504,6 +1509,10 @@ function PlayTable({
 
   const handlePreventRemove = useCallback(() => {
     if (isExitingRef.current || showLeaveModal) return;
+    if (showMobileMenu) {
+      setShowMobileMenu(false);
+      return;
+    }
     if (showRulesModal) {
       setShowRulesModal(false);
       return;
@@ -1518,7 +1527,7 @@ function PlayTable({
     }
     triggerLightHaptic();
     setShowLeaveModal(true);
-  }, [showLeaveModal, showRulesModal, showLastTrickModal, soloBuryModalVisible]);
+  }, [showLeaveModal, showMobileMenu, showRulesModal, showLastTrickModal, soloBuryModalVisible]);
 
   // Only engage usePreventRemove on native iOS/Android; web auto-saves locally so
   // skipping beforeunload avoids browser console errors & intrusive "Leave site?" dialogs.
@@ -1562,7 +1571,9 @@ function PlayTable({
       }
 
       if (e.key === 'Escape') {
-        if (showRulesModal) {
+        if (showMobileMenu) {
+          setShowMobileMenu(false);
+        } else if (showRulesModal) {
           setShowRulesModal(false);
         } else if (showLastTrickModal) {
           setShowLastTrickModal(false);
@@ -1576,7 +1587,7 @@ function PlayTable({
         return;
       }
 
-      if (showRulesModal || showLastTrickModal || soloBuryModalVisible || showLeaveModal) {
+      if (showMobileMenu || showRulesModal || showLastTrickModal || soloBuryModalVisible || showLeaveModal) {
         if (e.key.toLowerCase() === 'r' && showRulesModal) setShowRulesModal(false);
         if (e.key.toLowerCase() === 'l' && showLastTrickModal) setShowLastTrickModal(false);
         return;
@@ -1649,6 +1660,7 @@ function PlayTable({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     isFocused,
+    showMobileMenu,
     showRulesModal,
     showLastTrickModal,
     soloBuryModalVisible,
@@ -1697,55 +1709,86 @@ function PlayTable({
     handSlots.length,
     state.rules.playerCount === 5 ? 6 : 10,
   );
+  const useTwoRowHand =
+    isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
   const handCardWidth = useMemo(() => {
     if (isLandscapeShort) return handSlotCount > 8 ? 48 : 54;
-    if (isVeryShort) {
-      const available = width - 20;
-      const ideal = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
-      return Math.max(46, Math.min(62, ideal));
+    if (useTwoRowHand) {
+      const cols = Math.ceil(handSlotCount / 2);
+      const available = width - 16 - (cols - 1) * 4;
+      return Math.max(56, Math.min(78, Math.floor(available / cols)));
+    }
+    if (isVeryShort && isMobile) {
+      const available = width - 14;
+      const overlapAllowance = handSlotCount > 7 ? 22 : 20;
+      const ideal = Math.floor(
+        (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
+      );
+      return Math.max(48, Math.min(handSlotCount > 7 ? 64 : 78, ideal));
     }
     if (isWide && isShort) return handSlotCount > 8 ? 68 : 78;
     if (isWide) return handSlotCount > 8 ? 78 : 94;
+    if (isMobile) {
+      // Portrait phone 5P (6-8 slots): overlap smoothly with left-aligned indices for large, thumb-friendly cards
+      const available = width - 14;
+      const ideal = Math.floor((available + (handSlotCount - 1) * 28) / handSlotCount);
+      return Math.max(66, Math.min(92, ideal));
+    }
     if (isShort) {
       const available = width - 22;
       const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
-      return Math.max(50, Math.min(68, ideal));
+      return Math.max(52, Math.min(72, ideal));
     }
-    // At 390px with 6 cards, ~59px fits cleanly side-by-side with zero negative overlap!
     const available = width - 20;
     const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
     if (perCardClean >= 54) return Math.min(82, perCardClean);
     const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
-    return Math.max(50, Math.min(82, ideal));
-  }, [handSlotCount, isLandscapeShort, isVeryShort, isWide, isShort, width]);
+    return Math.max(52, Math.min(82, ideal));
+  }, [handSlotCount, isLandscapeShort, useTwoRowHand, isVeryShort, isMobile, isWide, isShort, width]);
 
   const handCardHeight = Math.round(handCardWidth * 1.4);
 
   const handOverlap = useMemo(() => {
+    if (useTwoRowHand) return 4;
     if (handSlotCount <= 1) return 0;
     const totalW = handSlotCount * handCardWidth;
-    const maxW = Math.min(
-      isLandscapeShort ? width - 170 : width - 16,
-      isWide ? 820 : width - 16,
-    );
+    const maxW = isLandscapeShort
+      ? width - 170
+      : isMobile
+        ? width - 14
+        : Math.min(width - 16, isWide ? 820 : width - 16);
     const gapTotal = (handSlotCount - 1) * 4;
     if (totalW + gapTotal <= maxW) return 4;
     if (totalW <= maxW) return Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
     const neededOverlap = Math.ceil((totalW - maxW) / (handSlotCount - 1));
     return -Math.min(neededOverlap, Math.floor(handCardWidth * 0.56));
-  }, [handSlotCount, handCardWidth, isLandscapeShort, isWide, width]);
+  }, [useTwoRowHand, handSlotCount, handCardWidth, isLandscapeShort, isMobile, isWide, width]);
+
+  const useLeftAlignedHandIndices = handOverlap < -6;
 
   const trickCardWidth = useMemo(() => {
     if (isLandscapeShort) return 44;
-    if (isVeryShort && isMobile) return 44;
     if (isWide && isShort) return 68;
     if (isWide) return 80;
     const playerCount = state.rules.playerCount;
-    const gap = isMobile ? 6 : 10;
-    const maxRowWidth = Math.min(width - (isMobile ? 48 : 64), 700);
+    if (isMobile) {
+      const gap = 4;
+      const maxRowWidth = width - 24;
+      const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
+      const ceiling = isVeryShort
+        ? playerCount === 3
+          ? 76
+          : 62
+        : playerCount === 3
+          ? 96
+          : 76;
+      return Math.max(52, Math.min(ceiling, maxPerSlot));
+    }
+    const gap = 10;
+    const maxRowWidth = Math.min(width - 64, 700);
     const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-    const ceiling = isShort ? 54 : 66;
-    return Math.max(44, Math.min(ceiling, maxPerSlot));
+    const ceiling = isShort ? 58 : 72;
+    return Math.max(46, Math.min(ceiling, maxPerSlot));
   }, [isLandscapeShort, isVeryShort, isWide, isMobile, isShort, width, state.rules.playerCount]);
 
   const opponentBadgeWidth = useMemo(() => {
@@ -1756,21 +1799,21 @@ function PlayTable({
       return Math.max(124, Math.min(156, Math.floor(available / count)));
     }
     const gap = isMobile ? 4 : 6;
-    const available = width - 16 - (count - 1) * gap;
-    return Math.max(78, Math.min(168, Math.floor(available / count)));
+    const available = width - (isMobile ? 12 : 16) - (count - 1) * gap;
+    return Math.max(76, Math.min(168, Math.floor(available / count)));
   }, [opponents.length, isWide, isMobile, isLandscapeShort, width]);
 
   const trickCardHeight = Math.round(trickCardWidth * 1.4);
-  const trickCardsAreaHeight = trickCardHeight + (isLandscapeShort ? 26 : isVeryShort ? 30 : 38);
-  const trickFooterHeight = isLandscapeShort ? 22 : isShort ? 28 : 34;
+  const trickCardsAreaHeight = trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 52 : isVeryShort ? 44 : 52);
+  const trickFooterHeight = isLandscapeShort ? 22 : isMobile ? 28 : isShort ? 30 : 36;
   const feltOvalMinHeight = useMemo(() => {
     if (state.phase === 'picking') {
-      return isLandscapeShort ? 104 : isVeryShort ? 122 : isShort ? 148 : 184;
+      return isLandscapeShort ? 104 : isVeryShort ? 126 : isMobile ? 168 : isShort ? 148 : 184;
     }
-    const headerH = isLandscapeShort ? 20 : 24;
-    const chromeH = isLandscapeShort ? 12 : isVeryShort ? 16 : isShort ? 22 : 34;
+    const headerH = isLandscapeShort ? 20 : isMobile ? 24 : 26;
+    const chromeH = isLandscapeShort ? 12 : isMobile ? 16 : isVeryShort ? 18 : isShort ? 24 : 36;
     return headerH + trickCardsAreaHeight + trickFooterHeight + chromeH;
-  }, [state.phase, isLandscapeShort, isVeryShort, isShort, trickCardsAreaHeight, trickFooterHeight]);
+  }, [state.phase, isLandscapeShort, isVeryShort, isMobile, isShort, trickCardsAreaHeight, trickFooterHeight]);
 
   const isTrickOver = state.phase === 'trick-over';
 
@@ -1812,6 +1855,38 @@ function PlayTable({
     return `${modeTag}${parts.join(' · ')}`;
   }, [state, autoPlay, mode]);
 
+  const compactContractStatus = useMemo(() => {
+    if (autoPlay) return 'AUTO-SIM';
+    if (state.isLeaster) return 'Leaster';
+    if (state.pickerSeat === null) {
+      if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
+      return 'Picking';
+    }
+    const parts: string[] = [];
+    if (state.goingAlone) {
+      parts.push('Solo');
+    } else if (state.calledCard) {
+      parts.push(formatCardShort(state.calledCard.cardId));
+    } else if (state.calledPartnerCardId) {
+      parts.push(formatCardShort(state.calledPartnerCardId));
+    } else if (state.phase === 'burying') {
+      parts.push('Bury');
+    } else if (state.phase === 'calling') {
+      parts.push('Call');
+    } else {
+      parts.push('Picked');
+    }
+    if (state.crackedBySeat !== null) {
+      parts.push(state.recracked ? '4x' : '2x');
+    } else if (state.doublerMultiplier > 1) {
+      parts.push(`${state.doublerMultiplier}x`);
+    }
+    if (state.rules.doubleOnTheBump) {
+      parts.push('B2x');
+    }
+    return parts.join(' · ');
+  }, [state, autoPlay]);
+
   const latestLog = state.actionLog[state.actionLog.length - 1];
   const canInteractWithHand =
     pendingHandoffSeat === null &&
@@ -1851,6 +1926,7 @@ function PlayTable({
       !isHumanTurn ||
       state.phase !== 'playing' ||
       showRulesModal ||
+      showMobileMenu ||
       lastTrickModalVisible ||
       soloBuryModalVisible ||
       showLeaveModal
@@ -1879,6 +1955,7 @@ function PlayTable({
     isHumanTurn,
     state.phase,
     showRulesModal,
+    showMobileMenu,
     lastTrickModalVisible,
     soloBuryModalVisible,
     showLeaveModal,
@@ -1889,7 +1966,7 @@ function PlayTable({
     isShort,
   ]);
 
-  const banterHorizontalPad = isMobile || isLandscapeShort ? 8 : 10;
+  const banterHorizontalPad = isMobile || isLandscapeShort ? 6 : 10;
   const banterContainerWidth =
     opponentsRowLayout && opponentsRowLayout.width > 0 ? opponentsRowLayout.width : width;
 
@@ -1900,6 +1977,7 @@ function PlayTable({
       pendingHandoffSeat !== null ||
       state.phase === 'hand-over' ||
       showRulesModal ||
+      showMobileMenu ||
       lastTrickModalVisible ||
       soloBuryModalVisible ||
       showLeaveModal
@@ -1929,7 +2007,7 @@ function PlayTable({
     const rowY = opponentsRowLayout?.y ?? (isShort ? 5 : 8);
     const rowH =
       opponentsRowLayout?.height ??
-      (isMobile ? 78 : isLandscapeShort ? 44 : !isWide ? 62 : 70);
+      (isMobile ? 56 : isLandscapeShort ? 44 : !isWide ? 62 : 70);
     const rowX = opponentsRowLayout?.x ?? 0;
 
     let anchorCenterX: number;
@@ -1955,6 +2033,7 @@ function PlayTable({
     pendingHandoffSeat,
     state.phase,
     showRulesModal,
+    showMobileMenu,
     lastTrickModalVisible,
     soloBuryModalVisible,
     showLeaveModal,
@@ -2032,16 +2111,28 @@ function PlayTable({
               />
             </View>
           )}
+          {isMobile && (
+            <View style={styles.mobileInlineContractPill}>
+              <SuitText
+                text={
+                  !state.goingAlone && (state.calledCard || state.calledPartnerCardId)
+                    ? `Partner: ${compactContractStatus}`
+                    : compactContractStatus
+                }
+                colorMode={settings.deckColorMode}
+                style={[styles.contractText, styles.mobileInlineContractText]}
+                numberOfLines={1}
+              />
+            </View>
+          )}
         </View>
 
         <View style={[styles.topRight, isVeryNarrow && styles.topRightTight]}>
-          {transport.capabilities.supportsAutoSim && (
+          {!isMobile && transport.capabilities.supportsAutoSim && (
             <Pressable
               onPress={handleToggleAutoPlay}
               style={[
                 styles.topBtn,
-                isMobile && styles.topBtnCompact,
-                isVeryNarrow && styles.topBtnTight,
                 autoPlay && styles.topBtnAutoActive,
               ]}
               accessibilityRole="button"
@@ -2049,74 +2140,8 @@ function PlayTable({
               accessibilityLabel="Toggle live AI simulation"
             >
               <Text style={[styles.topBtnText, autoPlay && styles.topBtnAutoText]}>
-                {isMobile ? (autoPlay ? '⏸' : '▶') : autoPlay ? '⏸ Pause Sim' : '▶ Auto-Sim'}
+                {autoPlay ? '⏸ Pause Sim' : '▶ Auto-Sim'}
               </Text>
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => {
-              triggerLightHaptic();
-              const turningOn = !settings.soundEnabled;
-              toggleSound();
-              if (turningOn) {
-                setTimeout(() => playSound('select'), 20);
-              }
-            }}
-            style={[
-              styles.topBtn,
-              isMobile && styles.topBtnCompact,
-              isVeryNarrow && styles.topBtnTight,
-              settings.soundEnabled && styles.topBtnActive,
-            ]}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: settings.soundEnabled }}
-            accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
-          >
-            <Text style={[styles.topBtnText, settings.soundEnabled && styles.topBtnTextActive]}>
-              {settings.soundEnabled ? '🔊' : '🔇'}
-            </Text>
-          </Pressable>
-          {transport.capabilities.supportsBotBanter && (
-            <Pressable
-              onPress={handleToggleBotBanter}
-              style={[
-                styles.topBtn,
-                isMobile && styles.topBtnCompact,
-                isVeryNarrow && styles.topBtnTight,
-                settings.showBotBanter && styles.topBtnActive,
-              ]}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: settings.showBotBanter }}
-              accessibilityLabel={
-                settings.showBotBanter
-                  ? 'Table talk on. Tap to disable bot chat and banter'
-                  : 'Table talk off. Tap to enable bot chat and banter'
-              }
-            >
-              {isMobile ? (
-                <View style={styles.talkIconWrap}>
-                  <Text
-                    style={[
-                      styles.topBtnText,
-                      settings.showBotBanter ? styles.topBtnTextActive : styles.talkIconOff,
-                    ]}
-                  >
-                    💬
-                  </Text>
-                  {!settings.showBotBanter && (
-                    <View style={styles.talkSlash} pointerEvents="none" />
-                  )}
-                </View>
-              ) : (
-                <Text
-                  style={[
-                    styles.topBtnText,
-                    settings.showBotBanter ? styles.topBtnTextActive : styles.talkTextOff,
-                  ]}
-                >
-                  {settings.showBotBanter ? '💬 Talk' : '💬 Off'}
-                </Text>
-              )}
             </Pressable>
           )}
           {transport.capabilities.supportsCoachLive && (
@@ -2127,8 +2152,7 @@ function PlayTable({
               }}
               style={[
                 styles.topBtn,
-                isMobile && styles.topBtnCompact,
-                isVeryNarrow && styles.topBtnTight,
+                isMobile && styles.topBtnMobile,
                 settings.coachMode !== 'challenge' && styles.topBtnActive,
               ]}
               accessibilityRole="button"
@@ -2145,45 +2169,104 @@ function PlayTable({
             </Pressable>
           )}
           <Pressable
-            onPress={handleCycleDeck}
+            onPress={() => {
+              triggerLightHaptic();
+              const turningOn = !settings.soundEnabled;
+              toggleSound();
+              if (turningOn) {
+                setTimeout(() => playSound('select'), 20);
+              }
+            }}
             style={[
               styles.topBtn,
-              isMobile && styles.topBtnCompact,
-              isVeryNarrow && styles.topBtnTight,
+              isMobile && styles.topBtnMobile,
+              settings.soundEnabled && styles.topBtnActive,
             ]}
-            accessibilityRole="button"
-            accessibilityLabel="Cycle card deck style"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: settings.soundEnabled }}
+            accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
           >
-            <Text style={styles.topBtnText}>{isMobile ? '🃏' : '🃏 Deck'}</Text>
+            <Text style={[styles.topBtnText, settings.soundEnabled && styles.topBtnTextActive]}>
+              {settings.soundEnabled ? '🔊' : '🔇'}
+            </Text>
           </Pressable>
-          <Pressable
-            onPress={() => setShowRulesModal(true)}
-            style={[
-              styles.topBtn,
-              isMobile && styles.topBtnCompact,
-              isVeryNarrow && styles.topBtnTight,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Open quick rules reference"
-          >
-            <Text style={styles.topBtnText}>{isMobile ? '📖' : '📖 Rules'}</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => router.push('/settings?from=play')}
-            style={[
-              styles.topBtn,
-              isMobile && styles.topBtnCompact,
-              isVeryNarrow && styles.topBtnTight,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Open settings"
-          >
-            <Text style={styles.topBtnText}>⚙️</Text>
-          </Pressable>
+          {!isMobile && transport.capabilities.supportsBotBanter && (
+            <Pressable
+              onPress={handleToggleBotBanter}
+              style={[
+                styles.topBtn,
+                settings.showBotBanter && styles.topBtnActive,
+              ]}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: settings.showBotBanter }}
+              accessibilityLabel={
+                settings.showBotBanter
+                  ? 'Table talk on. Tap to disable bot chat and banter'
+                  : 'Table talk off. Tap to enable bot chat and banter'
+              }
+            >
+              <Text
+                style={[
+                  styles.topBtnText,
+                  settings.showBotBanter ? styles.topBtnTextActive : styles.talkTextOff,
+                ]}
+              >
+                {settings.showBotBanter ? '💬 Talk' : '💬 Off'}
+              </Text>
+            </Pressable>
+          )}
+          {!isMobile && (
+            <>
+              <Pressable
+                onPress={handleCycleDeck}
+                style={styles.topBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Cycle card deck style"
+              >
+                <Text style={styles.topBtnText}>🃏 Deck</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setShowRulesModal(true)}
+                style={styles.topBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Open quick rules reference"
+              >
+                <Text style={styles.topBtnText}>📖 Rules</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/settings?from=play')}
+                style={styles.topBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Open settings"
+              >
+                <Text style={styles.topBtnText}>⚙️</Text>
+              </Pressable>
+            </>
+          )}
+          {isMobile && (
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                setShowMobileMenu(true);
+              }}
+              style={[
+                styles.topBtn,
+                styles.topBtnMobile,
+                autoPlay && styles.topBtnAutoActive,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Open table menu for pace, deck, rules, auto-sim, and settings"
+            >
+              <Text style={[styles.topBtnText, styles.topMenuGlyph, autoPlay && styles.topBtnAutoText]}>
+                ⋯
+              </Text>
+              {autoPlay && <View style={styles.autoSimDot} pointerEvents="none" />}
+            </Pressable>
+          )}
         </View>
       </View>
 
-      {!isWide && (
+      {!isWide && !isMobile && (
         <View style={styles.mobileContractStrip}>
           <SuitText
             text={contractStatus}
@@ -2262,11 +2345,18 @@ function PlayTable({
         </View>
 
         {/* Center Felt Surface (Blind or Current Trick) */}
-        <View style={[styles.feltCenter, isShort && styles.feltCenterShort]}>
+        <View
+          style={[
+            styles.feltCenter,
+            isShort && styles.feltCenterShort,
+            isMobile && styles.feltCenterMobile,
+          ]}
+        >
           <View
             style={[
               styles.feltOval,
               isShort && styles.feltOvalShort,
+              isMobile && styles.feltOvalMobile,
               isLandscapeShort && styles.feltOvalLandscape,
               { minHeight: feltOvalMinHeight },
               isTrickOver && styles.feltOvalTrickOver,
@@ -2416,7 +2506,7 @@ function PlayTable({
                       </Text>
                     </Pressable>
                   )}
-                  {trickPolicy.canCustomizeProgression && !autoPlay && (
+                  {trickPolicy.canCustomizeProgression && !autoPlay && !isMobile && (
                     <>
                       <Pressable
                         onPress={handleToggleAutoAdvance}
@@ -2430,7 +2520,6 @@ function PlayTable({
                         }
                         style={({ pressed }) => [
                           styles.autoAdvancePill,
-                          isMobile && styles.headerPillCompact,
                           settings.autoAdvanceTricks && styles.autoAdvancePillActive,
                           pressed && styles.tapAdvanceBtnPressed,
                         ]}
@@ -2452,7 +2541,6 @@ function PlayTable({
                           accessibilityLabel={`Table pace: ${formatAnimationSpeedLabel(settings.animationSpeed)} (${formatTrickPauseLabel(settings.animationSpeed)} trick pause). Tap to cycle Fast, Normal, Relaxed.`}
                           style={({ pressed }) => [
                             styles.pacePill,
-                            isMobile && styles.headerPillCompact,
                             pressed && styles.tapAdvanceBtnPressed,
                           ]}
                         >
@@ -2462,6 +2550,21 @@ function PlayTable({
                         </Pressable>
                       )}
                     </>
+                  )}
+                  {trickPolicy.canCustomizeProgression && !autoPlay && isMobile && !settings.autoAdvanceTricks && (
+                    <Pressable
+                      onPress={handleToggleAutoAdvance}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel="Manual trick advance active. Tap to switch back to Auto."
+                      style={({ pressed }) => [
+                        styles.autoAdvancePill,
+                        styles.headerPillCompact,
+                        pressed && styles.tapAdvanceBtnPressed,
+                      ]}
+                    >
+                      <Text style={styles.autoAdvanceText}>Manual</Text>
+                    </Pressable>
                   )}
                 </View>
 
@@ -2545,12 +2648,12 @@ function PlayTable({
             )}
           </View>
 
-          {latestLog && !isLandscapeShort && (
-            <View style={styles.ticker}>
+          {latestLog && !isLandscapeShort && !(isMobile && isTrickOver) && (
+            <View style={[styles.ticker, isMobile && styles.tickerMobile]}>
               <SuitText
                 text={latestLog.text}
                 colorMode={settings.deckColorMode}
-                style={styles.tickerText}
+                style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
                 numberOfLines={1}
               />
             </View>
@@ -2696,6 +2799,7 @@ function PlayTable({
                   onApply={handleApplyAdvice}
                   compact={isShort || isMobile}
                   tight={isVeryShort}
+                  hideAvatar={isMobile}
                 />
               )}
 
@@ -2712,39 +2816,58 @@ function PlayTable({
               style={[
                 styles.humanZone,
                 isShort && styles.humanZoneShort,
+                isMobile && styles.humanZoneMobile,
                 isLandscapeShort && styles.humanZoneLandscape,
               ]}
             >
               {!isLandscapeShort ? (
-                <View style={[styles.humanHeaderRow, isVeryShort && styles.humanHeaderRowTight]}>
+                <View
+                  style={[
+                    styles.humanHeaderRow,
+                    (isVeryShort || isMobile) && styles.humanHeaderRowTight,
+                  ]}
+                >
                   <PlayerSeatBadge
                     player={state.players[viewerSeat]}
                     state={state}
                     viewerSeat={viewerSeat}
                     compact
-                    slim={isVeryShort}
-                    width={isMobile ? 148 : 176}
+                    slim={isMobile || isVeryShort}
+                    showPillsInSlim={isMobile}
+                    width={isMobile ? Math.min(208, Math.max(168, width - 156)) : 176}
                   />
                   {isHumanTurn && !autoPlay ? (
-                    <View style={styles.yourTurnPill}>
+                    <View style={[styles.yourTurnPill, isMobile && styles.yourTurnPillMobile]}>
                       <Text style={styles.yourTurnText}>
-                        {state.phase === 'playing'
-                          ? 'YOUR TURN · Play a card'
-                          : state.phase === 'burying'
-                            ? 'YOUR TURN · Bury 2 cards'
-                            : 'YOUR TURN'}
+                        {isMobile
+                          ? state.phase === 'playing'
+                            ? 'YOUR TURN'
+                            : state.phase === 'burying'
+                              ? 'BURY 2'
+                              : 'YOUR TURN'
+                          : state.phase === 'playing'
+                            ? 'YOUR TURN · Play a card'
+                            : state.phase === 'burying'
+                              ? 'YOUR TURN · Bury 2 cards'
+                              : 'YOUR TURN'}
                       </Text>
                     </View>
                   ) : (
                     <Text style={styles.handHint} numberOfLines={1}>
                       {autoPlay
-                        ? 'Auto-Sim active (tap ⏸ to take over)'
+                        ? isMobile
+                          ? 'Auto-Sim active'
+                          : 'Auto-Sim active (tap ⏸ to take over)'
                         : state.phase === 'trick-over'
                           ? !trickPolicy.canSkipTrickWait
-                            ? 'Auto-advancing after each trick'
+                            ? 'Auto-advancing...'
                             : trickPolicy.shouldAutoAdvanceTrick
-                              ? 'Auto-advancing · Tap felt to skip'
-                              : 'Tap felt anywhere to continue'
+                              ? isMobile
+                                ? 'Tap felt to skip'
+                                : 'Auto-advancing · Tap felt to skip'
+                              : isMobile
+                                ? 'Tap felt to continue'
+                                : 'Tap felt anywhere to continue'
                           : 'Trumps left → Fail right'}
                     </Text>
                   )}
@@ -2770,94 +2893,114 @@ function PlayTable({
                   );
                 }}
                 style={[
-                  styles.handFan,
-                  isShort && styles.handFanShort,
+                  useTwoRowHand ? styles.handGrid : styles.handFan,
+                  isShort && !useTwoRowHand && styles.handFanShort,
+                  isMobile && !useTwoRowHand && styles.handFanMobile,
                   isLandscapeShort && styles.handFanLandscape,
-                  { minHeight: handCardHeight + (isLandscapeShort ? 8 : isShort ? 10 : 16) },
+                  {
+                    minHeight: useTwoRowHand
+                      ? handCardHeight * 2 + 24
+                      : handCardHeight + (isLandscapeShort ? 8 : isMobile ? 22 : isShort ? 10 : 16),
+                  },
                 ]}
               >
-                {handSlots.map((slot, idx) => {
-                  const { card, played } = slot;
-                  if (played) {
-                    return (
-                      <View
-                        key={card.id}
-                        pointerEvents="none"
-                        accessible={false}
-                        importantForAccessibility="no-hide-descendants"
-                        style={{
-                          marginLeft: idx === 0 ? 0 : handOverlap,
-                          zIndex: 0,
-                        }}
-                      >
+                {(useTwoRowHand
+                  ? [
+                      handSlots.slice(0, Math.ceil(handSlots.length / 2)),
+                      handSlots.slice(Math.ceil(handSlots.length / 2)),
+                    ]
+                  : [handSlots]
+                ).map((rowSlots, rowIdx) => (
+                  <View
+                    key={rowIdx}
+                    style={useTwoRowHand ? styles.handGridRow : styles.handSingleRow}
+                  >
+                    {rowSlots.map((slot, idx) => {
+                      const { card, played } = slot;
+                      if (played) {
+                        return (
+                          <View
+                            key={card.id}
+                            pointerEvents="none"
+                            accessible={false}
+                            importantForAccessibility="no-hide-descendants"
+                            style={{
+                              marginLeft: idx === 0 ? 0 : handOverlap,
+                              zIndex: 0,
+                            }}
+                          >
+                            <View
+                              style={[
+                                styles.emptyCardHalo,
+                                { width: handCardWidth, height: handCardHeight },
+                              ]}
+                            >
+                              <View style={styles.emptyCardHaloInner} />
+                            </View>
+                          </View>
+                        );
+                      }
+
+                      const isSelectedForBury = selectedBuryIds.includes(card.id);
+                      const isLegalPlay =
+                        isHumanTurn && state.phase === 'playing' && view.legalPlayIds.has(card.id);
+                      const isDisabled =
+                        !autoPlay && isHumanTurn && state.phase === 'playing' && !isLegalPlay;
+                      const illegalReason = isDisabled
+                        ? view.illegalPlayReasons[card.id]
+                        : undefined;
+                      const isSuggested =
+                        showCoachAdvice && !autoPlay && highlightedIds.has(card.id);
+
+                      return (
                         <View
+                          key={card.id}
+                          onLayout={(e: LayoutChangeEvent) => {
+                            if (useTwoRowHand) return;
+                            const { x, y, width: w, height: h } = e.nativeEvent.layout;
+                            setHandSlotLayouts((prev) => {
+                              const cur = prev[card.id];
+                              if (
+                                cur &&
+                                cur.x === x &&
+                                cur.y === y &&
+                                cur.width === w &&
+                                cur.height === h
+                              ) {
+                                return prev;
+                              }
+                              return { ...prev, [card.id]: { x, y, width: w, height: h } };
+                            });
+                          }}
+                          onPointerEnter={() => handleCardPointerEnter(card.id)}
+                          onPointerLeave={() => handleCardPointerLeave(card.id)}
                           style={[
-                            styles.emptyCardHalo,
-                            { width: handCardWidth, height: handCardHeight },
+                            {
+                              marginLeft: idx === 0 ? 0 : handOverlap,
+                              zIndex: isSelectedForBury ? 40 : idx + 1,
+                            },
+                            isDisabled && illegalReason ? ILLEGAL_CARD_WEB_STYLE : null,
                           ]}
                         >
-                          <View style={styles.emptyCardHaloInner} />
+                          <SvgCard
+                            card={card}
+                            deckStyle={settings.deckStyle}
+                            colorMode={settings.deckColorMode}
+                            width={handCardWidth}
+                            selected={isSelectedForBury}
+                            highlighted={isSuggested && !isSelectedForBury}
+                            disabled={isDisabled}
+                            disabledReason={illegalReason}
+                            showTrumpBadge={settings.showTrumpBadges}
+                            showPointBadge={settings.showPointBadges}
+                            leftAlignedIndices={useLeftAlignedHandIndices}
+                            onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
+                          />
                         </View>
-                      </View>
-                    );
-                  }
-
-                  const isSelectedForBury = selectedBuryIds.includes(card.id);
-                  const isLegalPlay =
-                    isHumanTurn && state.phase === 'playing' && view.legalPlayIds.has(card.id);
-                  const isDisabled =
-                    !autoPlay && isHumanTurn && state.phase === 'playing' && !isLegalPlay;
-                  const illegalReason = isDisabled
-                    ? view.illegalPlayReasons[card.id]
-                    : undefined;
-                  const isSuggested =
-                    showCoachAdvice && !autoPlay && highlightedIds.has(card.id);
-
-                  return (
-                    <View
-                      key={card.id}
-                      onLayout={(e: LayoutChangeEvent) => {
-                        const { x, y, width: w, height: h } = e.nativeEvent.layout;
-                        setHandSlotLayouts((prev) => {
-                          const cur = prev[card.id];
-                          if (
-                            cur &&
-                            cur.x === x &&
-                            cur.y === y &&
-                            cur.width === w &&
-                            cur.height === h
-                          ) {
-                            return prev;
-                          }
-                          return { ...prev, [card.id]: { x, y, width: w, height: h } };
-                        });
-                      }}
-                      onPointerEnter={() => handleCardPointerEnter(card.id)}
-                      onPointerLeave={() => handleCardPointerLeave(card.id)}
-                      style={[
-                        {
-                          marginLeft: idx === 0 ? 0 : handOverlap,
-                          zIndex: isSelectedForBury ? 40 : idx + 1,
-                        },
-                        isDisabled && illegalReason ? ILLEGAL_CARD_WEB_STYLE : null,
-                      ]}
-                    >
-                      <SvgCard
-                        card={card}
-                        deckStyle={settings.deckStyle}
-                        colorMode={settings.deckColorMode}
-                        width={handCardWidth}
-                        selected={isSelectedForBury}
-                        highlighted={isSuggested && !isSelectedForBury}
-                        disabled={isDisabled}
-                        disabledReason={illegalReason}
-                        showTrumpBadge={settings.showTrumpBadges}
-                        showPointBadge={settings.showPointBadges}
-                        onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
-                      />
-                    </View>
-                  );
-                })}
+                      );
+                    })}
+                  </View>
+                ))}
               </View>
             </View>
           </>
@@ -2873,7 +3016,7 @@ function PlayTable({
             anchorCenterX={activeBanter.anchorCenterX}
             anchorBottomY={activeBanter.anchorBottomY}
             isWide={isWide}
-            compactMode={isLandscapeShort}
+            compactMode={isLandscapeShort || isVeryShort}
             isExpanded={isBanterExpanded}
             isHovered={
               isBanterBubbleHovered || hoveredBanterSeat === activeBanter.seat
@@ -2956,6 +3099,41 @@ function PlayTable({
         onSaveAndLobby={handleSaveAndLobby}
         onAbandonMatch={handleAbandonMatch}
       />
+
+      {/* Mobile Overflow Table Options Sheet */}
+      <MobileTableMenuModal
+        visible={showMobileMenu}
+        handNumber={state.handNumber}
+        contractStatus={contractStatus}
+        colorMode={settings.deckColorMode}
+        deckStyle={settings.deckStyle}
+        soundEnabled={settings.soundEnabled}
+        showBotBanter={settings.showBotBanter}
+        supportsBotBanter={transport.capabilities.supportsBotBanter}
+        supportsAutoSim={transport.capabilities.supportsAutoSim}
+        autoPlay={autoPlay}
+        supportsCoachLive={transport.capabilities.supportsCoachLive}
+        coachMode={settings.coachMode}
+        canCustomizeProgression={trickPolicy.canCustomizeProgression}
+        autoAdvanceTricks={settings.autoAdvanceTricks}
+        animationSpeed={settings.animationSpeed}
+        onClose={() => setShowMobileMenu(false)}
+        onToggleSound={() => {
+          const turningOn = !settings.soundEnabled;
+          toggleSound();
+          if (turningOn) {
+            setTimeout(() => playSound('select'), 20);
+          }
+        }}
+        onToggleBotBanter={handleToggleBotBanter}
+        onToggleAutoPlay={handleToggleAutoPlay}
+        onCycleCoachMode={toggleTips}
+        onToggleAutoAdvance={handleToggleAutoAdvance}
+        onCycleAnimationSpeed={handleCycleAnimationSpeed}
+        onCycleDeckStyle={handleCycleDeck}
+        onOpenRules={() => setShowRulesModal(true)}
+        onOpenSettings={() => router.push('/settings?from=play')}
+      />
     </SafeAreaView>
   );
 }
@@ -3017,6 +3195,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     minWidth: 32,
+  },
+  topBtnMobile: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    minWidth: 36,
+    minHeight: 34,
+    position: 'relative',
+  },
+  topMenuGlyph: {
+    fontSize: 18,
+    lineHeight: 18,
+    fontWeight: '900',
+  },
+  autoSimDot: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: THEME.gold,
   },
   topBtnTight: {
     paddingHorizontal: 5,
@@ -3090,6 +3289,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.borderSubtle,
   },
+  mobileInlineContractPill: {
+    backgroundColor: THEME.bgCard,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    flexShrink: 1,
+  },
+  mobileInlineContractText: {
+    fontSize: 11,
+  },
   mobileContractStrip: {
     backgroundColor: THEME.bgInset,
     paddingVertical: 4,
@@ -3130,7 +3341,7 @@ const styles = StyleSheet.create({
   opponentsRowMobile: {
     flexWrap: 'nowrap',
     gap: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
   },
   feltCenter: {
     flex: 1,
@@ -3141,6 +3352,10 @@ const styles = StyleSheet.create({
   },
   feltCenterShort: {
     paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  feltCenterMobile: {
+    paddingHorizontal: 4,
     paddingVertical: 4,
   },
   feltOval: {
@@ -3160,6 +3375,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 16,
+  },
+  feltOvalMobile: {
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    borderRadius: 14,
   },
   feltOvalLandscape: {
     paddingVertical: 6,
@@ -3241,7 +3461,7 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     gap: 6,
   },
   trickHeader: {
@@ -3310,6 +3530,7 @@ const styles = StyleSheet.create({
     width: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingTop: 18,
   },
   trickFooterSlot: {
     width: '100%',
@@ -3344,7 +3565,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   trickCardsRowMobile: {
-    gap: 6,
+    gap: 4,
   },
   trickCardsNoWrap: {
     flexWrap: 'nowrap',
@@ -3399,10 +3620,18 @@ const styles = StyleSheet.create({
     maxWidth: '94%',
     alignSelf: 'center',
   },
+  tickerMobile: {
+    marginTop: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 2.5,
+  },
   tickerText: {
     color: THEME.textSecondary,
     fontSize: 11,
     fontWeight: '600',
+  },
+  tickerTextMobile: {
+    fontSize: 10.5,
   },
   actionDock: {
     flexDirection: 'row',
@@ -3460,6 +3689,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingTop: 0,
   },
+  humanZoneMobile: {
+    paddingHorizontal: 6,
+    paddingTop: 0,
+    paddingBottom: 4,
+  },
   humanZoneLandscape: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3489,6 +3723,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
+  yourTurnPillMobile: {
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    flexShrink: 0,
+  },
   yourTurnText: {
     color: THEME.goldLight,
     fontSize: 11,
@@ -3509,9 +3748,31 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 8,
   },
+  handSingleRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
+  handGrid: {
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingTop: 12,
+    paddingBottom: 8,
+  },
+  handGridRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
   handFanShort: {
     paddingTop: 4,
     paddingBottom: 4,
+  },
+  handFanMobile: {
+    paddingTop: 14,
+    paddingBottom: 8,
   },
   handFanLandscape: {
     paddingTop: 4,

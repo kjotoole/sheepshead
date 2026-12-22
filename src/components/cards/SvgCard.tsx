@@ -28,6 +28,7 @@ export interface SvgCardProps {
   disabledReason?: string;
   showTrumpBadge?: boolean;
   showPointBadge?: boolean;
+  leftAlignedIndices?: boolean;
   onPress?: () => void;
   onPressCard?: (cardId: CardId) => void;
 }
@@ -345,6 +346,7 @@ export const SvgCard = React.memo(function SvgCard({
   disabledReason,
   showTrumpBadge = false,
   showPointBadge = false,
+  leftAlignedIndices = false,
   onPress,
   onPressCard,
 }: SvgCardProps) {
@@ -375,6 +377,7 @@ export const SvgCard = React.memo(function SvgCard({
       borderColor={meta.borderColor}
       showTrumpBadge={showTrumpBadge}
       showPointBadge={showPointBadge}
+      leftAlignedIndices={leftAlignedIndices}
       selected={selected}
       highlighted={highlighted}
     />
@@ -431,6 +434,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   borderColor,
   showTrumpBadge,
   showPointBadge,
+  leftAlignedIndices,
   selected,
   highlighted,
 }: {
@@ -443,6 +447,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   borderColor: string;
   showTrumpBadge: boolean;
   showPointBadge: boolean;
+  leftAlignedIndices: boolean;
   selected: boolean;
   highlighted: boolean;
 }) {
@@ -514,16 +519,20 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
       {isJumbo ? (
         <G>
           <SvgText
-            x={card.rank === '10' ? 24 : 20}
-            y={31}
+            x={leftAlignedIndices ? (card.rank === '10' ? 21 : 19) : card.rank === '10' ? 24 : 20}
+            y={leftAlignedIndices ? 29 : 31}
             textAnchor="middle"
-            fontSize={card.rank === '10' ? 24 : 27}
+            fontSize={leftAlignedIndices ? (card.rank === '10' ? 21 : 24) : card.rank === '10' ? 24 : 27}
             fontWeight="900"
             fill={suitColor}
           >
             {card.rank}
           </SvgText>
-          <SuitPip suit={card.suit} x={77} y={22} scale={1.15} geometric colorMode={colorMode} />
+          {leftAlignedIndices ? (
+            <SuitPip suit={card.suit} x={17} y={49} scale={0.74} geometric colorMode={colorMode} />
+          ) : (
+            <SuitPip suit={card.suit} x={77} y={22} scale={1.15} geometric colorMode={colorMode} />
+          )}
         </G>
       ) : (
         <G>
@@ -664,19 +673,35 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
 
       {/* Optional Trump Badge for Learning / Tips Mode */}
       {showTrumpBadge && card.isTrump && (
-        <G transform={isJumbo ? 'translate(82, 122)' : 'translate(83, 17)'}>
-          <Circle cx={0} cy={0} r={9} fill="#F7C631" stroke="#262421" strokeWidth={1.4} />
-          <SvgText
-            x={0}
-            y={3.5}
-            textAnchor="middle"
-            fontSize={10}
-            fontWeight="900"
-            fill="#1F1E1C"
-          >
-            T
-          </SvgText>
-        </G>
+        leftAlignedIndices ? (
+          <G transform={isJumbo ? 'translate(17, 70)' : isModern ? 'translate(19, 53)' : 'translate(13.5, 53)'}>
+            <Circle cx={0} cy={0} r={7.0} fill="#F7C631" stroke="#262421" strokeWidth={1.2} />
+            <SvgText
+              x={0}
+              y={3}
+              textAnchor="middle"
+              fontSize={8.5}
+              fontWeight="900"
+              fill="#1F1E1C"
+            >
+              T
+            </SvgText>
+          </G>
+        ) : (
+          <G transform={isJumbo ? 'translate(82, 122)' : 'translate(83, 17)'}>
+            <Circle cx={0} cy={0} r={9} fill="#F7C631" stroke="#262421" strokeWidth={1.4} />
+            <SvgText
+              x={0}
+              y={3.5}
+              textAnchor="middle"
+              fontSize={10}
+              fontWeight="900"
+              fill="#1F1E1C"
+            >
+              T
+            </SvgText>
+          </G>
+        )
       )}
 
       {/* Optional Point Value Badge (A=11p, 10=10p, K=4p, Q=3p, J=2p; 9/8/7 unmarked) */}

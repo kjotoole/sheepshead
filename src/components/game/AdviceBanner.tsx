@@ -25,6 +25,7 @@ interface AdviceBannerProps {
   onDisableTips?: () => void;
   compact?: boolean;
   tight?: boolean;
+  hideAvatar?: boolean;
 }
 
 function getBadgeStyle(
@@ -90,6 +91,7 @@ export const CoachPanel = React.memo(function CoachPanel({
   onApply,
   compact = false,
   tight = false,
+  hideAvatar = false,
 }: AdviceBannerProps) {
   // State 1: Live Coach Advice shown (either Coach auto mode or Hints mode after tapping Ask Coach)
   if (advice) {
@@ -97,11 +99,13 @@ export const CoachPanel = React.memo(function CoachPanel({
     const showBadges = !tight && advice.badges && advice.badges.length > 0;
     return (
       <View style={[styles.wrap, compact && styles.wrapCompact]}>
-        <PlayerAvatar
-          avatarId="coach"
-          size={tight ? 32 : compact ? 36 : 42}
-          badge={compact || tight ? undefined : 'COACH'}
-        />
+        {!hideAvatar && (
+          <PlayerAvatar
+            avatarId="coach"
+            size={tight ? 32 : compact ? 36 : 42}
+            badge={compact || tight ? undefined : 'COACH'}
+          />
+        )}
 
         <View style={[styles.bubble, compact && styles.bubbleCompact, tight && styles.bubbleTight]}>
           <View style={styles.headerRow}>
@@ -166,7 +170,7 @@ export const CoachPanel = React.memo(function CoachPanel({
   if (coachMode === 'hints' && isHumanTurn && !hintRequested) {
     return (
       <View style={[styles.wrap, compact && styles.wrapCompact]}>
-        <PlayerAvatar avatarId="coach" size={tight ? 30 : compact ? 34 : 38} />
+        {!hideAvatar && <PlayerAvatar avatarId="coach" size={tight ? 30 : compact ? 34 : 38} />}
         <View style={[styles.bubble, styles.bubbleCompact, styles.promptRow]}>
           <View style={styles.promptLeft}>
             {lastReview ? (
@@ -204,7 +208,7 @@ export const CoachPanel = React.memo(function CoachPanel({
   if (lastReview && coachMode !== 'challenge') {
     return (
       <View style={[styles.wrap, compact && styles.wrapCompact]}>
-        <PlayerAvatar avatarId="coach" size={tight ? 30 : compact ? 34 : 38} />
+        {!hideAvatar && <PlayerAvatar avatarId="coach" size={tight ? 30 : compact ? 34 : 38} />}
         <View style={[styles.bubble, compact && styles.bubbleCompact, tight && styles.bubbleTight]}>
           <View style={styles.headerRow}>
             <View style={styles.titleWrap}>
