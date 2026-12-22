@@ -20,6 +20,17 @@ cleanup() {
 }
 trap cleanup TERM INT
 
+# Wait for the loopback Auth API before binding nginx on $PORT so Cloud Run's
+# startup probe doesn't mark the container ready (and throttle CPU) before Node listens.
+i=0
+while [ "$i" -lt 40 ]; do
+  if wget -q -T 1 -O /dev/null http://127.0.0.1:8787/api/health 2>/dev/null; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 0.25
+done
+
 # Render nginx template using PORT only (preserve nginx $uri, $host, etc.)
 envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
 
