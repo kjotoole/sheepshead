@@ -649,3 +649,111 @@ test('Double on the Bump tightens AI picking rate and adds coach warning', () =>
   assert.ok(/Double on the Bump/i.test(advice.detail), advice.detail);
   assert.ok(advice.badges?.some((b) => b.label === 'Double on Bump'));
 });
+
+test('Simulation-calibrated chooseBury and chooseLeadCard (5P safe points vs 3P Ace protection + guaranteed-void lead guard)', () => {
+  const players5 = createDefaultPlayers(5, 'hard');
+  const balanced5 = makePersonality('balanced', 'hard');
+
+  // 1. 5P screenshot hand: Bury A♣ & 10♣ (21 safe pts) beats burying 10♣ & 8♣ (10 pts)
+  let s5 = startNewHand({
+    players: players5,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-spades', 'J-spades', 'A-diamonds', '9-diamonds', '7-diamonds', '8-clubs'] as CardId[]).map(getCard),
+        (['Q-clubs', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-hearts', 'J-diamonds'] as CardId[]).map(getCard),
+        (['10-diamonds', 'K-diamonds', '8-diamonds', '7-diamonds', 'K-clubs', '9-clubs'] as CardId[]).map(getCard),
+        (['A-spades', '10-spades', 'K-spades', '9-spades', '8-spades', '7-spades'] as CardId[]).map(getCard),
+        (['A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['A-clubs', '10-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  s5 = applyPickDecision(s5, 0, true);
+  assert.deepEqual(
+    new Set(chooseBury(s5, 0, balanced5, () => 0.5)),
+    new Set(['A-clubs', '10-clubs']),
+  );
+
+  // 2. 5P still avoids throwing away its only callable partner suit for a blind Ace bury
+  let s5Callable = startNewHand({
+    players: players5,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-spades', 'K-spades'] as CardId[]).map(getCard),
+        (['Q-hearts', 'Q-diamonds', 'J-spades', 'J-hearts', 'J-diamonds', '10-diamonds'] as CardId[]).map(getCard),
+        (['K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds', 'A-spades', '9-spades'] as CardId[]).map(getCard),
+        (['8-spades', '7-spades', 'A-hearts', '10-hearts', 'K-hearts', '9-hearts'] as CardId[]).map(getCard),
+        (['8-hearts', '7-hearts', '10-clubs', 'K-clubs', '9-clubs', '8-clubs'] as CardId[]).map(getCard),
+      ],
+      blind: (['A-clubs', '7-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  s5Callable = applyPickDecision(s5Callable, 0, true);
+  // Voiding Spades (10♠ & K♠) + keeping clean 7♣? Wait: holds A♣ so Clubs isn't callable —
+  // Burying 10♠ & K♠ preserves NO partner suit? Wait: Clubs has A♣, so Spades is the callable suit.
+  // So burying A♣ & 10♠ would kill Spades too? No, K♠ stays. Test voiding vs preserving:
+  // Specifically: keeping K♠ (no A♠) keeps Spades callable (35+32 saved vs 52.5 = no forced solo!).
+  const callBury = chooseBury(s5Callable, 0, balanced5, () => 0.5);
+  assert.ok(
+    callBury.includes('A-clubs') && callBury.includes('10-spades'),
+    `Expected burying A♣ & 10♠ to preserve K♠ as callable hold, got ${callBury.join(', ')}`,
+  );
+
+  // 3. 3P Sheepshead still protects a fail Ace when low cards remain in that suit
+  const players3 = createDefaultPlayers(3, 'hard');
+  const balanced3 = makePersonality('balanced', 'hard');
+  let s3 = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: false },
+    dealerSeat: 2,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'J-clubs', 'J-spades', 'A-diamonds', '10-diamonds', 'K-diamonds', 'A-clubs', '10-clubs', '8-clubs'] as CardId[]).map(getCard),
+        (['Q-hearts', 'Q-diamonds', 'J-hearts', 'J-diamonds', '9-diamonds', '8-diamonds', 'A-spades', '10-spades', 'K-spades', '9-spades'] as CardId[]).map(getCard),
+        (['7-diamonds', '8-spades', '7-spades', 'A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts', 'K-clubs'] as CardId[]).map(getCard),
+      ],
+      blind: (['9-clubs', '7-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  s3 = applyPickDecision(s3, 0, true);
+  const bury3 = chooseBury(s3, 0, balanced3, () => 0.5);
+  assert.ok(!bury3.includes('A-clubs'), `3P should keep A♣ when club losers remain, got ${bury3.join(', ')}`);
+  assert.ok(bury3.includes('10-clubs'), `3P should bury 10♣, got ${bury3.join(', ')}`);
+
+  // 4. chooseLeadCard skips leading fail A♣ when fewer than 4 clubs remain unseen in 5P solo
+  let leadRiskState = applyBury(s5, 0, ['10-clubs', '8-clubs']);
+  leadRiskState = applyCallDecision(
+    leadRiskState,
+    0,
+    getCallableOptions(leadRiskState.hands[0], leadRiskState.rules, leadRiskState.buried)[0],
+  );
+  assert.equal(choosePlayCard(leadRiskState, 0, balanced5, () => 0.5), 'Q-spades');
+
+  // 5. On Trick 1 in 5P with unrevealed partner, Picker leads low trump even while holding a safe fail Ace
+  let t1PickerState = startNewHand({
+    players: players5,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'J-spades', 'A-diamonds', '7-diamonds', 'A-spades', '7-clubs'] as CardId[]).map(getCard),
+        (['Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-hearts', 'J-diamonds'] as CardId[]).map(getCard),
+        (['10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', 'A-clubs', '10-clubs'] as CardId[]).map(getCard),
+        (['10-spades', 'K-spades', '9-spades', '8-spades', '7-spades', 'K-clubs'] as CardId[]).map(getCard),
+        (['A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['9-clubs', '8-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  t1PickerState = applyPickDecision(t1PickerState, 0, true);
+  t1PickerState = applyBury(t1PickerState, 0, ['9-clubs', '8-clubs']);
+  const callClubs = getCallableOptions(t1PickerState.hands[0], t1PickerState.rules, t1PickerState.buried).find(
+    (o) => o.type === 'call' && o.suit === 'clubs',
+  )!;
+  t1PickerState = applyCallDecision(t1PickerState, 0, callClubs);
+  assert.equal(choosePlayCard(t1PickerState, 0, balanced5, () => 0.5), '7-diamonds');
+});

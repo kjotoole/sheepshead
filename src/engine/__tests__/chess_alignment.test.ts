@@ -1191,7 +1191,7 @@ test('Coach review gives unambiguous explanations across burying, picking, calli
   const players = createDefaultPlayers(5, 'hard');
   const forbiddenVague = /squeezes out maximum value|slightly sharper|was stronger here|or a key void|Coach preferred|Coach leaned/i;
 
-  // 1. Screenshot bury scenario: A♣ & 10♣ (21 pts) vs recommended 10♣ & 8♣ (10 pts)
+  // 1. Screenshot bury scenario (calibrated): A♣ & 10♣ (21 pts) is best vs 10♣ & 8♣ (10 pts)
   const screenshotHands: CardId[][] = [
     ['Q-spades', 'J-spades', 'A-diamonds', '9-diamonds', '7-diamonds', '8-clubs'],
     ['Q-clubs', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-hearts', 'J-diamonds'],
@@ -1216,12 +1216,24 @@ test('Coach review gives unambiguous explanations across burying, picking, calli
     cardIds: ['A-clubs', '10-clubs'],
   });
   assert.ok(aTenReview);
-  assert.equal(aTenReview.bestActionLabel, 'Bury 10♣ & 8♣');
-  assert.ok(!forbiddenVague.test(aTenReview.coachComment), aTenReview.coachComment);
-  assert.ok(aTenReview.coachComment.includes('21 vs. 10'), aTenReview.coachComment);
-  assert.ok(aTenReview.coachComment.includes('A♣'), aTenReview.coachComment);
-  assert.ok(aTenReview.coachComment.includes('8♣'), aTenReview.coachComment);
-  assert.ok(aTenReview.coachComment.includes('3 ♣ cards left among 4 other players'), aTenReview.coachComment);
+  assert.equal(aTenReview.classification, 'best');
+  assert.equal(aTenReview.bestActionLabel, 'Bury A♣ & 10♣');
+  assert.ok(aTenReview.coachComment.includes('21 safe pts'), aTenReview.coachComment);
+
+  const tenEightReview = evaluateHumanDecision(state, {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['10-clubs', '8-clubs'],
+  });
+  assert.ok(tenEightReview);
+  assert.equal(tenEightReview.bestActionLabel, 'Bury A♣ & 10♣');
+  assert.ok(!forbiddenVague.test(tenEightReview.coachComment), tenEightReview.coachComment);
+  assert.ok(tenEightReview.coachComment.includes('10 pts vs. 21'), tenEightReview.coachComment);
+  assert.ok(tenEightReview.coachComment.includes('A♣'), tenEightReview.coachComment);
+  assert.ok(
+    tenEightReview.coachComment.includes('3 ♣ cards left among 4 other players'),
+    tenEightReview.coachComment,
+  );
 
   // Burying A♣ & 8♣ leaves 10♣ as the highest club in play — must NOT call 10♣ "without the Ace"
   const aEightReview = evaluateHumanDecision(state, {
@@ -1231,8 +1243,27 @@ test('Coach review gives unambiguous explanations across burying, picking, calli
   });
   assert.ok(aEightReview);
   assert.ok(!forbiddenVague.test(aEightReview.coachComment), aEightReview.coachComment);
-  assert.ok(aEightReview.coachComment.includes('10♣ becomes the highest'), aEightReview.coachComment);
+  assert.ok(aEightReview.coachComment.includes('now boss with A♣ buried'), aEightReview.coachComment);
   assert.ok(!aEightReview.coachComment.includes('without the Ace'), aEightReview.coachComment);
+
+  // Leading A♣ when 10♣ & 8♣ are buried warns explicitly about the guaranteed void
+  let leadState = applyBury(state, 0, ['10-clubs', '8-clubs']);
+  leadState = applyCallDecision(
+    leadState,
+    0,
+    getCallableOptions(leadState.hands[0], leadState.rules, leadState.buried)[0],
+  );
+  const leadAceReview = evaluateHumanDecision(leadState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: 'A-clubs',
+  });
+  assert.ok(leadAceReview);
+  assert.equal(leadAceReview.bestActionLabel, 'Play Q♠');
+  assert.ok(
+    leadAceReview.coachComment.includes('3 ♣ cards left among 4 other players'),
+    leadAceReview.coachComment,
+  );
 
   // 2. Burying that leaves no callable partner suit (forcing Go It Alone) vs keeping a callable suit
   const callPreserveHands: CardId[][] = [

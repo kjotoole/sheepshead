@@ -316,15 +316,32 @@ function buildBuryComparisonComment(
     }
   }
 
-  // 6. Fail King / point card left out
+  // 6. Fail Ace / King / point card left out
   if (ptsDiff > 0 && reasons.every((r) => !r.includes('10 pts') && !r.includes('10 points'))) {
     const pKeptHigh = rDiff
-      .filter((c) => !c.isTrump && c.points >= 4 && c.rank !== '10' && remPlayed.some((h) => h.id === c.id))
-      .map(formatCardShort);
+      .filter((c) => !c.isTrump && c.points >= 4 && c.rank !== '10' && remPlayed.some((h) => h.id === c.id));
     if (pKeptHigh.length > 0) {
-      reasons.push(
-        `burying ${pKeptHigh.join(' & ')} banks ${pluralize(ptsDiff, 'more safe pt')} toward 61`,
-      );
+      const highLabels = pKeptHigh.map(formatCardShort).join(' & ');
+      const keptAce = pKeptHigh.find((c) => c.rank === 'A');
+      if (keptAce) {
+        const suit = keptAce.effectiveSuit as FailSuit;
+        const suitSym = keptAce.suit === 'clubs' ? '♣' : keptAce.suit === 'spades' ? '♠' : '♥';
+        const unseenInSuit = 6 - hand.filter((h) => h.effectiveSuit === suit).length;
+        const otherPlayers = stateBefore.rules.playerCount - 1;
+        const voidNote =
+          unseenInSuit === 0
+            ? ` (no other ${getSuitLabel(suit)} remain, so opponents are all void and can trump ${formatCardShort(keptAce)})`
+            : unseenInSuit < otherPlayers
+              ? ` (with only ${pluralize(unseenInSuit, `${suitSym} card`)} left among ${otherPlayers} other players, at least one is void and could trump ${formatCardShort(keptAce)})`
+              : '';
+        reasons.push(
+          `burying ${highLabels} banks ${pluralize(ptsDiff, 'more safe pt')} toward 61 instead of exposing ${formatCardShort(keptAce)}${voidNote}`,
+        );
+      } else {
+        reasons.push(
+          `burying ${highLabels} banks ${pluralize(ptsDiff, 'more safe pt')} toward 61`,
+        );
+      }
     }
   }
 
@@ -594,9 +611,31 @@ function buildPlayComparisonComment(
 
     if (recCard.isTrump && !playedCard.isTrump) {
       if (playedCard.points >= 4) {
-        return `${leadLabel}—leading ${formatCardShort(playedCard)} (${playedCard.points} pts) risks getting trumped, whereas ${bestActionLabel} bleeds opponents' trumps${isPickerSide ? ' to build control for your side' : ''}.`;
+        let voidRiskNote = '';
+        if (playedCard.rank === 'A') {
+          const suit = playedCard.effectiveSuit as FailSuit;
+          const suitSym = playedCard.suit === 'clubs' ? '♣' : playedCard.suit === 'spades' ? '♠' : '♥';
+          const outIds = new Set<CardId>();
+          for (const t of stateBefore.completedTricks) {
+            for (const p of t.plays) outIds.add(p.card.id);
+          }
+          if (seat === stateBefore.pickerSeat) {
+            for (const bc of stateBefore.buried) outIds.add(bc.id);
+          }
+          for (const hc of hand) outIds.add(hc.id);
+          const remainingRanks = (['A', '10', 'K', '9', '8', '7'] as const).filter(
+            (r) => !outIds.has(`${r}-${suit}` as CardId),
+          );
+          const otherPlayers = stateBefore.rules.playerCount - 1;
+          if (remainingRanks.length === 0) {
+            voidRiskNote = ` (all other ${getSuitLabel(suit)} are out, so every opponent can trump it)`;
+          } else if (remainingRanks.length < otherPlayers) {
+            voidRiskNote = ` (only ${pluralize(remainingRanks.length, `${suitSym} card`)} left among ${otherPlayers} other players, so at least one opponent is void)`;
+          }
+        }
+        return `${leadLabel}—leading ${formatCardShort(playedCard)} (${playedCard.points} pts) risks getting trumped${voidRiskNote}, whereas ${formatCardShort(recCard)} bleeds opponents' trumps${isPickerSide ? ' to build control for your side' : ''}.`;
       }
-      return `${leadLabel}—${bestActionLabel} bleeds opponents' trumps${isPickerSide ? ' to protect your side’s fail winners' : ''}, whereas ${formatCardShort(playedCard)} lets them keep trump control.`;
+      return `${leadLabel}—${formatCardShort(recCard)} bleeds opponents' trumps${isPickerSide ? ' to protect your side’s fail winners' : ''}, whereas ${formatCardShort(playedCard)} lets them keep trump control.`;
     }
 
     if (
