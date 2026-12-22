@@ -93,6 +93,7 @@ export interface HouseRules {
   allPassRule: AllPassRule;
   allowCracking: boolean;
   allowCallTen: boolean;
+  allowUnknown: boolean;
   schneiderBonus: boolean;
   noTrickerBonus: boolean;
   doubleOnTheBump: boolean;
@@ -111,6 +112,10 @@ export interface CalledCardInfo {
   suit: FailSuit;
   rank: 'A' | '10';
   cardId: CardId;
+  /** True when calling a void-suit Ace using the Unknown / Card Under house rule */
+  isUnknown?: boolean;
+  /** Picker's face-down card reserved for the first lead of the unknown called suit */
+  underCardId?: CardId;
 }
 
 export type CallOption =
@@ -122,6 +127,8 @@ export type CallOption =
       cardId: CardId;
       label: string;
       description: string;
+      isUnknown?: boolean;
+      underCardId?: CardId;
     }
   | {
       type: 'call-jack-hearts';
@@ -133,6 +140,8 @@ export type CallOption =
 export interface PlayedCard {
   seat: number;
   card: Card;
+  /** True when this card was played as the Picker's face-down Card Under (cannot win the trick) */
+  isCardUnder?: boolean;
 }
 
 export interface Trick {

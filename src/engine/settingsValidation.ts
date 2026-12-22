@@ -173,6 +173,7 @@ export function sanitizeHouseRules(
     allPassRule,
     allowCracking: typeof raw.allowCracking === 'boolean' ? raw.allowCracking : fallback.allowCracking,
     allowCallTen: typeof raw.allowCallTen === 'boolean' ? raw.allowCallTen : fallback.allowCallTen,
+    allowUnknown: typeof raw.allowUnknown === 'boolean' ? raw.allowUnknown : fallback.allowUnknown,
     schneiderBonus: typeof raw.schneiderBonus === 'boolean' ? raw.schneiderBonus : fallback.schneiderBonus,
     noTrickerBonus: typeof raw.noTrickerBonus === 'boolean' ? raw.noTrickerBonus : fallback.noTrickerBonus,
     doubleOnTheBump:

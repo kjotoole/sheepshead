@@ -341,3 +341,45 @@ test('doubleOnTheBump shows in summary, merges live, and keeps legacy snapshots 
   };
   assert.equal(isValidActiveMatchSnapshot(badSnap), false);
 });
+
+test('allowUnknown shows in summary, merges live, validates card-under fields, and defaults legacy snapshots to false', () => {
+  const base = makeSnapshot();
+  const unknownSummary = describeActiveMatch(
+    makeSnapshot({
+      state: {
+        ...base.state,
+        rules: { ...base.state.rules, allowUnknown: true },
+      },
+    }),
+  );
+  assert.equal(unknownSummary.rulesSummary, '5-Player · Called Ace · Leasters · Unknown On');
+
+  const merged = mergeLiveSettingsIntoMatch({
+    matchPlayers: base.state.players,
+    matchRules: base.state.rules,
+    livePlayers: base.state.players,
+    liveRules: { ...base.state.rules, allowUnknown: true },
+    mode: 'solo-bots',
+    localSeats: [0],
+  });
+  assert.equal(merged.coreRulesDiffer, false);
+  assert.equal(merged.rules.allowUnknown, true);
+
+  const legacyRules = { ...base.state.rules } as Record<string, unknown>;
+  delete legacyRules.allowUnknown;
+  const legacySnap = {
+    ...base,
+    state: { ...base.state, rules: legacyRules },
+  };
+  assert.equal(isValidActiveMatchSnapshot(legacySnap), true);
+  assert.equal((legacySnap.state.rules as { allowUnknown?: boolean }).allowUnknown, false);
+
+  const badUnderSnap = {
+    ...base,
+    state: {
+      ...base.state,
+      calledCard: { suit: 'clubs', rank: 'A', cardId: 'A-clubs', isUnknown: true, underCardId: 'not-a-card' },
+    },
+  };
+  assert.equal(isValidActiveMatchSnapshot(badUnderSnap), false);
+});

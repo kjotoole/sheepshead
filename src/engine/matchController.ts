@@ -259,6 +259,7 @@ export class LocalMatchTransport implements MatchTransport {
       this.rules.allPassRule === rules.allPassRule &&
       this.rules.allowCracking === rules.allowCracking &&
       this.rules.allowCallTen === rules.allowCallTen &&
+      this.rules.allowUnknown === rules.allowUnknown &&
       this.rules.schneiderBonus === rules.schneiderBonus &&
       this.rules.noTrickerBonus === rules.noTrickerBonus &&
       this.rules.doubleOnTheBump === rules.doubleOnTheBump;

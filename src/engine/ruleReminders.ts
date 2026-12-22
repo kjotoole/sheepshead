@@ -15,6 +15,7 @@ export const RULE_REMINDER_IDS = [
   'recrack',
   'going-alone',
   'call-ten',
+  'call-unknown',
   'call-jack-hearts',
 ] as const;
 
@@ -57,7 +58,12 @@ export const RULE_REMINDER_CATALOG: readonly RuleReminderMeta[] = [
   {
     id: 'call-ten',
     label: 'Called 10 Partner',
-    description: 'Explain why a 10 is called instead of an Ace when the Picker holds all callable Aces.',
+    description: 'Explain why a 10 is called instead of an Ace when the Picker holds all 3 fail Aces.',
+  },
+  {
+    id: 'call-unknown',
+    label: 'Unknown Call (Card Under)',
+    description: 'Explain calling a void-suit Ace with a face-down Card Under that cannot win that trick.',
   },
   {
     id: 'call-jack-hearts',
@@ -179,6 +185,13 @@ export function resolveActiveRuleReminder({
       isAvailable('call-ten')
     ) {
       return 'call-ten';
+    }
+    if (
+      state.rules.playerCount === 5 &&
+      state.calledCard?.isUnknown &&
+      isAvailable('call-unknown')
+    ) {
+      return 'call-unknown';
     }
     if (
       state.rules.playerCount === 5 &&
@@ -409,8 +422,8 @@ export function getRuleReminderContent(
     case 'call-ten': {
       const calledLabel = state.calledCard ? formatCardShort(state.calledCard.cardId) : 'a 10';
       const holdPhrase = pickerIsYou
-        ? 'you hold the Ace of every fail suit in your hand'
-        : 'they hold the Ace of every fail suit in hand';
+        ? 'you hold all 3 fail Aces (A♣, A♠, A♥)'
+        : 'they hold all 3 fail Aces (A♣, A♠, A♥)';
       return {
         id: 'call-ten',
         kicker: `RARE CALL · CALLED ${calledLabel}`,
@@ -419,7 +432,7 @@ export function getRuleReminderContent(
         rules: [
           {
             label: 'Why a 10?',
-            text: 'When a Picker holds all callable fail Aces (with Call-10 enabled), they may call a 10 instead of going alone.',
+            text: 'When a Picker holds all 3 fail Aces (with Call-10 enabled), they may call a 10 instead of going alone.',
           },
           {
             label: 'Secret Partner',
@@ -431,6 +444,38 @@ export function getRuleReminderContent(
           },
         ],
         tip: `Tip: Watch the called suit closely—remember ${pickerIsYou ? 'you already hold' : `${pickerName} already holds`} that suit's Ace!`,
+        ctaLabel: 'Got It — Play Hand',
+      };
+    }
+
+    case 'call-unknown': {
+      const calledLabel = state.calledCard ? formatCardShort(state.calledCard.cardId) : 'an Ace';
+      const pickerUnder =
+        pickerIsYou && state.calledCard?.underCardId
+          ? formatCardShort(state.calledCard.underCardId)
+          : null;
+      return {
+        id: 'call-unknown',
+        kicker: `HOUSE RULE · UNKNOWN (${calledLabel})`,
+        title: 'Unknown / Card Under',
+        intro: `${formatSubjectVerb(pickerName, 'call', 'calls')} ${calledLabel} as an Unknown because ${pickerIsYou ? 'you are' : 'they are'} void in that fail suit.`,
+        rules: [
+          {
+            label: 'Card Under',
+            text: pickerUnder
+              ? `Your reserved Card Under is ${pickerUnder}. You must hold it until the called suit is led.`
+              : `${formatSubjectVerb(pickerName, 'hold', 'holds')} 1 secret card face-down until the called suit is led.`,
+          },
+          {
+            label: 'Cannot Win That Trick',
+            text: 'When the called suit is first led, the Picker plays the Card Under face-up—it goes "under" and loses the trick (even if trump), though its points still count.',
+          },
+          {
+            label: 'Partner Rule',
+            text: `The holder of ${calledLabel} must still play it when that suit is led and cannot slough it off-suit.`,
+          },
+        ],
+        tip: 'Tip: Defenders can lead the called suit early to force out both the called Ace and the Picker’s Card Under.',
         ctaLabel: 'Got It — Play Hand',
       };
     }

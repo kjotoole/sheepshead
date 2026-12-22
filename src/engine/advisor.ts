@@ -113,7 +113,16 @@ export function getEquivalentLegalPlays(
       ? (state.calledPartnerCardId ?? state.calledCard?.cardId ?? null)
       : null;
 
-  if (targetCard.id === secretRevealCardId) {
+  const pickerUnderCardId: CardId | null =
+    !state.goingAlone &&
+    !state.isLeaster &&
+    !state.calledSuitLed &&
+    seat === state.pickerSeat &&
+    state.calledCard?.isUnknown
+      ? (state.calledCard.underCardId ?? null)
+      : null;
+
+  if (targetCard.id === secretRevealCardId || targetCard.id === pickerUnderCardId) {
     return [targetCard];
   }
 
@@ -154,6 +163,7 @@ export function getEquivalentLegalPlays(
   for (const candidate of legal) {
     if (candidate.id === targetCard.id) continue;
     if (candidate.id === secretRevealCardId) continue;
+    if (candidate.id === pickerUnderCardId) continue;
 
     const candidateBeats =
       !isLeading && currentBest && leadSuit
@@ -347,19 +357,28 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       headline: `Suggested Call: ${opt.label}`,
       detail:
         opt.type === 'call'
-          ? `Calling ${formatCardShort(opt.cardId)} pairs you with a strong fail ${opt.rank === '10' ? '10' : 'Ace'} and helps clear your ${formatSuitWithSymbol(opt.suit)} hold card cleanly.`
+          ? opt.isUnknown
+            ? `Void in ${formatSuitWithSymbol(opt.suit)}—call ${formatCardShort(opt.cardId)} (Unknown) and put ${opt.underCardId ? formatCardShort(opt.underCardId) : 'a low card'} face-down as your Card Under.`
+            : `Calling ${formatCardShort(opt.cardId)} pairs you with a strong fail ${opt.rank === '10' ? '10' : 'Ace'} and helps clear your ${formatSuitWithSymbol(opt.suit)} hold card cleanly.`
           : 'Calling up J♥ gives you a high-trump partner.',
       badges:
         opt.type === 'call'
-          ? [{ label: formatCardShort(opt.cardId), tone: opt.suit }]
+          ? [
+              { label: formatCardShort(opt.cardId), tone: opt.suit },
+              ...(opt.isUnknown && opt.underCardId
+                ? [{ label: `Under: ${formatCardShort(opt.underCardId)}`, tone: 'neutral' as const }]
+                : []),
+            ]
           : [{ label: 'J♥', tone: 'hearts' }],
       recommendedAction: { type: 'call', option: opt },
       highlightedCardIds:
         opt.type === 'call'
-          ? hand.filter((c) => c.effectiveSuit === opt.suit).map((c) => c.id)
+          ? opt.isUnknown && opt.underCardId
+            ? [opt.underCardId]
+            : hand.filter((c) => c.effectiveSuit === opt.suit).map((c) => c.id)
           : [],
       confidence: 'strong',
-      tacticTag: 'Partner Call',
+      tacticTag: opt.type === 'call' && opt.isUnknown ? 'Unknown Call' : 'Partner Call',
       coachMood: 'encouraging',
     };
   }
@@ -399,9 +418,13 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       return {
         headline: `Forced Play: ${formatCardShort(card)}`,
         detail:
-          state.calledCard && card.id === state.calledCard.cardId
-            ? `You must play the called ${state.calledCard.rank === '10' ? '10' : 'Ace'} on the first lead of its suit.`
-            : 'This is your only legal play under Sheepshead follow-suit rules.',
+          state.calledCard?.isUnknown &&
+          state.pickerSeat === seat &&
+          card.id === state.calledCard.underCardId
+            ? `You must play your Card Under (${formatCardShort(card)}) on the first lead of ${formatSuitWithSymbol(state.calledCard.suit)}—it goes under and cannot win the trick.`
+            : state.calledCard && card.id === state.calledCard.cardId
+              ? `You must play the called ${state.calledCard.rank === '10' ? '10' : 'Ace'} on the first lead of its suit.`
+              : 'This is your only legal play under Sheepshead follow-suit rules.',
         recommendedAction: { type: 'play', cardId: recommendedId },
         highlightedCardIds: [recommendedId],
         confidence: 'strong',

@@ -302,3 +302,32 @@ test('sanitizeRuleReminderIds and validatePersistedSettings keep showLeasterRule
   // All IDs in RULE_REMINDER_IDS are valid
   assert.deepEqual(sanitizeRuleReminderIds([...RULE_REMINDER_IDS]), [...RULE_REMINDER_IDS]);
 });
+
+test('resolveActiveRuleReminder triggers call-unknown at start of trick 1', () => {
+  const unknownState = makeBaseState({
+    phase: 'playing',
+    pickerSeat: 0,
+    goingAlone: false,
+    calledCard: {
+      suit: 'hearts',
+      rank: 'A',
+      cardId: 'A-hearts',
+      isUnknown: true,
+      underCardId: '7-diamonds',
+    },
+    calledPartnerCardId: 'A-hearts',
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: unknownState,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'call-unknown',
+  );
+  const content = getRuleReminderContent('call-unknown', unknownState);
+  assert.ok(/Unknown/.test(content.title));
+  assert.ok(/7♦/.test(content.rules[0].text));
+  assert.ok(!/7♦/.test(getRuleReminderContent('call-unknown', { ...unknownState, pickerSeat: 2 }).rules[0].text));
+});

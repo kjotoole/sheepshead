@@ -39,6 +39,7 @@ export const DEFAULT_HOUSE_RULES: HouseRules = {
   allPassRule: 'leasters',
   allowCracking: false,
   allowCallTen: true,
+  allowUnknown: false,
   schneiderBonus: true,
   noTrickerBonus: true,
   doubleOnTheBump: false,
@@ -91,14 +92,15 @@ export function compareCardsInTrick(
 export function getTrickWinningPlay(trick: Trick): PlayedCard | null {
   if (trick.plays.length === 0) return null;
   const leadSuit = trick.leadEffectiveSuit ?? trick.plays[0].card.effectiveSuit;
-  let best = trick.plays[0];
-  for (let i = 1; i < trick.plays.length; i++) {
+  let best: PlayedCard | null = null;
+  for (let i = 0; i < trick.plays.length; i++) {
     const play = trick.plays[i];
-    if (compareCardsInTrick(play.card, best.card, leadSuit) > 0) {
+    if (play.isCardUnder) continue;
+    if (!best || compareCardsInTrick(play.card, best.card, leadSuit) > 0) {
       best = play;
     }
   }
-  return best;
+  return best ?? trick.plays[0];
 }
 
 export function createEmptyTrick(number: number, leadSeat: number): Trick {
@@ -222,7 +224,8 @@ export function getCallableOptions(
   }
 
   if (rules.partnerRule === 'jack-of-diamonds') {
-    const hasJackDiamonds = hand.some((c) => c.id === 'J-diamonds');
+    const hasJackDiamonds =
+      hand.some((c) => c.id === 'J-diamonds') || buried.some((c) => c.id === 'J-diamonds');
     const hasJackHearts =
       hand.some((c) => c.id === 'J-hearts') || buried.some((c) => c.id === 'J-hearts');
     if (hasJackDiamonds && !hasJackHearts) {
@@ -258,21 +261,48 @@ export function getCallableOptions(
     }
   }
 
-  // Fallback: if no fail Ace is callable and Call-10 is enabled, allow calling a 10
-  if (options.length === 0 && rules.allowCallTen) {
+  const holdsAllThreeFailAces = FAIL_SUITS.every(
+    (suit) =>
+      hand.some((c) => c.id === ACE_CARD_IDS[suit]) ||
+      buried.some((c) => c.id === ACE_CARD_IDS[suit]),
+  );
+
+  // Call-10 fallback: ONLY allowed when picker holds ALL 3 fail Aces (hand + bury)
+  if (options.length === 0 && rules.allowCallTen && holdsAllThreeFailAces) {
     for (const suit of FAIL_SUITS) {
       const aceId = ACE_CARD_IDS[suit];
       const tenId = TEN_CARD_IDS[suit];
-      const hasAce = hand.some((c) => c.id === aceId);
+      const hasAceInHand = hand.some((c) => c.id === aceId);
       const hasTen = hand.some((c) => c.id === tenId) || buried.some((c) => c.id === tenId);
-      if (hasAce && !hasTen) {
+      if (hasAceInHand && !hasTen) {
         options.push({
           type: 'call',
           suit,
           rank: '10',
           cardId: tenId,
           label: `Call 10${SUIT_SYMBOLS[suit]}`,
-          description: `You hold all callable Aces—call the 10 of ${SUIT_NAMES[suit]} as your partner.`,
+          description: `You hold all 3 fail Aces—call the 10 of ${SUIT_NAMES[suit]} as your partner.`,
+        });
+      }
+    }
+  }
+
+  // Unknown / Card Under house rule: when picker does NOT hold all 3 fail Aces and has no standard callable Ace,
+  // allow calling an Ace of a fail suit they are void in by placing 1 card face-down as their Card Under.
+  if (options.length === 0 && rules.allowUnknown && !holdsAllThreeFailAces) {
+    for (const suit of FAIL_SUITS) {
+      const aceId = ACE_CARD_IDS[suit];
+      const hasAce = hand.some((c) => c.id === aceId) || buried.some((c) => c.id === aceId);
+      const hasFailInSuit = hand.some((c) => c.effectiveSuit === suit);
+      if (!hasAce && !hasFailInSuit) {
+        options.push({
+          type: 'call',
+          suit,
+          rank: 'A',
+          cardId: aceId,
+          isUnknown: true,
+          label: `Call A${SUIT_SYMBOLS[suit]} (Unknown)`,
+          description: `Void in ${SUIT_NAMES[suit]} — call A${SUIT_SYMBOLS[suit]} and place 1 card face-down as your Card Under.`,
         });
       }
     }
@@ -287,7 +317,7 @@ export function getCallableOptions(
   return options;
 }
 
-export type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner';
+export type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner' | 'holding-both-jacks';
 
 export interface BuryGoAloneWarning {
   forcesGoAlone: boolean;
@@ -296,10 +326,89 @@ export interface BuryGoAloneWarning {
   canAvoidGoAlone: boolean;
 }
 
+export interface ForcedGoAloneHandAnalysis {
+  forcesGoAlone: boolean;
+  reason: BuryGoAloneReason | null;
+  holdsAllThreeFailAces: boolean;
+  hasBothJacks: boolean;
+  canUseUnknownRule: boolean;
+  canUseCallTenRule: boolean;
+}
+
 /**
- * Checks whether burying `buryCardIds` from `hand` in 5-player Called Ace mode
- * leaves the picker with no callable partner (often because no fail cards remain),
- * forcing them to Go It Alone (1 vs. 4, 4x stakes).
+ * Checks a post-pick (pre-bury) hand in 5-player mode (both Called Ace and Jack of Diamonds)
+ * to determine whether the picker is forced to Go It Alone regardless of which 2 cards they bury.
+ */
+export function analyzeHandForcedGoAlone(
+  hand: readonly Card[],
+  rules: HouseRules,
+): ForcedGoAloneHandAnalysis {
+  if (rules.playerCount !== 5) {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      holdsAllThreeFailAces: false,
+      hasBothJacks: false,
+      canUseUnknownRule: false,
+      canUseCallTenRule: false,
+    };
+  }
+
+  if (rules.partnerRule === 'jack-of-diamonds') {
+    const hasJD = hand.some((c) => c.id === 'J-diamonds');
+    const hasJH = hand.some((c) => c.id === 'J-hearts');
+    const hasBothJacks = hasJD && hasJH;
+    return {
+      forcesGoAlone: hasBothJacks,
+      reason: hasBothJacks ? 'holding-both-jacks' : null,
+      holdsAllThreeFailAces: false,
+      hasBothJacks,
+      canUseUnknownRule: false,
+      canUseCallTenRule: false,
+    };
+  }
+
+  const initialFailCount = hand.filter((c) => !c.isTrump).length;
+  const holdsAllThreeFailAces = FAIL_SUITS.every((s) =>
+    hand.some((c) => c.id === ACE_CARD_IDS[s]),
+  );
+
+  for (let i = 0; i < hand.length; i++) {
+    for (let j = i + 1; j < hand.length; j++) {
+      const buried = [hand[i], hand[j]];
+      const remaining = hand.filter((_, idx) => idx !== i && idx !== j);
+      if (getCallableOptions(remaining, rules, buried).some((opt) => opt.type !== 'alone')) {
+        return {
+          forcesGoAlone: false,
+          reason: null,
+          holdsAllThreeFailAces,
+          hasBothJacks: false,
+          canUseUnknownRule: false,
+          canUseCallTenRule: false,
+        };
+      }
+    }
+  }
+
+  const canUseUnknownRule = !rules.allowUnknown && !holdsAllThreeFailAces;
+  const canUseCallTenRule =
+    !rules.allowCallTen &&
+    holdsAllThreeFailAces &&
+    FAIL_SUITS.some((s) => !hand.some((c) => c.id === TEN_CARD_IDS[s]));
+
+  return {
+    forcesGoAlone: true,
+    reason: initialFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
+    holdsAllThreeFailAces,
+    hasBothJacks: false,
+    canUseUnknownRule,
+    canUseCallTenRule,
+  };
+}
+
+/**
+ * Checks whether burying `buryCardIds` from `hand` in 5-player mode (Called Ace or Jack of Diamonds)
+ * leaves the picker with no callable partner, forcing them to Go It Alone (1 vs. 4, 4x stakes).
  */
 export function analyzeBuryGoAloneWarning(
   hand: readonly Card[],
@@ -308,7 +417,7 @@ export function analyzeBuryGoAloneWarning(
 ): BuryGoAloneWarning {
   const initialFailCount = hand.filter((c) => !c.isTrump).length;
 
-  if (rules.playerCount !== 5 || rules.partnerRule !== 'called-ace') {
+  if (rules.playerCount !== 5) {
     return {
       forcesGoAlone: false,
       reason: null,
@@ -347,6 +456,26 @@ export function analyzeBuryGoAloneWarning(
   }
 
   const remainingFailCount = remaining.filter((c) => !c.isTrump).length;
+
+  if (rules.partnerRule === 'jack-of-diamonds') {
+    const hasJD = hand.some((c) => c.id === 'J-diamonds');
+    const hasJH = hand.some((c) => c.id === 'J-hearts');
+    if (hasJD && hasJH) {
+      return {
+        forcesGoAlone: true,
+        reason: 'holding-both-jacks',
+        remainingFailCount,
+        canAvoidGoAlone: false,
+      };
+    }
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      remainingFailCount,
+      canAvoidGoAlone: true,
+    };
+  }
+
   const hasCallablePartner = getCallableOptions(remaining, rules, buried).some(
     (opt) => opt.type !== 'alone',
   );
@@ -639,7 +768,13 @@ export function applyCallDecision(
     );
   }
 
-  // Standard Called Ace (or Called 10)
+  // Standard Called Ace (or Called 10 / Unknown)
+  if (option.isUnknown) {
+    if (!option.underCardId || !state.hands[seat].some((c) => c.id === option.underCardId)) {
+      throw new Error(`Unknown call ${option.label} requires a valid Card Under from hand`);
+    }
+  }
+
   const partnerSeat = state.hands.findIndex(
     (h, idx) => idx !== seat && h.some((c) => c.id === option.cardId),
   );
@@ -647,6 +782,9 @@ export function applyCallDecision(
     suit: option.suit,
     rank: option.rank,
     cardId: option.cardId,
+    ...(option.isUnknown
+      ? { isUnknown: true, underCardId: option.underCardId }
+      : {}),
   };
 
   return beginPostCallPhase(
@@ -660,7 +798,9 @@ export function applyCallDecision(
       actionLog: appendLog(
         state.actionLog,
         makeLog(
-          `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(option.cardId)} (${SUIT_NAMES[option.suit]}).`,
+          option.isUnknown
+            ? `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(option.cardId)} (${SUIT_NAMES[option.suit]}) — Unknown (card under).`
+            : `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(option.cardId)} (${SUIT_NAMES[option.suit]}).`,
           seat,
           'highlight',
         ),
@@ -859,19 +999,46 @@ function evaluateLegalPlays(
     }
   }
 
-  // Step 3: Picker hold-card constraint
+  // Step 3: Picker hold-card / Card Under constraint
   if (isPickerWithCalled && called) {
-    const holdCards = hand.filter((c) => c.effectiveSuit === called.suit);
-    if (!isLeading && leadSuit !== called.suit && holdCards.length === 1) {
-      // Cannot slough the last hold card off-suit if another legal card exists
-      const holdCard = holdCards[0];
-      const withoutHold = candidates.filter((c) => c.id !== holdCard.id);
-      if (withoutHold.length > 0) {
-        if (collectReasons && candidates.some((c) => c.id === holdCard.id)) {
-          reasons[holdCard.id] =
-            `Must keep last ${calledSuitLabel} hold card for called ${calledShort}.`;
+    if (called.isUnknown && called.underCardId) {
+      const underCard = hand.find((c) => c.id === called.underCardId);
+      if (underCard) {
+        if (!isLeading && leadSuit === called.suit) {
+          // Called suit was led -> Picker MUST play their face-down Card Under
+          if (collectReasons) {
+            for (const card of hand) {
+              if (card.id !== underCard.id) {
+                reasons[card.id] =
+                  `Must play your Card Under (${formatCardShort(underCard)}) when ${calledSuitLabel} is led.`;
+              }
+            }
+          }
+          return { legal: [underCard], reasons };
         }
-        candidates = withoutHold;
+        // Any other lead (or leading) -> Picker cannot play Card Under while another legal card exists
+        const withoutUnder = candidates.filter((c) => c.id !== underCard.id);
+        if (withoutUnder.length > 0) {
+          if (collectReasons && candidates.some((c) => c.id === underCard.id)) {
+            reasons[underCard.id] =
+              `Reserved face-down as your Card Under for called ${calledShort}.`;
+          }
+          candidates = withoutUnder;
+        }
+      }
+    } else {
+      const holdCards = hand.filter((c) => c.effectiveSuit === called.suit);
+      if (!isLeading && leadSuit !== called.suit && holdCards.length === 1) {
+        // Cannot slough the last hold card off-suit if another legal card exists
+        const holdCard = holdCards[0];
+        const withoutHold = candidates.filter((c) => c.id !== holdCard.id);
+        if (withoutHold.length > 0) {
+          if (collectReasons && candidates.some((c) => c.id === holdCard.id)) {
+            reasons[holdCard.id] =
+              `Must keep last ${calledSuitLabel} hold card for called ${calledShort}.`;
+          }
+          candidates = withoutHold;
+        }
       }
     }
   }
@@ -935,10 +1102,24 @@ export function applyPlayCard(
     ? card.effectiveSuit
     : state.currentTrick.leadEffectiveSuit;
 
+  const isCardUnder = Boolean(
+    !state.goingAlone &&
+      !state.isLeaster &&
+      state.calledCard?.isUnknown &&
+      !state.calledSuitLed &&
+      seat === state.pickerSeat &&
+      card.id === state.calledCard.underCardId &&
+      !isLead &&
+      leadEffectiveSuit === state.calledCard.suit,
+  );
+
   const updatedTrick: Trick = {
     ...state.currentTrick,
     leadEffectiveSuit,
-    plays: [...state.currentTrick.plays, { seat, card }],
+    plays: [
+      ...state.currentTrick.plays,
+      isCardUnder ? { seat, card, isCardUnder: true } : { seat, card },
+    ],
     points: state.currentTrick.points + card.points,
   };
 

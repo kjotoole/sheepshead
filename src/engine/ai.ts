@@ -457,6 +457,8 @@ export function chooseBury(
         let callableAceCount = 0;
         let hasCleanHold = false;
         let callableTenCount = 0;
+        let callableUnknownCount = 0;
+        const holdsAllThreeFailAces = hasAce[0] && hasAce[1] && hasAce[2];
 
         for (let s = 0; s < 3; s++) {
           if (remBySuit[s] > 0 && !hasAce[s]) {
@@ -469,15 +471,24 @@ export function chooseBury(
               if (remLow === 1) hasCleanHold = true;
             }
           }
-          if (remAceBySuit[s] && !hasTen[s]) {
+          if (holdsAllThreeFailAces && remAceBySuit[s] && !hasTen[s]) {
             callableTenCount++;
+          }
+          if (!holdsAllThreeFailAces && !hasAce[s] && remBySuit[s] === 0) {
+            callableUnknownCount++;
           }
         }
 
         const totalCallable =
-          callableAceCount + (callableAceCount === 0 && state.rules.allowCallTen ? callableTenCount : 0);
+          callableAceCount +
+          (callableAceCount === 0 && holdsAllThreeFailAces && state.rules.allowCallTen
+            ? callableTenCount
+            : 0) +
+          (callableAceCount === 0 && !holdsAllThreeFailAces && state.rules.allowUnknown
+            ? callableUnknownCount
+            : 0);
         if (totalCallable === 0) {
-          score -= wantsAlone ? 4 : 32;
+          score -= wantsAlone ? 4 : 95;
         } else if (hasCleanHold) {
           score += 9;
         }
@@ -497,6 +508,25 @@ export function chooseBury(
   }
 
   return bestPair;
+}
+
+/**
+ * Picks the safest low-value card in `hand` to place face-down as the Picker's
+ * Card Under for an Unknown Ace call.
+ */
+export function chooseUnderCard(hand: readonly Card[]): CardId {
+  const scored = [...hand].sort((a, b) => {
+    // Prefer expendable non-Ace fail cards first, then low trumps; avoid Queens, Jacks, and fail Aces
+    const penalty = (c: Card): number => {
+      if (!c.isTrump && c.rank === 'A') return 120;
+      if (!c.isTrump) return c.points * 3;
+      if (c.trumpOrder >= 11) return 200 + c.trumpOrder; // Queens
+      if (c.trumpOrder >= 7) return 140 + c.trumpOrder; // Jacks
+      return 30 + c.points * 4 + c.trumpOrder; // Diamonds (lowest first: 7♦, 8♦, 9♦, K♦, 10♦, A♦)
+    };
+    return penalty(a) - penalty(b);
+  });
+  return scored[0].id;
 }
 
 export function chooseCallOption(
@@ -584,6 +614,12 @@ export function chooseCallOption(
       bestScore = score;
       bestOpt = opt;
     }
+  }
+  if (bestOpt.type === 'call' && bestOpt.isUnknown) {
+    return {
+      ...bestOpt,
+      underCardId: chooseUnderCard(hand),
+    };
   }
   return bestOpt;
 }

@@ -40,6 +40,7 @@ import {
   chooseBury,
   chooseCallOption,
   choosePlayCard,
+  chooseUnderCard,
   decideCrack,
   decidePick,
   makePersonality,
@@ -68,7 +69,7 @@ import {
   resolveActiveRuleReminder,
   RuleReminderId,
 } from '../engine/ruleReminders';
-import { countPoints, formatCardShort, getCard } from '../engine/cards';
+import { countPoints, formatCardShort, getCard, SUIT_NAMES } from '../engine/cards';
 import {
   formatContractStatusAction,
   formatSubjectVerb,
@@ -88,6 +89,7 @@ import {
 import { createPlayerView, GameAction, getPlayerHandSlots } from '../engine/protocol';
 import {
   analyzeBuryGoAloneWarning,
+  analyzeHandForcedGoAlone,
   getCallableOptions,
   getForcedSoloCallOption,
 } from '../engine/rules';
@@ -149,6 +151,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   roleIndicator,
   goingAlone,
   partnerRevealed,
+  isCardUnder = false,
   canToggleSuspect,
   onToggleSuspect,
   blockBackdropPress = false,
@@ -167,6 +170,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   roleIndicator: SeatRoleIndicator;
   goingAlone: boolean;
   partnerRevealed: boolean;
+  isCardUnder?: boolean;
   canToggleSuspect: boolean;
   onToggleSuspect?: (seat: number) => void;
   blockBackdropPress?: boolean;
@@ -259,7 +263,13 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
         {playerName}
       </Text>
       <View style={[styles.trickRoleSlot, compact && styles.trickRoleSlotCompact]}>
-        {roleBadge}
+        {isCardUnder ? (
+          <View style={styles.cardUnderBadge}>
+            <Text style={styles.cardUnderBadgeText}>UNDER</Text>
+          </View>
+        ) : (
+          roleBadge
+        )}
       </View>
     </>
   );
@@ -527,6 +537,9 @@ function PlayTable({
   const [handoffTick, setHandoffTick] = useState(0);
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingSoloBuryIds, setPendingSoloBuryIds] = useState<[CardId, CardId] | null>(null);
+  const [dismissedForcedAloneKey, setDismissedForcedAloneKey] = useState<string | null>(null);
+  const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
+  const [selectedUnderCardId, setSelectedUnderCardId] = useState<CardId | null>(null);
   const [dismissedReminderKeys, setDismissedReminderKeys] = useState<string[]>([]);
   const [suspectsState, setSuspectsState] = useState<{
     handNumber: number;
@@ -1022,6 +1035,31 @@ function PlayTable({
     pendingHandoffSeat === null &&
     Boolean(state.players[viewerSeat]?.isHuman);
 
+  const forcedGoAloneKey = `${state.handNumber}:${viewerSeat}`;
+  const forcedGoAloneAfterPick = useMemo(() => {
+    if (!isHumanTurn || autoPlay || state.phase !== 'burying') {
+      return null;
+    }
+    return analyzeHandForcedGoAlone(state.hands[viewerSeat] ?? [], state.rules);
+  }, [isHumanTurn, autoPlay, state.phase, state.hands, viewerSeat, state.rules]);
+
+  const showForcedAlonePickBanner = Boolean(
+    forcedGoAloneAfterPick?.forcesGoAlone &&
+      dismissedForcedAloneKey !== forcedGoAloneKey,
+  );
+
+  const activePendingUnknownOption =
+    state.phase === 'calling' && isHumanTurn && pendingUnknownOption?.type === 'call'
+      ? pendingUnknownOption
+      : null;
+
+  const activeSelectedUnderCardId =
+    activePendingUnknownOption &&
+    selectedUnderCardId &&
+    (state.hands[viewerSeat] ?? []).some((c) => c.id === selectedUnderCardId)
+      ? selectedUnderCardId
+      : null;
+
   const selectedBuryWarning = useMemo(() => {
     if (
       !isHumanTurn ||
@@ -1359,6 +1397,7 @@ function PlayTable({
         playSound('pass', { pitchJitter: 0.05 });
       }
       setSelectedBuryIds([]);
+      setDismissedForcedAloneKey(null);
       dispatchAction({ type: 'pick', seat: viewerSeat, pick }, true);
     },
     [transport, dispatchAction, viewerSeat],
@@ -1381,6 +1420,8 @@ function PlayTable({
       triggerMediumHaptic();
       setSelectedBuryIds([]);
       setPendingSoloBuryIds(null);
+      setPendingUnknownOption(null);
+      setSelectedUnderCardId(null);
       const afterBury = dispatchAction({ type: 'bury', seat: viewerSeat, cardIds: pair }, true);
       const forcedAlone = getForcedSoloCallOption(afterBury, viewerSeat);
       if (forcedAlone) {
@@ -1455,8 +1496,18 @@ function PlayTable({
     (opt: CallOption) => {
       const cur = transport.getState();
       if (cur.phase !== 'calling' || cur.pickerSeat !== viewerSeat) return;
+      if (opt.type === 'call' && opt.isUnknown && !opt.underCardId) {
+        triggerLightHaptic();
+        playSound('select', { pitchJitter: 0.05 });
+        const hand = cur.hands[viewerSeat] ?? [];
+        setPendingUnknownOption(opt);
+        setSelectedUnderCardId(hand.length > 0 ? chooseUnderCard(hand) : null);
+        return;
+      }
       triggerMediumHaptic();
       playSound(opt.type === 'alone' ? 'trumpSlam' : 'select', { volumeScale: 0.8 });
+      setPendingUnknownOption(null);
+      setSelectedUnderCardId(null);
       if (opt.type === 'alone') {
         dismissReminderForHand(cur.handNumber, 'going-alone');
       }
@@ -1464,6 +1515,26 @@ function PlayTable({
     },
     [transport, dispatchAction, viewerSeat, dismissReminderForHand],
   );
+
+  const handleConfirmUnknownCall = useCallback(() => {
+    if (
+      !activePendingUnknownOption ||
+      activePendingUnknownOption.type !== 'call' ||
+      !activeSelectedUnderCardId
+    ) {
+      return;
+    }
+    handleCallOption({
+      ...activePendingUnknownOption,
+      underCardId: activeSelectedUnderCardId,
+    });
+  }, [activePendingUnknownOption, activeSelectedUnderCardId, handleCallOption]);
+
+  const handleCancelUnknownCall = useCallback(() => {
+    triggerLightHaptic();
+    setPendingUnknownOption(null);
+    setSelectedUnderCardId(null);
+  }, []);
 
   const handleCrack = useCallback(
     (crack: boolean) => {
@@ -1500,11 +1571,23 @@ function PlayTable({
       if (autoPlay || !isHumanTurn) return;
       if (state.phase === 'burying') {
         handleToggleBuryCard(cardId);
+      } else if (state.phase === 'calling' && activePendingUnknownOption) {
+        triggerLightHaptic();
+        playSound('select', { pitchJitter: 0.06 });
+        setSelectedUnderCardId(cardId);
       } else if (state.phase === 'playing' && view.legalPlayIds.has(cardId)) {
         handlePlayCard(cardId);
       }
     },
-    [autoPlay, isHumanTurn, state.phase, view.legalPlayIds, handleToggleBuryCard, handlePlayCard],
+    [
+      autoPlay,
+      isHumanTurn,
+      state.phase,
+      activePendingUnknownOption,
+      view.legalPlayIds,
+      handleToggleBuryCard,
+      handlePlayCard,
+    ],
   );
 
   const handleApplyAdvice = useCallback(() => {
@@ -1532,6 +1615,9 @@ function PlayTable({
     triggerMediumHaptic();
     setSelectedBuryIds([]);
     setPendingSoloBuryIds(null);
+    setDismissedForcedAloneKey(null);
+    setPendingUnknownOption(null);
+    setSelectedUnderCardId(null);
     setDismissedReminderKeys([]);
     dispatchAction({ type: 'start-next-hand' });
   }, [dispatchAction]);
@@ -2016,7 +2102,9 @@ function PlayTable({
     if (state.goingAlone) {
       parts.push(formatContractStatusAction(pickerName, 'alone'));
     } else if (state.calledCard) {
-      parts.push(`Partner: ${formatCardShort(state.calledCard.cardId)}`);
+      parts.push(
+        `Partner: ${formatCardShort(state.calledCard.cardId)}${state.calledCard.isUnknown ? ' (Unknown)' : ''}`,
+      );
     } else if (state.calledPartnerCardId) {
       parts.push(`Partner: ${formatCardShort(state.calledPartnerCardId)}`);
     } else if (state.phase === 'burying') {
@@ -2048,7 +2136,9 @@ function PlayTable({
     if (state.goingAlone) {
       parts.push('Solo');
     } else if (state.calledCard) {
-      parts.push(formatCardShort(state.calledCard.cardId));
+      parts.push(
+        `${formatCardShort(state.calledCard.cardId)}${state.calledCard.isUnknown ? ' (U)' : ''}`,
+      );
     } else if (state.calledPartnerCardId) {
       parts.push(formatCardShort(state.calledPartnerCardId));
     } else if (state.phase === 'burying') {
@@ -2074,7 +2164,9 @@ function PlayTable({
     pendingHandoffSeat === null &&
     !autoPlay &&
     isHumanTurn &&
-    (state.phase === 'burying' || state.phase === 'playing');
+    (state.phase === 'burying' ||
+      state.phase === 'playing' ||
+      (state.phase === 'calling' && activePendingUnknownOption !== null));
 
   const coachPillLabel =
     settings.coachMode === 'coach'
@@ -2636,12 +2728,56 @@ function PlayTable({
                 {state.phase === 'burying' &&
                   isHumanTurn &&
                   !autoPlay &&
+                  showForcedAlonePickBanner &&
+                  forcedGoAloneAfterPick && (
+                    <View style={styles.forcedAloneBanner}>
+                      <View style={styles.forcedAloneBannerCopy}>
+                        <Text style={styles.forcedAloneBannerTitle}>
+                          {forcedGoAloneAfterPick.reason === 'holding-both-jacks'
+                            ? '⚠️ Must Go It Alone (Hold J♦ & J♥)'
+                            : forcedGoAloneAfterPick.reason === 'no-fail-cards'
+                              ? '⚠️ All Trump — Must Go It Alone (4x)'
+                              : '⚠️ No Callable Partner — Must Go It Alone (4x)'}
+                        </Text>
+                        <Text style={styles.forcedAloneBannerSub}>
+                          {forcedGoAloneAfterPick.reason === 'holding-both-jacks'
+                            ? 'You hold both J♦ and J♥, so there is no partner to call up regardless of your bury.'
+                            : forcedGoAloneAfterPick.canUseCallTenRule
+                              ? 'You hold all 3 fail Aces and Call-10 is off, so you must play 1 vs. 4. Enable Call-10 in Settings for next time.'
+                              : forcedGoAloneAfterPick.canUseUnknownRule
+                                ? 'No Ace is callable in this hand (Call-10 requires all 3 fail Aces). You must play 1 vs. 4, or enable Call Unknown in Settings.'
+                                : 'No partner card is callable from this hand regardless of which 2 cards you bury.'}
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => {
+                          triggerLightHaptic();
+                          setDismissedForcedAloneKey(forcedGoAloneKey);
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Dismiss forced solo warning"
+                        style={({ pressed }) => [
+                          styles.forcedAloneDismissBtn,
+                          pressed && { opacity: 0.7 },
+                        ]}
+                      >
+                        <Text style={styles.forcedAloneDismissText}>Dismiss</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                {state.phase === 'burying' &&
+                  isHumanTurn &&
+                  !autoPlay &&
+                  !showForcedAlonePickBanner &&
                   selectedBuryWarning?.forcesGoAlone && (
                     <View style={styles.soloBuryWarnPill}>
                       <Text style={styles.soloBuryWarnText}>
-                        {selectedBuryWarning.reason === 'no-fail-cards'
-                          ? '⚠️ No fail cards left — Going It Alone (4x)'
-                          : '⚠️ No callable partner — Going It Alone (4x)'}
+                        {selectedBuryWarning.reason === 'holding-both-jacks'
+                          ? '⚠️ Hold J♦ & J♥ — Going It Alone (4x)'
+                          : selectedBuryWarning.reason === 'no-fail-cards'
+                            ? '⚠️ No fail cards left — Going It Alone (4x)'
+                            : '⚠️ No callable partner — Going It Alone (4x)'}
                       </Text>
                     </View>
                   )}
@@ -2650,13 +2786,17 @@ function PlayTable({
                     ? state.phase === 'burying'
                       ? `Tap 2 cards in your hand to bury (${selectedBuryIds.length}/2 selected). Buried points count for you!`
                       : state.phase === 'calling'
-                        ? callOptions.some((o) => o.type === 'call-jack-hearts')
-                          ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
-                          : callOptions.some((o) => o.type === 'call' && o.rank === '10')
-                            ? 'Choose a fail 10 to call as your secret partner, or Go It Alone!'
-                            : callOptions.some((o) => o.type === 'call')
-                              ? 'Choose a fail Ace to call as your secret partner, or Go It Alone!'
-                              : 'No partner card is callable — Go It Alone for 4x stakes!'
+                        ? activePendingUnknownOption
+                          ? `Tap 1 card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknownOption.cardId)} (loses when ${SUIT_NAMES[activePendingUnknownOption.suit]} is led).`
+                          : callOptions.some((o) => o.type === 'call-jack-hearts')
+                            ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
+                            : callOptions.some((o) => o.type === 'call' && o.rank === '10')
+                              ? 'You hold all 3 fail Aces — call a fail 10 as your secret partner, or Go It Alone!'
+                              : callOptions.some((o) => o.type === 'call' && o.isUnknown)
+                                ? 'Void in an unheld fail Ace — call an Unknown Ace (Card Under), or Go It Alone!'
+                                : callOptions.some((o) => o.type === 'call')
+                                  ? 'Choose a fail Ace to call as your secret partner, or Go It Alone!'
+                                  : 'No partner card is callable — Go It Alone for 4x stakes!'
                         : state.turnSeat === state.pickerSeat
                           ? 'A defender cracked! Recrack for 4x stakes or accept 2x?'
                           : 'Want to Crack (double stakes) against the Picker?'
@@ -2825,6 +2965,7 @@ function PlayTable({
                                 roleIndicator={roleIndicator}
                                 goingAlone={state.goingAlone}
                                 partnerRevealed={state.partnerRevealed}
+                                isCardUnder={Boolean(play.isCardUnder)}
                                 canToggleSuspect={canToggleCardSuspect}
                                 onToggleSuspect={handleTogglePartnerSuspect}
                                 blockBackdropPress={isTrickOver}
@@ -2873,6 +3014,7 @@ function PlayTable({
                             roleIndicator={roleIndicator}
                             goingAlone={state.goingAlone}
                             partnerRevealed={state.partnerRevealed}
+                            isCardUnder={Boolean(play.isCardUnder)}
                             canToggleSuspect={canToggleCardSuspect}
                             onToggleSuspect={handleTogglePartnerSuspect}
                             blockBackdropPress={isTrickOver}
@@ -3033,21 +3175,49 @@ function PlayTable({
             )}
 
             {isHumanTurn && !autoPlay && state.phase === 'calling' && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
-              >
-                {callOptions.map((opt) => (
+              activePendingUnknownOption ? (
+                <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
                   <ChessButton
-                    key={opt.label}
-                    title={opt.label}
+                    title={
+                      activeSelectedUnderCardId
+                        ? `Confirm ${formatCardShort(activePendingUnknownOption.cardId)} (Under: ${formatCardShort(activeSelectedUnderCardId)})`
+                        : 'Select Card Under'
+                    }
                     size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                    onPress={() => handleCallOption(opt)}
-                    variant={opt.type === 'alone' ? 'danger' : 'primary'}
+                    onPress={handleConfirmUnknownCall}
+                    disabled={!activeSelectedUnderCardId}
+                    variant="gold"
                   />
-                ))}
-              </ScrollView>
+                  <ChessButton
+                    title="Back"
+                    size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                    onPress={handleCancelUnknownCall}
+                    variant="secondary"
+                  />
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
+                >
+                  {callOptions.map((opt) => (
+                    <ChessButton
+                      key={opt.label}
+                      title={opt.label}
+                      size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
+                      onPress={() => handleCallOption(opt)}
+                      variant={
+                        opt.type === 'alone'
+                          ? 'danger'
+                          : opt.type === 'call' && opt.isUnknown
+                            ? 'gold'
+                            : 'primary'
+                      }
+                    />
+                  ))}
+                </ScrollView>
+              )
             )}
 
             {isHumanTurn && !autoPlay && state.phase === 'cracking' && (
@@ -3232,7 +3402,17 @@ function PlayTable({
                         );
                       }
 
-                      const isSelectedForBury = selectedBuryIds.includes(card.id);
+                      const isSelectedForBury =
+                        selectedBuryIds.includes(card.id) ||
+                        (state.phase === 'calling' &&
+                          activePendingUnknownOption !== null &&
+                          activeSelectedUnderCardId === card.id);
+                      const isReservedUnderCard =
+                        !state.goingAlone &&
+                        !state.calledSuitLed &&
+                        viewerSeat === state.pickerSeat &&
+                        state.calledCard?.isUnknown === true &&
+                        state.calledCard.underCardId === card.id;
                       const isLegalPlay =
                         isHumanTurn && state.phase === 'playing' && view.legalPlayIds.has(card.id);
                       const isDisabled =
@@ -3287,6 +3467,11 @@ function PlayTable({
                             leftAlignedIndices={useLeftAlignedHandIndices}
                             onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
                           />
+                          {isReservedUnderCard && (
+                            <View pointerEvents="none" style={styles.handUnderPill}>
+                              <Text style={styles.handUnderPillText}>UNDER</Text>
+                            </View>
+                          )}
                         </View>
                       );
                     })}
@@ -3747,6 +3932,75 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '800',
     textAlign: 'center',
+  },
+  forcedAloneBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    borderWidth: 1.5,
+    borderColor: THEME.borderGold,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    maxWidth: 460,
+    width: '100%',
+  },
+  forcedAloneBannerCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  forcedAloneBannerTitle: {
+    color: THEME.goldLight,
+    fontSize: 12.5,
+    fontWeight: '900',
+  },
+  forcedAloneBannerSub: {
+    color: THEME.textPrimary,
+    fontSize: 11.5,
+    lineHeight: 15.5,
+  },
+  forcedAloneDismissBtn: {
+    backgroundColor: 'rgba(0, 0, 0, 0.28)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  forcedAloneDismissText: {
+    color: THEME.goldLight,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  cardUnderBadge: {
+    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  cardUnderBadgeText: {
+    color: THEME.goldLight,
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  handUnderPill: {
+    position: 'absolute',
+    bottom: 2,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(247, 198, 49, 0.92)',
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  handUnderPillText: {
+    color: THEME.bgDeep,
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 0.4,
   },
   blindCards: {
     flexDirection: 'row',

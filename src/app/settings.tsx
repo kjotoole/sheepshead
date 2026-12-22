@@ -914,6 +914,12 @@ export default function SettingsScreen() {
                   onValueChange={(v) => updateRules({ allowCallTen: v })}
                 />
                 <ToggleRow
+                  label="Call Unknown (Card Under)"
+                  sub="Called Ace only: when void in an unheld fail Ace suit (and not holding all 3 fail Aces), call that Ace and put 1 card face-down that cannot win that trick."
+                  value={settings.rules.allowUnknown}
+                  onValueChange={(v) => updateRules({ allowUnknown: v })}
+                />
+                <ToggleRow
                   label="Schneider Bonus (2x)"
                   sub="Double points when the losing side scores under 31 points."
                   value={settings.rules.schneiderBonus}

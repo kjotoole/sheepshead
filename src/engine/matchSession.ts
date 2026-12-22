@@ -87,7 +87,8 @@ function isValidPlayArray(val: unknown, playerCount: number): boolean {
       Number.isInteger(p.seat) &&
       p.seat >= 0 &&
       p.seat < playerCount &&
-      isValidCardObj(p.card),
+      isValidCardObj(p.card) &&
+      (p.isCardUnder === undefined || typeof p.isCardUnder === 'boolean'),
   );
 }
 
@@ -121,6 +122,8 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   if (
     typeof state.rules.allowCracking !== 'boolean' ||
     typeof state.rules.allowCallTen !== 'boolean' ||
+    (state.rules.allowUnknown !== undefined &&
+      typeof state.rules.allowUnknown !== 'boolean') ||
     typeof state.rules.schneiderBonus !== 'boolean' ||
     typeof state.rules.noTrickerBonus !== 'boolean' ||
     (state.rules.doubleOnTheBump !== undefined &&
@@ -243,7 +246,12 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     if (
       !isPlainObject(state.calledCard) ||
       typeof state.calledCard.cardId !== 'string' ||
-      !VALID_CARD_IDS.has(state.calledCard.cardId)
+      !VALID_CARD_IDS.has(state.calledCard.cardId) ||
+      (state.calledCard.isUnknown !== undefined &&
+        typeof state.calledCard.isUnknown !== 'boolean') ||
+      (state.calledCard.underCardId !== undefined &&
+        (typeof state.calledCard.underCardId !== 'string' ||
+          !VALID_CARD_IDS.has(state.calledCard.underCardId)))
     ) {
       return false;
     }
@@ -338,6 +346,7 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     }
   }
 
+  state.rules.allowUnknown = state.rules.allowUnknown === true;
   state.rules.doubleOnTheBump = state.rules.doubleOnTheBump === true;
 
   // Normalize player display names in-place only via safe bounds check (reject control chars in saved names)
@@ -382,6 +391,9 @@ export function describeActiveMatch(snapshot: ActiveMatchSnapshot): ActiveMatchS
       : '1 vs. 2',
     rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
     rules.allowCracking ? 'Cracking On' : null,
+    rules.playerCount === 5 && rules.partnerRule === 'called-ace' && rules.allowUnknown
+      ? 'Unknown On'
+      : null,
     rules.doubleOnTheBump ? 'Double on Bump' : null,
   ]
     .filter(Boolean)
@@ -468,6 +480,7 @@ export function mergeLiveSettingsIntoMatch(params: {
   const rules: HouseRules = {
     ...matchRules,
     allowCallTen: liveRules.allowCallTen,
+    allowUnknown: liveRules.allowUnknown,
     schneiderBonus: liveRules.schneiderBonus,
     noTrickerBonus: liveRules.noTrickerBonus,
     doubleOnTheBump: liveRules.doubleOnTheBump,

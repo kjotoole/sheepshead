@@ -178,14 +178,23 @@ export const LastTrickModal = React.memo(function LastTrickModal({
 
                 const cardSlot = (
                   <View style={styles.cardSlotInner}>
-                    <View style={[styles.orderPill, idx === 0 && styles.orderPillLead]}>
+                    <View
+                      style={[
+                        styles.orderPill,
+                        play.isCardUnder
+                          ? { backgroundColor: 'rgba(247, 198, 49, 0.22)', borderColor: THEME.borderGold }
+                          : idx === 0 && styles.orderPillLead,
+                      ]}
+                    >
                       <Text
                         style={[
                           styles.orderText,
-                          idx === 0 && styles.orderTextLead,
+                          play.isCardUnder
+                            ? { color: THEME.goldLight }
+                            : idx === 0 && styles.orderTextLead,
                         ]}
                       >
-                        {idx === 0 ? 'LEAD' : `#${idx + 1}`}
+                        {play.isCardUnder ? 'UNDER' : idx === 0 ? 'LEAD' : `#${idx + 1}`}
                       </Text>
                     </View>
 

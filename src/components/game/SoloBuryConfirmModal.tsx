@@ -51,11 +51,20 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
 
   const buryPts = countPoints(buriedCards);
   const isNoFail = warning.reason === 'no-fail-cards';
-  const title = isNoFail ? 'No Fail Cards Left' : 'No Callable Partner Left';
+  const isBothJacks = warning.reason === 'holding-both-jacks';
+  const title = isBothJacks
+    ? 'You Hold Both J♦ and J♥'
+    : isNoFail
+      ? 'No Fail Cards Left'
+      : 'No Callable Partner Left';
 
   let explanation: string;
   let tip: string;
-  if (isNoFail && warning.canAvoidGoAlone) {
+  if (isBothJacks) {
+    explanation =
+      'In Jack of Diamonds mode, holding both J♦ and J♥ leaves no partner to call up—so you will Go It Alone (1 vs. 4) for 4x stakes regardless of which 2 cards you bury.';
+    tip = 'Go back if you want to adjust which 2 cards you bury for your solo hand.';
+  } else if (isNoFail && warning.canAvoidGoAlone) {
     explanation =
       'Burying these cards leaves your hand all trump with no fail cards. In Called Ace Sheepshead, you must keep a fail card to call a partner—so you will be forced to Go It Alone (1 vs. 4) for 4x stakes.';
     tip = 'Keep at least one fail card if you want to call a partner.';
@@ -65,11 +74,11 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
     tip = 'Go back if you want to adjust which 2 cards you bury for a solo hand.';
   } else if (warning.canAvoidGoAlone) {
     explanation =
-      'This bury leaves no callable partner card (such as burying the Ace of your only fail suit or holding only uncallable Aces), forcing you to Go It Alone (1 vs. 4) for 4x stakes.';
+      'This bury leaves no callable partner card (such as burying the Ace of your only fail suit without holding all 3 fail Aces), forcing you to Go It Alone (1 vs. 4) for 4x stakes.';
     tip = 'Change your bury if you want to call a partner.';
   } else {
     explanation =
-      'No partner card is callable from this hand, so you will Go It Alone (1 vs. 4) for 4x stakes.';
+      'No partner card is callable from this hand (Call-10 requires holding all 3 fail Aces), so you will Go It Alone (1 vs. 4) for 4x stakes.';
     tip = 'Go back if you want to adjust which 2 cards you bury for a solo hand.';
   }
 

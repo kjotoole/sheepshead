@@ -103,9 +103,11 @@ function getCallableSuitStats(
   for (const opt of partnerOpts) {
     if (opt.type === 'call') {
       callableSuits.push(opt.suit);
-      const inSuit = remaining.filter((c) => c.effectiveSuit === opt.suit);
-      if (inSuit.length === 1 && inSuit[0].rank !== '10') {
-        hasCleanSingletonHold = true;
+      if (!opt.isUnknown) {
+        const inSuit = remaining.filter((c) => c.effectiveSuit === opt.suit);
+        if (inSuit.length === 1 && inSuit[0].rank !== '10') {
+          hasCleanSingletonHold = true;
+        }
       }
     }
   }
@@ -303,7 +305,7 @@ function buildBuryComparisonComment(
     const rCall = getCallableSuitStats(hand, rCards, stateBefore);
     if (rCall.partnerCount > 0 && pCall.partnerCount === 0) {
       reasons.push(
-        `your bury leaves no callable partner suit (forcing Go It Alone 1 vs. 4), whereas ${bestActionLabel} keeps ${rCall.callableSuits.map(getSuitLabel).join(' / ')} callable`,
+        `your bury leaves no callable partner (forcing Go It Alone 1 vs. 4), whereas ${bestActionLabel} keeps ${rCall.callableSuits.map(getSuitLabel).join(' / ')} callable`,
       );
     } else if (
       rCall.partnerCount > 0 &&
