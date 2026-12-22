@@ -7,7 +7,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `src/state/` — Global persisted state (`GameSettingsContext.tsx` via `AsyncStorage`).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/` & `scripts/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), sound generator (`generate-card-sounds.mjs`), brand asset generator (`generate-brand-assets.mjs`), and headless simulator (`simulate-game.mjs`).
+- `assets/sounds/`, `public/`, `deploy/` & `scripts/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), sound generator (`generate-card-sounds.mjs`), brand asset generator (`generate-brand-assets.mjs`), and headless simulator (`simulate-game.mjs`).
 
 ## Reference Docs (Read As Needed)
 
@@ -16,6 +16,7 @@ Keep this file lean; consult these focused docs when working in an area:
 - `docs/architecture.md` — Layering, `GamePhase` state machine, `GameAction` reducer, `LocalMatchTransport` / Pass & Play handoffs, and `play.tsx` timer / Auto-Sim rules.
 - `docs/engine-and-rules.md` — `src/engine/` module guide, 32-card & Called-Ace/J♦ invariants, zero-sum scoring, and unit test setup.
 - `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, and responsive breakpoints.
+- `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, phone PWA testing).
 
 ## Expo has changed — do not trust your training data
 

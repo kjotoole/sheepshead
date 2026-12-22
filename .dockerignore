@@ -1,0 +1,30 @@
+# Dependencies and build artifacts
+node_modules
+dist
+web-build
+.expo
+.test-dist
+*.tsbuildinfo
+
+# Version control and OS noise
+.git
+.gitignore
+.DS_Store
+
+# Native generated folders and secrets
+ios
+android
+.env*.local
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Docs and non-runtime files
+docs
+README.md
+AGENTS.md
+LICENSE
+scripts/simulate-game.mjs
