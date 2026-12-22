@@ -100,7 +100,7 @@ export const RoleBadge = React.memo(function RoleBadge({
               fg: '#99F6E4',
             };
 
-  const iconSize = compact ? 9.5 : 10.5;
+  const iconSize = compact ? 11 : 12;
 
   return (
     <View
@@ -135,22 +135,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 5,
+    gap: 3.5,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
     borderWidth: 1,
   },
   pillCompact: {
-    paddingHorizontal: 4,
-    gap: 2,
+    paddingHorizontal: 5.5,
+    paddingVertical: 1.5,
+    gap: 2.5,
+    borderRadius: 5,
   },
   label: {
-    fontSize: 8.5,
+    fontSize: 10,
     fontWeight: '900',
-    letterSpacing: 0.2,
+    letterSpacing: 0.25,
   },
   labelCompact: {
-    fontSize: 8,
+    fontSize: 9.5,
+    letterSpacing: 0.15,
   },
 });

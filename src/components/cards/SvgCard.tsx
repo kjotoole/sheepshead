@@ -29,6 +29,7 @@ export interface SvgCardProps {
   showTrumpBadge?: boolean;
   showPointBadge?: boolean;
   leftAlignedIndices?: boolean;
+  selectedLift?: number;
   onPress?: () => void;
   onPressCard?: (cardId: CardId) => void;
 }
@@ -347,6 +348,7 @@ export const SvgCard = React.memo(function SvgCard({
   showTrumpBadge = false,
   showPointBadge = false,
   leftAlignedIndices = false,
+  selectedLift = -14,
   onPress,
   onPressCard,
 }: SvgCardProps) {
@@ -394,6 +396,7 @@ export const SvgCard = React.memo(function SvgCard({
     styles.cardWrap,
     { width, height },
     selected && styles.selectedCard,
+    selected && selectedLift !== -14 && { transform: [{ translateY: selectedLift }] },
     highlighted && !selected && styles.highlightedCard,
   ];
 

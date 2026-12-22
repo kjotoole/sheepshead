@@ -94,7 +94,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   const avatarId = getPlayerAvatarId(player);
   const rating = getPlayerRating(player);
   const seatType = getSeatType(player);
-  const avatarSize = ultraCompact ? 18 : slim ? (showPillsInSlim ? 24 : 26) : compact ? 32 : 40;
+  const avatarSize = ultraCompact ? 20 : slim ? (showPillsInSlim ? 26 : 26) : compact ? 32 : 40;
   const isInteractive = Boolean(canToggleSuspect && onToggleSuspect);
   const avatarConnectionStatus = seatType === 'bot' ? undefined : player.connectionStatus;
 
@@ -105,8 +105,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     ultraCompact && styles.badgeUltraCompact,
     width !== undefined && { width },
     isTurn && styles.activeTurn,
+    isPicker && styles.pickerHighlight,
+    isKnownPartner && styles.partnerHighlight,
     isPicker && !isTurn && styles.pickerBorder,
-    isPartnerSuspect && !isTurn && styles.suspectBorder,
+    isKnownPartner && !isTurn && styles.partnerBorder,
+    isPartnerSuspect && !isTurn && !isPicker && !isKnownPartner && styles.suspectBorder,
   ];
 
   const rolePills = (
@@ -159,7 +162,40 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     </View>
   );
 
-  // Compact 3-row layout for narrow phones: avatar + name + score on top, stats below, reserved role pills
+  // Full-width unmistakable role banner for mobile opponent badges
+  const mobileRoleBanner = isPicker ? (
+    <View style={[styles.mobileRoleBanner, styles.pillPicker]}>
+      <RoleIcon role="picker" size={11} color="#1F1E1C" />
+      <Text style={styles.mobileRoleTextDark} numberOfLines={1}>
+        {state.goingAlone ? 'ALONE' : 'PICKER'}
+      </Text>
+    </View>
+  ) : isKnownPartner ? (
+    <View style={[styles.mobileRoleBanner, styles.pillPartner]}>
+      <RoleIcon role="partner" size={11} color="#FFFFFF" />
+      <Text style={styles.mobileRoleTextLight} numberOfLines={1}>
+        {state.partnerRevealed ? 'PARTNER' : 'SECRET'}
+      </Text>
+    </View>
+  ) : isPartnerSuspect ? (
+    <View style={[styles.mobileRoleBanner, styles.pillSuspect]}>
+      <RoleIcon role="suspect" size={10.5} color="#99F6E4" />
+      <Text style={styles.mobileRoleTextSuspect} numberOfLines={1}>
+        Partner?
+      </Text>
+    </View>
+  ) : canToggleSuspect ? (
+    <View style={[styles.mobileRoleBanner, styles.pillSuspectMuted]}>
+      <RoleIcon role="suspect" size={10} color={THEME.textMuted} />
+      <Text style={styles.mobileRoleTextMuted} numberOfLines={1}>
+        Suspect?
+      </Text>
+    </View>
+  ) : (
+    <View style={styles.mobileRoleSpacer} />
+  );
+
+  // Readable 3-row layout for narrow phones: avatar + name + score, stats + D/2x chips, full-width role banner
   const badgeContent = ultraCompact ? (
     <View style={styles.stackedCol}>
       <View style={styles.stackedTopRow}>
@@ -188,14 +224,26 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
         <Text style={styles.statsStacked} numberOfLines={1}>
           {isThinking ? '…' : `${trickCnt}T·${trickPts}p`}
         </Text>
-        {!player.isHuman && (
-          <Text style={styles.cardsStacked} numberOfLines={1}>
-            {cardsLeft}🂠
-          </Text>
-        )}
+        <View style={styles.stackedRightChips}>
+          {isDealer && (
+            <View style={[styles.miniChip, styles.pillDealer]}>
+              <Text style={styles.miniChipTextDark}>D</Text>
+            </View>
+          )}
+          {isCracker && (
+            <View style={[styles.miniChip, styles.pillCrack]}>
+              <Text style={styles.miniChipTextLight}>2x</Text>
+            </View>
+          )}
+          {!player.isHuman && (
+            <Text style={styles.cardsStacked} numberOfLines={1}>
+              {cardsLeft}🂠
+            </Text>
+          )}
+        </View>
       </View>
 
-      {rolePills}
+      {mobileRoleBanner}
     </View>
   ) : (
     <View style={[styles.plateRow, slim && styles.plateRowSlim]}>
@@ -223,27 +271,27 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           {slim && showPillsInSlim && (
             <View style={styles.inlinePillsWrap}>
               {isDealer && (
-                <View style={[styles.pill, styles.pillDealer]}>
-                  <Text style={styles.pillTextDark}>D</Text>
+                <View style={[styles.pillLg, styles.pillDealer]}>
+                  <Text style={styles.pillTextDarkLg}>D</Text>
                 </View>
               )}
               {isPicker && (
-                <View style={[styles.pill, styles.pillPicker]}>
-                  <RoleIcon role="picker" size={8} color="#1F1E1C" />
-                  <Text style={styles.pillTextDark}>
-                    {state.goingAlone ? 'SOLO' : 'PICK'}
+                <View style={[styles.pillLg, styles.pillPicker]}>
+                  <RoleIcon role="picker" size={10.5} color="#1F1E1C" />
+                  <Text style={styles.pillTextDarkLg}>
+                    {state.goingAlone ? 'ALONE' : 'PICKER'}
                   </Text>
                 </View>
               )}
               {isKnownPartner && (
-                <View style={[styles.pill, styles.pillPartner]}>
-                  <RoleIcon role="partner" size={8} color="#FFFFFF" />
-                  <Text style={styles.pillTextLight}>PART</Text>
+                <View style={[styles.pillLg, styles.pillPartner]}>
+                  <RoleIcon role="partner" size={10.5} color="#FFFFFF" />
+                  <Text style={styles.pillTextLightLg}>PARTNER</Text>
                 </View>
               )}
               {isCracker && (
-                <View style={[styles.pill, styles.pillCrack]}>
-                  <Text style={styles.pillTextLight}>2x</Text>
+                <View style={[styles.pillLg, styles.pillCrack]}>
+                  <Text style={styles.pillTextLightLg}>2x</Text>
                 </View>
               )}
             </View>
@@ -340,16 +388,16 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   badgeSlim: {
-    height: 40,
-    paddingHorizontal: 6,
+    height: 44,
+    paddingHorizontal: 7,
     paddingVertical: 3,
-    borderRadius: 9,
+    borderRadius: 10,
   },
   badgeUltraCompact: {
-    height: 56,
+    height: 68,
     paddingHorizontal: 4,
     paddingVertical: 3,
-    borderRadius: 9,
+    borderRadius: 10,
   },
   activeTurn: {
     borderColor: THEME.gold,
@@ -360,8 +408,19 @@ const styles = StyleSheet.create({
     shadowRadius: 7,
     elevation: 6,
   },
+  pickerHighlight: {
+    backgroundColor: 'rgba(247, 198, 49, 0.14)',
+  },
+  partnerHighlight: {
+    backgroundColor: 'rgba(74, 222, 128, 0.14)',
+  },
   pickerBorder: {
-    borderColor: 'rgba(247, 198, 49, 0.55)',
+    borderColor: THEME.gold,
+    borderWidth: 2,
+  },
+  partnerBorder: {
+    borderColor: '#4ADE80',
+    borderWidth: 2,
   },
   suspectBorder: {
     borderColor: 'rgba(45, 212, 191, 0.42)',
@@ -372,32 +431,124 @@ const styles = StyleSheet.create({
   stackedCol: {
     flex: 1,
     justifyContent: 'space-between',
-    gap: 1,
+    gap: 2,
   },
   stackedTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 3,
-    height: 19,
+    height: 21,
   },
   scoreStacked: {
-    fontSize: 10.5,
+    fontSize: 11.5,
     flexShrink: 0,
     fontVariant: ['tabular-nums'],
   },
   nameStacked: {
     color: THEME.textPrimary,
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '800',
-    lineHeight: 13,
+    lineHeight: 14,
     flex: 1,
     minWidth: 0,
+  },
+  stackedRightChips: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    flexShrink: 0,
+  },
+  miniChip: {
+    paddingHorizontal: 3.5,
+    paddingVertical: 0.5,
+    borderRadius: 3.5,
+    minWidth: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniChipTextDark: {
+    color: '#1F1E1C',
+    fontSize: 8.5,
+    fontWeight: '900',
+    lineHeight: 11,
+  },
+  miniChipTextLight: {
+    color: '#FFFFFF',
+    fontSize: 8.5,
+    fontWeight: '900',
+    lineHeight: 11,
+  },
+  mobileRoleBanner: {
+    height: 19,
+    width: '100%',
+    borderRadius: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 3,
+  },
+  mobileRoleSpacer: {
+    height: 19,
+    width: '100%',
+  },
+  mobileRoleTextDark: {
+    color: '#1F1E1C',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  mobileRoleTextLight: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.3,
+  },
+  pillSuspect: {
+    backgroundColor: 'rgba(20, 184, 166, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.55)',
+  },
+  pillSuspectMuted: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  mobileRoleTextSuspect: {
+    color: '#99F6E4',
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  mobileRoleTextMuted: {
+    color: THEME.textMuted,
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  pillLg: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6.5,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  pillTextDarkLg: {
+    color: '#1F1E1C',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.25,
+  },
+  pillTextLightLg: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.25,
   },
   inlinePillsWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2.5,
+    gap: 3,
     flexShrink: 0,
   },
   stackedStatsRow: {
@@ -405,11 +556,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 2,
-    height: 13,
+    height: 15,
   },
   statsStacked: {
     color: THEME.textSecondary,
-    fontSize: 9.5,
+    fontSize: 10,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
@@ -535,7 +686,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.gold,
   },
   pillPartner: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: '#15803D',
   },
   pillCrack: {
     backgroundColor: THEME.crimson,

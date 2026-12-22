@@ -8,6 +8,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Dimensions } from 'react-native';
 import { createDefaultPlayers, makePersonality } from '../engine/ai';
 import { createPlayerFromBot, getBotById, normalizePlayerConfig } from '../engine/bots';
 import {
@@ -47,6 +48,7 @@ export interface PersistedSettings {
   rules: HouseRules;
   players: PlayerConfig[];
   deckStyle: DeckStyleId;
+  deckStyleCustomized?: boolean;
   deckColorMode: DeckColorMode;
   showTips: boolean;
   coachMode: CoachAssistMode;
@@ -69,30 +71,38 @@ export interface PersistedSettings {
 
 const STORAGE_KEY = 'sheepshead_club_settings_v1';
 
-const INITIAL_SETTINGS: PersistedSettings = {
-  settingsVersion: SETTINGS_SCHEMA_VERSION,
-  rules: DEFAULT_HOUSE_RULES,
-  players: createDefaultPlayers(5, 'medium'),
-  deckStyle: 'classic',
-  deckColorMode: '4-color',
-  showTips: true,
-  coachMode: 'coach',
-  showBotBanter: true,
-  humanRating: 1200,
-  humanAvatarId: 'human-classic',
-  passAndPlayHumanSeats: [0, 1],
-  passAndPlayHumanNames: {},
-  passAndPlayHumanAvatars: {},
-  showTrumpBadges: true,
-  showPointBadges: true,
-  soundEnabled: true,
-  soundVolume: 80,
-  animationSpeed: 'normal',
-  autoAdvanceTricks: true,
-  confirmSoloBury: true,
-  completedLessons: [],
-  playerMemory: createEmptyPlayerMemory(),
-};
+function getDefaultDeckStyleForViewport(): DeckStyleId {
+  const { width } = Dimensions.get('window');
+  return width > 0 && width < 600 ? 'jumbo' : 'classic';
+}
+
+function createInitialSettings(): PersistedSettings {
+  return {
+    settingsVersion: SETTINGS_SCHEMA_VERSION,
+    rules: DEFAULT_HOUSE_RULES,
+    players: createDefaultPlayers(5, 'medium'),
+    deckStyle: getDefaultDeckStyleForViewport(),
+    deckStyleCustomized: false,
+    deckColorMode: '4-color',
+    showTips: true,
+    coachMode: 'coach',
+    showBotBanter: true,
+    humanRating: 1200,
+    humanAvatarId: 'human-classic',
+    passAndPlayHumanSeats: [0, 1],
+    passAndPlayHumanNames: {},
+    passAndPlayHumanAvatars: {},
+    showTrumpBadges: true,
+    showPointBadges: true,
+    soundEnabled: true,
+    soundVolume: 80,
+    animationSpeed: 'normal',
+    autoAdvanceTricks: true,
+    confirmSoloBury: true,
+    completedLessons: [],
+    playerMemory: createEmptyPlayerMemory(),
+  };
+}
 
 interface GameSettingsContextValue {
   settings: PersistedSettings;
@@ -196,8 +206,8 @@ function applyPlayerCountChange(prev: PersistedSettings, count: PlayerCount): Pe
 }
 
 export function GameSettingsProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<PersistedSettings>(INITIAL_SETTINGS);
-  const settingsRef = useRef<PersistedSettings>(INITIAL_SETTINGS);
+  const [settings, setSettings] = useState<PersistedSettings>(() => createInitialSettings());
+  const settingsRef = useRef<PersistedSettings>(settings);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -216,8 +226,14 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
             AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
             return;
           }
+          const viewportDefaultDeck = getDefaultDeckStyleForViewport();
+          const shouldPromoteMobileJumbo =
+            viewportDefaultDeck === 'jumbo' &&
+            !validated.deckStyleCustomized &&
+            validated.deckStyle === 'classic';
           const synced: PersistedSettings = {
             ...validated,
+            deckStyle: shouldPromoteMobileJumbo ? 'jumbo' : validated.deckStyle,
             players: syncHumanMetadata(
               validated.players,
               validated.humanRating,
@@ -226,6 +242,9 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
           };
           settingsRef.current = synced;
           setSettings(synced);
+          if (shouldPromoteMobileJumbo) {
+            AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(synced)).catch(() => {});
+          }
         } catch {
           AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
         }
@@ -272,7 +291,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
   );
 
   const setDeckStyle = useCallback(
-    (deckStyle: DeckStyleId) => persist((prev) => ({ ...prev, deckStyle })),
+    (deckStyle: DeckStyleId) =>
+      persist((prev) => ({ ...prev, deckStyle, deckStyleCustomized: true })),
     [persist],
   );
 
@@ -620,7 +640,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
   }, [persist]);
 
   const resetDefaults = useCallback(() => {
-    persist(() => INITIAL_SETTINGS);
+    persist(() => createInitialSettings());
   }, [persist]);
 
   const value = useMemo<GameSettingsContextValue>(

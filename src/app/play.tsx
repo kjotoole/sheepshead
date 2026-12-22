@@ -206,18 +206,19 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
     }
   }, [isWinner, winScale, reduceMotion]);
 
+  const useFullRoleLabel = width >= 72 || !compact;
   const roleBadge =
     roleIndicator === 'picker' ? (
       <RoleBadge
         role="picker"
-        label={goingAlone ? 'SOLO' : 'PICK'}
-        compact={compact}
+        label={goingAlone ? (useFullRoleLabel ? 'ALONE' : 'SOLO') : useFullRoleLabel ? 'PICKER' : 'PICK'}
+        compact={!useFullRoleLabel}
       />
     ) : roleIndicator === 'partner' ? (
       <RoleBadge
         role="partner"
-        label={compact ? 'PART' : partnerRevealed ? 'PARTNER' : 'SECRET'}
-        compact={compact}
+        label={useFullRoleLabel ? (partnerRevealed ? 'PARTNER' : 'SECRET') : 'PART'}
+        compact={!useFullRoleLabel}
       />
     ) : roleIndicator === 'suspect' ? (
       <RoleBadge
@@ -234,6 +235,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
         colorMode={colorMode}
         width={width}
         selected={isWinner}
+        selectedLift={-6}
         showTrumpBadge={showTrumpBadge}
         showPointBadge={showPointBadge}
       />
@@ -241,7 +243,7 @@ const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
         style={[
           styles.trickPlayerTag,
           compact && styles.trickPlayerTagCompact,
-          { maxWidth: Math.max(width, compact ? 54 : 78) },
+          { maxWidth: Math.max(width + 4, compact ? 66 : 82) },
           isWinner && styles.trickWinnerTag,
         ]}
         numberOfLines={1}
@@ -1731,8 +1733,9 @@ function PlayTable({
     if (isMobile) {
       // Portrait phone 5P (6-8 slots): overlap smoothly with left-aligned indices for large, thumb-friendly cards
       const available = width - 14;
-      const ideal = Math.floor((available + (handSlotCount - 1) * 28) / handSlotCount);
-      return Math.max(66, Math.min(92, ideal));
+      const overlapAllowance = height >= 810 ? 36 : 34;
+      const ideal = Math.floor((available + (handSlotCount - 1) * overlapAllowance) / handSlotCount);
+      return Math.max(70, Math.min(98, ideal));
     }
     if (isShort) {
       const available = width - 22;
@@ -1744,7 +1747,7 @@ function PlayTable({
     if (perCardClean >= 54) return Math.min(82, perCardClean);
     const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
     return Math.max(52, Math.min(82, ideal));
-  }, [handSlotCount, isLandscapeShort, useTwoRowHand, isVeryShort, isMobile, isWide, isShort, width]);
+  }, [handSlotCount, isLandscapeShort, useTwoRowHand, isVeryShort, isMobile, isWide, isShort, width, height]);
 
   const handCardHeight = Math.round(handCardWidth * 1.4);
 
@@ -1766,21 +1769,31 @@ function PlayTable({
 
   const useLeftAlignedHandIndices = handOverlap < -6;
 
+  const useTwoRowTrick =
+    isMobile && !isLandscapeShort && !isVeryShort && state.rules.playerCount === 5;
+
   const trickCardWidth = useMemo(() => {
     if (isLandscapeShort) return 44;
     if (isWide && isShort) return 68;
     if (isWide) return 80;
     const playerCount = state.rules.playerCount;
     if (isMobile) {
+      if (useTwoRowTrick) {
+        const gap = 8;
+        const maxRowWidth = width - 24;
+        const maxPerCol = Math.floor((maxRowWidth - gap * 2) / 3);
+        const heightCap = height >= 820 ? 84 : height >= 760 ? 72 : 64;
+        return Math.max(62, Math.min(heightCap, maxPerCol));
+      }
       const gap = 4;
-      const maxRowWidth = width - 24;
+      const maxRowWidth = width - 20;
       const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
       const ceiling = isVeryShort
         ? playerCount === 3
-          ? 76
-          : 62
+          ? 78
+          : 64
         : playerCount === 3
-          ? 96
+          ? 104
           : 76;
       return Math.max(52, Math.min(ceiling, maxPerSlot));
     }
@@ -1789,7 +1802,7 @@ function PlayTable({
     const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
     const ceiling = isShort ? 58 : 72;
     return Math.max(46, Math.min(ceiling, maxPerSlot));
-  }, [isLandscapeShort, isVeryShort, isWide, isMobile, isShort, width, state.rules.playerCount]);
+  }, [isLandscapeShort, isVeryShort, isWide, isMobile, isShort, width, height, state.rules.playerCount, useTwoRowTrick]);
 
   const opponentBadgeWidth = useMemo(() => {
     const count = Math.max(opponents.length, 1);
@@ -1799,21 +1812,33 @@ function PlayTable({
       return Math.max(124, Math.min(156, Math.floor(available / count)));
     }
     const gap = isMobile ? 4 : 6;
-    const available = width - (isMobile ? 12 : 16) - (count - 1) * gap;
+    const available = width - (isMobile ? 10 : 16) - (count - 1) * gap;
     return Math.max(76, Math.min(168, Math.floor(available / count)));
   }, [opponents.length, isWide, isMobile, isLandscapeShort, width]);
 
   const trickCardHeight = Math.round(trickCardWidth * 1.4);
-  const trickCardsAreaHeight = trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 52 : isVeryShort ? 44 : 52);
-  const trickFooterHeight = isLandscapeShort ? 22 : isMobile ? 28 : isShort ? 30 : 36;
-  const feltOvalMinHeight = useMemo(() => {
-    if (state.phase === 'picking') {
-      return isLandscapeShort ? 104 : isVeryShort ? 126 : isMobile ? 168 : isShort ? 148 : 184;
-    }
-    const headerH = isLandscapeShort ? 20 : isMobile ? 24 : 26;
-    const chromeH = isLandscapeShort ? 12 : isMobile ? 16 : isVeryShort ? 18 : isShort ? 24 : 36;
-    return headerH + trickCardsAreaHeight + trickFooterHeight + chromeH;
-  }, [state.phase, isLandscapeShort, isVeryShort, isMobile, isShort, trickCardsAreaHeight, trickFooterHeight]);
+  const trickRowHeight =
+    trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 44 : isVeryShort ? 40 : 46);
+  const trickRowGap = 4;
+  const trickCardsAreaHeight = useTwoRowTrick
+    ? trickRowHeight * 2 + trickRowGap
+    : trickRowHeight;
+  const trickFooterHeight = isLandscapeShort ? 26 : 32;
+  const trickHeaderHeight = isLandscapeShort ? 22 : 26;
+  const feltOvalFixedHeight = useMemo(() => {
+    const chromeH = isLandscapeShort ? 14 : isMobile ? 20 : isShort ? 26 : 34;
+    return trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
+  }, [isLandscapeShort, isMobile, isShort, trickHeaderHeight, trickCardsAreaHeight, trickFooterHeight]);
+  const nonTrickFeltMinHeight = useMemo(() => {
+    return isLandscapeShort ? 104 : isVeryShort ? 128 : isMobile ? 210 : isShort ? 148 : 184;
+  }, [isLandscapeShort, isVeryShort, isMobile, isShort]);
+  const isTrickPhase = state.phase === 'playing' || state.phase === 'trick-over';
+  const showCoachSlot =
+    transport.capabilities.supportsCoachLive &&
+    !autoPlay &&
+    !isLandscapeShort &&
+    settings.coachMode !== 'challenge';
+  const coachSlotHeight = isVeryShort ? 58 : isMobile ? 68 : 78;
 
   const isTrickOver = state.phase === 'trick-over';
 
@@ -2007,7 +2032,7 @@ function PlayTable({
     const rowY = opponentsRowLayout?.y ?? (isShort ? 5 : 8);
     const rowH =
       opponentsRowLayout?.height ??
-      (isMobile ? 56 : isLandscapeShort ? 44 : !isWide ? 62 : 70);
+      (isMobile ? 68 : isLandscapeShort ? 44 : !isWide ? 62 : 70);
     const rowX = opponentsRowLayout?.x ?? 0;
 
     let anchorCenterX: number;
@@ -2358,7 +2383,9 @@ function PlayTable({
               isShort && styles.feltOvalShort,
               isMobile && styles.feltOvalMobile,
               isLandscapeShort && styles.feltOvalLandscape,
-              { minHeight: feltOvalMinHeight },
+              isTrickPhase
+                ? { height: feltOvalFixedHeight }
+                : { minHeight: nonTrickFeltMinHeight },
               isTrickOver && styles.feltOvalTrickOver,
             ]}
           >
@@ -2476,7 +2503,11 @@ function PlayTable({
             {(state.phase === 'playing' || state.phase === 'trick-over') && (
               <View style={styles.trickBox} pointerEvents="box-none">
                 <View
-                  style={[styles.trickHeader, isMobile && styles.trickHeaderMobile]}
+                  style={[
+                    styles.trickHeader,
+                    isMobile && styles.trickHeaderMobile,
+                    { height: trickHeaderHeight },
+                  ]}
                   pointerEvents="box-none"
                 >
                   <Text style={styles.feltLabel} pointerEvents="none">
@@ -2569,7 +2600,11 @@ function PlayTable({
                 </View>
 
                 <View
-                  style={[styles.trickCardsArea, { minHeight: trickCardsAreaHeight }]}
+                  style={[
+                    styles.trickCardsArea,
+                    useTwoRowTrick && styles.trickCardsAreaTwoRow,
+                    { height: trickCardsAreaHeight },
+                  ]}
                   pointerEvents="box-none"
                 >
                   {state.currentTrick.plays.length === 0 ? (
@@ -2578,6 +2613,62 @@ function PlayTable({
                         ? 'Your lead! Tap a card from your hand.'
                         : `${formatSubjectVerb(state.players[state.turnSeat]?.name, 'lead', 'leads')} next...`}
                     </Text>
+                  ) : useTwoRowTrick ? (
+                    <View
+                      pointerEvents="box-none"
+                      style={[styles.trickTwoRowWrap, { gap: trickRowGap }]}
+                    >
+                      {[
+                        state.currentTrick.plays.slice(0, 3),
+                        state.currentTrick.plays.slice(3, 5),
+                      ].map((rowPlays, rowIdx) => (
+                        <View
+                          key={rowIdx}
+                          pointerEvents="box-none"
+                          style={[
+                            styles.trickTwoRowLine,
+                            { height: trickRowHeight },
+                          ]}
+                        >
+                          {rowPlays.map((play) => {
+                            const isWinner =
+                              state.phase === 'trick-over' &&
+                              state.currentTrick.winnerSeat === play.seat;
+                            const roleIndicator = getSeatRoleIndicator(
+                              state,
+                              viewerSeat,
+                              play.seat,
+                              viewerSuspectSeats,
+                            );
+                            const canToggleCardSuspect =
+                              pendingHandoffSeat === null &&
+                              canMarkSeatAsSuspect(state, viewerSeat, play.seat);
+                            return (
+                              <AnimatedTrickCard
+                                key={play.card.id}
+                                card={play.card}
+                                deckStyle={settings.deckStyle}
+                                colorMode={settings.deckColorMode}
+                                width={trickCardWidth}
+                                isWinner={isWinner}
+                                showTrumpBadge={settings.showTrumpBadges}
+                                showPointBadge={settings.showPointBadges}
+                                playerName={state.players[play.seat]?.name ?? ''}
+                                compact={isMobile}
+                                seat={play.seat}
+                                roleIndicator={roleIndicator}
+                                goingAlone={state.goingAlone}
+                                partnerRevealed={state.partnerRevealed}
+                                canToggleSuspect={canToggleCardSuspect}
+                                onToggleSuspect={handleTogglePartnerSuspect}
+                                blockBackdropPress={isTrickOver}
+                                reduceMotion={reduceMotion}
+                              />
+                            );
+                          })}
+                        </View>
+                      ))}
+                    </View>
                   ) : (
                     <View
                       pointerEvents="box-none"
@@ -2648,14 +2739,32 @@ function PlayTable({
             )}
           </View>
 
-          {latestLog && !isLandscapeShort && !(isMobile && isTrickOver) && (
-            <View style={[styles.ticker, isMobile && styles.tickerMobile]}>
-              <SuitText
-                text={latestLog.text}
-                colorMode={settings.deckColorMode}
-                style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
-                numberOfLines={1}
-              />
+          {!isLandscapeShort && (
+            <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]}>
+              {isMobile && activeBanter ? (
+                <Pressable
+                  onPress={handleBanterBubblePress}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${state.players[activeBanter.seat]?.name ?? 'Bot'} says: ${activeBanter.text}. Tap to dismiss.`}
+                  style={styles.mobileBanterPill}
+                >
+                  <Text style={styles.mobileBanterText} numberOfLines={1}>
+                    <Text style={styles.mobileBanterSpeaker}>
+                      {state.players[activeBanter.seat]?.name ?? 'Bot'}:{' '}
+                    </Text>
+                    “{activeBanter.text}”
+                  </Text>
+                </Pressable>
+              ) : latestLog && !(isMobile && isTrickOver) ? (
+                <View style={[styles.ticker, isMobile && styles.tickerMobile]}>
+                  <SuitText
+                    text={latestLog.text}
+                    colorMode={settings.deckColorMode}
+                    style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
+                    numberOfLines={1}
+                  />
+                </View>
+              ) : null}
             </View>
           )}
         </View>
@@ -2780,11 +2889,14 @@ function PlayTable({
               </View>
             )}
 
-            {/* Chess.com Coach Panel (Live Advice, Ask Coach Prompt, or Post-Move Feedback) */}
-            {transport.capabilities.supportsCoachLive &&
-              !autoPlay &&
-              !isLandscapeShort &&
-              settings.coachMode !== 'challenge' && (
+            {/* Chess.com Coach Panel (fixed-height slot during play so middle felt box never shifts) */}
+            {showCoachSlot && (
+              <View
+                style={[
+                  styles.coachSlot,
+                  isTrickPhase && { height: coachSlotHeight },
+                ]}
+              >
                 <CoachPanel
                   advice={advice}
                   coachMode={settings.coachMode}
@@ -2801,7 +2913,8 @@ function PlayTable({
                   tight={isVeryShort}
                   hideAvatar={isMobile}
                 />
-              )}
+              </View>
+            )}
 
             {/* Viewer Seat + Fanned Hand */}
             <View
@@ -2834,7 +2947,7 @@ function PlayTable({
                     compact
                     slim={isMobile || isVeryShort}
                     showPillsInSlim={isMobile}
-                    width={isMobile ? Math.min(208, Math.max(168, width - 156)) : 176}
+                    width={isMobile ? Math.min(242, Math.max(196, width - 126)) : 176}
                   />
                   {isHumanTurn && !autoPlay ? (
                     <View style={[styles.yourTurnPill, isMobile && styles.yourTurnPillMobile]}>
@@ -3006,7 +3119,7 @@ function PlayTable({
           </>
         )}
 
-        {activeBanter && (
+        {activeBanter && !isMobile && (
           <BotBanterBubble
             text={activeBanter.text}
             speakerName={state.players[activeBanter.seat]?.name}
@@ -3341,22 +3454,22 @@ const styles = StyleSheet.create({
   opponentsRowMobile: {
     flexWrap: 'nowrap',
     gap: 4,
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
   },
   feltCenter: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 4,
   },
   feltCenterShort: {
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
   },
   feltCenterMobile: {
     paddingHorizontal: 4,
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
   feltOval: {
     width: '100%',
@@ -3378,7 +3491,7 @@ const styles = StyleSheet.create({
   },
   feltOvalMobile: {
     paddingHorizontal: 6,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 14,
   },
   feltOvalLandscape: {
@@ -3461,15 +3574,15 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
+    gap: 3,
   },
   trickHeader: {
-    minHeight: 26,
+    height: 26,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     gap: 8,
   },
   trickHeaderMobile: {
@@ -3530,20 +3643,36 @@ const styles = StyleSheet.create({
     width: '100%',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingTop: 18,
+    paddingTop: 8,
+  },
+  trickCardsAreaTwoRow: {
+    paddingTop: 0,
+  },
+  trickTwoRowWrap: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trickTwoRowLine: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingTop: 10,
   },
   trickFooterSlot: {
     width: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    overflow: 'hidden',
   },
   trickRoleSlot: {
-    minHeight: 18,
+    minHeight: 20,
     justifyContent: 'center',
     alignItems: 'center',
   },
   trickRoleSlotCompact: {
-    minHeight: 16,
+    minHeight: 19,
   },
   trickPtsPill: {
     backgroundColor: THEME.bgDeep,
@@ -3588,8 +3717,8 @@ const styles = StyleSheet.create({
     maxWidth: 78,
   },
   trickPlayerTagCompact: {
-    fontSize: 10,
-    maxWidth: 54,
+    fontSize: 11,
+    maxWidth: 66,
   },
   trickWinnerTag: {
     color: THEME.goldLight,
@@ -3599,8 +3728,8 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.bgCard,
     borderWidth: 1,
     borderColor: THEME.borderGold,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 4.5,
     borderRadius: 999,
   },
   tapAdvanceBtnPressed: {
@@ -3608,22 +3737,29 @@ const styles = StyleSheet.create({
   },
   tapAdvanceText: {
     color: THEME.goldLight,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '800',
   },
+  tickerSlot: {
+    height: 26,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tickerSlotMobile: {
+    height: 22,
+  },
   ticker: {
-    marginTop: 5,
     backgroundColor: 'rgba(33, 32, 29, 0.85)',
     paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 999,
     maxWidth: '94%',
     alignSelf: 'center',
   },
   tickerMobile: {
-    marginTop: 4,
     paddingHorizontal: 10,
-    paddingVertical: 2.5,
+    paddingVertical: 2,
   },
   tickerText: {
     color: THEME.textSecondary,
@@ -3632,6 +3768,25 @@ const styles = StyleSheet.create({
   },
   tickerTextMobile: {
     fontSize: 10.5,
+  },
+  mobileBanterPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 10,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    maxWidth: '96%',
+    alignSelf: 'center',
+  },
+  mobileBanterText: {
+    color: '#1F1E1C',
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  mobileBanterSpeaker: {
+    color: '#14532D',
+    fontWeight: '900',
   },
   actionDock: {
     flexDirection: 'row',
@@ -3702,18 +3857,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingBottom: 2,
   },
+  coachSlot: {
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
   humanHeaderRow: {
     width: '100%',
     maxWidth: 820,
+    height: 68,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 2,
     paddingHorizontal: 4,
-    gap: 8,
+    gap: 6,
   },
   humanHeaderRowTight: {
-    marginBottom: 3,
+    height: 48,
+    marginBottom: 0,
   },
   yourTurnPill: {
     backgroundColor: 'rgba(247, 198, 49, 0.16)',

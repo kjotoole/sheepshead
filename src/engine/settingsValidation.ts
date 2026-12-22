@@ -32,6 +32,7 @@ export interface ValidatedSettings {
   rules: HouseRules;
   players: PlayerConfig[];
   deckStyle: DeckStyleId;
+  deckStyleCustomized?: boolean;
   deckColorMode: DeckColorMode;
   showTips: boolean;
   coachMode: CoachAssistMode;
@@ -281,6 +282,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     typeof raw.deckStyle === 'string' && VALID_DECK_STYLES.has(raw.deckStyle as DeckStyleId)
       ? (raw.deckStyle as DeckStyleId)
       : 'classic';
+  const deckStyleCustomized = raw.deckStyleCustomized === true;
 
   const deckColorMode: DeckColorMode = raw.deckColorMode === '2-color' ? '2-color' : '4-color';
 
@@ -327,6 +329,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     rules,
     players,
     deckStyle,
+    deckStyleCustomized,
     deckColorMode,
     showTips: coachMode === 'coach' ? true : showTipsRaw,
     coachMode,

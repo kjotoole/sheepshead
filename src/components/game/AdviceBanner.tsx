@@ -225,7 +225,7 @@ export const CoachPanel = React.memo(function CoachPanel({
             text={lastReview.coachComment}
             colorMode={colorMode}
             style={[styles.detail, compact && styles.detailCompact]}
-            numberOfLines={1}
+            numberOfLines={tight ? 1 : 2}
           />
         </View>
       </View>
@@ -250,8 +250,8 @@ const styles = StyleSheet.create({
   },
   wrapCompact: {
     gap: 7,
-    marginBottom: 4,
-    paddingHorizontal: 8,
+    marginBottom: 0,
+    paddingHorizontal: 6,
   },
   bubble: {
     flex: 1,
@@ -265,7 +265,7 @@ const styles = StyleSheet.create({
   },
   bubbleCompact: {
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 4.5,
     borderRadius: 10,
   },
   bubbleTight: {
