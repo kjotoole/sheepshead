@@ -15,8 +15,8 @@ Keep this file lean; consult these focused docs when working in an area:
 
 - `docs/architecture.md` — Layering, `GamePhase` state machine, `GameAction` reducer, `LocalMatchTransport` / Pass & Play handoffs, and `play.tsx` timer / Auto-Sim rules.
 - `docs/engine-and-rules.md` — `src/engine/` module guide, 32-card & Called-Ace/J♦ invariants, zero-sum scoring, and unit test setup.
-- `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, and responsive breakpoints.
-- `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, phone PWA testing).
+- `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, responsive breakpoints, and mobile-first table/zero-shift guidelines.
+- `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, troubleshooting, phone PWA testing).
 
 ## Expo has changed — do not trust your training data
 
@@ -36,7 +36,7 @@ npx expo start              # start the dev server (or npm run web)
 npm test                    # compile engine via tsconfig.test.json & run node --test
 npm run typecheck           # tsc --noEmit
 npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)
-npm run build:web           # expo export --platform web (outputs to dist/)
+npm run build:web           # expo export --platform web (outputs to dist/; set CI=1 EXPO_NO_TELEMETRY=1 if ~/.expo is read-only)
 npm run simulate            # headless game simulation via scripts/simulate-game.mjs
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
@@ -61,6 +61,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
+- Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
 

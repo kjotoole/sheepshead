@@ -3,7 +3,7 @@
 ## Expo Router Screens (`src/app/`)
 
 - `src/app/_layout.tsx`: Root `SafeAreaProvider` → `GameSettingsProvider` → `ActiveMatchProvider` → dark `StatusBar` → Expo Router `Stack` (`headerShown: false`, `fade` animation, `gestureEnabled: false` on `play`), plus branded `ErrorBoundary` recovery UI.
-- `public/`: Web SPA template (`index.html` with CSP, referrer, `viewport-fit=cover`, `:focus-visible`, `prefers-reduced-motion`, and dark initial background), `manifest.json`, `_headers` (recommended static-host headers including `frame-ancestors 'none'`, `X-Frame-Options: DENY`, HSTS, and `Permissions-Policy`), and copied brand icons.
+- `public/`: Web SPA template (`index.html` with CSP, referrer, `viewport-fit=cover`, `height: 100dvh` with `100%` fallback, `:focus-visible`, `prefers-reduced-motion`, and dark initial background), `manifest.json`, `_headers` (recommended static-host headers including `frame-ancestors 'none'`, `X-Frame-Options: DENY`, HSTS, and `Permissions-Policy`), and copied brand icons.
 - `src/app/index.tsx`: Main Lobby—`AppLogo` crest + title, human profile/rating chip, **Match in Progress** resume/abandon card when a saved match exists (plus `AbandonMatchModal` guard before starting a new match), hero card fan, quick-launch into Solo vs. Bots, Pass & Play, Training Academy, and quick-toggle pills (Seats, Assist, Sound, Table Talk, Deck, Colors).
 - `src/app/play.tsx`: Active game table (`?mode=solo-bots|pass-and-play`, optional `&resume=1` or `&fresh=1&nonce=...`). Auto-saves `ActiveMatchSnapshot`, intercepts back/exit actions via `usePreventRemove` + `LeaveMatchModal`, pauses timers while unfocused or in modals, provides desktop/tablet top-bar quick toggles (Auto-Sim, Sound, Table Talk, Coach, Deck, Rules, Settings) and a streamlined mobile top bar (`←`, `#hand`, inline contract pill, Coach, Sound, `⋯` `MobileTableMenuModal` sheet), and houses `AnimatedTrickCard`, fixed-height `feltOval` (dynamically sized 2-row `3+2` trick grid on 5P portrait phones matching hand card size when space permits, e.g., when Coach is off in Solo mode; fixed `tickerSlot`/`coachSlot`/`humanHeaderRow` heights so playing the last card never shifts the table) with full-area `trick-over` tap-to-continue/skip (excluding played cards; disabled in authoritative online multiplayer), `↺ Last Trick` inspector pill, in-table `Auto ✓` / `Manual` trick-advance and `Fast` / `Normal` / `Relaxed` pace pills (desktop/tablet inline; mobile inside `MobileTableMenuModal`), fixed-slot player hand with empty halo frames for played cards (`getPlayerHandSlots`), responsive larger card sizing (overlapped single row with `leftAlignedIndices` for 5P mobile hands, 2-row zero-overlap grid for 3P portrait mobile hands), inline solo-bury warning & confirmation modal, Coach panel (`hideAvatar` on mobile), Pass & Play handoff curtain, and modals.
 - `src/app/settings.tsx`: 3-tab settings screen (`?tab=cpu|decks|rules`, optional `&from=play`) for Heritage Bot Roster / Human profile & portrait, 4-color vs. 2-color SVG deck selection, and house rules / coach mode / Table Talk (`showBotBanter`) / solo-bury confirmation / sound / `autoAdvanceTricks` (default `true`) / table pace (`fast` 0.8s, `normal` 1.6s, `relaxed` 2.6s trick pause), with a Resume header CTA and locked-rules notice when a match is in progress.
@@ -25,19 +25,19 @@
 ## Components, Theme & Utilities
 
 - **Cards (`src/components/cards/`)**:
-  - `SvgCard.tsx`: Pure vector card rendering (`react-native-svg`) with `deckStyle`, `colorMode` (`'4-color' | '2-color'`), `selected`, `highlighted`, `disabled`, `disabledReason` (`accessibilityHint`), `showTrumpBadge`, `showPointBadge` (bottom-left pill for scoring cards: `11p`/`10p` charcoal-gold, `4p`/`3p`/`2p` slate-white; zero-point cards unmarked), and `onPressCard`.
+  - `SvgCard.tsx`: Pure vector card rendering (`react-native-svg`) with `deckStyle`, `colorMode` (`'4-color' | '2-color'`), `selected`, `selectedLift` (defaults to `-14` for hand cards; `-6` inside `AnimatedTrickCard` so winning trick cards pop without colliding with `TRICK X/Y`), `highlighted`, `disabled`, `disabledReason` (`accessibilityHint`), `showTrumpBadge`, `showPointBadge` (bottom-left pill for scoring cards: `11p`/`10p` charcoal-gold, `4p`/`3p`/`2p` slate-white; zero-point cards unmarked), `leftAlignedIndices` (moves the gold `T` trump badge and Jumbo suit pip to the left index column when `handOverlap < -6` so overlapped neighbors never obscure them), and `onPressCard`.
   - `deckStyles.ts`: `DECK_STYLES` (`classic`, `heritage`, `modern`, `jumbo`).
 - **Game UI (`src/components/game/`)**:
-  - `AdviceBanner.tsx` (exports `CoachPanel` and alias `AdviceBanner`)
+  - `AdviceBanner.tsx` (exports `CoachPanel` and alias `AdviceBanner`; supports `hideAvatar` on mobile so full-width text wraps cleanly and allows 2-line post-move review comments inside the fixed `coachSlot`).
   - `HandResultModal.tsx` (end-of-hand score breakdown + move-by-move Coach Review with clickable trick inspection, inline partner suspicion pills, + Leave Table action)
   - `ReviewTrickInspector.tsx` (inline Coach Review trick replay showing play order, prior-play table state, Reasonable Suspicion partner tells, decision-time hand/legal plays, and trick stepper)
   - `LastTrickModal.tsx` (previous completed trick inspector: lead/winner summary, ordered plays, card points, and safe role/suspect badges)
   - `LeaveMatchModal.tsx` (in-table exit modal: Keep Playing, Save & Go to Lobby, or two-step Abandon/End Match confirmation)
   - `AbandonMatchModal.tsx` (Lobby/Multiplayer confirmation modal before discarding a saved match)
-  - `BotBanterBubble.tsx` (arena-level speech callout overlay clamped horizontally within the viewport with upward caret aligned to the speaking bot; shows full untruncated quotes when space permits, caps to 2 lines on compact landscape heights with hover/tap expansion, pauses auto-clear while hovered/expanded, and replays a bot's last quote when hovering its seat badge)
+  - `BotBanterBubble.tsx` (arena-level speech callout overlay on tablet/desktop clamped horizontally within the viewport with upward caret aligned to the speaking bot; shows full untruncated quotes when space permits, caps to 2 lines on compact landscape heights with hover/tap expansion, pauses auto-clear while hovered/expanded, and replays a bot's last quote when hovering its seat badge. On mobile `< 600px`, live banter renders inline inside `tickerSlot` so it never covers `TRICK X/Y`, `pts`, `↺ Last`, or cards.)
   - `IllegalPlayTooltip.tsx` (arena-level dark charcoal tooltip with gold border and downward caret anchored above a hovered illegal hand card, horizontally clamped, rendered with `SuitText` and `pointerEvents="none"`)
-  - `PlayerSeatBadge.tsx` (fixed-height player box with stacked vertical `ultraCompact` layout on narrow phones `< 600px`, slim horizontal bar on compact landscape heights, reserved role/suspect `pillRow`, `tabular-nums`, and pointer hover callbacks for bot banter)
-  - `QuickRulesModal.tsx`, `RoleBadge.tsx`, `MoveBadge.tsx`, `SoloBuryConfirmModal.tsx`, `MobileTableMenuModal.tsx`
+  - `PlayerSeatBadge.tsx` (fixed-height player box with readable `68px` `ultraCompact` layout on narrow phones `< 600px` featuring full-width `19px` role banners for `PICKER`/`ALONE`/`PARTNER`/`SECRET`/`Partner?`/`Suspect?`, `2px` gold/emerald borders & tints, and `D`/`2x` chips tucked onto the stats row; `44px` `slim` viewer bar with `showPillsInSlim`; suppresses online `connectionStatus` dots for local bots; `tabular-nums`; and pointer hover callbacks for bot banter)
+  - `QuickRulesModal.tsx`, `RoleBadge.tsx` (`9.5–10px` bold labels and `11–12px` icons), `MoveBadge.tsx`, `SoloBuryConfirmModal.tsx`, `MobileTableMenuModal.tsx` (mobile `⋯` bottom sheet consolidating Auto-Advance, Table Pace, Auto-Sim, Coach Assist, Sound, Table Talk, Deck Style, Quick Rules, and Full Settings).
 - **Avatars & Shared UI**:
   - `src/components/avatars/PlayerAvatar.tsx`
   - `src/components/ui/AppLogo.tsx` (`APP_NAME`, `APP_SUBTITLE`, crowned sheep + `Q♣` vector logo rendered natively via `react-native-svg`; platform PNG icons in `assets/` are generated via `scripts/generate-brand-assets.mjs`), `ChessButton.tsx`, `SuitText.tsx` (colorizes suit symbols per `DeckColorMode`), `TraitSlider.tsx`
@@ -55,3 +55,38 @@
 - `isShort = height < 790`
 - `isVeryShort = height < 680` (tightens Coach panel, cards, and spacing on small phones like 360×640)
 - `isLandscapeShort = height < 520` (hides `CoachPanel`, switches opponents to `slim` horizontal badges, and lays viewer badge beside hand fan)
+
+---
+
+## Mobile-First Table Layout & Verification Guidelines
+
+Follow these invariants whenever changing `src/app/play.tsx`, cards, badges, or table chrome:
+
+- **Default Deck by Viewport (`GameSettingsContext.tsx`)**:
+  - Narrow screens (`Dimensions.get('window').width < 600`) default to **`jumbo`** for arm's-length phone readability; wider screens (`>= 600px`) default to **`classic`**.
+  - Existing mobile sessions with `deckStyle === 'classic'` and `!deckStyleCustomized` migrate once to `'jumbo'`. Explicit selections via `setDeckStyle` set `deckStyleCustomized: true` so user choices always persist.
+- **Streamlined Mobile Chrome (Desktop Preserved)**:
+  - Keep the mobile (`< 600px`) top bar to a single row: `←`, `#hand`, inline contract pill, Coach, Sound, and `⋯` (`MobileTableMenuModal`). Keep all 8 labeled controls intact on tablet/desktop (`>= 600px` / `>= 820px`).
+  - Route mobile bot banter into the fixed `tickerSlot` (tap to dismiss) instead of a floating overlay so it never obscures `TRICK X/Y`, `pts`, `↺ Last`, or played cards; keep the floating `BotBanterBubble` on desktop/tablet.
+  - Suppress online connection dots on local bots (`seatType === 'bot'`).
+  - Hide the redundant floating Coach avatar on mobile (`hideAvatar={isMobile}`) to maximize text width and avoid wrapping.
+- **Unmistakable Role Indicators**:
+  - On mobile, give Picker and known Partner `2px` gold/emerald borders, subtle tinted backgrounds, and full-width `19px` role banners (`PICKER`, `ALONE`, `PARTNER`, `SECRET`) inside `PlayerSeatBadge`, moving `D` and `2x` chips onto the stats row.
+  - Inside `AnimatedTrickCard`, show full `PICKER`/`PARTNER`/`ALONE` labels whenever card width is `>= 72px` (or on non-compact desktop).
+- **Dynamic Card Sizing & Real-Estate Utilization**:
+  - Never rely on rigid height breakpoints that ignore `showCoachSlot` or safe-area insets. Compute `mobileAvailableForFelt` from `height - insets.top - insets.bottom` minus actual chrome heights (counting `coachSlot` as `0px` when Coach is off in Solo/Challenge mode).
+  - On 5-player portrait phones with `mobileAvailableForFelt >= 316`, use a **2-row `3 + 2` trick grid** capped at `min(104, handCardWidth + 4)` so trick cards match hand card size when space permits (e.g., `87×122` vs `90×126` hand at `384×735` Coach OFF; `100×140` vs `96×134` at `412×846` Coach ON). Fall back to a 1-row trick on very tight viewports (`360×640` Coach ON).
+  - On 3-player portrait phones (`!isVeryShort`), render the 10-card hand in a **2-row `5 + 5` zero-overlap grid** and enlarge single-row trick/blind cards up to `110px`.
+  - Pass `leftAlignedIndices={handOverlap < -6}` to hand `SvgCard`s so overlapped neighbors never obscure rank, suit pip, gold `T` trump badge, or bottom-left point pill (in both Classic and Jumbo styles).
+  - Use `height: 100dvh` (with `height: 100%` fallback) in `public/index.html` and `useSafeAreaInsets()` so Chrome/PWA status and navigation bars never clip the bottom of the hand.
+- **Zero-Shift Stability Contract (`playing` ↔ `trick-over`)**:
+  - Lock heights during trick play for `feltOval` (`feltOvalFixedHeight`, not just `minHeight`), `trickHeader`, `trickCardsArea`, `trickFooterSlot` (ensure `tapAdvanceBtn` stays shorter than the slot), `tickerSlot` (keep mounted with `opacity: 0` on mobile `trick-over` instead of unmounting), `coachSlot`, and `humanHeaderRow`.
+  - Use `selectedLift={-6}` on winning trick cards inside `AnimatedTrickCard` (hand cards keep default `-14`).
+  - Playing the final card of a trick must produce **`0px` vertical shift** and **`0px` height delta** on `feltOval`.
+- **Visual & Layout Verification Matrix**:
+  - After UI/layout changes to `play.tsx`, cards, or HUD components, verify in a real headless browser (zero console errors, `scrollWidth <= innerWidth`, no bottom hand clipping, `0px` `feltOval` shift across cards `1→5` through `trick-over`) across:
+    - Phone with status/nav bars: `384×735` (Coach ON **and** Coach OFF / Solo mode)
+    - Standard/tall phone: `384×780` & `412×846` (5P + 3P + mobile `⋯` menu + Jumbo default)
+    - Small phone: `360×640`
+    - Desktop: `1280×800` (verify Classic default, all 8 top-bar controls, Coach avatar, inline `Auto ✓`/pace pills, floating banter bubble)
+  - On Windows when `~/.expo` is read-only inside sandboxes, run web export with `CI=1 EXPO_NO_TELEMETRY=1 npx expo export --platform web`.
