@@ -4,6 +4,7 @@ dist
 web-build
 .expo
 .test-dist
+.server-dist
 .auth-data
 .stryker-tmp
 reports
@@ -18,6 +19,7 @@ reports
 ios
 android
 .env*.local
+.env.example
 *.jks
 *.p8
 *.p12
@@ -25,9 +27,15 @@ android
 *.pem
 *.mobileprovision
 
-# Docs and non-runtime files
+# Docs, tests, tooling, and non-runtime files
 docs
+scripts
+server/__tests__
+src/engine/__tests__
 README.md
 AGENTS.md
 LICENSE
-scripts/simulate-game.mjs
+stryker.config.mjs
+eslint.config.js
+eas.json
+tsconfig.test.json

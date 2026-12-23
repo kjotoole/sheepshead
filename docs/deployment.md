@@ -17,10 +17,10 @@ Why Cloud Run:
 
 ## Files
 
-- `Dockerfile` — Multi-stage build (`node:22-alpine` with `CI=1` and `EXPO_NO_TELEMETRY=1` runs `expo export --platform web`; `nginx:1.27-alpine` + `nodejs` serves `dist/` on `$PORT` and reverse-proxies `/api/*` to the loopback-only Auth API on `127.0.0.1:8787` running as `nobody`).
+- `Dockerfile` — 4-stage BuildKit build (`# syntax=docker/dockerfile:1`): `deps` (`npm ci --no-audit --no-fund`, isolated from `EXPO_PUBLIC_*` args), `server-builder` (`tsc -p tsconfig.server.json`), `web-builder` (`expo export --platform web` with public `EXPO_PUBLIC_*` args), and `runtime` (`nginx:1.27-alpine` + `nodejs` serving `dist/` on `$PORT` and reverse-proxying `/api/*` to the loopback-only Auth API on `127.0.0.1:8787` running as `nobody`).
 - `deploy/start.sh` — Starts the unprivileged loopback Auth API (`AUTH_HOST=127.0.0.1`, `AUTH_PORT=8787`, `ALLOW_DEGRADED_AUTH=1` until Secret Manager secrets are attached) and execs `nginx`.
-- `deploy/cloudbuild.yaml` — Optional Cloud Build config for passing **public** `EXPO_PUBLIC_*` build args (never secrets!) into the web bundle while keeping secrets strictly in Secret Manager at runtime.
-- `.dockerignore` — Excludes `node_modules`, `.git`, `dist`, `.expo`, `.test-dist`, `.auth-data`, native folders, and docs from Cloud Build uploads.
+- `deploy/cloudbuild.yaml` — Cloud Build config using Docker Buildx (`docker-container` driver) with Artifact Registry layer caching (`--cache-from` / `--cache-to` `type=registry` with `mode=max` at `_CACHE_REPO:_CACHE_TAG`, defaulting to `cloud-run-source-deploy/the-sheepshead-fold:buildcache`). Passes **public** `EXPO_PUBLIC_*` build args (never secrets!) into the web bundle while keeping secrets strictly in Secret Manager at runtime. Note: top-level `images:` is intentionally omitted because `docker buildx build --push` pushes directly to Artifact Registry without loading into the local daemon, and `$PROJECT_ID` is referenced in `steps[].args` because Cloud Build does not expand built-in substitutions inside `substitutions:` defaults.
+- `.dockerignore` & `.gcloudignore` — Exclude `node_modules`, `dist`, `.expo`, `.test-dist`, `.server-dist`, `.auth-data`, tests (`server/__tests__`, `src/engine/__tests__`), `scripts`, native folders, tooling configs, and docs from Cloud Build uploads and Docker build contexts (shrinking context to ~3.7 MiB / 108 files).
 - `deploy/nginx.conf.template` — IPv4-only `listen ${PORT}` nginx config template (`NGINX_ENVSUBST_FILTER=PORT` prevents `envsubst` from altering nginx variables like `$uri`), structured JSON `access_log` using `$uri` (omitting query strings & referrers so OAuth codes never leak), `client_body_buffer_size 300k` / `client_max_body_size 300k`, and `/api/` loopback proxy to `127.0.0.1:8787`.
 - `deploy/security-headers.conf` — Shared CSP (`script-src 'self'`, Google HTTPS avatar `img-src`), HSTS, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` headers included in each `location` block that sets `Cache-Control` (prevents nginx `add_header` inheritance loss).
 
@@ -104,6 +104,22 @@ Never commit secrets or paste them into chat/build args. To update or rotate:
    ```
 
 ## Deploy to Cloud Run
+
+### Build Caching & Measured Timings
+
+Cloud Build runs on ephemeral default workers (staying inside the Always Free tier), so `deploy/cloudbuild.yaml` persists BuildKit intermediate layers (`mode=max`) in Artifact Registry under the `:buildcache` tag. Measured on Cloud Run (`us-central1`):
+
+| Build | Mode | Cloud Build Duration | Notes |
+| --- | --- | --- | --- |
+| `build-1` | Legacy uncached `docker build` | **117.9 s** | `BUILD` 110.7 s + `PUSH` 5.7 s (`4.39 MB` context) |
+| `build-2` | Buildx cold cache-priming | **115.1 s** | Includes 5.1 s BuildKit bootstrap + 25.2 s `mode=max` cache export (`3.87 MB` context) |
+| `build-3` | Buildx warm cache hit | **15.4 s** | **87% faster**; cache manifest imported in 0.6 s, all stages (`deps`, `server-builder`, `web-builder`, `runtime`) `CACHED` |
+
+Because the 4 stages are isolated:
+
+- Changing `server/*.mjs` or `deploy/*` skips `npm ci`, `build:server`, and the Metro web export.
+- Changing UI code under `src/` skips `npm ci`, `build:server`, and `apk add nodejs`.
+- Only `package.json` / `package-lock.json` changes invalidate the `deps` (`npm ci`) layer.
 
 ### Standard Redeploy (Recommended — Preserves OAuth & Firestore)
 

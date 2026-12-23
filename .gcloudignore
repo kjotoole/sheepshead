@@ -1,0 +1,45 @@
+# Keep Cloud Build source upload minimal; mirrors .dockerignore
+# Required files NOT ignored: deploy/, Dockerfile, package.json, package-lock.json,
+# app.json, tsconfig.json, tsconfig.server.json, src/ (minus tests), assets/, public/, server/*.mjs
+
+# Dependencies and build artifacts
+node_modules
+dist
+web-build
+.expo
+.test-dist
+.server-dist
+.auth-data
+.stryker-tmp
+reports
+*.tsbuildinfo
+
+# Version control and OS noise
+.git
+.gitignore
+.DS_Store
+
+# Native generated folders and secrets
+ios
+android
+.env*.local
+.env.example
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Docs, tests, tooling, and non-runtime files
+docs
+scripts
+server/__tests__
+src/engine/__tests__
+README.md
+AGENTS.md
+LICENSE
+stryker.config.mjs
+eslint.config.js
+eas.json
+tsconfig.test.json
