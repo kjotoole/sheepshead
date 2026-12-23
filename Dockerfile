@@ -45,7 +45,7 @@ COPY deploy/start.sh /app/start.sh
 RUN sed -i 's/\r$//' /app/start.sh && chmod 755 /app/start.sh
 
 # Copy zero-dependency Auth & Profile Sync API (read-only owned by root, run as nobody)
-COPY server/authServer.mjs server/index.mjs /app/server/
+COPY server/authServer.mjs server/firestoreStore.mjs server/index.mjs /app/server/
 RUN chmod -R a+rX /app/server
 
 # Copy built Expo web bundle and drop hosting-specific metadata files

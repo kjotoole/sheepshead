@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  createFileStore,
+  createFirestoreStore,
+  createMemoryStore,
+} from '../firestoreStore.mjs';
+
+function makeMockFirestoreFetch() {
+  const docs = new Map(); // resourceName -> { name, fields, updateTime }
+  let versionCounter = 1;
+  let metadataTokenCalls = 0;
+  const seenUrls = [];
+
+  function makeUpdateTime() {
+    return `2026-12-23T00:00:${String(versionCounter++).padStart(2, '0')}.000000Z`;
+  }
+
+  function extractDocPath(urlStr) {
+    const u = new URL(urlStr);
+    const marker = '/v1/';
+    const idx = u.pathname.indexOf(marker);
+    if (idx < 0) return null;
+    const decoded = decodeURIComponent(u.pathname.slice(idx + marker.length));
+    return decoded;
+  }
+
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    seenUrls.push(u);
+
+    if (u.startsWith('http://metadata.google.internal/')) {
+      metadataTokenCalls += 1;
+      return new Response(
+        JSON.stringify({ access_token: `tok-${metadataTokenCalls}`, expires_in: 3600 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const method = (init.method || 'GET').toUpperCase();
+
+    if (u.endsWith(':runQuery') && method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      const col = body?.structuredQuery?.from?.[0]?.collectionId;
+      const targetVal = body?.structuredQuery?.where?.fieldFilter?.value?.stringValue;
+      const rows = [];
+      for (const doc of docs.values()) {
+        if (doc.name.includes(`/documents/${col}/`)) {
+          if (doc.fields?.profileId?.stringValue === targetVal) {
+            rows.push({ document: { name: doc.name } });
+          }
+        }
+      }
+      return new Response(JSON.stringify(rows.length ? rows : [{ readTime: makeUpdateTime() }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (u.endsWith(':commit') && method === 'POST') {
+      const body = JSON.parse(init.body || '{}');
+      const writes = body.writes || [];
+      for (const w of writes) {
+        if (w.update) {
+          if (w.currentDocument?.exists === false && docs.has(w.update.name)) {
+            return new Response(
+              JSON.stringify({ error: { code: 400, status: 'ALREADY_EXISTS' } }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+        }
+      }
+      for (const w of writes) {
+        if (w.update) {
+          docs.set(w.update.name, {
+            name: w.update.name,
+            fields: w.update.fields,
+            updateTime: makeUpdateTime(),
+          });
+        } else if (w.delete) {
+          docs.delete(w.delete);
+        }
+      }
+      return new Response(JSON.stringify({ writeResults: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const docPath = extractDocPath(u);
+    if (!docPath) {
+      return new Response(JSON.stringify({ error: 'unknown url' }), { status: 404 });
+    }
+
+    if (method === 'GET') {
+      const doc = docs.get(docPath);
+      if (!doc) return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+      return new Response(JSON.stringify(doc), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (method === 'PATCH') {
+      const parsedUrl = new URL(u);
+      const reqUpdateTime = parsedUrl.searchParams.get('currentDocument.updateTime');
+      const reqExists = parsedUrl.searchParams.get('currentDocument.exists');
+      const existing = docs.get(docPath);
+
+      if (reqExists === 'false' && existing) {
+        return new Response(
+          JSON.stringify({ error: { code: 409, status: 'ALREADY_EXISTS' } }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (reqUpdateTime && (!existing || existing.updateTime !== reqUpdateTime)) {
+        return new Response(
+          JSON.stringify({ error: { code: 400, status: 'FAILED_PRECONDITION' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const body = JSON.parse(init.body || '{}');
+      const next = { name: docPath, fields: body.fields, updateTime: makeUpdateTime() };
+      docs.set(docPath, next);
+      return new Response(JSON.stringify(next), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (method === 'DELETE') {
+      if (!docs.has(docPath)) {
+        return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+      }
+      docs.delete(docPath);
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+
+    return new Response('{}', { status: 405 });
+  };
+
+  return {
+    fetchImpl,
+    docs,
+    seenUrls,
+    getMetadataTokenCalls: () => metadataTokenCalls,
+  };
+}
+
+test('Firestore REST store handles profile CRUD, optimistic concurrency, hashed sessions, and atomic Play ID index', async () => {
+  const mock = makeMockFirestoreFetch();
+  let now = 1_700_000_000_000;
+  const store = createFirestoreStore({
+    projectId: 'the-sheepshead-fold',
+    fetchImpl: mock.fetchImpl,
+    nowFn: () => now,
+  });
+  assert.equal(store.backend, 'firestore');
+
+  const rec1 = {
+    profile: {
+      id: 'google_111122223333444455556666',
+      kind: 'registered',
+      displayName: 'Fritz',
+      syncVersion: 1,
+      linkedAccounts: [],
+      stats: { handsPlayed: 3 },
+    },
+    settings: { deckStyle: 'jumbo', rules: { playerCount: 5 } },
+    activeMatch: { matchId: 'm-1', state: { hands: [['Q-clubs', 'J-spades']] } },
+    updatedAt: now,
+  };
+
+  const put1 = await store.putUser(rec1.profile.id, rec1);
+  assert.equal(put1.ok, true);
+
+  const loaded = await store.getUser(rec1.profile.id);
+  assert.deepEqual(loaded.settings, rec1.settings);
+  assert.deepEqual(loaded.activeMatch, rec1.activeMatch);
+  assert.equal(loaded.profile.displayName, 'Fritz');
+
+  // Metadata token cached across requests
+  assert.equal(mock.getMetadataTokenCalls(), 1);
+
+  // Optimistic concurrency: stale version returns conflict
+  const rec2 = {
+    ...rec1,
+    profile: { ...rec1.profile, displayName: 'Fritz v2', syncVersion: 2 },
+    updatedAt: now + 1000,
+  };
+  const put2 = await store.putUser(rec1.profile.id, rec2, { expectedSyncVersion: 1 });
+  assert.equal(put2.ok, true);
+
+  const stale = await store.putUser(
+    rec1.profile.id,
+    { ...rec1, profile: { ...rec1.profile, displayName: 'Stale' } },
+    { expectedSyncVersion: 1 },
+  );
+  assert.equal(stale.ok, false);
+  assert.equal(stale.conflict, true);
+  assert.equal(stale.current.profile.syncVersion, 2);
+
+  // Session ID is hashed before hitting Firestore (raw token never appears in URLs/keys)
+  const rawSessionId = 'super-secret-raw-session-token-123456';
+  const expectedHash = crypto.createHash('sha256').update(rawSessionId).digest('hex');
+  await store.putSession(rawSessionId, {
+    profileId: rec1.profile.id,
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
+  assert.ok(!mock.seenUrls.some((u) => u.includes(rawSessionId)));
+  assert.ok(mock.seenUrls.some((u) => u.includes(expectedHash)));
+  assert.equal((await store.getSession(rawSessionId)).profileId, rec1.profile.id);
+
+  // Atomic Play ID claim & conflict prevention
+  assert.equal((await store.claimPlayId('play_999', rec1.profile.id)).ok, true);
+  assert.equal((await store.claimPlayId('play_999', rec1.profile.id)).ok, true); // idempotent for owner
+  const steal = await store.claimPlayId('play_999', 'google_other_user_id_00000000');
+  assert.equal(steal.ok, false);
+  assert.equal(steal.conflict, true);
+
+  // Release only works for owner
+  await store.releasePlayId('play_999', 'google_other_user_id_00000000');
+  assert.equal((await store.claimPlayId('play_999', 'google_other_user_id_00000000')).ok, false);
+  await store.releasePlayId('play_999', rec1.profile.id);
+  assert.equal((await store.claimPlayId('play_999', 'google_other_user_id_00000000')).ok, true);
+
+  // Delete all sessions for profile & delete user
+  await store.deleteSessionsForProfile(rec1.profile.id);
+  assert.equal(await store.getSession(rawSessionId), null);
+  await store.deleteUser(rec1.profile.id);
+  assert.equal(await store.getUser(rec1.profile.id), null);
+
+  // Metadata token refreshes after TTL expires
+  now += 4000 * 1000;
+  await store.getUser('nonexistent');
+  assert.equal(mock.getMetadataTokenCalls(), 2);
+});
+
+test('memory and file stores satisfy the same async contract and isolate hashed sessions', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheepshead-store-test-'));
+  try {
+    for (const store of [createMemoryStore(), createFileStore(tmpDir)]) {
+      const id = 'google_aaaabbbbccccddddeeeeffff';
+      await store.putUser(id, {
+        profile: { id, displayName: 'Klara', syncVersion: 1, linkedAccounts: [], stats: {} },
+        settings: { deckStyle: 'classic' },
+        activeMatch: null,
+        updatedAt: 100,
+      });
+      assert.equal((await store.getUser(id)).profile.displayName, 'Klara');
+      const conflict = await store.putUser(
+        id,
+        {
+          profile: { id, displayName: 'Old', syncVersion: 2, linkedAccounts: [], stats: {} },
+          settings: null,
+          activeMatch: null,
+          updatedAt: 200,
+        },
+        { expectedSyncVersion: 99 },
+      );
+      assert.equal(conflict.ok, false);
+      assert.equal(conflict.conflict, true);
+
+      await store.putSession('sid-1', { profileId: id, createdAt: 1, expiresAt: 999999 });
+      assert.equal((await store.getSession('sid-1')).profileId, id);
+      await store.deleteSessionsForProfile(id);
+      assert.equal(await store.getSession('sid-1'), null);
+
+      assert.equal((await store.claimPlayId('pid-1', id)).ok, true);
+      assert.equal((await store.claimPlayId('pid-1', 'other')).conflict, true);
+      await store.releasePlayId('pid-1', id);
+      assert.equal((await store.claimPlayId('pid-1', 'other')).ok, true);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

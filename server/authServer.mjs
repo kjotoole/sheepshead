@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import http from 'node:http';
-import path from 'node:path';
+import { createFileStore, createMemoryStore } from './firestoreStore.mjs';
 
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -155,46 +154,6 @@ function sanitizeCareerStats(raw) {
       typeof raw.lastPlayedAt === 'number' && Number.isFinite(raw.lastPlayedAt) && raw.lastPlayedAt >= 0
         ? raw.lastPlayedAt
         : null,
-  };
-}
-
-function createFileStore(dataDir) {
-  const dbPath = path.join(dataDir, 'profiles-db.json');
-
-  function load() {
-    try {
-      const raw = fs.readFileSync(dbPath, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && parsed.users && parsed.playIdIndex) {
-        return {
-          users: parsed.users,
-          playIdIndex: parsed.playIdIndex,
-          sessions: parsed.sessions || {},
-        };
-      }
-    } catch {
-      // Fresh store
-    }
-    return { users: {}, playIdIndex: {}, sessions: {} };
-  }
-
-  function save(db) {
-    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const tmpPath = `${dbPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(db), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmpPath, dbPath);
-  }
-
-  return { load, save };
-}
-
-function createMemoryStore() {
-  let db = { users: {}, playIdIndex: {}, sessions: {} };
-  return {
-    load: () => db,
-    save: (next) => {
-      db = next;
-    },
   };
 }
 
@@ -502,7 +461,7 @@ export function createAuthServer(config = {}) {
     });
   }
 
-  function authenticateRequest(req) {
+  async function authenticateRequest(req) {
     const authHeader = req.headers.authorization;
     let rawToken = null;
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
@@ -515,17 +474,15 @@ export function createAuthServer(config = {}) {
     const sessionId = verifySessionToken(rawToken);
     if (!sessionId) return null;
 
-    const db = store.load();
-    const sess = db.sessions[sessionId];
+    const sess = await store.getSession(sessionId);
     if (!sess) return null;
     if (sess.expiresAt <= nowFn()) {
-      delete db.sessions[sessionId];
-      store.save(db);
+      await store.deleteSession(sessionId);
       return null;
     }
-    const userRecord = db.users[sess.profileId];
+    const userRecord = await store.getUser(sess.profileId);
     if (!userRecord) return null;
-    return { sessionId, session: sess, userRecord, db };
+    return { sessionId, session: sess, userRecord };
   }
 
   async function exchangeCodeWithGoogle({ code, codeVerifier, redirectUri }) {
@@ -584,6 +541,7 @@ export function createAuthServer(config = {}) {
         {
           ok: true,
           oauthConfigured: authReady,
+          storageBackend: store.backend || 'custom',
         },
         corsHeaders,
       );
@@ -647,8 +605,7 @@ export function createAuthServer(config = {}) {
         const { claims } = verified;
         const now = nowFn();
         const profileId = deriveProfileId(claims.sub);
-        const db = store.load();
-        const existing = db.users[profileId];
+        const existing = await store.getUser(profileId);
 
         const googleAccount = {
           provider: 'google',
@@ -688,25 +645,25 @@ export function createAuthServer(config = {}) {
               syncVersion: 1,
             };
 
-        db.users[profileId] = {
+        const savedRecord = {
           profile,
           settings: existing?.settings ?? null,
           activeMatch: existing?.activeMatch ?? null,
           updatedAt: now,
         };
+        await store.putUser(profileId, savedRecord);
 
         const sessionId = crypto.randomBytes(32).toString('base64url');
         const expiresAt = now + sessionTtlMs;
-        db.sessions[sessionId] = { profileId, createdAt: now, expiresAt };
-        store.save(db);
+        await store.putSession(sessionId, { profileId, createdAt: now, expiresAt });
 
         const signedToken = signSessionToken(sessionId);
         const setCookie = createSessionCookie(signedToken, sessionTtlMs / 1000);
         const payload = {
           authenticated: true,
           profile,
-          settings: db.users[profileId].settings,
-          activeMatch: db.users[profileId].activeMatch,
+          settings: savedRecord.settings,
+          activeMatch: savedRecord.activeMatch,
           syncVersion: profile.syncVersion,
           sessionExpiresAt: expiresAt,
           ...(clientType === 'native' ? { sessionToken: signedToken } : {}),
@@ -717,7 +674,7 @@ export function createAuthServer(config = {}) {
 
       // 2. GET /api/auth/session
       if (pathname === '/api/auth/session' && method === 'GET') {
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 200, { authenticated: false }, corsHeaders);
           return;
@@ -738,10 +695,9 @@ export function createAuthServer(config = {}) {
 
       // 3. POST /api/auth/logout
       if (pathname === '/api/auth/logout' && method === 'POST') {
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (auth) {
-          delete auth.db.sessions[auth.sessionId];
-          store.save(auth.db);
+          await store.deleteSession(auth.sessionId);
         }
         sendJson(
           res,
@@ -754,7 +710,7 @@ export function createAuthServer(config = {}) {
 
       // 4. GET /api/profile
       if (pathname === '/api/profile' && method === 'GET') {
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
@@ -776,7 +732,7 @@ export function createAuthServer(config = {}) {
 
       // 5. PUT /api/profile (optimistic concurrency control via expectedSyncVersion)
       if (pathname === '/api/profile' && method === 'PUT') {
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
@@ -837,13 +793,35 @@ export function createAuthServer(config = {}) {
         const nextActiveMatch =
           body.activeMatch === undefined ? auth.userRecord.activeMatch : body.activeMatch;
 
-        auth.db.users[current.id] = {
-          profile: nextProfile,
-          settings: nextSettings,
-          activeMatch: nextActiveMatch,
-          updatedAt: now,
-        };
-        store.save(auth.db);
+        const putRes = await store.putUser(
+          current.id,
+          {
+            profile: nextProfile,
+            settings: nextSettings,
+            activeMatch: nextActiveMatch,
+            updatedAt: now,
+          },
+          typeof body.expectedSyncVersion === 'number'
+            ? { expectedSyncVersion: body.expectedSyncVersion }
+            : undefined,
+        );
+
+        if (putRes && putRes.ok === false && putRes.conflict) {
+          const serverRec = putRes.current ?? auth.userRecord;
+          sendJson(
+            res,
+            409,
+            {
+              error: 'Profile sync conflict',
+              serverSyncVersion: serverRec.profile.syncVersion,
+              profile: serverRec.profile,
+              settings: serverRec.settings,
+              activeMatch: serverRec.activeMatch,
+            },
+            corsHeaders,
+          );
+          return;
+        }
 
         sendJson(
           res,
@@ -864,7 +842,7 @@ export function createAuthServer(config = {}) {
           sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
           return;
         }
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
@@ -938,8 +916,8 @@ export function createAuthServer(config = {}) {
           return;
         }
 
-        const existingOwner = auth.db.playIdIndex[playerId];
-        if (existingOwner && existingOwner !== auth.userRecord.profile.id) {
+        const claimRes = await store.claimPlayId(playerId, auth.userRecord.profile.id);
+        if (!claimRes.ok && claimRes.conflict) {
           sendJson(
             res,
             409,
@@ -961,7 +939,7 @@ export function createAuthServer(config = {}) {
           (a) => a.provider === 'google-play',
         );
         if (oldPlay && oldPlay.providerAccountId !== playerId) {
-          delete auth.db.playIdIndex[oldPlay.providerAccountId];
+          await store.releasePlayId(oldPlay.providerAccountId, auth.userRecord.profile.id);
         }
 
         const playLink = {
@@ -985,13 +963,11 @@ export function createAuthServer(config = {}) {
           syncVersion: auth.userRecord.profile.syncVersion + 1,
         };
 
-        auth.db.playIdIndex[playerId] = nextProfile.id;
-        auth.db.users[nextProfile.id] = {
+        await store.putUser(nextProfile.id, {
           ...auth.userRecord,
           profile: nextProfile,
           updatedAt: now,
-        };
-        store.save(auth.db);
+        });
 
         sendJson(
           res,
@@ -1004,7 +980,7 @@ export function createAuthServer(config = {}) {
 
       // 7. DELETE /api/profile/link/google-play
       if (pathname === '/api/profile/link/google-play' && method === 'DELETE') {
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
@@ -1012,7 +988,7 @@ export function createAuthServer(config = {}) {
         const current = auth.userRecord.profile;
         const oldPlay = current.linkedAccounts.find((a) => a.provider === 'google-play');
         if (oldPlay) {
-          delete auth.db.playIdIndex[oldPlay.providerAccountId];
+          await store.releasePlayId(oldPlay.providerAccountId, current.id);
         }
         const now = nowFn();
         const nextProfile = {
@@ -1021,12 +997,11 @@ export function createAuthServer(config = {}) {
           linkedAccounts: current.linkedAccounts.filter((a) => a.provider !== 'google-play'),
           syncVersion: current.syncVersion + 1,
         };
-        auth.db.users[current.id] = {
+        await store.putUser(current.id, {
           ...auth.userRecord,
           profile: nextProfile,
           updatedAt: now,
-        };
-        store.save(auth.db);
+        });
         sendJson(
           res,
           200,
@@ -1038,7 +1013,7 @@ export function createAuthServer(config = {}) {
 
       // 8. DELETE /api/profile (right-to-erasure)
       if (pathname === '/api/profile' && method === 'DELETE') {
-        const auth = authenticateRequest(req);
+        const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
@@ -1046,16 +1021,11 @@ export function createAuthServer(config = {}) {
         const profileId = auth.userRecord.profile.id;
         for (const link of auth.userRecord.profile.linkedAccounts) {
           if (link.provider === 'google-play') {
-            delete auth.db.playIdIndex[link.providerAccountId];
+            await store.releasePlayId(link.providerAccountId, profileId);
           }
         }
-        delete auth.db.users[profileId];
-        for (const [sid, sess] of Object.entries(auth.db.sessions)) {
-          if (sess.profileId === profileId) {
-            delete auth.db.sessions[sid];
-          }
-        }
-        store.save(auth.db);
+        await store.deleteSessionsForProfile(profileId);
+        await store.deleteUser(profileId);
         sendJson(
           res,
           200,

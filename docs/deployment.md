@@ -33,7 +33,10 @@ For production Google OAuth & Play Games linking on Cloud Run:
 - Run Cloud Run as a **dedicated least-privilege service account** (`runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`), NOT the default Compute Engine SA, granting `roles/secretmanager.secretAccessor` *only* on those specific secrets.
 - Mount secrets via `--set-secrets="SESSION_SECRET=session-secret-name:latest,GOOGLE_CLIENT_SECRET=google-client-secret-name:latest"`.
 - Serving `/api/*` through `nginx` on the **same origin** eliminates cross-site `*.run.app` cookie issues (since `run.app` is on the Public Suffix List) and keeps `HttpOnly; Secure; SameSite=Lax` cookies and `connect-src 'self'` strict.
-- **Persistence note**: `server/authServer.mjs` currently writes JSON to `DATA_DIR` (ephemeral on Cloud Run container restart/scale-to-zero). For durable multi-revision cloud persistence across scale-to-zero, mount a Cloud Storage FUSE volume or swap the store adapter in `server/authServer.mjs` to Firestore / Cloud SQL.
+- **Durable persistence (Firestore Native Mode)**: `server/firestoreStore.mjs` talks directly to the Firestore v1 REST API with zero extra npm dependencies using Cloud Run's metadata server ADC tokens (no JSON keys!). Collections are server-only via IAM `roles/datastore.user` on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`:
+  - `profiles/{profileId}` (`profileJson`, `displayName`, `syncVersion`, `updatedAt`, `hasActiveMatch`, `settingsJson`, `activeMatchJson`) with `currentDocument.updateTime` optimistic concurrency.
+  - `sessions/{sha256(sessionId)}` (hashed doc IDs; raw session tokens never stored).
+  - `playIdIndex/{sha256(playerId)}` (atomic `currentDocument.exists=false` uniqueness enforcement).
 
 ### Current Secret Manager & Runtime Identity Setup
 
