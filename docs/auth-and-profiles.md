@@ -13,8 +13,12 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
    - Deterministic opaque profile IDs derived from Google `sub` via SHA-256 (never storing raw `sub` as a storage key).
    - Strict runtime schema validator (`validateProfileStore`) rejecting prototype-pollution keys and malformed records.
    - **Per-profile isolated storage keys** (`getProfileStorageKeys`):
-     - Guest uses legacy keys (`sheepshead_club_settings_v1`, `sheepshead_club_active_match_v1`) so existing players keep all progress.
-     - Signed-in profiles use `sheepshead_club_profile_<opaqueId>_settings_v1` and `sheepshead_club_profile_<opaqueId>_active_match_v1`.
+     - Guest uses legacy keys (`sheepshead_club_settings_v1`, `sheepshead_club_active_match_v1`) plus `sheepshead_club_guest_sync_meta_v1` so existing players keep all progress.
+     - Signed-in profiles use `sheepshead_club_profile_<opaqueId>_settings_v1`, `sheepshead_club_profile_<opaqueId>_active_match_v1`, and `sheepshead_club_profile_<opaqueId>_sync_meta_v1`.
+   - **3-Way Sync & Conflict Reconciliation (`src/engine/profileSync.ts`)**:
+     - `syncVersion` is strictly server-owned (client mutations like `mergeGuestProfileIntoRegistered` never bump `syncVersion` locally).
+     - Tracks a persisted `ProfileSyncBaseline` per profile (`dirty` flag + last-synced ancestor snapshot) so `409 Conflict` responses merge unsynced local hand deltas, rating deltas, completed lessons (union), bot memory deltas, and newer `activeMatch` snapshots instead of silently discarding local progress.
+     - Detects and self-heals legacy devices holding unsynced progress while the server record is still empty (`shouldPushLocalOverEmptyServer`).
 2. **Auth & Sync API Server (`server/authServer.mjs`, `server/firestoreStore.mjs`, `server/logger.mjs`, `server/index.mjs`)**:
    - Zero-dependency Node.js 22+ HTTP service (`npm run server`).
    - Persists profiles, settings, active matches, hashed sessions (`sha256(sessionId)`), and atomic Play ID uniqueness indexes (`sha256(playerId)`) in **Google Cloud Firestore (Native Mode)** via the v1 REST API using Cloud Run metadata server ADC tokens (with atomic local file store fallback for dev and in-memory store for unit tests).
@@ -27,8 +31,9 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
      - `GET /health` / `GET /api/health`
      - `POST /api/logs` (CSRF-guarded, rate-limited, schema-validated client diagnostic logs emitted as structured Cloud Logging JSON)
      - `POST /api/auth/google/exchange`
-     - `GET /api/auth/session`
+     - `GET /api/auth/session` (supports `?includeState=1` to hydrate `settings`, `activeMatch`, and `updatedAt` in one round-trip)
      - `POST /api/auth/logout`
+     - `POST /api/auth/logout-others` (revokes all other active sessions for the profile while keeping the current session alive)
      - `GET /api/profile`
      - `PUT /api/profile` (optimistic concurrency via `expectedSyncVersion` returning `409 Conflict`)
      - `POST /api/profile/link/google-play` (verifies `games_lite` / `games` scope and queries `games.googleapis.com/games/v1/players/me`; prevents duplicate Play ID hijacking with `409`)
@@ -38,7 +43,7 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
    - `src/utils/secureStorage.ts` — `expo-secure-store` on native; tab-scoped `sessionStorage` only for ephemeral PKCE pending state on web (one-time-use consume-on-read).
    - `src/utils/authConfig.ts` — Reads `EXPO_PUBLIC_*` variables and enforces HTTPS outside `localhost`.
    - `src/utils/oauthClient.ts` — Cross-platform OAuth 2.0 + PKCE launcher (`expo-web-browser` on native, top-level redirect + URL scrubbing on `/auth/callback` on web).
-   - `src/state/AuthContext.tsx` — Manages active profile, profile switching, guest progress import prompt, career stats, and debounced cloud sync.
+   - `src/state/AuthContext.tsx` — Manages active profile, profile switching, guest progress import (immediate sync + manual re-import option), career stats, full state hydration on startup/focus/resume, web `BroadcastChannel` cross-tab sync, 3-way conflict reconciliation with retry, and optional sign-out of other devices.
    - `src/app/profile.tsx` & `src/app/auth/callback.tsx` — Account management, Google sign-in, Play Games link/unlink, career stats, saved profile switcher, privacy/security summary, and two-step account deletion.
 
 ## Setup (Google Cloud Console & Play Console)

@@ -26,7 +26,8 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/matchController.ts` | `createPassAndPlayPlayers`, `LocalMatchTransport` (with `LocalMatchRestoreState` & `getConfirmedSeat`) |
 | `src/engine/matchSession.ts` | `ActiveMatchSnapshot` strict runtime validation (`isValidActiveMatchSnapshot` checking cards, seats, enums, bounds, and prototype-pollution keys), `hasMatchProgress`, `describeActiveMatch`, and `mergeLiveSettingsIntoMatch` |
 | `src/engine/settingsValidation.ts` | `validatePersistedSettings`, `sanitizePlayerName`, `sanitizePlayerNameInput`, `sanitizeHouseRules`, `sanitizePersonality`, and `sanitizePlayerConfig` for untrusted persisted storage and player inputs |
-| `src/engine/profiles.ts` | Persistable user profiles, PKCE (`S256`) + pure FIPS 180-4 SHA-256 helpers, constant-time CSRF `state`/`nonce` checks, ID token claim validation, Google avatar host allowlist, open-redirect guard, career stats, guest progress import/merge, Google Play Games account linking, and profile-scoped storage key isolation |
+| `src/engine/profiles.ts` | Persistable user profiles, PKCE (`S256`) + pure FIPS 180-4 SHA-256 helpers, constant-time CSRF `state`/`nonce` checks, ID token claim validation, Google avatar host allowlist, open-redirect guard, career stats, guest progress import/merge (preserving server-owned `syncVersion`), Google Play Games account linking, and profile-scoped storage key isolation |
+| `src/engine/profileSync.ts` | Pure 3-way profile sync reconciliation (`ProfileSyncBaseline`, `validateSyncBaseline`, `mergeCareerStatsThreeWay`, `mergePlayerMemoryThreeWay`, `mergeSettingsThreeWay`, `mergeActiveMatchThreeWay`, `reconcileProfileConflict`, `shouldPushLocalOverEmptyServer`) so concurrent multi-browser/tab edits merge without losing hands or rating |
 
 ---
 
@@ -64,6 +65,8 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
   - `ruleReminders.test.ts`
   - `suspicion.test.ts`
   - `adaptive_and_banter.test.ts`
+  - `profiles.test.ts`
+  - `profileSync.test.ts`
 - **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.
 - **RNG & Security**: `cards.ts` provides `createSecureRng` / `secureRandomInt` using `globalThis.crypto.getRandomValues` with rejection sampling (with `Math.random` fallback if Web Crypto is unavailable). `security.test.ts` verifies name sanitization, tampered settings/snapshot validation, prototype-pollution guards, and CSPRNG shuffle invariants.
 

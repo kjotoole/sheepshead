@@ -705,53 +705,75 @@ export function createAuthServer(config = {}) {
         const { claims } = verified;
         const now = nowFn();
         const profileId = deriveProfileId(claims.sub);
-        const existing = await store.getUser(profileId);
-
-        const googleAccount = {
-          provider: 'google',
-          providerAccountId: claims.sub,
-          displayName: claims.name,
-          ...(claims.email ? { email: claims.email } : {}),
-          ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-          linkedAt: existing?.profile.linkedAccounts.find((a) => a.provider === 'google')?.linkedAt ?? now,
-          verified: true,
-          scopes: typeof exchange.tokens.scope === 'string'
+        const scopesList =
+          typeof exchange.tokens.scope === 'string'
             ? exchange.tokens.scope.split(/\s+/).filter(Boolean).slice(0, 12)
-            : ['openid', 'email', 'profile'],
-        };
+            : ['openid', 'email', 'profile'];
 
-        const profile = existing
-          ? {
-              ...existing.profile,
-              displayName: existing.profile.displayName || claims.name,
-              ...(claims.email ? { email: claims.email } : {}),
-              ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-              lastActiveAt: now,
-              linkedAccounts: [
-                googleAccount,
-                ...existing.profile.linkedAccounts.filter((a) => a.provider !== 'google'),
-              ],
-            }
-          : {
-              id: profileId,
-              kind: 'registered',
-              displayName: claims.name,
-              ...(claims.email ? { email: claims.email } : {}),
-              ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-              createdAt: now,
-              lastActiveAt: now,
-              linkedAccounts: [googleAccount],
-              stats: sanitizeCareerStats(null),
-              syncVersion: 1,
-            };
+        // Merge Google metadata using optimistic concurrency so signing in on a second browser
+        // never clobbers a concurrent PUT /api/profile from an active session.
+        let savedRecord = null;
+        let existing = await store.getUser(profileId);
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const googleAccount = {
+            provider: 'google',
+            providerAccountId: claims.sub,
+            displayName: claims.name,
+            ...(claims.email ? { email: claims.email } : {}),
+            ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+            linkedAt:
+              existing?.profile.linkedAccounts.find((a) => a.provider === 'google')?.linkedAt ?? now,
+            verified: true,
+            scopes: scopesList,
+          };
 
-        const savedRecord = {
-          profile,
-          settings: existing?.settings ?? null,
-          activeMatch: existing?.activeMatch ?? null,
-          updatedAt: now,
-        };
-        await store.putUser(profileId, savedRecord);
+          const profile = existing
+            ? {
+                ...existing.profile,
+                displayName: existing.profile.displayName || claims.name,
+                ...(claims.email ? { email: claims.email } : {}),
+                ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+                lastActiveAt: now,
+                linkedAccounts: [
+                  googleAccount,
+                  ...existing.profile.linkedAccounts.filter((a) => a.provider !== 'google'),
+                ],
+              }
+            : {
+                id: profileId,
+                kind: 'registered',
+                displayName: claims.name,
+                ...(claims.email ? { email: claims.email } : {}),
+                ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+                createdAt: now,
+                lastActiveAt: now,
+                linkedAccounts: [googleAccount],
+                stats: sanitizeCareerStats(null),
+                syncVersion: 1,
+              };
+
+          const candidate = {
+            profile,
+            settings: existing?.settings ?? null,
+            activeMatch: existing?.activeMatch ?? null,
+            updatedAt: existing?.updatedAt ?? now,
+          };
+
+          const putRes = await store.putUser(
+            profileId,
+            candidate,
+            existing ? { expectedSyncVersion: existing.profile.syncVersion } : undefined,
+          );
+          if (!putRes || putRes.ok !== false) {
+            savedRecord = putRes?.record ?? candidate;
+            break;
+          }
+          existing = putRes.current ?? (await store.getUser(profileId));
+        }
+        if (!savedRecord) {
+          savedRecord = existing ?? (await store.getUser(profileId));
+        }
+        const profile = savedRecord.profile;
 
         const sessionId = crypto.randomBytes(32).toString('base64url');
         const expiresAt = now + sessionTtlMs;
@@ -779,6 +801,7 @@ export function createAuthServer(config = {}) {
           sendJson(res, 200, { authenticated: false }, corsHeaders);
           return;
         }
+        const includeState = urlObj.searchParams.get('includeState') === '1';
         sendJson(
           res,
           200,
@@ -787,6 +810,13 @@ export function createAuthServer(config = {}) {
             profile: auth.userRecord.profile,
             syncVersion: auth.userRecord.profile.syncVersion,
             sessionExpiresAt: auth.session.expiresAt,
+            ...(includeState
+              ? {
+                  settings: auth.userRecord.settings,
+                  activeMatch: auth.userRecord.activeMatch,
+                  updatedAt: auth.userRecord.updatedAt,
+                }
+              : {}),
           },
           corsHeaders,
         );
@@ -805,6 +835,21 @@ export function createAuthServer(config = {}) {
           { ok: true },
           { ...corsHeaders, 'Set-Cookie': createSessionCookie('', 0) },
         );
+        return;
+      }
+
+      // 3b. POST /api/auth/logout-others (revoke all other active sessions for this profile)
+      if (pathname === '/api/auth/logout-others' && method === 'POST') {
+        const auth = await authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const revokedCount =
+          typeof store.deleteOtherSessionsForProfile === 'function'
+            ? await store.deleteOtherSessionsForProfile(auth.userRecord.profile.id, auth.sessionId)
+            : 0;
+        sendJson(res, 200, { ok: true, revokedCount }, corsHeaders);
         return;
       }
 
@@ -861,6 +906,7 @@ export function createAuthServer(config = {}) {
               profile: current,
               settings: auth.userRecord.settings,
               activeMatch: auth.userRecord.activeMatch,
+              updatedAt: auth.userRecord.updatedAt,
             },
             corsHeaders,
           );
@@ -925,6 +971,7 @@ export function createAuthServer(config = {}) {
               profile: serverRec.profile,
               settings: serverRec.settings,
               activeMatch: serverRec.activeMatch,
+              updatedAt: serverRec.updatedAt,
             },
             corsHeaders,
           );

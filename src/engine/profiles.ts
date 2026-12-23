@@ -164,6 +164,7 @@ export interface CareerHandMeta {
 export interface ProfileStorageKeys {
   settingsKey: string;
   activeMatchKey: string;
+  syncMetaKey: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -748,11 +749,13 @@ export function getProfileStorageKeys(profileId: string): ProfileStorageKeys {
     return {
       settingsKey: LEGACY_SETTINGS_STORAGE_KEY,
       activeMatchKey: LEGACY_ACTIVE_MATCH_STORAGE_KEY,
+      syncMetaKey: 'sheepshead_club_guest_sync_meta_v1',
     };
   }
   return {
     settingsKey: `sheepshead_club_profile_${safeId}_settings_v1`,
     activeMatchKey: `sheepshead_club_profile_${safeId}_active_match_v1`,
+    syncMetaKey: `sheepshead_club_profile_${safeId}_sync_meta_v1`,
   };
 }
 
@@ -1036,6 +1039,11 @@ export function mergeCareerStats(
   };
 }
 
+/**
+ * Merges Guest career stats into a registered profile.
+ * Intentionally preserves `registered.syncVersion` because `syncVersion` is strictly
+ * server-owned and incremented only when the backend commits a revision.
+ */
 export function mergeGuestProfileIntoRegistered(
   registered: UserProfileRecord,
   guest: UserProfileRecord,
@@ -1046,7 +1054,6 @@ export function mergeGuestProfileIntoRegistered(
     ...registered,
     lastActiveAt: now,
     stats: mergeCareerStats(registered.stats, guest.stats),
-    syncVersion: registered.syncVersion + 1,
   };
 }
 

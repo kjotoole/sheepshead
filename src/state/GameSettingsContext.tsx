@@ -223,6 +223,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
   } = useAuth();
   const storageKey = storageKeys.settingsKey;
   const storageKeyRef = useRef(storageKey);
+  const activeDisplayNameRef = useRef(activeProfile.displayName);
+  const localRevisionRef = useRef(0);
   const [settings, setSettings] = useState<PersistedSettings>(() => createInitialSettings());
   const settingsRef = useRef<PersistedSettings>(settings);
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
@@ -237,12 +239,17 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
   }, [storageKey]);
 
   useEffect(() => {
+    activeDisplayNameRef.current = activeProfile.displayName;
+  }, [activeProfile.displayName]);
+
+  useEffect(() => {
     if (!authHydrated) return;
     let active = true;
     const keyToLoad = storageKey;
+    const startRev = localRevisionRef.current;
     AsyncStorage.getItem(keyToLoad)
       .then((raw) => {
-        if (!active) return;
+        if (!active || localRevisionRef.current !== startRev) return;
         const fallbackInitial = createInitialSettings();
         if (!raw) {
           // Seed registered profile Seat 0 display name from profile if fresh
@@ -251,7 +258,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
                 ...fallbackInitial,
                 players: fallbackInitial.players.map((p) =>
                   p.seat === 0 && p.isHuman
-                    ? { ...p, name: activeProfile.displayName }
+                    ? { ...p, name: activeDisplayNameRef.current }
                     : p,
                 ),
               }
@@ -301,7 +308,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     return () => {
       active = false;
     };
-  }, [activeProfile.displayName, authHydrated, isGuest, storageKey]);
+  }, [authHydrated, isGuest, storageKey]);
 
   useEffect(() => {
     return registerSettingsSync({
@@ -317,6 +324,7 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
             validated.humanAvatarId,
           ),
         };
+        localRevisionRef.current += 1;
         settingsRef.current = synced;
         setSettings(synced);
       },
@@ -325,12 +333,11 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
 
   const persist = useCallback(
     (updater: (prev: PersistedSettings) => PersistedSettings) => {
-      setSettings((prev) => {
-        const next = updater(prev);
-        settingsRef.current = next;
-        AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(next)).catch(() => {});
-        return next;
-      });
+      localRevisionRef.current += 1;
+      const next = updater(settingsRef.current);
+      settingsRef.current = next;
+      setSettings(next);
+      AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(next)).catch(() => {});
       scheduleCloudSync();
     },
     [scheduleCloudSync],

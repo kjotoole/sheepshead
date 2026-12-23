@@ -122,6 +122,17 @@ export function createMemoryStore() {
         if (sess.profileId === profileId) sessions.delete(key);
       }
     },
+    async deleteOtherSessionsForProfile(profileId, keepSessionId) {
+      const keepKey = keepSessionId ? sha256Hex(keepSessionId) : null;
+      let removed = 0;
+      for (const [key, sess] of sessions.entries()) {
+        if (sess.profileId === profileId && key !== keepKey) {
+          sessions.delete(key);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
     async claimPlayId(playerId, profileId) {
       const key = sha256Hex(playerId);
       const owner = playIdIndex.get(key);
@@ -226,6 +237,19 @@ export function createFileStore(dataDir) {
         }
       }
       if (changed) save(db);
+    },
+    async deleteOtherSessionsForProfile(profileId, keepSessionId) {
+      const db = load();
+      const keepKey = keepSessionId ? sha256Hex(keepSessionId) : null;
+      let removed = 0;
+      for (const [k, s] of Object.entries(db.sessions)) {
+        if (s && s.profileId === profileId && k !== keepKey && k !== keepSessionId) {
+          delete db.sessions[k];
+          removed += 1;
+        }
+      }
+      if (removed > 0) save(db);
+      return removed;
     },
     async claimPlayId(playerId, profileId) {
       const db = load();
@@ -503,6 +527,57 @@ export function createFirestoreStore(options = {}) {
           throw new Error(`Firestore batch delete sessions failed (status ${commitResp.status})`);
         }
       }
+    },
+    async deleteOtherSessionsForProfile(profileId, keepSessionId) {
+      const keepSuffix = keepSessionId ? `/sessions/${sha256Hex(keepSessionId)}` : null;
+      const headers = await getAuthHeaders();
+      const queryUrl = `${docsBaseUrl}:runQuery`;
+      const resp = await fetchImpl(queryUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'sessions' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'profileId' },
+                op: 'EQUAL',
+                value: encodeStringField(profileId),
+              },
+            },
+            select: { fields: [{ fieldPath: '__name__' }] },
+          },
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Firestore runQuery sessions failed (status ${resp.status})`);
+      }
+      const rows = await resp.json();
+      if (!Array.isArray(rows)) return 0;
+      const writes = rows
+        .map((r) => r?.document?.name)
+        .filter(
+          (name) =>
+            typeof name === 'string' &&
+            name.includes('/sessions/') &&
+            (!keepSuffix || !name.endsWith(keepSuffix)),
+        )
+        .map((name) => ({ delete: name }));
+      if (writes.length === 0) return 0;
+
+      const commitUrl = `${docsBaseUrl}:commit`;
+      for (let i = 0; i < writes.length; i += 400) {
+        const batch = writes.slice(i, i + 400);
+        const commitResp = await fetchImpl(commitUrl, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ writes: batch }),
+        });
+        if (!commitResp.ok) {
+          throw new Error(`Firestore batch delete sessions failed (status ${commitResp.status})`);
+        }
+      }
+      return writes.length;
     },
     async claimPlayId(playerId, profileId) {
       const docId = sha256Hex(playerId);

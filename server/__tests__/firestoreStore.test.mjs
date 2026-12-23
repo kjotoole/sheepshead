@@ -230,9 +230,21 @@ test('Firestore REST store handles profile CRUD, optimistic concurrency, hashed 
   await store.releasePlayId('play_999', rec1.profile.id);
   assert.equal((await store.claimPlayId('play_999', 'google_other_user_id_00000000')).ok, true);
 
+  // Revoke other sessions while preserving the active session
+  const secondSessionId = 'second-active-session-token-789012';
+  await store.putSession(secondSessionId, {
+    profileId: rec1.profile.id,
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
+  const revoked = await store.deleteOtherSessionsForProfile(rec1.profile.id, secondSessionId);
+  assert.equal(revoked, 1);
+  assert.equal(await store.getSession(rawSessionId), null);
+  assert.equal((await store.getSession(secondSessionId)).profileId, rec1.profile.id);
+
   // Delete all sessions for profile & delete user
   await store.deleteSessionsForProfile(rec1.profile.id);
-  assert.equal(await store.getSession(rawSessionId), null);
+  assert.equal(await store.getSession(secondSessionId), null);
   await store.deleteUser(rec1.profile.id);
   assert.equal(await store.getUser(rec1.profile.id), null);
 
@@ -268,9 +280,13 @@ test('memory and file stores satisfy the same async contract and isolate hashed 
       assert.equal(conflict.conflict, true);
 
       await store.putSession('sid-1', { profileId: id, createdAt: 1, expiresAt: 999999 });
+      await store.putSession('sid-2', { profileId: id, createdAt: 2, expiresAt: 999999 });
       assert.equal((await store.getSession('sid-1')).profileId, id);
-      await store.deleteSessionsForProfile(id);
+      assert.equal(await store.deleteOtherSessionsForProfile(id, 'sid-2'), 1);
       assert.equal(await store.getSession('sid-1'), null);
+      assert.equal((await store.getSession('sid-2')).profileId, id);
+      await store.deleteSessionsForProfile(id);
+      assert.equal(await store.getSession('sid-2'), null);
 
       assert.equal((await store.claimPlayId('pid-1', id)).ok, true);
       assert.equal((await store.claimPlayId('pid-1', 'other')).conflict, true);

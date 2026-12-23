@@ -180,11 +180,11 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
     assert.equal(exData.sessionToken, undefined); // web must NOT expose bearer token in JSON
     assert.equal(exData.profile.displayName, 'Fritz');
 
-    // Session endpoint verifies cookie
+    // Session endpoint verifies cookie (with optional includeState=1 for full hydration)
     const sess = await fetch(`${srv.baseUrl}/api/auth/session`, { headers: { Cookie: cookie } });
     assert.equal((await sess.json()).authenticated, true);
 
-    // Persist profile settings + active match
+    // Persist profile settings + stats + active match
     const put1 = await fetch(`${srv.baseUrl}/api/profile`, {
       method: 'PUT',
       headers: {
@@ -196,6 +196,7 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
       body: JSON.stringify({
         expectedSyncVersion: 1,
         displayName: 'Fritz Champion',
+        stats: { handsPlayed: 14, handsWon: 8, netScore: 22, lastPlayedAt: 1_700_000_000_000 },
         settings: { deckStyle: 'jumbo', humanRating: 1340 },
         activeMatch: { matchId: 'match-1', handNumber: 3 },
       }),
@@ -204,25 +205,87 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
     const put1Data = await put1.json();
     assert.equal(put1Data.syncVersion, 2);
 
-    // Optimistic concurrency conflict (stale expectedSyncVersion)
+    // Session includeState=1 returns full settings, stats, activeMatch, and updatedAt
+    const sessFull = await fetch(`${srv.baseUrl}/api/auth/session?includeState=1`, {
+      headers: { Cookie: cookie },
+    });
+    const sessFullData = await sessFull.json();
+    assert.equal(sessFullData.authenticated, true);
+    assert.equal(sessFullData.profile.stats.handsPlayed, 14);
+    assert.equal(sessFullData.settings.humanRating, 1340);
+    assert.equal(sessFullData.activeMatch.matchId, 'match-1');
+    assert.equal(typeof sessFullData.updatedAt, 'number');
+
+    // Second browser signs in as SAME Google account and gets full stats & rating
+    const browserBExchange = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'browser-b-code',
+        codeVerifier,
+        redirectUri: TEST_REDIRECT,
+        nonce,
+      }),
+    });
+    assert.equal(browserBExchange.status, 200);
+    const { cookie: cookieB } = extractSessionCookie(browserBExchange);
+    const browserBData = await browserBExchange.json();
+    assert.equal(browserBData.profile.stats.handsPlayed, 14);
+    assert.equal(browserBData.settings.humanRating, 1340);
+    assert.equal(browserBData.activeMatch.matchId, 'match-1');
+
+    // Browser B can revoke other active sessions (Browser A) while staying signed in
+    const revokeOthers = await fetch(`${srv.baseUrl}/api/auth/logout-others`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: cookieB,
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+    });
+    assert.equal(revokeOthers.status, 200);
+    const revokeData = await revokeOthers.json();
+    assert.equal(revokeData.revokedCount, 1);
+
+    // Browser A is now logged out; Browser B remains authenticated
+    const browserAAfterRevoke = await fetch(`${srv.baseUrl}/api/auth/session`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal((await browserAAfterRevoke.json()).authenticated, false);
+    const browserBAfterRevoke = await fetch(`${srv.baseUrl}/api/auth/session`, {
+      headers: { Cookie: cookieB },
+    });
+    assert.equal((await browserBAfterRevoke.json()).authenticated, true);
+
+    // Continue test using Browser B cookie (reassign via new exchange isn't needed)
+    const activeCookie = cookieB;
+
+    // Optimistic concurrency conflict (stale expectedSyncVersion) includes updatedAt
     const conflict = await fetch(`${srv.baseUrl}/api/profile`, {
       method: 'PUT',
       headers: {
         Origin: TEST_ORIGIN,
-        Cookie: cookie,
+        Cookie: activeCookie,
         'Content-Type': 'application/json',
         [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
       },
       body: JSON.stringify({ expectedSyncVersion: 1, displayName: 'Stale Write' }),
     });
     assert.equal(conflict.status, 409);
+    const conflictData = await conflict.json();
+    assert.equal(typeof conflictData.updatedAt, 'number');
+    assert.equal(conflictData.profile.stats.handsPlayed, 14);
 
     // Reject Play link without games_lite scope
     const badScopeResp = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
       method: 'POST',
       headers: {
         Origin: TEST_ORIGIN,
-        Cookie: cookie,
+        Cookie: activeCookie,
         'Content-Type': 'application/json',
         [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
       },
@@ -236,7 +299,7 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
       method: 'POST',
       headers: {
         Origin: TEST_ORIGIN,
-        Cookie: cookie,
+        Cookie: activeCookie,
         'Content-Type': 'application/json',
         [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
       },
@@ -292,7 +355,7 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
     // Unlink Play Games from first user
     const unlink = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
       method: 'DELETE',
-      headers: { Origin: TEST_ORIGIN, Cookie: cookie, [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
+      headers: { Origin: TEST_ORIGIN, Cookie: activeCookie, [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
     });
     assert.equal(unlink.status, 200);
     assert.equal(
@@ -303,11 +366,11 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
     // Delete account permanently (GDPR right-to-erasure)
     const del = await fetch(`${srv.baseUrl}/api/profile`, {
       method: 'DELETE',
-      headers: { Origin: TEST_ORIGIN, Cookie: cookie, [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
+      headers: { Origin: TEST_ORIGIN, Cookie: activeCookie, [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
     });
     assert.equal(del.status, 200);
 
-    const afterDel = await fetch(`${srv.baseUrl}/api/profile`, { headers: { Cookie: cookie } });
+    const afterDel = await fetch(`${srv.baseUrl}/api/profile`, { headers: { Cookie: activeCookie } });
     assert.equal(afterDel.status, 401);
   } finally {
     await srv.close();

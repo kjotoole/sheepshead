@@ -33,6 +33,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
   } = useAuth();
   const storageKey = storageKeys.activeMatchKey;
   const storageKeyRef = useRef(storageKey);
+  const localRevisionRef = useRef(0);
   const [activeMatch, setActiveMatch] = useState<ActiveMatchSnapshot | null>(null);
   const activeMatchRef = useRef<ActiveMatchSnapshot | null>(null);
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
@@ -50,9 +51,10 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
     if (!authHydrated) return;
     let active = true;
     const keyToLoad = storageKey;
+    const startRev = localRevisionRef.current;
     AsyncStorage.getItem(keyToLoad)
       .then((raw) => {
-        if (!active) return;
+        if (!active || localRevisionRef.current !== startRev) return;
         if (!raw) {
           activeMatchRef.current = null;
           setActiveMatch(null);
@@ -88,6 +90,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
     return registerMatchSync({
       getSnapshot: () => activeMatchRef.current,
       applySnapshot: (raw) => {
+        localRevisionRef.current += 1;
         activeMatchRef.current = raw;
         setActiveMatch(raw);
       },
@@ -96,6 +99,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
 
   const saveActiveMatch = useCallback(
     (snapshot: ActiveMatchSnapshot) => {
+      localRevisionRef.current += 1;
       activeMatchRef.current = snapshot;
       setActiveMatch(snapshot);
       AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(snapshot)).catch(() => {});
@@ -105,6 +109,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
   );
 
   const clearActiveMatch = useCallback(() => {
+    localRevisionRef.current += 1;
     activeMatchRef.current = null;
     setActiveMatch(null);
     AsyncStorage.removeItem(storageKeyRef.current).catch(() => {});

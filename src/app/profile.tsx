@@ -59,14 +59,18 @@ export default function ProfileScreen() {
     authError,
     syncStatus,
     lastSyncedAt,
+    hasUnsyncedChanges,
+    canImportGuest,
     pendingGuestImport,
     clearAuthError,
     signInWithGoogle,
     linkGooglePlay,
     unlinkGooglePlay,
     signOut,
+    signOutOtherDevices,
     switchToProfile,
     updateProfileDisplayName,
+    requestGuestImport,
     resolveGuestImport,
     syncNow,
     deleteActiveAccount,
@@ -77,6 +81,7 @@ export default function ProfileScreen() {
   const [revealEmail, setRevealEmail] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmUnlinkPlay, setConfirmUnlinkPlay] = useState(false);
+  const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [showSetupInfo, setShowSetupInfo] = useState(false);
   const [erroredAvatarUrl, setErroredAvatarUrl] = useState<string | null>(null);
@@ -104,11 +109,15 @@ export default function ProfileScreen() {
     syncStatus === 'syncing'
       ? 'Syncing…'
       : syncStatus === 'synced'
-        ? `Synced ${formatRelativeTime(lastSyncedAt)}`
+        ? hasUnsyncedChanges
+          ? 'Syncing local changes…'
+          : `Synced ${formatRelativeTime(lastSyncedAt)}`
         : syncStatus === 'session-expired'
           ? 'Session expired (sign in again to resume sync)'
           : syncStatus === 'offline'
-            ? 'Offline (saved locally)'
+            ? hasUnsyncedChanges
+              ? 'Offline (changes queued locally)'
+              : 'Offline (saved locally)'
             : syncStatus === 'error'
               ? 'Sync retry pending'
               : syncStatus === 'local-only'
@@ -150,6 +159,21 @@ export default function ProfileScreen() {
     setStatusNotice(null);
     await signOut();
     setStatusNotice('Signed out. You are now playing as Guest; your saved game stays attached to your Google profile.');
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    triggerLightHaptic();
+    setConfirmRevokeOthers(false);
+    setStatusNotice(null);
+    const res = await signOutOtherDevices();
+    if (res.ok) {
+      const count = res.revokedCount ?? 0;
+      setStatusNotice(
+        count > 0
+          ? `Signed out ${count} other active session${count === 1 ? '' : 's'}.`
+          : 'No other active sessions were found.',
+      );
+    }
   };
 
   const handleDeleteAccount = async () => {
@@ -585,11 +609,73 @@ export default function ProfileScreen() {
                   <View style={styles.securityItem}>
                     <Text style={styles.securityBullet}>●</Text>
                     <Text style={styles.securityText}>
-                      <Text style={styles.securityBold}>Isolated Saves:</Text> Each profile stores
-                      its own settings, rating, bot memory, and paused match separately.
+                      <Text style={styles.securityBold}>Multi-Device Sync:</Text> Hands, rating, and
+                      lessons automatically reconcile across browsers and tabs without losing
+                      progress.
                     </Text>
                   </View>
                 </View>
+
+                {!isGuest && canImportGuest ? (
+                  <View style={styles.inlineConfirmBox}>
+                    <Text style={styles.inlineConfirmText}>
+                      Guest progress is saved on this device. You can copy your guest rating,
+                      lessons, and hands into this Google profile.
+                    </Text>
+                    <View style={styles.inlineConfirmActions}>
+                      <Pressable
+                        onPress={() => {
+                          triggerLightHaptic();
+                          requestGuestImport();
+                        }}
+                        disabled={authBusy}
+                        style={styles.outlineBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Import guest progress into this profile"
+                      >
+                        <Text style={styles.outlineBtnText}>Import Guest Progress…</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : null}
+
+                {isAuthenticated &&
+                authConfig.isBackendConfigured &&
+                syncStatus !== 'session-expired' ? (
+                  confirmRevokeOthers ? (
+                    <View style={styles.inlineConfirmBox}>
+                      <Text style={styles.inlineConfirmText}>
+                        Sign out all other browsers and devices currently logged into this Google
+                        profile? This device stays signed in.
+                      </Text>
+                      <View style={styles.inlineConfirmActions}>
+                        <Pressable
+                          onPress={() => setConfirmRevokeOthers(false)}
+                          style={styles.outlineBtn}
+                        >
+                          <Text style={styles.outlineBtnText}>Cancel</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={handleRevokeOtherSessions}
+                          disabled={authBusy}
+                          style={styles.dangerSolidBtn}
+                        >
+                          <Text style={styles.dangerSolidBtnText}>Sign Out Others</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable
+                      onPress={() => setConfirmRevokeOthers(true)}
+                      disabled={authBusy}
+                      style={styles.outlineBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Sign out other devices"
+                    >
+                      <Text style={styles.outlineBtnText}>Sign Out Other Devices…</Text>
+                    </Pressable>
+                  )
+                ) : null}
 
                 {/* Switch between remembered profiles */}
                 {profiles.length > 1 ? (
@@ -756,8 +842,9 @@ export default function ProfileScreen() {
             <Text style={styles.cardKicker}>WELCOME, {pendingGuestImport?.targetProfileName.toUpperCase()}</Text>
             <Text style={styles.modalTitle}>Import Your Guest Progress?</Text>
             <Text style={styles.modalBody}>
-              We found existing progress played as Guest on this device. Would you like to copy it
-              into your Google profile?
+              {pendingGuestImport && pendingGuestImport.targetHandsPlayed > 0
+                ? 'We found existing progress played as Guest on this device. Importing will add those guest hands to your profile and copy your guest rating and lessons.'
+                : 'We found existing progress played as Guest on this device. Would you like to copy it into your Google profile?'}
             </Text>
 
             {pendingGuestImport ? (

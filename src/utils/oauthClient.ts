@@ -48,6 +48,9 @@ export type OAuthCallbackResult = BackendAuthExchangeResult | BackendAuthError;
 export interface BackendSessionResponse {
   authenticated: boolean;
   profile?: UserProfileRecord;
+  settings?: unknown;
+  activeMatch?: unknown;
+  updatedAt?: number;
   syncVersion?: number;
   sessionExpiresAt?: number;
 }
@@ -294,12 +297,15 @@ export async function completeGoogleOAuthCallback(params: {
   }
 }
 
-export async function fetchBackendSession(): Promise<BackendSessionResponse | null> {
+export async function fetchBackendSession(opts?: {
+  includeState?: boolean;
+}): Promise<BackendSessionResponse | null> {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) return null;
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(`${config.authApiUrl}/api/auth/session`, {
+    const qs = opts?.includeState ? '?includeState=1' : '';
+    const resp = await fetch(`${config.authApiUrl}/api/auth/session${qs}`, {
       method: 'GET',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -313,6 +319,13 @@ export async function fetchBackendSession(): Promise<BackendSessionResponse | nu
     return {
       authenticated: true,
       profile,
+      ...(opts?.includeState
+        ? {
+            settings: data.settings ?? null,
+            activeMatch: data.activeMatch ?? null,
+            updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : profile.lastActiveAt,
+          }
+        : {}),
       syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
       sessionExpiresAt: typeof data.sessionExpiresAt === 'number' ? data.sessionExpiresAt : undefined,
     };
@@ -390,7 +403,7 @@ export async function pushBackendProfile(payload: {
               profile: serverProfile,
               settings: data.settings ?? null,
               activeMatch: data.activeMatch ?? null,
-              updatedAt: Date.now(),
+              updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
               syncVersion:
                 typeof data.serverSyncVersion === 'number'
                   ? data.serverSyncVersion
@@ -471,6 +484,39 @@ export async function logoutFromBackend(): Promise<void> {
     // Always clear local credentials even when offline
   } finally {
     await clearNativeSessionToken();
+  }
+}
+
+export async function logoutOtherSessionsOnBackend(): Promise<{
+  ok: boolean;
+  revokedCount?: number;
+  error?: string;
+}> {
+  const config = getAuthRuntimeConfig();
+  if (!config.isBackendConfigured) {
+    return { ok: false, error: 'Backend API is not configured.' };
+  }
+  try {
+    const headers = await buildApiHeaders(false);
+    const resp = await fetch(`${config.authApiUrl}/api/auth/logout-others`, {
+      method: 'POST',
+      credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
+      headers,
+    });
+    const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!resp.ok || !data) {
+      return {
+        ok: false,
+        error: typeof data?.error === 'string' ? data.error : 'Could not sign out other devices.',
+      };
+    }
+    return {
+      ok: true,
+      revokedCount: typeof data.revokedCount === 'number' ? data.revokedCount : 0,
+    };
+  } catch {
+    return { ok: false, error: 'Network unavailable; could not sign out other devices.' };
   }
 }
 

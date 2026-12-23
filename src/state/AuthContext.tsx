@@ -8,6 +8,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState, Platform } from 'react-native';
 import {
   ActiveMatchSnapshot,
   isValidActiveMatchSnapshot,
@@ -20,6 +21,7 @@ import {
   GUEST_PROFILE_ID,
   hasMeaningfulGuestProgress,
   mergeGuestProfileIntoRegistered,
+  PlayerCareerStats,
   PROFILE_STORE_STORAGE_KEY,
   ProfileStorageKeys,
   ProfileStoreSnapshot,
@@ -30,7 +32,18 @@ import {
   UserProfileRecord,
   validateProfileStore,
 } from '../engine/profiles';
-import { sanitizePlayerNameInput, validatePersistedSettings } from '../engine/settingsValidation';
+import {
+  createSyncBaseline,
+  ProfileSyncBaseline,
+  reconcileProfileConflict,
+  shouldPushLocalOverEmptyServer,
+  validateSyncBaseline,
+} from '../engine/profileSync';
+import {
+  sanitizePlayerNameInput,
+  ValidatedSettings,
+  validatePersistedSettings,
+} from '../engine/settingsValidation';
 import { AuthRuntimeConfig, getAuthRuntimeConfig } from '../utils/authConfig';
 import { logger } from '../utils/logger';
 import {
@@ -39,6 +52,7 @@ import {
   fetchBackendProfile,
   fetchBackendSession,
   logoutFromBackend,
+  logoutOtherSessionsOnBackend,
   OAuthCallbackResult,
   pushBackendProfile,
   startGoogleOAuthFlow,
@@ -57,11 +71,32 @@ export type CloudSyncStatus =
 export interface PendingGuestImport {
   targetProfileId: string;
   targetProfileName: string;
+  targetHandsPlayed: number;
   guestRating: number;
   guestHandsPlayed: number;
   guestLessonsCount: number;
   guestHasActiveMatch: boolean;
 }
+
+interface SyncOverrides {
+  displayName?: string;
+  stats?: PlayerCareerStats;
+  settings?: ValidatedSettings | null;
+  activeMatch?: ActiveMatchSnapshot | null;
+  forceBaseline?: ProfileSyncBaseline | null;
+}
+
+interface SyncBroadcastMessage {
+  type: 'profile-synced';
+  profileId: string;
+  syncVersion: number;
+  updatedAt: number;
+  tabId: string;
+}
+
+const SYNC_CHANNEL_NAME = 'sheepshead-fold-sync-v1';
+const PULL_THROTTLE_MS = 5000;
+const MAX_CONFLICT_RETRIES = 2;
 
 interface AuthContextValue {
   hydrated: boolean;
@@ -76,6 +111,8 @@ interface AuthContextValue {
   authError: string | null;
   syncStatus: CloudSyncStatus;
   lastSyncedAt: number | null;
+  hasUnsyncedChanges: boolean;
+  canImportGuest: boolean;
   pendingGuestImport: PendingGuestImport | null;
   clearAuthError: () => void;
   signInWithGoogle: (returnTo?: string) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
@@ -87,10 +124,12 @@ interface AuthContextValue {
   linkGooglePlay: (returnTo?: string) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   unlinkGooglePlay: () => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
+  signOutOtherDevices: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
   continueAsGuest: () => void;
   switchToProfile: (profileId: string) => void;
   updateProfileDisplayName: (name: string) => void;
   recordProfileHandResult: (seatDelta: number, meta?: CareerHandMeta) => void;
+  requestGuestImport: () => Promise<void>;
   resolveGuestImport: (importGuestData: boolean) => Promise<void>;
   syncNow: () => Promise<void>;
   deleteActiveAccount: () => Promise<{ ok: boolean; error?: string }>;
@@ -107,6 +146,92 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+async function readLocalProfileState(profileId: string): Promise<{
+  settings: ValidatedSettings | null;
+  activeMatch: ActiveMatchSnapshot | null;
+  baseline: ProfileSyncBaseline | null;
+}> {
+  const keys = getProfileStorageKeys(profileId);
+  const [rawSettings, rawMatch, rawMeta] = await Promise.all([
+    AsyncStorage.getItem(keys.settingsKey).catch(() => null),
+    AsyncStorage.getItem(keys.activeMatchKey).catch(() => null),
+    AsyncStorage.getItem(keys.syncMetaKey).catch(() => null),
+  ]);
+
+  let settings: ValidatedSettings | null = null;
+  if (rawSettings) {
+    try {
+      settings = validatePersistedSettings(JSON.parse(rawSettings));
+    } catch {
+      settings = null;
+    }
+  }
+
+  let activeMatch: ActiveMatchSnapshot | null = null;
+  if (rawMatch) {
+    try {
+      const parsed: unknown = JSON.parse(rawMatch);
+      if (isValidActiveMatchSnapshot(parsed)) {
+        activeMatch = parsed;
+      }
+    } catch {
+      activeMatch = null;
+    }
+  }
+
+  let baseline: ProfileSyncBaseline | null = null;
+  if (rawMeta) {
+    try {
+      baseline = validateSyncBaseline(JSON.parse(rawMeta));
+    } catch {
+      baseline = null;
+    }
+  }
+
+  return { settings, activeMatch, baseline };
+}
+
+async function readGuestProgressSummary(store: ProfileStoreSnapshot): Promise<{
+  guestRating: number;
+  guestHandsPlayed: number;
+  guestLessonsCount: number;
+  guestHasActiveMatch: boolean;
+} | null> {
+  const guestProfile = store.profiles.find((p) => p.id === GUEST_PROFILE_ID);
+  if (!guestProfile) return null;
+  const guestKeys = getProfileStorageKeys(GUEST_PROFILE_ID);
+  try {
+    const [rawGuestSettings, rawGuestMatch] = await Promise.all([
+      AsyncStorage.getItem(guestKeys.settingsKey),
+      AsyncStorage.getItem(guestKeys.activeMatchKey),
+    ]);
+    const parsedSettings = rawGuestSettings
+      ? validatePersistedSettings(JSON.parse(rawGuestSettings))
+      : null;
+    const parsedMatch = rawGuestMatch ? isValidActiveMatchSnapshot(JSON.parse(rawGuestMatch)) : false;
+
+    if (
+      hasMeaningfulGuestProgress({
+        guestStats: guestProfile.stats,
+        humanRating: parsedSettings?.humanRating,
+        completedLessonsCount: parsedSettings?.completedLessons.length,
+        handsObserved: parsedSettings?.playerMemory.handsObserved,
+        hasActiveMatch: parsedMatch,
+      })
+    ) {
+      return {
+        guestRating: parsedSettings?.humanRating ?? 1200,
+        guestHandsPlayed: guestProfile.stats.handsPlayed,
+        guestLessonsCount: parsedSettings?.completedLessons.length ?? 0,
+        guestHasActiveMatch: parsedMatch,
+      };
+    }
+  } catch {
+    // Ignore storage parsing errors
+  }
+  return null;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [store, setStore] = useState<ProfileStoreSnapshot>(() => createInitialProfileStore());
   const storeRef = useRef<ProfileStoreSnapshot>(store);
@@ -118,6 +243,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authConfig.isBackendConfigured ? 'idle' : 'local-only',
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [hasUnsyncedChanges, setHasUnsyncedChanges] = useState(false);
+  const [canImportGuest, setCanImportGuest] = useState(false);
   const [pendingGuestImport, setPendingGuestImport] = useState<PendingGuestImport | null>(null);
 
   const settingsSyncRef = useRef<{
@@ -128,21 +255,87 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     getSnapshot: () => ActiveMatchSnapshot | null;
     applySnapshot: (raw: ActiveMatchSnapshot | null) => void;
   } | null>(null);
+
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncInFlightRef = useRef(false);
+  const syncQueuedRef = useRef(false);
   const backendSessionActiveRef = useRef(false);
+  const baselineByProfileRef = useRef<Map<string, ProfileSyncBaseline>>(new Map());
+  const lastPullAtRef = useRef(0);
+  const completedOAuthDuringBootRef = useRef(false);
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
+  const tabIdRef = useRef('');
+  const performSyncRef = useRef<((overrides?: SyncOverrides) => Promise<void>) | null>(null);
 
   const persistStore = useCallback(
     (updater: (prev: ProfileStoreSnapshot) => ProfileStoreSnapshot) => {
-      setStore((prev) => {
-        const next = updater(prev);
-        storeRef.current = next;
-        AsyncStorage.setItem(PROFILE_STORE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-        return next;
-      });
+      const next = updater(storeRef.current);
+      storeRef.current = next;
+      setStore(next);
+      AsyncStorage.setItem(PROFILE_STORE_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
     },
     [],
   );
+
+  const saveBaseline = useCallback(async (profileId: string, baseline: ProfileSyncBaseline) => {
+    baselineByProfileRef.current.set(profileId, baseline);
+    if (storeRef.current.activeProfileId === profileId) {
+      setHasUnsyncedChanges(baseline.dirty);
+    }
+    const keys = getProfileStorageKeys(profileId);
+    await AsyncStorage.setItem(keys.syncMetaKey, JSON.stringify(baseline)).catch(() => {});
+  }, []);
+
+  const markLocalDirty = useCallback(
+    (profileId: string) => {
+      if (!authConfig.isBackendConfigured || profileId === GUEST_PROFILE_ID) return;
+      const existing = baselineByProfileRef.current.get(profileId);
+      const profile = storeRef.current.profiles.find((p) => p.id === profileId);
+      if (!profile) return;
+      const nextBaseline: ProfileSyncBaseline = existing
+        ? { ...existing, dirty: true }
+        : createSyncBaseline({
+            profile,
+            settings: validatePersistedSettings(settingsSyncRef.current?.getSnapshot()),
+            activeMatch: matchSyncRef.current?.getSnapshot() ?? null,
+            dirty: true,
+          });
+      baselineByProfileRef.current.set(profileId, nextBaseline);
+      setHasUnsyncedChanges(true);
+      const keys = getProfileStorageKeys(profileId);
+      AsyncStorage.setItem(keys.syncMetaKey, JSON.stringify(nextBaseline)).catch(() => {});
+    },
+    [authConfig.isBackendConfigured],
+  );
+
+  const broadcastSync = useCallback((profileId: string, syncVersion: number, updatedAt: number) => {
+    try {
+      const ch = syncChannelRef.current;
+      if (ch) {
+        const msg: SyncBroadcastMessage = {
+          type: 'profile-synced',
+          profileId,
+          syncVersion,
+          updatedAt,
+          tabId: tabIdRef.current,
+        };
+        ch.postMessage(msg);
+      }
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+  }, []);
+
+  const refreshGuestImportAvailability = useCallback(async (storeSnap?: ProfileStoreSnapshot) => {
+    const targetStore = storeSnap ?? storeRef.current;
+    if (targetStore.activeProfileId === GUEST_PROFILE_ID) {
+      setCanImportGuest(false);
+      return;
+    }
+    const summary = await readGuestProgressSummary(targetStore);
+    setCanImportGuest(Boolean(summary));
+  }, []);
 
   useEffect(() => {
     storeRef.current = store;
@@ -174,7 +367,416 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
-  // Hydrate persisted profile store + verify live backend session on startup
+  const applyServerStateForProfile = useCallback(
+    async (
+      profileId: string,
+      rawSettings: unknown,
+      rawActiveMatch: unknown,
+      opts?: { clearNullActiveMatch?: boolean; applyToMountedContext?: boolean },
+    ): Promise<{
+      settings: ValidatedSettings | null;
+      activeMatch: ActiveMatchSnapshot | null;
+    }> => {
+      const keys = getProfileStorageKeys(profileId);
+      const shouldNotifyContext =
+        opts?.applyToMountedContext !== false && storeRef.current.activeProfileId === profileId;
+
+      let validatedSettings: ValidatedSettings | null = null;
+      if (rawSettings !== null && rawSettings !== undefined) {
+        validatedSettings = validatePersistedSettings(rawSettings);
+        if (validatedSettings) {
+          await AsyncStorage.setItem(keys.settingsKey, JSON.stringify(validatedSettings)).catch(
+            () => {},
+          );
+          if (shouldNotifyContext) {
+            settingsSyncRef.current?.applySnapshot(validatedSettings);
+          }
+        }
+      }
+
+      let validatedMatch: ActiveMatchSnapshot | null = null;
+      if (rawActiveMatch !== null && rawActiveMatch !== undefined) {
+        if (isValidActiveMatchSnapshot(rawActiveMatch)) {
+          validatedMatch = rawActiveMatch;
+          await AsyncStorage.setItem(keys.activeMatchKey, JSON.stringify(rawActiveMatch)).catch(
+            () => {},
+          );
+          if (shouldNotifyContext) {
+            matchSyncRef.current?.applySnapshot(rawActiveMatch);
+          }
+        }
+      } else if (rawActiveMatch === null && opts?.clearNullActiveMatch) {
+        await AsyncStorage.removeItem(keys.activeMatchKey).catch(() => {});
+        if (shouldNotifyContext) {
+          matchSyncRef.current?.applySnapshot(null);
+        }
+      }
+
+      return { settings: validatedSettings, activeMatch: validatedMatch };
+    },
+    [],
+  );
+
+  const cancelPendingSync = useCallback(() => {
+    if (syncTimerRef.current) {
+      clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+  }, []);
+
+  const performSync = useCallback(
+    async (overrides?: SyncOverrides): Promise<void> => {
+      if (!authConfig.isBackendConfigured) {
+        setSyncStatus('local-only');
+        return;
+      }
+      const targetProfileId = storeRef.current.activeProfileId;
+      const current = storeRef.current.profiles.find((p) => p.id === targetProfileId);
+      if (!current || current.id === GUEST_PROFILE_ID) return;
+
+      if (syncInFlightRef.current) {
+        syncQueuedRef.current = true;
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      setSyncStatus('syncing');
+
+      try {
+        // Resolve current local state cleanly (prefer explicit overrides -> mounted refs -> AsyncStorage)
+        const storedLocal = await readLocalProfileState(targetProfileId);
+        let activeBaseline =
+          overrides?.forceBaseline !== undefined
+            ? overrides.forceBaseline
+            : (baselineByProfileRef.current.get(targetProfileId) ?? storedLocal.baseline);
+
+        let localDisplayName = overrides?.displayName ?? current.displayName;
+        let localStats = overrides?.stats ?? current.stats;
+        let localSettings: ValidatedSettings | null =
+          overrides?.settings !== undefined
+            ? overrides.settings
+            : (validatePersistedSettings(settingsSyncRef.current?.getSnapshot()) ??
+              storedLocal.settings);
+        let localActiveMatch: ActiveMatchSnapshot | null =
+          overrides?.activeMatch !== undefined
+            ? overrides.activeMatch
+            : (matchSyncRef.current?.getSnapshot() ?? storedLocal.activeMatch);
+
+        let expectedSyncVersion = activeBaseline?.syncVersion ?? current.syncVersion;
+
+        for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt++) {
+          const result = await pushBackendProfile({
+            expectedSyncVersion,
+            displayName: localDisplayName,
+            stats: localStats,
+            settings: localSettings ?? undefined,
+            activeMatch: localActiveMatch,
+          });
+
+          // Abort applying result if the user switched accounts or signed out while in flight
+          if (storeRef.current.activeProfileId !== targetProfileId) {
+            return;
+          }
+
+          if (result.ok) {
+            backendSessionActiveRef.current = true;
+            persistStore((prev) => upsertProfileInStore(prev, result.profile));
+            const nextBaseline = createSyncBaseline({
+              profile: result.profile,
+              settings: localSettings,
+              activeMatch: localActiveMatch,
+              updatedAt: result.updatedAt,
+              dirty: false,
+            });
+            await saveBaseline(targetProfileId, nextBaseline);
+            setLastSyncedAt(result.updatedAt);
+            setSyncStatus('synced');
+            broadcastSync(targetProfileId, result.profile.syncVersion, result.updatedAt);
+            return;
+          }
+
+          if (result.conflict && result.serverSnapshot) {
+            backendSessionActiveRef.current = true;
+            const snap = result.serverSnapshot;
+            const merged = reconcileProfileConflict({
+              baseline: activeBaseline,
+              localProfile: {
+                ...current,
+                displayName: localDisplayName,
+                stats: localStats,
+              },
+              localSettings,
+              localActiveMatch,
+              serverProfile: snap.profile,
+              serverSettings: snap.settings,
+              serverActiveMatch: snap.activeMatch,
+            });
+
+            localDisplayName = merged.displayName;
+            localStats = merged.stats;
+            localSettings = merged.settings;
+            localActiveMatch = merged.activeMatch;
+            expectedSyncVersion = snap.profile.syncVersion;
+
+            // Update local profile & storage with merged state so nothing is lost even if retry fails
+            const mergedProfile: UserProfileRecord = {
+              ...snap.profile,
+              displayName: localDisplayName,
+              stats: localStats,
+            };
+            persistStore((prev) => upsertProfileInStore(prev, mergedProfile));
+            await applyServerStateForProfile(targetProfileId, localSettings, localActiveMatch, {
+              clearNullActiveMatch: true,
+              applyToMountedContext: true,
+            });
+            activeBaseline = createSyncBaseline({
+              profile: snap.profile,
+              settings: validatePersistedSettings(snap.settings),
+              activeMatch: isValidActiveMatchSnapshot(snap.activeMatch) ? snap.activeMatch : null,
+              updatedAt: snap.updatedAt,
+              dirty: true,
+            });
+            await saveBaseline(targetProfileId, activeBaseline);
+
+            if (attempt < MAX_CONFLICT_RETRIES) {
+              continue;
+            }
+            setSyncStatus('error');
+            return;
+          }
+
+          if (result.status === 401) {
+            backendSessionActiveRef.current = false;
+            setSyncStatus('session-expired');
+            logger.warn(
+              'profile_sync_unauthorized',
+              'Cloud sync returned 401; pausing auto-sync until user signs in again.',
+              { context: { status: 401 } },
+            );
+            return;
+          }
+
+          const offline = result.error.toLowerCase().includes('network');
+          setSyncStatus(offline ? 'offline' : 'error');
+          if (!offline) {
+            logger.warn('profile_sync_failed', result.error, {
+              context: { status: result.status ?? null },
+            });
+          }
+          return;
+        }
+      } catch {
+        if (storeRef.current.activeProfileId === targetProfileId) {
+          setSyncStatus('offline');
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        if (syncQueuedRef.current) {
+          syncQueuedRef.current = false;
+          if (
+            backendSessionActiveRef.current &&
+            storeRef.current.activeProfileId !== GUEST_PROFILE_ID
+          ) {
+            performSyncRef.current?.().catch(() => {});
+          }
+        }
+      }
+    },
+    [
+      applyServerStateForProfile,
+      authConfig.isBackendConfigured,
+      broadcastSync,
+      persistStore,
+      saveBaseline,
+    ],
+  );
+
+  useEffect(() => {
+    performSyncRef.current = performSync;
+  }, [performSync]);
+
+  const syncNow = useCallback(async () => {
+    cancelPendingSync();
+    await performSync();
+  }, [cancelPendingSync, performSync]);
+
+  const scheduleCloudSync = useCallback(() => {
+    const profileId = storeRef.current.activeProfileId;
+    if (!authConfig.isBackendConfigured) return;
+    if (profileId === GUEST_PROFILE_ID) return;
+    markLocalDirty(profileId);
+    if (!backendSessionActiveRef.current) return;
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => {
+      syncTimerRef.current = null;
+      performSync().catch(() => {});
+    }, 1500);
+  }, [authConfig.isBackendConfigured, markLocalDirty, performSync]);
+
+  const reconcileOrApplyServerSnapshot = useCallback(
+    async (
+      server: {
+        profile: UserProfileRecord;
+        settings: unknown;
+        activeMatch: unknown;
+        updatedAt: number;
+      },
+      opts: { switchActiveProfile: boolean; applyToMountedContext?: boolean },
+    ): Promise<'applied' | 'reconcile-pushed'> => {
+      const profileId = server.profile.id;
+      const existingLocalProfile =
+        storeRef.current.profiles.find((p) => p.id === profileId) ?? null;
+      const local = await readLocalProfileState(profileId);
+      const localBaseline = baselineByProfileRef.current.get(profileId) ?? local.baseline;
+
+      const serverSettingsValidated =
+        server.settings !== null && server.settings !== undefined
+          ? validatePersistedSettings(server.settings)
+          : null;
+      const serverMatchValidated = isValidActiveMatchSnapshot(server.activeMatch)
+        ? server.activeMatch
+        : null;
+
+      const needsPushEmptyServer = shouldPushLocalOverEmptyServer({
+        localProfile: existingLocalProfile,
+        localSettings: local.settings,
+        localActiveMatch: local.activeMatch,
+        serverProfile: server.profile,
+        serverSettings: server.settings,
+        serverActiveMatch: server.activeMatch,
+      });
+
+      const localIsDirty = Boolean(localBaseline?.dirty);
+      const baseForStore = opts.switchActiveProfile
+        ? { ...storeRef.current, activeProfileId: profileId }
+        : storeRef.current;
+
+      if (localIsDirty || needsPushEmptyServer) {
+        const merged = reconcileProfileConflict({
+          baseline: localBaseline,
+          localProfile: existingLocalProfile ?? server.profile,
+          localSettings: local.settings,
+          localActiveMatch: local.activeMatch,
+          serverProfile: server.profile,
+          serverSettings: server.settings,
+          serverActiveMatch: server.activeMatch,
+        });
+
+        const mergedProfile: UserProfileRecord = {
+          ...server.profile,
+          displayName: merged.displayName,
+          stats: merged.stats,
+          lastActiveAt: Date.now(),
+        };
+
+        // Write merged state to AsyncStorage BEFORE switching activeProfileId to avoid hydration race
+        await applyServerStateForProfile(profileId, merged.settings, merged.activeMatch, {
+          clearNullActiveMatch: true,
+          applyToMountedContext: opts.applyToMountedContext ?? false,
+        });
+        const pendingBaseline = createSyncBaseline({
+          profile: server.profile,
+          settings: serverSettingsValidated,
+          activeMatch: serverMatchValidated,
+          updatedAt: server.updatedAt,
+          dirty: true,
+        });
+        await saveBaseline(profileId, pendingBaseline);
+        persistStore(() => upsertProfileInStore(baseForStore, mergedProfile));
+        backendSessionActiveRef.current = authConfig.isBackendConfigured;
+
+        await performSync({
+          displayName: merged.displayName,
+          stats: merged.stats,
+          settings: merged.settings,
+          activeMatch: merged.activeMatch,
+          forceBaseline: pendingBaseline,
+        });
+        return 'reconcile-pushed';
+      }
+
+      // Clean local state: hydrate straight from server, writing AsyncStorage BEFORE setStore
+      const shouldClearNullMatch =
+        serverMatchValidated === null &&
+        (serverSettingsValidated !== null ||
+          server.profile.syncVersion > 1 ||
+          (localBaseline !== null && server.profile.syncVersion > localBaseline.syncVersion));
+
+      await applyServerStateForProfile(
+        profileId,
+        serverSettingsValidated,
+        serverMatchValidated,
+        {
+          clearNullActiveMatch: shouldClearNullMatch,
+          applyToMountedContext: opts.applyToMountedContext ?? false,
+        },
+      );
+      const nextBaseline = createSyncBaseline({
+        profile: server.profile,
+        settings: serverSettingsValidated ?? local.settings,
+        activeMatch: shouldClearNullMatch ? null : (serverMatchValidated ?? local.activeMatch),
+        updatedAt: server.updatedAt,
+        dirty: false,
+      });
+      await saveBaseline(profileId, nextBaseline);
+      persistStore(() =>
+        upsertProfileInStore(baseForStore, {
+          ...server.profile,
+          lastActiveAt: Date.now(),
+        }),
+      );
+      backendSessionActiveRef.current = authConfig.isBackendConfigured;
+      setLastSyncedAt(server.updatedAt);
+      setSyncStatus(authConfig.isBackendConfigured ? 'synced' : 'local-only');
+      return 'applied';
+    },
+    [
+      applyServerStateForProfile,
+      authConfig.isBackendConfigured,
+      performSync,
+      persistStore,
+      saveBaseline,
+    ],
+  );
+
+  const pullLatestFromServer = useCallback(
+    async (opts?: { force?: boolean }) => {
+      if (!authConfig.isBackendConfigured) return;
+      const targetProfileId = storeRef.current.activeProfileId;
+      if (targetProfileId === GUEST_PROFILE_ID) return;
+      if (syncInFlightRef.current) return;
+
+      const now = Date.now();
+      if (!opts?.force && now - lastPullAtRef.current < PULL_THROTTLE_MS) return;
+      lastPullAtRef.current = now;
+
+      const snap = await fetchBackendProfile();
+      if (!snap) return;
+      if (storeRef.current.activeProfileId !== targetProfileId) return;
+      if (snap.profile.id !== targetProfileId) return;
+
+      const baseline = baselineByProfileRef.current.get(targetProfileId);
+      const serverNewer = !baseline || snap.profile.syncVersion > baseline.syncVersion;
+      const localMissingSettings =
+        snap.settings !== null &&
+        snap.settings !== undefined &&
+        !settingsSyncRef.current?.getSnapshot();
+
+      if (baseline?.dirty) {
+        await performSync();
+        return;
+      }
+      if (serverNewer || localMissingSettings || opts?.force) {
+        await reconcileOrApplyServerSnapshot(snap, {
+          switchActiveProfile: false,
+          applyToMountedContext: true,
+        });
+      }
+    },
+    [authConfig.isBackendConfigured, performSync, reconcileOrApplyServerSnapshot],
+  );
+
+  // Hydrate persisted profile store + full live backend state on startup
   useEffect(() => {
     let active = true;
     AsyncStorage.getItem(PROFILE_STORE_STORAGE_KEY)
@@ -197,24 +799,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         storeRef.current = current;
         setStore(current);
 
-        // If backend Auth API is configured, confirm session validity silently
+        // Preload sync baseline for currently cached profile
+        if (current.activeProfileId !== GUEST_PROFILE_ID) {
+          const cached = await readLocalProfileState(current.activeProfileId);
+          if (cached.baseline && active) {
+            baselineByProfileRef.current.set(current.activeProfileId, cached.baseline);
+            setHasUnsyncedChanges(cached.baseline.dirty);
+          }
+        }
+
+        // If backend Auth API is configured, confirm session validity AND hydrate full server state
         if (authConfig.isBackendConfigured) {
-          const session = await fetchBackendSession();
-          if (!active) return;
+          const session = await fetchBackendSession({ includeState: true });
+          if (!active || completedOAuthDuringBootRef.current) return;
+
           if (session?.authenticated && session.profile) {
-            const serverProfile = session.profile;
-            const nextStore = upsertProfileInStore(
-              { ...storeRef.current, activeProfileId: serverProfile.id },
+            await reconcileOrApplyServerSnapshot(
               {
-                ...serverProfile,
-                lastActiveAt: Date.now(),
+                profile: session.profile,
+                settings: session.settings ?? null,
+                activeMatch: session.activeMatch ?? null,
+                updatedAt: session.updatedAt ?? session.profile.lastActiveAt,
+              },
+              {
+                switchActiveProfile: true,
+                applyToMountedContext: true,
               },
             );
-            storeRef.current = nextStore;
-            setStore(nextStore);
-            AsyncStorage.setItem(PROFILE_STORE_STORAGE_KEY, JSON.stringify(nextStore)).catch(() => {});
-            backendSessionActiveRef.current = true;
-            setSyncStatus('synced');
+            lastPullAtRef.current = Date.now();
+            await refreshGuestImportAvailability(storeRef.current);
           } else if (session && !session.authenticated) {
             backendSessionActiveRef.current = false;
             if (storeRef.current.activeProfileId !== GUEST_PROFILE_ID) {
@@ -230,6 +843,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           } else {
             setSyncStatus('offline');
           }
+        } else {
+          await refreshGuestImportAvailability(current);
         }
       })
       .catch(() => {})
@@ -241,7 +856,70 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     };
-  }, [authConfig.isBackendConfigured]);
+  }, [authConfig.isBackendConfigured, reconcileOrApplyServerSnapshot, refreshGuestImportAvailability]);
+
+  // Cross-tab sync (web) + pull-on-focus / foreground resume (web & native)
+  useEffect(() => {
+    if (!authConfig.isBackendConfigured) return;
+
+    const cleanups: (() => void)[] = [];
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const onFocus = () => {
+        pullLatestFromServer().catch(() => {});
+      };
+      const onVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          pullLatestFromServer().catch(() => {});
+        }
+      };
+      window.addEventListener('focus', onFocus);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      cleanups.push(() => {
+        window.removeEventListener('focus', onFocus);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      });
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          if (!tabIdRef.current) {
+            tabIdRef.current = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+          }
+          const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+          syncChannelRef.current = ch;
+          ch.onmessage = (event: MessageEvent<SyncBroadcastMessage>) => {
+            const msg = event.data;
+            if (
+              !msg ||
+              msg.type !== 'profile-synced' ||
+              msg.tabId === tabIdRef.current ||
+              msg.profileId !== storeRef.current.activeProfileId
+            ) {
+              return;
+            }
+            pullLatestFromServer({ force: true }).catch(() => {});
+          };
+          cleanups.push(() => {
+            ch.close();
+            if (syncChannelRef.current === ch) syncChannelRef.current = null;
+          });
+        } catch {
+          // Ignore environments blocking BroadcastChannel
+        }
+      }
+    } else {
+      const sub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') {
+          pullLatestFromServer().catch(() => {});
+        }
+      });
+      cleanups.push(() => sub.remove());
+    }
+
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [authConfig.isBackendConfigured, pullLatestFromServer]);
 
   const activeProfile = useMemo(() => {
     const found = store.profiles.find((p) => p.id === store.activeProfileId);
@@ -258,193 +936,68 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isAuthenticated =
     !isGuest && Boolean(getLinkedAccount(activeProfile, 'google')?.verified);
 
-  const applyServerStateForProfile = useCallback(
-    async (profileId: string, rawSettings: unknown, rawActiveMatch: unknown) => {
-      const keys = getProfileStorageKeys(profileId);
-      if (rawSettings !== null && rawSettings !== undefined) {
-        const validated = validatePersistedSettings(rawSettings);
-        if (validated) {
-          await AsyncStorage.setItem(keys.settingsKey, JSON.stringify(validated)).catch(() => {});
-          if (storeRef.current.activeProfileId === profileId) {
-            settingsSyncRef.current?.applySnapshot(validated);
-          }
-        }
-      }
-      if (rawActiveMatch !== null && rawActiveMatch !== undefined) {
-        if (isValidActiveMatchSnapshot(rawActiveMatch)) {
-          await AsyncStorage.setItem(keys.activeMatchKey, JSON.stringify(rawActiveMatch)).catch(
-            () => {},
-          );
-          if (storeRef.current.activeProfileId === profileId) {
-            matchSyncRef.current?.applySnapshot(rawActiveMatch);
-          }
-        }
+  // Check if a newly signed-in user should be offered to import existing Guest progress
+  const maybeOfferGuestImport = useCallback(
+    async (targetProfile: UserProfileRecord, force = false) => {
+      if (!force && targetProfile.stats.handsPlayed > 0) return;
+      const summary = await readGuestProgressSummary(storeRef.current);
+      if (summary) {
+        setCanImportGuest(true);
+        setPendingGuestImport({
+          targetProfileId: targetProfile.id,
+          targetProfileName: targetProfile.displayName,
+          targetHandsPlayed: targetProfile.stats.handsPlayed,
+          ...summary,
+        });
+      } else {
+        setCanImportGuest(false);
       }
     },
     [],
   );
 
-  const cancelPendingSync = useCallback(() => {
-    if (syncTimerRef.current) {
-      clearTimeout(syncTimerRef.current);
-      syncTimerRef.current = null;
-    }
-  }, []);
-
-  const syncNow = useCallback(async () => {
-    if (!authConfig.isBackendConfigured) {
-      setSyncStatus('local-only');
-      return;
-    }
-    const targetProfileId = storeRef.current.activeProfileId;
-    const current = storeRef.current.profiles.find((p) => p.id === targetProfileId);
+  const requestGuestImport = useCallback(async () => {
+    const current = storeRef.current.profiles.find((p) => p.id === storeRef.current.activeProfileId);
     if (!current || current.id === GUEST_PROFILE_ID) return;
-    if (syncInFlightRef.current) return;
-
-    syncInFlightRef.current = true;
-    setSyncStatus('syncing');
-    try {
-      const settingsSnap = settingsSyncRef.current?.getSnapshot() ?? undefined;
-      const matchSnap = matchSyncRef.current?.getSnapshot() ?? undefined;
-
-      const result = await pushBackendProfile({
-        expectedSyncVersion: current.syncVersion,
-        displayName: current.displayName,
-        stats: current.stats,
-        settings: settingsSnap,
-        activeMatch: matchSnap,
-      });
-
-      // Abort applying result if the user switched accounts or signed out while in flight
-      if (storeRef.current.activeProfileId !== targetProfileId) {
-        return;
-      }
-
-      if (result.ok) {
-        backendSessionActiveRef.current = true;
-        persistStore((prev) => upsertProfileInStore(prev, result.profile));
-        setLastSyncedAt(result.updatedAt);
-        setSyncStatus('synced');
-      } else if (result.conflict && result.serverSnapshot) {
-        // Prefer latest server snapshot on conflict to avoid silent overwrite across devices
-        backendSessionActiveRef.current = true;
-        const snap = result.serverSnapshot;
-        persistStore((prev) => upsertProfileInStore(prev, snap.profile));
-        await applyServerStateForProfile(snap.profile.id, snap.settings, snap.activeMatch);
-        setLastSyncedAt(snap.updatedAt);
-        setSyncStatus('synced');
-      } else if (result.status === 401) {
-        backendSessionActiveRef.current = false;
-        setSyncStatus('session-expired');
-        logger.warn(
-          'profile_sync_unauthorized',
-          'Cloud sync returned 401; pausing auto-sync until user signs in again.',
-          { context: { status: 401 } },
-        );
-      } else {
-        const offline = result.error.toLowerCase().includes('network');
-        setSyncStatus(offline ? 'offline' : 'error');
-        if (!offline) {
-          logger.warn('profile_sync_failed', result.error, {
-            context: { status: result.status ?? null },
-          });
-        }
-      }
-    } catch {
-      if (storeRef.current.activeProfileId === targetProfileId) {
-        setSyncStatus('offline');
-      }
-    } finally {
-      syncInFlightRef.current = false;
-    }
-  }, [applyServerStateForProfile, authConfig.isBackendConfigured, persistStore]);
-
-  const scheduleCloudSync = useCallback(() => {
-    if (!authConfig.isBackendConfigured) return;
-    if (storeRef.current.activeProfileId === GUEST_PROFILE_ID) return;
-    if (!backendSessionActiveRef.current) return;
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(() => {
-      syncTimerRef.current = null;
-      syncNow().catch(() => {});
-    }, 1800);
-  }, [authConfig.isBackendConfigured, syncNow]);
-
-  // Check if a newly signed-in user should be offered to import existing Guest progress
-  const maybeOfferGuestImport = useCallback(async (targetProfile: UserProfileRecord) => {
-    if (targetProfile.stats.handsPlayed > 0) return;
-    const guestProfile = storeRef.current.profiles.find((p) => p.id === GUEST_PROFILE_ID);
-    const guestKeys = getProfileStorageKeys(GUEST_PROFILE_ID);
-    try {
-      const [rawGuestSettings, rawGuestMatch] = await Promise.all([
-        AsyncStorage.getItem(guestKeys.settingsKey),
-        AsyncStorage.getItem(guestKeys.activeMatchKey),
-      ]);
-      const parsedSettings = rawGuestSettings
-        ? validatePersistedSettings(JSON.parse(rawGuestSettings))
-        : null;
-      const parsedMatch =
-        rawGuestMatch && isValidActiveMatchSnapshot(JSON.parse(rawGuestMatch))
-          ? true
-          : false;
-
-      if (
-        guestProfile &&
-        hasMeaningfulGuestProgress({
-          guestStats: guestProfile.stats,
-          humanRating: parsedSettings?.humanRating,
-          completedLessonsCount: parsedSettings?.completedLessons.length,
-          handsObserved: parsedSettings?.playerMemory.handsObserved,
-          hasActiveMatch: parsedMatch,
-        })
-      ) {
-        setPendingGuestImport({
-          targetProfileId: targetProfile.id,
-          targetProfileName: targetProfile.displayName,
-          guestRating: parsedSettings?.humanRating ?? 1200,
-          guestHandsPlayed: guestProfile.stats.handsPlayed,
-          guestLessonsCount: parsedSettings?.completedLessons.length ?? 0,
-          guestHasActiveMatch: parsedMatch,
-        });
-      }
-    } catch {
-      // Ignore storage parsing errors
-    }
-  }, []);
+    await maybeOfferGuestImport(current, true);
+  }, [maybeOfferGuestImport]);
 
   const handleSuccessfulOAuth = useCallback(
     async (result: Extract<OAuthCallbackResult, { ok: true }>) => {
+      completedOAuthDuringBootRef.current = true;
       cancelPendingSync();
-      const isExistingLocal = storeRef.current.profiles.some((p) => p.id === result.profile.id);
-      const nextStore = upsertProfileInStore(
+
+      const outcome = await reconcileOrApplyServerSnapshot(
         {
-          ...storeRef.current,
-          activeProfileId: result.profile.id,
+          profile: result.profile,
+          settings: result.settings,
+          activeMatch: result.activeMatch,
+          updatedAt: Date.now(),
         },
         {
-          ...result.profile,
-          lastActiveAt: Date.now(),
+          switchActiveProfile: true,
+          applyToMountedContext: true,
         },
       );
-      storeRef.current = nextStore;
-      setStore(nextStore);
-      await AsyncStorage.setItem(PROFILE_STORE_STORAGE_KEY, JSON.stringify(nextStore)).catch(() => {});
-
-      await applyServerStateForProfile(result.profile.id, result.settings, result.activeMatch);
-      backendSessionActiveRef.current = authConfig.isBackendConfigured;
-      setSyncStatus(authConfig.isBackendConfigured ? 'synced' : 'local-only');
-      setLastSyncedAt(Date.now());
+      lastPullAtRef.current = Date.now();
       setAuthError(null);
+      await refreshGuestImportAvailability(storeRef.current);
 
-      if (result.intent === 'sign-in' && !isExistingLocal && !result.settings && !result.activeMatch) {
-        await maybeOfferGuestImport(result.profile);
+      const serverIsEmpty =
+        result.profile.stats.handsPlayed === 0 &&
+        !result.settings &&
+        !result.activeMatch;
+      if (result.intent === 'sign-in' && serverIsEmpty && outcome === 'applied') {
+        const refreshedTarget =
+          storeRef.current.profiles.find((p) => p.id === result.profile.id) ?? result.profile;
+        await maybeOfferGuestImport(refreshedTarget);
       }
     },
     [
-      applyServerStateForProfile,
-      authConfig.isBackendConfigured,
       cancelPendingSync,
       maybeOfferGuestImport,
+      reconcileOrApplyServerSnapshot,
+      refreshGuestImportAvailability,
     ],
   );
 
@@ -538,6 +1091,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { ok: false, error: res.error };
         }
         persistStore((prev) => upsertProfileInStore(prev, res.profile));
+        const existingBase = baselineByProfileRef.current.get(res.profile.id);
+        if (existingBase) {
+          await saveBaseline(res.profile.id, {
+            ...existingBase,
+            syncVersion: res.profile.syncVersion,
+          });
+        }
         return { ok: true };
       }
       persistStore((prev) => {
@@ -549,7 +1109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAuthBusy(false);
     }
-  }, [authConfig.isBackendConfigured, isGuest, persistStore]);
+  }, [authConfig.isBackendConfigured, isGuest, persistStore, saveBaseline]);
 
   const signOut = useCallback(async () => {
     setAuthBusy(true);
@@ -559,6 +1119,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await logoutFromBackend();
       backendSessionActiveRef.current = false;
       setPendingGuestImport(null);
+      setCanImportGuest(false);
+      setHasUnsyncedChanges(false);
       persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
       setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
     } finally {
@@ -566,11 +1128,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [authConfig.isBackendConfigured, cancelPendingSync, persistStore]);
 
+  const signOutOtherDevices = useCallback(async () => {
+    if (isGuest) {
+      return { ok: false, error: 'Sign in with Google to manage other device sessions.' };
+    }
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await logoutOtherSessionsOnBackend();
+      if (!res.ok) {
+        setAuthError(res.error ?? 'Could not sign out other devices.');
+      }
+      return res;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [isGuest]);
+
   const continueAsGuest = useCallback(() => {
     cancelPendingSync();
     backendSessionActiveRef.current = false;
     setAuthError(null);
     setPendingGuestImport(null);
+    setCanImportGuest(false);
+    setHasUnsyncedChanges(false);
     persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
   }, [cancelPendingSync, persistStore]);
 
@@ -580,7 +1161,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
       const exists = storeRef.current.profiles.some((p) => p.id === profileId);
       if (!exists) return;
-      persistStore((prev) => {
+      const updated = persistStore((prev) => {
         const target = prev.profiles.find((p) => p.id === profileId);
         if (!target) return prev;
         return upsertProfileInStore(
@@ -588,6 +1169,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           { ...target, lastActiveAt: Date.now() },
         );
       });
+      refreshGuestImportAvailability(updated).catch(() => {});
       if (authConfig.isBackendConfigured && profileId !== GUEST_PROFILE_ID) {
         fetchBackendProfile()
           .then((snap) => {
@@ -596,19 +1178,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               snap.profile.id === profileId &&
               storeRef.current.activeProfileId === profileId
             ) {
-              backendSessionActiveRef.current = true;
-              persistStore((prev) => upsertProfileInStore(prev, snap.profile));
-              applyServerStateForProfile(snap.profile.id, snap.settings, snap.activeMatch).catch(
-                () => {},
-              );
-              setLastSyncedAt(snap.updatedAt);
-              setSyncStatus('synced');
+              reconcileOrApplyServerSnapshot(snap, {
+                switchActiveProfile: false,
+                applyToMountedContext: true,
+              }).catch(() => {});
             }
           })
           .catch(() => {});
       }
     },
-    [applyServerStateForProfile, authConfig.isBackendConfigured, cancelPendingSync, persistStore],
+    [
+      authConfig.isBackendConfigured,
+      cancelPendingSync,
+      persistStore,
+      reconcileOrApplyServerSnapshot,
+      refreshGuestImportAvailability,
+    ],
   );
 
   const updateProfileDisplayName = useCallback(
@@ -650,6 +1235,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setPendingGuestImport(null);
       if (!pending || !importGuestData) return;
 
+      cancelPendingSync();
       const guestKeys = getProfileStorageKeys(GUEST_PROFILE_ID);
       const targetKeys = getProfileStorageKeys(pending.targetProfileId);
       try {
@@ -657,36 +1243,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.getItem(guestKeys.settingsKey),
           AsyncStorage.getItem(guestKeys.activeMatchKey),
         ]);
+
+        let importedSettings: ValidatedSettings | null = null;
         if (rawSettings) {
           const validated = validatePersistedSettings(JSON.parse(rawSettings));
           if (validated) {
+            importedSettings = validated;
             await AsyncStorage.setItem(targetKeys.settingsKey, JSON.stringify(validated));
             if (storeRef.current.activeProfileId === pending.targetProfileId) {
               settingsSyncRef.current?.applySnapshot(validated);
             }
           }
         }
+
+        let importedMatch: ActiveMatchSnapshot | null = null;
         if (rawMatch) {
           const parsedMatch: unknown = JSON.parse(rawMatch);
           if (isValidActiveMatchSnapshot(parsedMatch)) {
+            importedMatch = parsedMatch;
             await AsyncStorage.setItem(targetKeys.activeMatchKey, JSON.stringify(parsedMatch));
             if (storeRef.current.activeProfileId === pending.targetProfileId) {
               matchSyncRef.current?.applySnapshot(parsedMatch);
             }
           }
         }
+
+        let mergedProfile: UserProfileRecord | null = null;
         persistStore((prev) => {
           const guest = prev.profiles.find((p) => p.id === GUEST_PROFILE_ID);
           const target = prev.profiles.find((p) => p.id === pending.targetProfileId);
           if (!guest || !target) return prev;
-          return upsertProfileInStore(prev, mergeGuestProfileIntoRegistered(target, guest));
+          mergedProfile = mergeGuestProfileIntoRegistered(target, guest);
+          return upsertProfileInStore(prev, mergedProfile);
         });
-        scheduleCloudSync();
+
+        markLocalDirty(pending.targetProfileId);
+
+        if (
+          authConfig.isBackendConfigured &&
+          storeRef.current.activeProfileId === pending.targetProfileId &&
+          mergedProfile
+        ) {
+          const targetRecord = mergedProfile as UserProfileRecord;
+          await performSync({
+            displayName: targetRecord.displayName,
+            stats: targetRecord.stats,
+            settings: importedSettings ?? undefined,
+            activeMatch: importedMatch ?? undefined,
+          });
+        }
       } catch {
         setAuthError('Could not import all guest data. Your guest progress remains safe.');
       }
     },
-    [pendingGuestImport, persistStore, scheduleCloudSync],
+    [
+      authConfig.isBackendConfigured,
+      cancelPendingSync,
+      markLocalDirty,
+      pendingGuestImport,
+      performSync,
+      persistStore,
+    ],
   );
 
   const deleteActiveAccount = useCallback(async () => {
@@ -709,7 +1326,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await Promise.all([
         AsyncStorage.removeItem(keys.settingsKey).catch(() => {}),
         AsyncStorage.removeItem(keys.activeMatchKey).catch(() => {}),
+        AsyncStorage.removeItem(keys.syncMetaKey).catch(() => {}),
       ]);
+      baselineByProfileRef.current.delete(targetId);
+      setHasUnsyncedChanges(false);
+      setCanImportGuest(false);
       persistStore((prev) => removeProfileFromStore(prev, targetId));
       setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
       return { ok: true };
@@ -732,6 +1353,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authError,
       syncStatus,
       lastSyncedAt,
+      hasUnsyncedChanges,
+      canImportGuest,
       pendingGuestImport,
       clearAuthError,
       signInWithGoogle,
@@ -739,10 +1362,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       linkGooglePlay,
       unlinkGooglePlay,
       signOut,
+      signOutOtherDevices,
       continueAsGuest,
       switchToProfile,
       updateProfileDisplayName,
       recordProfileHandResult,
+      requestGuestImport,
       resolveGuestImport,
       syncNow,
       deleteActiveAccount,
@@ -762,6 +1387,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authError,
       syncStatus,
       lastSyncedAt,
+      hasUnsyncedChanges,
+      canImportGuest,
       pendingGuestImport,
       clearAuthError,
       signInWithGoogle,
@@ -769,10 +1396,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       linkGooglePlay,
       unlinkGooglePlay,
       signOut,
+      signOutOtherDevices,
       continueAsGuest,
       switchToProfile,
       updateProfileDisplayName,
       recordProfileHandResult,
+      requestGuestImport,
       resolveGuestImport,
       syncNow,
       deleteActiveAccount,
