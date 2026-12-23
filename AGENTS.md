@@ -46,7 +46,7 @@ npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run tests, lint, and typecheck before declaring any task done.
+Run tests, lint, and typecheck before declaring any task done. After validation passes, always commit (using Conventional Commits) and push changes to `origin/main` (unless the user explicitly asks not to).
 
 ## Navigation & Routing
 
@@ -66,6 +66,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
+- For Google Cloud Run redeploys, always follow `docs/deployment.md`: build with `deploy/cloudbuild.yaml` (preserving public `EXPO_PUBLIC_*` build args) and roll out with `gcloud run services update --image=...` rather than bare `gcloud run deploy --source .`.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
 

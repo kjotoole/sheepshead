@@ -105,7 +105,33 @@ Never commit secrets or paste them into chat/build args. To update or rotate:
 
 ## Deploy to Cloud Run
 
-From the repository root:
+### Standard Redeploy (Recommended — Preserves OAuth & Firestore)
+
+> [!IMPORTANT]
+> Do **not** use bare `gcloud run deploy --source .` for routine redeploys once OAuth is configured: it skips `deploy/cloudbuild.yaml`, which omits the public `EXPO_PUBLIC_GOOGLE_CLIENT_ID` and `EXPO_PUBLIC_AUTH_API_URL` build args baked into `dist/` and breaks web Google sign-in.
+
+1. **Build the image via Cloud Build** with only **public** `EXPO_PUBLIC_*` substitutions (never secrets; on Windows if `gcloud` isn't on `PATH`, invoke `& "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd"`):
+   ```powershell
+   & "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd" builds submit . `
+     --project=your-gcp-project-id `
+     --region=us-central1 `
+     --config=deploy/cloudbuild.yaml `
+     --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com,_EXPO_PUBLIC_AUTH_API_URL=https://your-service.example.run.app,_IMAGE=us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:TAG_NAME" `
+     --quiet
+   ```
+2. **Roll out the new image** (preserves existing Secret Manager mounts, env vars, Firestore config, and runtime service account):
+   ```powershell
+   & "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd" run services update the-sheepshead-fold `
+     --project=your-gcp-project-id `
+     --region=us-central1 `
+     --image=us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:TAG_NAME `
+     --quiet
+   ```
+3. **Verify live endpoints** (see **Updating, Verifying, or Deleting** below).
+
+### Initial / Static-Only Deploy (Without OAuth Build Args)
+
+Only for initial service creation or a static-only preview without web OAuth:
 
 ```bash
 gcloud run deploy the-sheepshead-fold \
@@ -141,12 +167,15 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
 
 ## Updating, Verifying, or Deleting
 
-- **Redeploy after code changes**: Run the same `gcloud run deploy` command above (passing `--project=your-gcp-project-id` explicitly; on Windows if `gcloud` isn't on `PATH`, invoke `& "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd"`).
+- **Redeploy after code changes**: Use the **Standard Redeploy** workflow above (`deploy/cloudbuild.yaml` + `gcloud run services update --image=...`) so public `EXPO_PUBLIC_*` build args, Secret Manager mounts, Firestore env vars, and the least-privilege runtime service account are all preserved.
 - **Post-deploy verification**: Confirm these return `200`:
   - `GET /health` → `ok` (do not rely on `/healthz` externally; Google Front End reserves it)
   - `GET /` → HTML with title `The Sheepshead Fold`, `Cache-Control: no-cache`, and CSP/HSTS/`X-Frame-Options: DENY`/`X-Content-Type-Options: nosniff` headers
-  - `GET /play` → `200` HTML (SPA fallback check)
+  - `GET /play`, `/profile`, `/auth/callback` → `200` HTML (SPA fallback check)
   - `GET /manifest.json` → `200` JSON containing `"The Sheepshead Fold"`
+  - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`
+  - `GET /api/auth/config` → `200` `{"ok":true,"oauthConfigured":true,"storageBackend":"firestore"}`
+  - `GET /api/auth/session` → `200` `{"authenticated":false}`
 - **Troubleshooting notes**:
   - `UREQ_PROJECT_BILLING_NOT_FOUND`: Confirm billing is linked specifically on the target project ID.
   - `listen [::]:${PORT}` startup failure on IPv4-only runtimes: keep `listen ${PORT};` IPv4-only in `deploy/nginx.conf.template`.
