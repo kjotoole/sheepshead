@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import { createAuthServer } from '../authServer.mjs';
+import { loadEngine } from '../engineLoader.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
+import { createRoomService } from '../roomService.mjs';
 
 function makeSignedSessionHeader(sessionSecret, sessionId) {
   const mac = crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
@@ -245,26 +247,36 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     const rawStored = (await store.getRoom(roomCode)).room;
 
     // Hands must be strictly isolated
-    assert.equal(aliceView.data.game.hands[0].length, 6);
+    assert.equal(aliceView.data.game.hands[0].length, rawStored.gameState.hands[0].length);
     assert.deepEqual(aliceView.data.game.hands[1], []);
     assert.deepEqual(aliceView.data.game.hands[2], []);
-    assert.equal(aliceView.data.game.handCounts[1], 6);
+    assert.equal(aliceView.data.game.handCounts[1], rawStored.gameState.hands[1].length);
 
-    assert.equal(bobView.data.game.hands[1].length, 6);
+    assert.equal(bobView.data.game.hands[1].length, rawStored.gameState.hands[1].length);
     assert.deepEqual(bobView.data.game.hands[0], []);
     assert.deepEqual(bobView.data.game.hands[3], []);
 
     // Blind must NEVER be disclosed
     assert.deepEqual(aliceView.data.game.blind, []);
     assert.deepEqual(bobView.data.game.blind, []);
-    assert.equal(aliceView.data.game.blindCount, 2);
+    assert.equal(aliceView.data.game.blindCount, rawStored.gameState.blind.length);
 
-    // Neither player's JSON may contain any opponent hand card or blind card ID
+    // Neither player's JSON may contain any unplayed opponent hand card or blind card ID
+    // (excluding the publicly announced called card ID and any cards already played on the table)
+    const publicCardIds = new Set();
+    if (rawStored.gameState.calledCard?.cardId) publicCardIds.add(rawStored.gameState.calledCard.cardId);
+    if (rawStored.gameState.calledPartnerCardId) publicCardIds.add(rawStored.gameState.calledPartnerCardId);
+    for (const p of rawStored.gameState.currentTrick?.plays || []) publicCardIds.add(p.card.id);
+    for (const t of rawStored.gameState.completedTricks || []) {
+      for (const p of t.plays || []) publicCardIds.add(p.card.id);
+    }
     const aliceJson = JSON.stringify(aliceView.data);
     for (const card of rawStored.gameState.blind) {
+      if (publicCardIds.has(card.id)) continue;
       assert.equal(aliceJson.includes(`"${card.id}"`), false, `blind card ${card.id} leaked to Alice`);
     }
     for (const card of rawStored.gameState.hands[1]) {
+      if (publicCardIds.has(card.id)) continue;
       assert.equal(aliceJson.includes(`"${card.id}"`), false, `Bob card ${card.id} leaked to Alice`);
     }
     const keys = collectKeyNames(bobView.data);
@@ -347,8 +359,9 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
       );
       if (aPoll.data.game.phase === 'hand-over') {
         assert.ok(aPoll.data.game.lastHandResult);
-        assert.equal(aPoll.data.game.buried.length, 2);
-        assert.equal(bPoll.data.game.buried.length, 2);
+        const expectedBuried = aPoll.data.game.lastHandResult.isLeaster ? 0 : 2;
+        assert.equal(aPoll.data.game.buried.length, expectedBuried);
+        assert.equal(bPoll.data.game.buried.length, expectedBuried);
         break;
       }
       const latestVersion = Math.max(aPoll.data.version, bPoll.data.version);
@@ -439,4 +452,1109 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+function makeUser(profileId, overrides = {}) {
+  return {
+    profile: {
+      id: profileId,
+      kind: 'registered',
+      displayName: overrides.displayName,
+      avatarUrl: overrides.avatarUrl,
+      linkedAccounts: overrides.playGamerTag
+        ? [
+            {
+              provider: 'google-play',
+              providerAccountId: `play-${profileId}`,
+              displayName: overrides.playGamerTag,
+              gamerTag: overrides.playGamerTag,
+              verified: true,
+            },
+          ]
+        : [],
+    },
+    settings:
+      overrides.settings !== undefined
+        ? overrides.settings
+        : { humanRating: overrides.rating, humanAvatarId: overrides.avatarId },
+  };
+}
+
+function makeLogger() {
+  const events = [];
+  return {
+    events,
+    info: (event, message, extra) => events.push({ level: 'info', event, message, extra }),
+    warn: (event, message, extra) => events.push({ level: 'warn', event, message, extra }),
+    error: (event, message, extra) => events.push({ level: 'error', event, message, extra }),
+  };
+}
+
+test('createRoomService unit coverage: lobby, errors, retries, crypto, and identity clamping', async () => {
+  let fakeNow = 1_700_000_000_000;
+  const store = createMemoryStore();
+  const logger = makeLogger();
+  const svc = createRoomService({
+    store,
+    sessionSecret: 'unit-test-secret-key-material-12345',
+    nowFn: () => fakeNow,
+    logger,
+    reconnectingThresholdMs: 5_000,
+    disconnectThresholdMs: 10_000,
+    disconnectBankMs: 20_000,
+    longPollCheckIntervalMs: 50,
+  });
+
+  // Identity edge cases: rating clamp <400, >2600, NaN, missing displayName/avatarId, avatarUrl present
+  const host = makeUser('u-host', {
+    displayName: '',
+    avatarUrl: 'https://example.com/a.png',
+    rating: 100,
+    avatarId: 'human-crown',
+  });
+  const p2 = makeUser('u-p2', { displayName: 'PlayerTwo', rating: 9999, avatarId: 42 });
+  const p3 = makeUser('u-p3', { displayName: 'PlayerThree', rating: Number.NaN, settings: null });
+  const p4 = makeUser('u-p4', { displayName: 'PlayerFour', rating: 1300 });
+  const outsider = makeUser('u-out', { displayName: 'Outsider' });
+
+  // Invalid turn timer falls back to default (60)
+  const created = await svc.createRoom(host, {
+    rules: { playerCount: 3, partnerRule: 'called-ace' },
+    turnTimerSeconds: 999,
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.status, 201);
+  assert.equal(created.view.turnTimerSeconds, 60);
+  assert.equal(created.view.seats[0].displayName, 'Player');
+  assert.equal(created.view.seats[0].avatarUrl, 'https://example.com/a.png');
+  assert.equal(created.view.seats[0].rating, 400);
+
+  const code = created.view.roomCode;
+  const tok = created.view.inviteToken;
+
+  // Invalid room codes across every method return 404
+  assert.equal((await svc.previewRoom('BAD', tok, 'u-out')).status, 404);
+  assert.equal((await svc.joinRoom('BAD', p2, { inviteToken: tok })).status, 404);
+  assert.equal((await svc.getRoomState('BAD', 'u-host')).status, 404);
+  assert.equal((await svc.startRoom('BAD', 'u-host')).status, 404);
+  assert.equal((await svc.submitAction('BAD', 'u-host', {})).status, 404);
+  assert.equal((await svc.toggleReady('BAD', 'u-host', {})).status, 404);
+  assert.equal((await svc.sendReaction('BAD', 'u-host', { reactionId: 'nice' })).status, 404);
+  assert.equal((await svc.rotateInvite('BAD', 'u-host')).status, 404);
+  assert.equal((await svc.kickSeat('BAD', 'u-host', { seat: 1 })).status, 404);
+  assert.equal((await svc.reclaimSeat('BAD', 'u-host')).status, 404);
+  assert.equal((await svc.leaveRoom('BAD', 'u-host')).status, 404);
+
+  // Missing room returns 404
+  assert.equal((await svc.previewRoom('K7P4M9TX2R', tok, 'u-out')).status, 404);
+  assert.equal((await svc.startRoom('K7P4M9TX2R', 'u-host')).status, 404);
+
+  // Member can preview even without token; outsider without token gets 404
+  assert.equal((await svc.previewRoom(code, '', 'u-host')).ok, true);
+  assert.equal((await svc.previewRoom(code, '', 'u-out')).status, 404);
+
+  // Join with preferredSeat, rejoin idempotently, fallback when preferredSeat occupied, full table 409
+  const j2 = await svc.joinRoom(code, p2, { inviteToken: tok, preferredSeat: 2 });
+  assert.equal(j2.ok, true);
+  assert.equal(j2.view.viewerSeat, 2);
+  assert.equal(j2.view.seats[2].rating, 2600);
+  assert.equal(j2.view.seats[2].avatarId, 'human-classic');
+
+  const j2Rejoin = await svc.joinRoom(code, p2, { inviteToken: 'wrong-ignored-for-member' });
+  assert.equal(j2Rejoin.ok, true);
+  assert.equal(j2Rejoin.view.viewerSeat, 2);
+
+  // Invalid invite token for non-member
+  assert.equal((await svc.joinRoom(code, p3, { inviteToken: 'bad' })).status, 404);
+
+  // preferredSeat 2 occupied -> falls back to seat 1
+  const j3 = await svc.joinRoom(code, p3, { inviteToken: tok, preferredSeat: 2 });
+  assert.equal(j3.ok, true);
+  assert.equal(j3.view.viewerSeat, 1);
+  assert.equal(j3.view.seats[1].rating, 1200);
+
+  // Full table -> 409
+  const j4 = await svc.joinRoom(code, p4, { inviteToken: tok });
+  assert.equal(j4.status, 409);
+
+  // kickSeat validation: non-integer, not seated, not host, self, out-of-range, valid kick
+  assert.equal((await svc.kickSeat(code, 'u-host', { seat: '1' })).status, 400);
+  assert.equal((await svc.kickSeat(code, 'u-out', { seat: 1 })).status, 403);
+  assert.equal((await svc.kickSeat(code, 'u-p2', { seat: 1 })).status, 403);
+  assert.equal((await svc.kickSeat(code, 'u-host', { seat: 0 })).status, 400);
+  assert.equal((await svc.kickSeat(code, 'u-host', { seat: -1 })).status, 400);
+  assert.equal((await svc.kickSeat(code, 'u-host', { seat: 9 })).status, 400);
+  const kicked = await svc.kickSeat(code, 'u-host', { seat: 1 });
+  assert.equal(kicked.ok, true);
+  assert.equal(kicked.view.seats[1].occupied, false);
+  assert.equal(kicked.view.seats[1].connectionStatus, 'disconnected');
+
+  // Reconnecting status (between 5s and 10s), then disconnected status (>10s) in waiting room
+  fakeNow += 7_000;
+  const hostStateRec = await svc.getRoomState(code, 'u-host');
+  assert.equal(hostStateRec.ok, true);
+  assert.equal(hostStateRec.payload.seats[2].connectionStatus, 'reconnecting');
+  fakeNow += 5_000;
+  const hostStateDc = await svc.getRoomState(code, 'u-host');
+  assert.equal(hostStateDc.ok, true);
+  assert.equal(hostStateDc.payload.seats[2].connectionStatus, 'disconnected');
+
+  // toggleReady in waiting: not seated 403, flip boolean when omitted
+  assert.equal((await svc.toggleReady(code, 'u-out', {})).status, 403);
+  const tr1 = await svc.toggleReady(code, 'u-p2', {});
+  assert.equal(tr1.view.seats[2].isReady, true);
+  const tr2 = await svc.toggleReady(code, 'u-p2', {});
+  assert.equal(tr2.view.seats[2].isReady, false);
+
+  // sendReaction / rotateInvite / startRoom / submitAction / leaveRoom auth checks
+  assert.equal((await svc.sendReaction(code, 'u-out', { reactionId: 'nice' })).status, 403);
+  assert.equal((await svc.rotateInvite(code, 'u-out')).status, 403);
+  assert.equal((await svc.startRoom(code, 'u-out')).status, 403);
+  assert.equal((await svc.submitAction(code, 'u-out', { action: { type: 'pick', pick: false } })).status, 403);
+  assert.equal((await svc.submitAction(code, 'u-host', { action: { type: 'pick', pick: false } })).status, 409);
+  assert.equal((await svc.leaveRoom(code, 'u-out')).status, 403);
+
+  // Tampered inviteTokenEnc causes decryptInviteToken to return undefined (omits inviteToken)
+  const rawRoom = (await store.getRoom(code)).room;
+  const savedEnc = rawRoom.inviteTokenEnc;
+  rawRoom.inviteTokenEnc = 'not-three-parts';
+  await store.putRoom(code, rawRoom);
+  assert.equal((await svc.getRoomState(code, 'u-host')).payload.inviteToken, undefined);
+  rawRoom.inviteTokenEnc = 'a.b.c';
+  await store.putRoom(code, rawRoom);
+  assert.equal((await svc.getRoomState(code, 'u-host')).payload.inviteToken, undefined);
+  rawRoom.inviteTokenEnc = savedEnc;
+  await store.putRoom(code, rawRoom);
+
+  // Non-host leaves waiting room -> emptied, room stays open; then host leaves with no other humans -> closes
+  const lWaitP2 = await svc.leaveRoom(code, 'u-p2');
+  assert.equal(lWaitP2.closed, false);
+  const j3Wait = await svc.joinRoom(code, p3, { inviteToken: tok });
+  assert.equal(j3Wait.ok, true);
+  // Host leaves waiting room -> host transfers to p3
+  const lWaitHost = await svc.leaveRoom(code, 'u-host');
+  assert.equal(lWaitHost.closed, false);
+  const afterTransfer = await svc.getRoomState(code, 'u-p3');
+  assert.equal(afterTransfer.payload.hostSeat, j3Wait.view.viewerSeat);
+  // Last human leaves waiting room -> closed
+  const lWaitLast = await svc.leaveRoom(code, 'u-p3');
+  assert.equal(lWaitLast.closed, true);
+  assert.deepEqual(await svc.listMyRooms('u-p3'), []);
+
+  // Room expired -> preview/mutate return 404, listMyRooms excludes it
+  const expCreated = await svc.createRoom(host, { rules: { playerCount: 3 } });
+  const expCode = expCreated.view.roomCode;
+  const expStored = (await store.getRoom(expCode)).room;
+  expStored.expiresAt = fakeNow - 1;
+  await store.putRoom(expCode, expStored);
+  assert.equal((await svc.previewRoom(expCode, expCreated.view.inviteToken, 'u-host')).status, 404);
+  assert.equal((await svc.getRoomState(expCode, 'u-host')).status, 404);
+  assert.deepEqual(await svc.listMyRooms('u-host'), []);
+
+  // Store collision on createRoom -> 503 after 5 attempts
+  const alwaysConflictStore = {
+    async putRoom() {
+      return { ok: false };
+    },
+    async getRoom() {
+      return null;
+    },
+    async listRoomsForProfile() {
+      return [];
+    },
+  };
+  const conflictSvc = createRoomService({
+    store: alwaysConflictStore,
+    sessionSecret: 'unit-test-secret-key-material-12345',
+    nowFn: () => fakeNow,
+  });
+  const colRes = await conflictSvc.createRoom(host, {});
+  assert.equal(colRes.status, 503);
+
+  // Optimistic concurrency retries exhausted -> 409
+  const liveRoom = (await store.getRoom(expCode)).room;
+  liveRoom.expiresAt = fakeNow + 100_000;
+  liveRoom.status = 'waiting';
+  const raceStore = {
+    async getRoom() {
+      return { room: structuredClone(liveRoom), updateTime: 't1' };
+    },
+    async putRoom() {
+      return { ok: false };
+    },
+    async listRoomsForProfile() {
+      return [];
+    },
+  };
+  const raceSvc = createRoomService({
+    store: raceStore,
+    sessionSecret: 'unit-test-secret-key-material-12345',
+    nowFn: () => fakeNow,
+  });
+  const raceRes = await raceSvc.sendReaction(expCode, 'u-host', { reactionId: 'nice' });
+  assert.equal(raceRes.status, 409);
+  assert.equal(outsider.profile.id, 'u-out');
+});
+
+test('createRoomService unit coverage: gameplay, phases, disconnect bank, fallbacks, reclaim, leave, and long-poll', async () => {
+  let fakeNow = 1_700_000_100_000;
+  const store = createMemoryStore();
+  const logger = makeLogger();
+  const svc = createRoomService({
+    store,
+    sessionSecret: 'unit-test-gameplay-secret-key-987654321',
+    nowFn: () => fakeNow,
+    logger,
+    reconnectingThresholdMs: 5_000,
+    disconnectThresholdMs: 10_000,
+    disconnectBankMs: 20_000,
+    longPollCheckIntervalMs: 40,
+  });
+  const engine = loadEngine();
+
+  const alice = makeUser('gp-alice', { displayName: 'Alice', rating: 1300 });
+  const bob = makeUser('gp-bob', { displayName: 'Bob', rating: 1200 });
+  const carol = makeUser('gp-carol', { displayName: 'Carol', rating: 1150 });
+
+  // 1. Room with turnTimerSeconds: 0 (no turn deadlines)
+  const c0 = await svc.createRoom(alice, { rules: { playerCount: 3 }, turnTimerSeconds: 0 });
+  const code0 = c0.view.roomCode;
+  await svc.startRoom(code0, 'gp-alice');
+  // Calling startRoom again while playing is an idempotent noWrite
+  const sAgain = await svc.startRoom(code0, 'gp-alice');
+  assert.equal(sAgain.ok, true);
+  assert.equal(sAgain.view.status, 'playing');
+  // kickSeat after start -> 409
+  assert.equal((await svc.kickSeat(code0, 'gp-alice', { seat: 1 })).status, 409);
+  // toggleReady mid-hand -> noWrite
+  const tMid = await svc.toggleReady(code0, 'gp-alice', { ready: true });
+  assert.equal(tMid.ok, true);
+  // reclaimSeat when active human is already seated -> 200 reconnect
+  const recActive = await svc.reclaimSeat(code0, 'gp-alice');
+  assert.equal(recActive.ok, true);
+  // listMyRooms reflects active game
+  const mine0 = await svc.listMyRooms('gp-alice');
+  assert.equal(mine0.length, 1);
+  assert.equal(mine0[0].isHost, true);
+
+  // 2. Main 5-player room with 2 humans to test all phases, call validation, idempotency ring buffer, & long-poll
+  const created = await svc.createRoom(alice, {
+    rules: { playerCount: 5, partnerRule: 'called-ace', allowUnknown: true, allowCracking: true },
+    turnTimerSeconds: 30,
+  });
+  const code = created.view.roomCode;
+  const tok = created.view.inviteToken;
+  await svc.joinRoom(code, bob, { inviteToken: tok });
+  await svc.startRoom(code, 'gp-alice');
+
+  // Test long-poll abort signal & timeout unchanged response & computeNextTickAt branches
+  const st0 = await svc.getRoomState(code, 'gp-alice');
+  const v0 = st0.payload.version;
+  const ac = new AbortController();
+  ac.abort();
+  const aborted = await svc.getRoomState(code, 'gp-alice', v0, { waitMs: 500, signal: ac.signal });
+  assert.equal(aborted.payload.unchanged, true);
+
+  const timedOut = await svc.getRoomState(code, 'gp-alice', v0, { waitMs: 60 });
+  assert.equal(timedOut.payload.unchanged, true);
+  assert.equal(timedOut.payload.version, v0);
+
+  // Force submitAction error branches: invalid action, wrong phase, not your turn, dispatch throw, illegal call
+  assert.equal((await svc.submitAction(code, 'gp-alice', { action: { type: 'bogus' } })).status, 400);
+
+  const raw = (await store.getRoom(code)).room;
+  const baseState = raw.gameState;
+
+  // Test wrong phase (409) & not your turn (403)
+  raw.gameState = { ...baseState, phase: 'picking', turnSeat: 1 };
+  await store.putRoom(code, raw);
+  const wrongPhase = await svc.submitAction(code, 'gp-alice', { action: { type: 'bury', cardIds: ['Q-clubs', 'J-clubs'] } });
+  assert.equal(wrongPhase.status, 409);
+  assert.ok(wrongPhase.view);
+  const wrongTurn = await svc.submitAction(code, 'gp-alice', { action: { type: 'pick', pick: false } });
+  assert.equal(wrongTurn.status, 403);
+
+  // Wrong phase for call/crack/play-card
+  assert.equal((await svc.submitAction(code, 'gp-alice', { action: { type: 'call', option: { type: 'alone' } } })).status, 409);
+  assert.equal((await svc.submitAction(code, 'gp-alice', { action: { type: 'crack', crack: false } })).status, 409);
+  assert.equal((await svc.submitAction(code, 'gp-alice', { action: { type: 'play-card', cardId: 'Q-clubs' } })).status, 409);
+
+  // Test submitAction with clientActionId idempotent replay AND ring buffer eviction (>24)
+  raw.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  raw.processedActionIds = Array.from({ length: 24 }, (_, i) => `old_action_${i}`);
+  await store.putRoom(code, raw);
+  const okPick = await svc.submitAction(code, 'gp-alice', {
+    clientActionId: 'new_action_id_01',
+    action: { type: 'pick', pick: true },
+  });
+  assert.equal(okPick.ok, true);
+  const storedAfterPick = (await store.getRoom(code)).room;
+  assert.equal(storedAfterPick.processedActionIds.length, 24);
+  assert.equal(storedAfterPick.processedActionIds.includes('old_action_0'), false);
+  assert.equal(storedAfterPick.processedActionIds.includes('new_action_id_01'), true);
+  // Replaying same clientActionId returns ok without writing
+  const replay = await svc.submitAction(code, 'gp-alice', {
+    clientActionId: 'new_action_id_01',
+    action: { type: 'pick', pick: true },
+  });
+  assert.equal(replay.ok, true);
+
+  // Test bury action and illegal bury error (dispatchGameAction throws -> 400)
+  const bobHandCards = (await store.getRoom(code)).room.gameState.hands[1];
+  const badBury = await svc.submitAction(code, 'gp-alice', {
+    action: { type: 'bury', cardIds: [bobHandCards[0].id, bobHandCards[1].id] },
+  });
+  assert.equal(badBury.status, 400);
+  const aliceHandForBury = (await store.getRoom(code)).room.gameState.hands[0];
+  const okBury = await svc.submitAction(code, 'gp-alice', {
+    action: { type: 'bury', cardIds: [aliceHandForBury[0].id, aliceHandForBury[1].id] },
+  });
+  assert.equal(okBury.ok, true);
+
+  // Test call phase: illegal call option -> 400, valid call (alone) -> 200, and unknown call path
+  const callRoom = (await store.getRoom(code)).room;
+  if (callRoom.gameState.phase === 'calling' && callRoom.gameState.turnSeat === 0) {
+    const illegalCall = await svc.submitAction(code, 'gp-alice', {
+      action: { type: 'call', option: { type: 'call-jack-hearts' } },
+    });
+    assert.equal(illegalCall.status, 400);
+    const legalOpts = engine.rules.getCallableOptions(
+      callRoom.gameState.hands[0],
+      callRoom.gameState.rules,
+      callRoom.gameState.buried,
+    );
+    const stdOpt = legalOpts.find((o) => o.type === 'alone') || legalOpts[0];
+    const okCall = await svc.submitAction(code, 'gp-alice', {
+      action: { type: 'call', option: stdOpt },
+    });
+    assert.equal(okCall.ok, true);
+  }
+
+  // Test unknown call matching & illegal call-jack-hearts in a J-hearts room
+  const origGetCallable = engine.rules.getCallableOptions;
+  const origDispatch = engine.protocol.dispatchGameAction;
+  const origChoosePlay = engine.ai.choosePlayCard;
+  const origChooseBury = engine.ai.chooseBury;
+  const origGetLegalPlays = engine.rules.getLegalPlays;
+  try {
+    const rCall = (await store.getRoom(code)).room;
+    rCall.gameState = { ...rCall.gameState, phase: 'calling', pickerSeat: 0, turnSeat: 0 };
+    await store.putRoom(code, rCall);
+    engine.rules.getCallableOptions = () => [
+      { type: 'call', suit: 'clubs', rank: 'A', cardId: 'A-clubs', isUnknown: true, label: 'Unknown A♣', description: '' },
+      { type: 'call-jack-hearts', cardId: 'J-hearts', label: 'Call J♥', description: '' },
+    ];
+    engine.protocol.dispatchGameAction = (gs) => ({ ...gs, phase: 'cracking', turnSeat: 0 });
+    const unkCall = await svc.submitAction(code, 'gp-alice', {
+      action: {
+        type: 'call',
+        option: { type: 'call', suit: 'clubs', rank: 'A', isUnknown: true, underCardId: '7-hearts' },
+      },
+    });
+    assert.equal(unkCall.ok, true);
+
+    // Crack phase action
+    engine.protocol.dispatchGameAction = (gs) => ({ ...gs, phase: 'playing', turnSeat: 0 });
+    const okCrack = await svc.submitAction(code, 'gp-alice', {
+      action: { type: 'crack', crack: false },
+    });
+    assert.equal(okCrack.ok, true);
+
+    // Test runBotChainInPlace error logging + applySafeFallbackAction across all phases
+    const fallbackRoom = (await store.getRoom(code)).room;
+    fallbackRoom.seats[2].seatType = 'bot';
+    fallbackRoom.seats[2].botId = 'fritz';
+    for (const ph of ['picking', 'burying', 'calling', 'cracking', 'playing']) {
+      let calls = 0;
+      engine.protocol.dispatchGameAction = (gs, act) => {
+        calls++;
+        if (calls === 1) throw new Error('forced bot error');
+        return { ...gs, phase: 'hand-over', turnSeat: 0, currentTrick: { ...gs.currentTrick, plays: [{ seat: act.seat, card: gs.hands[act.seat]?.[0] }] } };
+      };
+      fallbackRoom.gameState = {
+        ...baseState,
+        phase: ph,
+        turnSeat: 2,
+        pickerSeat: ph === 'calling' || ph === 'burying' ? 2 : 0,
+      };
+      fallbackRoom.botActionAt = fakeNow - 1;
+      await store.putRoom(code, fallbackRoom);
+      const healed = await svc.getRoomState(code, 'gp-alice');
+      assert.equal(healed.ok, true);
+    }
+
+    // applySafeFallbackAction returning false (empty hand in burying / playing / exception)
+    engine.ai.chooseBury = () => ['Q-clubs', 'J-clubs'];
+    engine.protocol.dispatchGameAction = () => {
+      throw new Error('always fails');
+    };
+    fallbackRoom.gameState = {
+      ...baseState,
+      phase: 'burying',
+      turnSeat: 2,
+      hands: [[], [], [], [], []],
+    };
+    await store.putRoom(code, fallbackRoom);
+    assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+
+    engine.ai.choosePlayCard = () => 'Q-clubs';
+    fallbackRoom.gameState = {
+      ...baseState,
+      phase: 'playing',
+      turnSeat: 2,
+      hands: [[], [], [], [], []],
+    };
+    await store.putRoom(code, fallbackRoom);
+    assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+
+    // applySafeFallbackAction returning false in picking when dispatch always fails
+    fallbackRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 2 };
+    await store.putRoom(code, fallbackRoom);
+    assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+
+    // Timeout autoplay failure + applySafeFallbackAction path (returns false -> returns false)
+    fallbackRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+    fallbackRoom.turnDeadlineAt = fakeNow - 1;
+    fallbackRoom.seats[0].disconnectedSince = null;
+    fallbackRoom.seats[0].lastSeenAt = fakeNow;
+    await store.putRoom(code, fallbackRoom);
+    assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+
+    // chooseAutomatedAction returning non-string play card falls back to getLegalPlays
+    engine.ai.choosePlayCard = () => null;
+    engine.protocol.dispatchGameAction = (gs) => ({ ...gs, phase: 'hand-over', turnSeat: 0 });
+    fallbackRoom.gameState = { ...baseState, phase: 'playing', turnSeat: 2 };
+    fallbackRoom.botActionAt = fakeNow - 1;
+    await store.putRoom(code, fallbackRoom);
+    assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+
+    // chooseAutomatedAction returning null when getLegalPlays is empty
+    engine.rules.getLegalPlays = () => [];
+    fallbackRoom.gameState = { ...baseState, phase: 'playing', turnSeat: 2 };
+    await store.putRoom(code, fallbackRoom);
+    assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+  } finally {
+    engine.rules.getCallableOptions = origGetCallable;
+    engine.protocol.dispatchGameAction = origDispatch;
+    engine.ai.choosePlayCard = origChoosePlay;
+    engine.ai.chooseBury = origChooseBury;
+    engine.rules.getLegalPlays = origGetLegalPlays;
+  }
+
+  // Test applyDueTickInPlace: trick-over, bot turn, disconnected human paused, missing turnDeadlineAt
+  const tickRoom = (await store.getRoom(code)).room;
+  tickRoom.gameState = { ...baseState, phase: 'trick-over', turnSeat: 0 };
+  tickRoom.trickAdvanceAt = fakeNow + 500;
+  await store.putRoom(code, tickRoom);
+  const trickTick = await svc.getRoomState(code, 'gp-alice');
+  assert.equal(trickTick.ok, true);
+
+  tickRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 2 };
+  tickRoom.seats[2].seatType = 'bot';
+  tickRoom.botActionAt = fakeNow + 500;
+  await store.putRoom(code, tickRoom);
+  const botTick = await svc.getRoomState(code, 'gp-alice');
+  assert.equal(botTick.ok, true);
+
+  // Missing turnDeadlineAt gets initialized; missing disconnectBankRemainingMs gets initialized
+  tickRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  tickRoom.turnDeadlineAt = null;
+  tickRoom.seats[0].disconnectedSince = null;
+  tickRoom.seats[0].lastSeenAt = fakeNow;
+  delete tickRoom.seats[0].disconnectBankRemainingMs;
+  await store.putRoom(code, tickRoom);
+  const initDeadline = await svc.getRoomState(code, 'gp-alice');
+  assert.equal(typeof initDeadline.payload.turnDeadlineAt, 'number');
+  assert.equal(initDeadline.payload.seats[0].disconnectBankRemainingMs, 20_000);
+
+  // Unknown phase causes chooseAutomatedAction to return null cleanly
+  const unkPhaseRoom = (await store.getRoom(code)).room;
+  unkPhaseRoom.gameState = { ...baseState, phase: 'weird-phase', turnSeat: 0 };
+  unkPhaseRoom.turnDeadlineAt = fakeNow - 1;
+  unkPhaseRoom.seats[0].disconnectedSince = null;
+  unkPhaseRoom.seats[0].lastSeenAt = fakeNow;
+  await store.putRoom(code, unkPhaseRoom);
+  assert.equal((await svc.getRoomState(code, 'gp-alice')).ok, true);
+
+  // Turn arriving at an already-disconnected human pauses turn clock (with timer > 0 and timer === 0)
+  const pauseRoom = (await store.getRoom(code)).room;
+  pauseRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  pauseRoom.seats[1].seatType = 'remote-human';
+  pauseRoom.seats[1].profileId = 'gp-bob';
+  pauseRoom.seats[1].disconnectedSince = fakeNow - 1_000;
+  pauseRoom.seats[1].disconnectBankRemainingMs = 20_000;
+  pauseRoom.seats[0].disconnectedSince = null;
+  pauseRoom.seats[0].lastSeenAt = fakeNow;
+  pauseRoom.turnTimerSeconds = 30;
+  pauseRoom.turnDeadlineAt = fakeNow + 30_000;
+  await store.putRoom(code, pauseRoom);
+  const passToDc = await svc.submitAction(code, 'gp-alice', { action: { type: 'pick', pick: false } });
+  assert.equal(passToDc.ok, true);
+  const pausedStored = (await store.getRoom(code)).room;
+  if (pausedStored.gameState.turnSeat === 1 && pausedStored.seats[1].disconnectedSince) {
+    assert.equal(pausedStored.turnDeadlineAt, null);
+    assert.equal(pausedStored.seats[1].turnPausedRemainingMs, 30_000);
+  }
+
+  // Disconnects: turn paused mid-turn (L545-550, L989-991) and restored on reconnect
+  const pauseMidRoom = (await store.getRoom(code)).room;
+  pauseMidRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  pauseMidRoom.handStartedAt = fakeNow - 20_000;
+  pauseMidRoom.seats[0].lastSeenAt = fakeNow - 15_000;
+  pauseMidRoom.seats[0].disconnectedSince = null;
+  pauseMidRoom.seats[0].disconnectBankRemainingMs = 20_000;
+  pauseMidRoom.seats[1].lastSeenAt = fakeNow;
+  pauseMidRoom.seats[1].disconnectedSince = null;
+  pauseMidRoom.turnTimerSeconds = 30;
+  pauseMidRoom.turnDeadlineAt = fakeNow + 15_000;
+  await store.putRoom(code, pauseMidRoom);
+  const bobSeesPause = await svc.getRoomState(code, 'gp-bob');
+  assert.equal(bobSeesPause.ok, true);
+  assert.equal(bobSeesPause.payload.turnDeadlineAt, null);
+  const aliceBack = await svc.getRoomState(code, 'gp-alice');
+  assert.equal(aliceBack.ok, true);
+  assert.equal(aliceBack.payload.turnDeadlineAt, fakeNow + 20_000);
+
+  // Disconnects: host takeover, turnDeadlineAt <= dcStart preserved, zero bank immediate takeover, recentEvents truncation (>28)
+  const dcRoom = (await store.getRoom(code)).room;
+  dcRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  dcRoom.seats[0].lastSeenAt = fakeNow - 15_000;
+  dcRoom.seats[0].disconnectedSince = null;
+  dcRoom.seats[0].disconnectBankRemainingMs = 0;
+  dcRoom.seats[1].lastSeenAt = fakeNow;
+  dcRoom.seats[1].disconnectedSince = null;
+  dcRoom.turnDeadlineAt = fakeNow - 10_000;
+  dcRoom.recentEvents = Array.from({ length: 30 }, (_, i) => ({ seq: i, phase: 'picking', type: 'pass', delayMs: 0 }));
+  dcRoom.eventSeq = 30;
+  await store.putRoom(code, dcRoom);
+  const dcRes = await svc.getRoomState(code, 'gp-bob');
+  assert.equal(dcRes.ok, true);
+  assert.equal(dcRes.payload.hostSeat, 1, 'host transfers to remaining human on disconnect takeover');
+  assert.equal(dcRes.payload.recentEvents.length <= 28, true);
+
+  // reclaimSeat when game is no longer playing -> 409; when not replaced -> 403
+  assert.equal((await svc.reclaimSeat(code, 'gp-carol')).status, 403);
+  const stoppedRoom = (await store.getRoom(code)).room;
+  stoppedRoom.status = 'waiting';
+  await store.putRoom(code, stoppedRoom);
+  assert.equal((await svc.reclaimSeat(code, 'gp-alice')).status, 409);
+
+  // Restore playing and test reclaimSeat deadline clamping while on turn
+  stoppedRoom.status = 'playing';
+  stoppedRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  stoppedRoom.turnDeadlineAt = fakeNow + 999_999;
+  stoppedRoom.turnTimerSeconds = 30;
+  await store.putRoom(code, stoppedRoom);
+  const reclaimed = await svc.reclaimSeat(code, 'gp-alice');
+  assert.equal(reclaimed.ok, true);
+  assert.equal(reclaimed.view.turnDeadlineAt, fakeNow + 30_000);
+
+  // hand-over toggleReady & forceDeal & leaveRoom in hand-over & last human closing
+  const hoRoom = (await store.getRoom(code)).room;
+  hoRoom.gameState = { ...baseState, phase: 'hand-over', turnSeat: 0 };
+  hoRoom.seats[0].readyForNextHand = false;
+  hoRoom.seats[1].readyForNextHand = false;
+  hoRoom.hostSeat = 0;
+  await store.putRoom(code, hoRoom);
+
+  const bobReady = await svc.toggleReady(code, 'gp-bob', { ready: true });
+  assert.equal(bobReady.ok, true);
+  assert.equal(bobReady.view.game.phase, 'hand-over');
+  // Non-host cannot forceDeal
+  const bobForce = await svc.toggleReady(code, 'gp-bob', { forceDeal: true });
+  assert.equal(bobForce.view.game.phase, 'hand-over');
+  // Host forceDeal starts next hand
+  const aliceForce = await svc.toggleReady(code, 'gp-alice', { forceDeal: true });
+  assert.notEqual(aliceForce.view.game.phase, 'hand-over');
+
+  // All humans toggle ready: true (without forceDeal) -> starts next hand
+  const hoAllReadyRoom = (await store.getRoom(code)).room;
+  hoAllReadyRoom.gameState = { ...baseState, phase: 'hand-over', turnSeat: 0 };
+  hoAllReadyRoom.seats[0].readyForNextHand = true;
+  hoAllReadyRoom.seats[1].readyForNextHand = false;
+  await store.putRoom(code, hoAllReadyRoom);
+  const bobAllReady = await svc.toggleReady(code, 'gp-bob', { ready: true });
+  assert.notEqual(bobAllReady.view.game.phase, 'hand-over');
+
+  // Put back into hand-over: bob ready, then host leaves -> triggers dealNextHand for remaining human
+  const hoRoom2 = (await store.getRoom(code)).room;
+  hoRoom2.gameState = { ...baseState, phase: 'hand-over', turnSeat: 0 };
+  hoRoom2.seats[0].readyForNextHand = false;
+  hoRoom2.seats[1].readyForNextHand = true;
+  hoRoom2.hostSeat = 0;
+  await store.putRoom(code, hoRoom2);
+  const hostLeaveHo = await svc.leaveRoom(code, 'gp-alice');
+  assert.equal(hostLeaveHo.closed, false);
+  const bobAfterHostLeave = await svc.getRoomState(code, 'gp-bob');
+  assert.equal(bobAfterHostLeave.payload.hostSeat, 1);
+
+  // Non-last human leaves while ON turn in playing phase -> triggers runBotChainInPlace
+  const onTurnLeaveRoom = (await store.getRoom(code)).room;
+  onTurnLeaveRoom.seats[0] = {
+    seat: 0,
+    seatType: 'remote-human',
+    profileId: 'gp-alice',
+    displayName: 'Alice',
+    avatarId: 'human-classic',
+    rating: 1300,
+    hasPlayBadge: false,
+    isReady: true,
+    readyForNextHand: false,
+    lastSeenAt: fakeNow,
+    disconnectBankRemainingMs: 20_000,
+  };
+  onTurnLeaveRoom.gameState = { ...baseState, phase: 'picking', turnSeat: 0 };
+  await store.putRoom(code, onTurnLeaveRoom);
+  const nonLastLeave = await svc.leaveRoom(code, 'gp-alice');
+  assert.equal(nonLastLeave.closed, false);
+  const bobAfterOnTurnLeave = await svc.getRoomState(code, 'gp-bob');
+  assert.equal(bobAfterOnTurnLeave.payload.seats[0].seatType, 'bot');
+
+  // Last human leaves playing room -> closed & timers cleared
+  const lastLeave = await svc.leaveRoom(code, 'gp-bob');
+  assert.equal(lastLeave.closed, true);
+  const closedRoom = (await store.getRoom(code)).room;
+  assert.equal(closedRoom.status, 'closed');
+  assert.equal(closedRoom.trickAdvanceAt, null);
+  assert.equal(closedRoom.botActionAt, null);
+  assert.equal(closedRoom.turnDeadlineAt, null);
+  assert.ok(carol.profile.id === 'gp-carol');
+});
+
+test('createRoomService strict contracts: exact payloads, boundaries, errors, events, logs, and timer math', async () => {
+  let fakeNow = 1_700_010_000_000;
+  const store = createMemoryStore();
+  const logger = makeLogger();
+  const svc = createRoomService({
+    store,
+    sessionSecret: 'strict-contract-secret-material-xyz-9999',
+    nowFn: () => fakeNow,
+    logger,
+    reconnectingThresholdMs: 5_000,
+    disconnectThresholdMs: 10_000,
+    disconnectBankMs: 20_000,
+    longPollCheckIntervalMs: 30,
+  });
+  const engine = loadEngine();
+
+  // 1. Verified google-play filter ignores unverified & wrong-provider links
+  const host = {
+    profile: {
+      id: 'sc-host',
+      kind: 'registered',
+      displayName: 'HostAlpha',
+      avatarUrl: 'https://img.example.com/h.png',
+      linkedAccounts: [
+        { provider: 'other', verified: true, gamerTag: 'WrongProvider' },
+        { provider: 'google-play', verified: false, gamerTag: 'UnverifiedPlay' },
+        { provider: 'google-play', verified: true, gamerTag: 'VerifiedTag' },
+      ],
+    },
+    settings: { humanRating: 1440.4, humanAvatarId: 'human-crown' },
+  };
+  const p2 = makeUser('sc-p2', { displayName: '', rating: 1250 });
+
+  const created = await svc.createRoom(host, {
+    rules: { playerCount: 5, partnerRule: 'called-ace', allowCracking: true, allowUnknown: true },
+    turnTimerSeconds: 30,
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.status, 201);
+  const v = created.view;
+  const code = v.roomCode;
+  const tok = v.inviteToken;
+  assert.equal(v.version, 1);
+  assert.equal(v.hostSeat, 0);
+  assert.equal(v.viewerSeat, 0);
+  assert.equal(v.status, 'waiting');
+  assert.equal(v.turnTimerSeconds, 30);
+  assert.equal(v.turnDeadlineAt, null);
+  assert.equal(v.trickAdvanceAt, null);
+  assert.equal(v.nextTickAt, null);
+  assert.equal(v.serverNow, fakeNow);
+  assert.equal(v.game, null);
+  assert.equal(v.viewerPrivate, null);
+  assert.equal(v.lastReaction, null);
+  assert.equal(v.lastTableNotice, null);
+  assert.deepEqual(v.recentEvents, []);
+  assert.equal(v.eventSeq, 0);
+  assert.equal(v.readyNextHandCount, 0);
+  assert.equal(v.humanCount, 1);
+  assert.equal(v.createdAt, fakeNow);
+  assert.equal(v.updatedAt, fakeNow);
+  assert.equal(v.expiresAt, fakeNow + engine.online.ONLINE_ROOM_TTL_MS);
+
+  // Exact host seat & empty seat shapes
+  assert.deepEqual(v.seats[0], {
+    seat: 0,
+    occupied: true,
+    displayName: 'VerifiedTag',
+    avatarId: 'human-crown',
+    avatarUrl: 'https://img.example.com/h.png',
+    rating: 1440,
+    seatType: 'remote-human',
+    isHost: true,
+    isReady: true,
+    isYou: true,
+    hasPlayBadge: true,
+    connectionStatus: 'ready',
+    readyForNextHand: false,
+  });
+  assert.deepEqual(v.seats[1], {
+    seat: 1,
+    occupied: false,
+    displayName: 'Open Seat',
+    avatarId: 'human-classic',
+    rating: 1200,
+    seatType: 'empty',
+    isHost: false,
+    isReady: false,
+    isYou: false,
+    hasPlayBadge: false,
+    connectionStatus: 'disconnected',
+    readyForNextHand: false,
+  });
+  assert.ok(logger.events.some((e) => e.event === 'room_created' && e.extra?.context?.roomCode === code));
+
+  // Exact preview payloads for outsider (with valid token) and member (without token)
+  const outPreview = await svc.previewRoom(code, tok, 'sc-outsider');
+  assert.equal(outPreview.ok, true);
+  assert.deepEqual(outPreview.preview, {
+    roomCode: code,
+    status: 'waiting',
+    hostName: 'VerifiedTag',
+    rules: v.rules,
+    turnTimerSeconds: 30,
+    seats: v.seats.map((s) => ({ ...s, isYou: false })),
+    openSeatCount: 4,
+    occupiedCount: 1,
+    humanCount: 1,
+    canJoin: true,
+    isMember: false,
+    viewerSeat: null,
+    createdAt: fakeNow,
+    expiresAt: fakeNow + engine.online.ONLINE_ROOM_TTL_MS,
+  });
+
+  // Invalid invite token & invalid room code exact error strings
+  assert.deepEqual(await svc.previewRoom('BAD', tok, 'sc-outsider'), {
+    ok: false,
+    status: 404,
+    error: 'Invite link is invalid or expired',
+  });
+  assert.deepEqual(await svc.previewRoom(code, 'Z'.repeat(20), 'sc-outsider'), {
+    ok: false,
+    status: 404,
+    error: 'Invite link is invalid or expired',
+  });
+  assert.deepEqual(await svc.getRoomState('BAD', 'sc-host'), {
+    ok: false,
+    status: 404,
+    error: 'Room not found or expired',
+  });
+  assert.deepEqual(await svc.sendReaction(code, 'sc-host', { reactionId: 'nope' }), {
+    ok: false,
+    status: 400,
+    error: 'Invalid reaction',
+  });
+
+  // Join p2 (displayName fallback -> 'Player', avatarUrl omitted) & test exact connectionStatus boundaries
+  const j2 = await svc.joinRoom(code, p2, { inviteToken: tok, preferredSeat: 1 });
+  assert.equal(j2.ok, true);
+  assert.equal(j2.view.seats[1].displayName, 'Player');
+  assert.equal('avatarUrl' in j2.view.seats[1], false);
+  assert.equal(j2.view.seats[1].connectionStatus, 'connected');
+  assert.equal(j2.view.inviteToken, undefined);
+
+  // Heartbeat boundary: age 5999 -> NO write (lastSeenAt unchanged); age 6000 -> writes WITHOUT version bump!
+  const vBeforeHb = j2.view.version;
+  const hostLastSeen0 = (await store.getRoom(code)).room.seats[0].lastSeenAt;
+  fakeNow += 5_999;
+  const hbSkip = await svc.getRoomState(code, 'sc-host', vBeforeHb);
+  assert.equal(hbSkip.payload.unchanged, true);
+  assert.equal((await store.getRoom(code)).room.seats[0].lastSeenAt, hostLastSeen0);
+  fakeNow += 1; // exact age === 6000
+  const hbWrite = await svc.getRoomState(code, 'sc-host', vBeforeHb);
+  assert.equal(hbWrite.payload.unchanged, true);
+  assert.equal(hbWrite.payload.version, vBeforeHb);
+  assert.equal((await store.getRoom(code)).room.seats[0].lastSeenAt, fakeNow);
+
+  // Connection status exact boundaries for p2 (reconnectingMs=5000, disconnectMs=10000)
+  const p2LastSeen = (await store.getRoom(code)).room.seats[1].lastSeenAt;
+  fakeNow = p2LastSeen + 5_000;
+  assert.equal((await svc.getRoomState(code, 'sc-host', vBeforeHb)).payload.seats[1].connectionStatus, 'connected');
+  fakeNow = p2LastSeen + 5_001;
+  assert.equal((await svc.getRoomState(code, 'sc-host', vBeforeHb)).payload.seats[1].connectionStatus, 'reconnecting');
+  fakeNow = p2LastSeen + 10_000;
+  assert.equal((await svc.getRoomState(code, 'sc-host', vBeforeHb)).payload.seats[1].connectionStatus, 'reconnecting');
+  fakeNow = p2LastSeen + 10_001;
+  assert.equal((await svc.getRoomState(code, 'sc-host', vBeforeHb)).payload.seats[1].connectionStatus, 'disconnected');
+
+  // Exact unchanged poll payload shape
+  const unchangedRes = await svc.getRoomState(code, 'sc-host', vBeforeHb);
+  assert.deepEqual(Object.keys(unchangedRes.payload).sort(), [
+    'eventSeq',
+    'lastReaction',
+    'lastTableNotice',
+    'nextTickAt',
+    'ok',
+    'seats',
+    'serverNow',
+    'trickAdvanceAt',
+    'turnDeadlineAt',
+    'unchanged',
+    'version',
+  ]);
+
+  // Exact error messages for auth/host guards
+  assert.deepEqual(await svc.kickSeat(code, 'sc-host', { seat: 1.5 }), { ok: false, status: 400, error: 'Invalid seat' });
+  const kickNonHost = await svc.kickSeat(code, 'sc-p2', { seat: 0 });
+  assert.deepEqual(
+    { ok: kickNonHost.ok, status: kickNonHost.status, error: kickNonHost.error },
+    { ok: false, status: 403, error: 'Only the host can remove players' },
+  );
+  const kickSelf = await svc.kickSeat(code, 'sc-host', { seat: 0 });
+  assert.deepEqual(
+    { ok: kickSelf.ok, status: kickSelf.status, error: kickSelf.error },
+    { ok: false, status: 400, error: 'Invalid target seat' },
+  );
+  const rotNonHost = await svc.rotateInvite(code, 'sc-p2');
+  assert.deepEqual(
+    { ok: rotNonHost.ok, status: rotNonHost.status, error: rotNonHost.error },
+    { ok: false, status: 403, error: 'Only the host can reset the invite link' },
+  );
+  const startNonHost = await svc.startRoom(code, 'sc-p2');
+  assert.deepEqual(
+    { ok: startNonHost.ok, status: startNonHost.status, error: startNonHost.error },
+    { ok: false, status: 403, error: 'Only the host can start the game' },
+  );
+
+  // Start room & verify exact gameState.players shapes + unique bots + logger event
+  const started = await svc.startRoom(code, 'sc-host');
+  assert.equal(started.ok, true);
+  assert.ok(logger.events.some((e) => e.event === 'room_started' && e.extra?.context?.humanCount === 2));
+  const rawStarted = (await store.getRoom(code)).room;
+  assert.equal(rawStarted.gameState.players[0].id, 'online-human-0');
+  assert.equal(rawStarted.gameState.players[0].avatar, '★');
+  assert.equal(rawStarted.gameState.players[0].isHuman, true);
+  assert.equal(rawStarted.gameState.players[0].seatType, 'remote-human');
+  assert.equal(rawStarted.gameState.players[0].rating, 1440);
+  const botIds = rawStarted.seats.filter((s) => s.seatType === 'bot').map((s) => s.botId);
+  assert.equal(new Set(botIds).size, botIds.length, 'bot IDs must be unique');
+
+  // Verify exact preview while playing (canJoin === false even for open=0)
+  const playPreview = await svc.previewRoom(code, tok, 'sc-outsider');
+  assert.equal(playPreview.preview.canJoin, false);
+  assert.equal(playPreview.preview.openSeatCount, 0);
+  assert.equal(playPreview.preview.occupiedCount, 5);
+  assert.equal(playPreview.preview.humanCount, 2);
+
+  // Verify exact listMyRooms summary shape & isYourTurn flag
+  const rTurn = (await store.getRoom(code)).room;
+  rTurn.gameState = { ...rTurn.gameState, phase: 'picking', turnSeat: 0 };
+  rTurn.turnDeadlineAt = fakeNow + 30_000;
+  rTurn.seats[0].lastSeenAt = fakeNow;
+  rTurn.seats[1].lastSeenAt = fakeNow;
+  rTurn.seats[0].disconnectedSince = null;
+  rTurn.seats[1].disconnectedSince = null;
+  await store.putRoom(code, rTurn);
+
+  const mineHost = await svc.listMyRooms('sc-host');
+  assert.equal(mineHost.length, 1);
+  assert.equal(mineHost[0].roomCode, code);
+  assert.equal(mineHost[0].isHost, true);
+  assert.equal(mineHost[0].isYourTurn, true);
+  assert.equal(mineHost[0].humanCount, 2);
+  assert.equal(mineHost[0].playerCount, 5);
+  assert.equal(mineHost[0].handNumber, rTurn.gameState.handNumber);
+  assert.equal(mineHost[0].phase, 'picking');
+  assert.equal(mineHost[0].viewerSeat, 0);
+
+  // nextTickAt returns exact minimum of turnDeadlineAt & lastSeenAt + disconnectThresholdMs
+  const stWithTick = await svc.getRoomState(code, 'sc-host');
+  assert.equal(stWithTick.payload.nextTickAt, fakeNow + 10_000);
+
+  // Abort long-poll mid-wait via timer
+  const acMid = new AbortController();
+  const waitPromise = svc.getRoomState(code, 'sc-host', stWithTick.payload.version, {
+    waitMs: 500,
+    signal: acMid.signal,
+  });
+  setTimeout(() => acMid.abort(), 20);
+  const abortedMid = await waitPromise;
+  assert.equal(abortedMid.payload.unchanged, true);
+
+  // Exact appendPublicEvent for pass, pick, no-crack, crack, and play-card (with isCardUnder & flags)
+  const rEv = (await store.getRoom(code)).room;
+  rEv.recentEvents = [];
+  rEv.eventSeq = 0;
+  rEv.gameState = {
+    ...rEv.gameState,
+    phase: 'picking',
+    turnSeat: 0,
+    partnerRevealed: false,
+    goingAlone: false,
+    isLeaster: false,
+  };
+  await store.putRoom(code, rEv);
+  const origDispatch = engine.protocol.dispatchGameAction;
+  try {
+    engine.protocol.dispatchGameAction = (gs) => ({
+      ...gs,
+      phase: 'playing',
+      turnSeat: 0,
+      partnerRevealed: true,
+      goingAlone: true,
+      isLeaster: true,
+      actionLog: [{ id: 'l1', text: 'Passed', emphasis: 'normal' }],
+    });
+    const passRes = await svc.submitAction(code, 'sc-host', { action: { type: 'pick', pick: false } });
+    assert.equal(passRes.ok, true);
+    const evPass = passRes.view.recentEvents.find((e) => e.type === 'pass');
+    assert.ok(evPass);
+    assert.equal(evPass.partnerRevealed, true);
+    assert.equal(evPass.goingAlone, true);
+    assert.equal(evPass.isLeaster, true);
+    assert.equal(evPass.logText, 'Passed');
+    assert.equal(evPass.logEmphasis, 'normal');
+    assert.equal(evPass.delayMs, 0);
+
+    // crack: false -> event type 'no-crack'
+    rEv.gameState = { ...rEv.gameState, phase: 'cracking', turnSeat: 0 };
+    await store.putRoom(code, rEv);
+    engine.protocol.dispatchGameAction = (gs) => ({ ...gs, phase: 'playing', turnSeat: 0 });
+    const noCrackRes = await svc.submitAction(code, 'sc-host', { action: { type: 'crack', crack: false } });
+    assert.ok(noCrackRes.view.recentEvents.some((e) => e.type === 'no-crack'));
+
+    // crack: true -> event type 'crack'
+    rEv.gameState = { ...rEv.gameState, phase: 'cracking', turnSeat: 0 };
+    await store.putRoom(code, rEv);
+    const crackRes = await svc.submitAction(code, 'sc-host', { action: { type: 'crack', crack: true } });
+    assert.ok(crackRes.view.recentEvents.some((e) => e.type === 'crack'));
+
+    // play-card with isCardUnder: true & completedTricks fallback
+    const cardSample = engine.cards.getCard('7-hearts');
+    rEv.gameState = { ...rEv.gameState, phase: 'playing', turnSeat: 0, currentTrick: { ...rEv.gameState.currentTrick, plays: [] } };
+    await store.putRoom(code, rEv);
+    engine.protocol.dispatchGameAction = (gs) => ({
+      ...gs,
+      phase: 'trick-over',
+      turnSeat: 0,
+      currentTrick: {
+        number: 1,
+        leadSeat: 0,
+        leadEffectiveSuit: 'hearts',
+        plays: [{ seat: 0, card: cardSample, isCardUnder: true }],
+        winnerSeat: 0,
+        points: 0,
+      },
+    });
+    const underPlayRes = await svc.submitAction(code, 'sc-host', { action: { type: 'play-card', cardId: '7-hearts' } });
+    assert.equal(underPlayRes.ok, true);
+    const evPlay = underPlayRes.view.recentEvents.find((e) => e.type === 'play-card');
+    assert.ok(evPlay);
+    assert.equal(evPlay.isCardUnder, true);
+    assert.deepEqual(evPlay.card, cardSample);
+    assert.equal(evPlay.winnerSeat, 0);
+    assert.equal(evPlay.trickPoints, 0);
+    assert.equal(evPlay.trickNumber, 1);
+    assert.equal(evPlay.leadSeat, 0);
+  } finally {
+    engine.protocol.dispatchGameAction = origDispatch;
+  }
+
+  // Exact doublerMultiplier preservation on isDoublerRedeal === true, reset to 1 otherwise
+  const rDbl = (await store.getRoom(code)).room;
+  rDbl.gameState = {
+    ...rDbl.gameState,
+    phase: 'hand-over',
+    dealerSeat: 2,
+    handNumber: 3,
+    doublerMultiplier: 2,
+    scores: [4, -1, -1, -1, -1],
+    lastHandResult: { ...rDbl.gameState.lastHandResult, isDoublerRedeal: true },
+  };
+  await store.putRoom(code, rDbl);
+  const redelt = await svc.toggleReady(code, 'sc-host', { forceDeal: true });
+  assert.equal(redelt.view.game.handNumber, 4);
+  assert.equal(redelt.view.game.dealerSeat, 3);
+  assert.equal(redelt.view.game.doublerMultiplier, 2);
+  assert.deepEqual(redelt.view.game.scores, [4, -1, -1, -1, -1]);
+  assert.equal(redelt.view.readyNextHandCount, 0);
+
+  // Exact non-redeal resets doublerMultiplier to 1
+  const rNorm = (await store.getRoom(code)).room;
+  rNorm.gameState = {
+    ...rNorm.gameState,
+    phase: 'hand-over',
+    doublerMultiplier: 4,
+    lastHandResult: { ...rNorm.gameState.lastHandResult, isDoublerRedeal: false },
+  };
+  await store.putRoom(code, rNorm);
+  const nextNorm = await svc.toggleReady(code, 'sc-host', { forceDeal: true });
+  assert.equal(nextNorm.view.game.doublerMultiplier, 1);
+
+  // Disconnect notice, bank drain, bot takeover name truncation (<=16 chars), notice message, and human-returned message
+  const rDc = (await store.getRoom(code)).room;
+  rDc.gameState = { ...rDc.gameState, phase: 'picking', turnSeat: 1 };
+  rDc.handStartedAt = fakeNow - 20_000;
+  rDc.seats[0].lastSeenAt = fakeNow;
+  rDc.seats[0].disconnectedSince = null;
+  rDc.seats[1].displayName = 'VeryLongPlayerName';
+  rDc.seats[1].lastSeenAt = fakeNow - 15_000;
+  rDc.seats[1].disconnectedSince = null;
+  rDc.seats[1].disconnectBankRemainingMs = 20_000;
+  rDc.turnTimerSeconds = 30;
+  rDc.turnDeadlineAt = fakeNow + 10_000;
+  await store.putRoom(code, rDc);
+
+  const dcNoticeRes = await svc.getRoomState(code, 'sc-host');
+  assert.equal(dcNoticeRes.payload.lastTableNotice.type, 'player-disconnected');
+  assert.equal(dcNoticeRes.payload.lastTableNotice.message, 'VeryLongPlayerName disconnected — turn paused');
+  assert.equal(dcNoticeRes.payload.lastTableNotice.displayName, 'VeryLongPlayerName');
+  assert.equal(dcNoticeRes.payload.lastTableNotice.seat, 1);
+  assert.equal(dcNoticeRes.payload.lastTableNotice.createdAt, fakeNow);
+  // disconnectedSince = fakeNow - 5000 (lastSeenAt + 10000), so bank drained 5s -> 15000, deadline = dcStart + 20000 = fakeNow + 15000
+  assert.equal(dcNoticeRes.payload.seats[1].disconnectBankRemainingMs, 15_000);
+  assert.equal(dcNoticeRes.payload.seats[1].disconnectDeadlineAt, fakeNow + 15_000);
+  // nextTickAt picks earliest candidate (fakeNow + 10000 for host's disconnect threshold)
+  assert.equal(dcNoticeRes.payload.nextTickAt, fakeNow + 10_000);
+
+  // Advance past bank deadline -> bot takeover with truncated <=16 char name & exact notice message
+  fakeNow += 15_000;
+  const takeRes = await svc.getRoomState(code, 'sc-host');
+  assert.equal(takeRes.payload.seats[1].seatType, 'bot');
+  assert.equal(takeRes.payload.seats[1].displayName, 'VeryLongPlayerNa');
+  assert.equal(takeRes.payload.seats[1].displayName.length, 16);
+  assert.equal(takeRes.payload.seats[1].botReplacedHuman, true);
+  assert.equal(takeRes.payload.lastTableNotice.type, 'bot-takeover');
+  assert.equal(
+    takeRes.payload.lastTableNotice.message,
+    'VeryLongPlayerName disconnected — Bot took over Seat 2',
+  );
+  // memberProfileIds retains replaced human
+  assert.equal((await store.getRoom(code)).room.memberProfileIds.includes('sc-p2'), true);
+
+  // p2 reclaims -> exact human-returned notice & logger event
+  const recRes = await svc.reclaimSeat(code, 'sc-p2');
+  assert.equal(recRes.ok, true);
+  assert.equal(recRes.view.seats[1].displayName, 'VeryLongPlayerName');
+  assert.equal(recRes.view.seats[1].disconnectBankRemainingMs, 0);
+  assert.equal(recRes.view.lastTableNotice.type, 'human-returned');
+  assert.equal(
+    recRes.view.lastTableNotice.message,
+    'VeryLongPlayerName returned and took over for Bot',
+  );
+  assert.ok(logger.events.some((e) => e.event === 'room_human_reclaimed_seat'));
+  assert.ok(logger.events.some((e) => e.event === 'room_disconnect_bot_takeover'));
+
+  // Preview for replaced human sets viewerSeat and isMember=true
+  fakeNow += 11_000;
+  await svc.getRoomState(code, 'sc-host');
+  const repPreview = await svc.previewRoom(code, '', 'sc-p2');
+  assert.equal(repPreview.ok, true);
+  assert.equal(repPreview.preview.isMember, true);
+  assert.equal(repPreview.preview.viewerSeat, 1);
+  assert.equal(repPreview.preview.seats[1].canReclaim, true);
+  assert.equal(repPreview.preview.seats[1].isYou, true);
 });
