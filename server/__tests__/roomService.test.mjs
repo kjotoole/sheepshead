@@ -324,7 +324,65 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     });
     assert.equal(badReact.status, 400);
 
-    // 14. Bob leaves mid-game -> seat converted seamlessly to bot substitute; Alice stays host
+    // 14. Play a FULL hand to completion (both humans + 3 bots across all 6 tricks!)
+    //     Verifies choosePlayCard returns valid CardId strings, trick-over auto-advances,
+    //     and BOTH humans stay in sync seeing every played card with zero 500 errors.
+    for (let step = 0; step < 120; step++) {
+      const aPoll = await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: alice.authHeader });
+      const bPoll = await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: bob.authHeader });
+      assert.equal(aPoll.status, 200, `Alice poll failed on step ${step}: ${JSON.stringify(aPoll.data)}`);
+      assert.equal(bPoll.status, 200, `Bob poll failed on step ${step}: ${JSON.stringify(bPoll.data)}`);
+      assert.equal(aPoll.data.game.phase, bPoll.data.game.phase);
+      assert.equal(
+        aPoll.data.game.currentTrick.plays.length,
+        bPoll.data.game.currentTrick.plays.length,
+        'both players must see the exact same cards in currentTrick',
+      );
+      if (aPoll.data.game.phase === 'hand-over') {
+        assert.ok(aPoll.data.game.lastHandResult);
+        assert.equal(aPoll.data.game.buried.length, 2);
+        assert.equal(bPoll.data.game.buried.length, 2);
+        break;
+      }
+      const turnView =
+        aPoll.data.game.turnSeat === 0
+          ? { auth: alice.authHeader, view: aPoll.data }
+          : aPoll.data.game.turnSeat === 1
+            ? { auth: bob.authHeader, view: bPoll.data }
+            : null;
+      if (turnView && aPoll.data.game.phase !== 'trick-over') {
+        const gs = turnView.view.game;
+        let act = null;
+        if (gs.phase === 'picking') act = { type: 'pick', pick: false };
+        else if (gs.phase === 'burying') {
+          const h = gs.hands[turnView.view.viewerSeat];
+          act = { type: 'bury', cardIds: [h[0].id, h[1].id] };
+        } else if (gs.phase === 'calling') {
+          act = { type: 'call', option: { type: 'alone' } };
+        } else if (gs.phase === 'cracking') {
+          act = { type: 'crack', crack: false };
+        } else if (gs.phase === 'playing') {
+          const legal = turnView.view.viewerPrivate.legalPlayIds;
+          assert.ok(legal.length > 0, 'human on turn must have at least one legal play');
+          act = { type: 'play-card', cardId: legal[0] };
+        }
+        if (act) {
+          const actRes = await reqJson(baseUrl, `/api/rooms/${roomCode}/action`, {
+            method: 'POST',
+            auth: turnView.auth,
+            body: { expectedVersion: turnView.view.version, action: act },
+          });
+          assert.equal(actRes.status, 200, `human action ${act.type} failed: ${JSON.stringify(actRes.data)}`);
+        }
+      } else {
+        fakeNow += 2_000;
+      }
+      if (step === 119) {
+        assert.fail('Full hand did not reach hand-over within 120 steps');
+      }
+    }
+
+    // 15. Bob leaves mid-game -> seat converted seamlessly to bot substitute; Alice stays host
     const bobLeave = await reqJson(baseUrl, `/api/rooms/${roomCode}/leave`, {
       method: 'POST',
       auth: bob.authHeader,

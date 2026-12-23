@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   AppState,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,7 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   countPoints,
   formatCardShort,
@@ -64,14 +65,26 @@ interface OnlineTableViewProps {
   roomCode: string;
 }
 
+function isAppVisible(): boolean {
+  if (Platform.OS === 'web' && typeof document !== 'undefined') {
+    return document.visibilityState !== 'hidden';
+  }
+  return AppState.currentState === 'active';
+}
+
 export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps) {
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
 
   const { settings, toggleSound, recordHumanHandResult } = useGameSettings();
   const { isAuthenticated, recordProfileHandResult } = useAuth();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isMobile = width < 600;
+  const isWide = width >= 820;
+  const isShort = height < 790;
+  const isVeryShort = height < 680;
+  const isLandscapeShort = height < 520;
 
   const [room, setRoom] = useState<OnlineRoomView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,12 +106,15 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
 
   const versionRef = useRef<number | undefined>(undefined);
+  const phaseRef = useRef<string | null>(null);
   const lastSeenReactionIdRef = useRef<string | null>(null);
   const lastSoundKeyRef = useRef<string>('');
   const recordedHandRef = useRef<number>(0);
   const suspectHandRef = useRef<number>(0);
   const mountedRef = useRef(true);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollInFlightRef = useRef(false);
+  const failCountRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -130,6 +146,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const applyRoomUpdate = useCallback(
     (next: OnlineRoomView) => {
       versionRef.current = next.version;
+      phaseRef.current = next.game?.phase ?? null;
+      failCountRef.current = 0;
       setServerOffsetMs(next.serverNow - Date.now());
       setRoom(next);
       setLoading(false);
@@ -147,7 +165,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       const gs = next.game;
       if (!gs) return;
 
-      // Reset per-hand UI state when a new hand starts
       if (gs.handNumber !== suspectHandRef.current) {
         suspectHandRef.current = gs.handNumber;
         setSuspectSeats([]);
@@ -156,7 +173,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         playSound('shuffle', { volumeScale: 0.7 });
       }
 
-      // Trigger subtle audio cues on key transitions
       const soundKey = `${gs.handNumber}-${gs.phase}-${gs.completedTricks.length}-${gs.currentTrick.plays.length}`;
       if (soundKey !== lastSoundKeyRef.current) {
         const prevKey = lastSoundKeyRef.current;
@@ -178,7 +194,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         }
       }
 
-      // Record career stats ONCE per completed hand
       if (gs.phase === 'hand-over' && gs.lastHandResult && recordedHandRef.current !== gs.handNumber) {
         recordedHandRef.current = gs.handNumber;
         const delta = gs.lastHandResult.seatDeltas[next.viewerSeat] ?? 0;
@@ -211,18 +226,21 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       if (!mountedRef.current) return;
 
-      let delayMs = 1500;
-      if (typeof nextTickAt === 'number') {
+      let delayMs = 1350;
+      if (failCountRef.current > 0) {
+        delayMs = Math.min(4000, 900 + failCountRef.current * 500);
+      } else if (typeof nextTickAt === 'number') {
         const untilTick = nextTickAt - serverNow;
-        delayMs = Math.max(250, Math.min(1800, untilTick + 60));
+        delayMs = untilTick <= 0 ? 550 : Math.max(250, Math.min(1500, untilTick + 60));
       } else if (phase === 'hand-over') {
-        delayMs = 2200;
+        delayMs = 2000;
       }
 
       pollTimerRef.current = setTimeout(() => {
-        if (mountedRef.current && AppState.currentState === 'active') {
+        if (!mountedRef.current) return;
+        if (isAppVisible()) {
           pollOnceRef.current();
-        } else if (mountedRef.current) {
+        } else {
           scheduleNextPollRef.current(null, Date.now(), phase);
         }
       }, delayMs);
@@ -231,20 +249,25 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   );
 
   const pollOnce = useCallback(async () => {
-    if (!validCode || !isAuthenticated) return;
+    if (!validCode || !isAuthenticated || pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
     const res = await fetchOnlineRoomState(roomCode, versionRef.current);
+    pollInFlightRef.current = false;
     if (!mountedRef.current) return;
+
     if (!res.ok) {
       if (res.status === 401 || res.status === 403 || res.status === 404) {
         setFatalError(res.error);
         setLoading(false);
         return;
       }
+      failCountRef.current += 1;
       setConnStatus('reconnecting');
-      scheduleNextPoll(null, Date.now(), null);
+      scheduleNextPoll(null, Date.now(), phaseRef.current);
       return;
     }
 
+    failCountRef.current = 0;
     setConnStatus('live');
     if ('unchanged' in res.data && res.data.unchanged) {
       setServerOffsetMs(res.data.serverNow - Date.now());
@@ -261,14 +284,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             }
           : prev,
       );
-      scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, room?.game?.phase ?? null);
+      scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, phaseRef.current);
       return;
     }
 
     const view = res.data as OnlineRoomView;
     applyRoomUpdate(view);
     scheduleNextPoll(view.nextTickAt, view.serverNow, view.game?.phase ?? null);
-  }, [validCode, isAuthenticated, roomCode, applyRoomUpdate, showReaction, scheduleNextPoll, room?.game?.phase]);
+  }, [validCode, isAuthenticated, roomCode, applyRoomUpdate, showReaction, scheduleNextPoll]);
 
   useEffect(() => {
     pollOnceRef.current = pollOnce;
@@ -285,9 +308,20 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         pollOnceRef.current();
       }
     });
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        pollOnceRef.current();
+      }
+    };
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     return () => {
       clearTimeout(initTimer);
       sub.remove();
+      if (Platform.OS === 'web' && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
     };
   }, [validCode, isAuthenticated, roomCode]);
@@ -296,15 +330,43 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     setErrorBanner(msg);
     setTimeout(() => {
       if (mountedRef.current) setErrorBanner((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3600);
   }, []);
 
   const sendAction = useCallback(
-    async (action: ClientOnlineAction) => {
+    async (action: ClientOnlineAction, allowRetry = true) => {
       if (!room || actionBusy) return;
       setActionBusy(true);
       setErrorBanner(null);
-      const res = await submitOnlineAction(room.roomCode, action, room.version);
+      const res = await submitOnlineAction(room.roomCode, action, versionRef.current ?? room.version);
+      if (!res.ok && allowRetry && (res.status === 0 || res.status === 409)) {
+        // Refresh room version cleanly once and retry network glitch automatically
+        if (res.room) {
+          applyRoomUpdate(res.room);
+          setActionBusy(false);
+          flashError(res.error);
+          return;
+        }
+        const refreshed = await fetchOnlineRoomState(room.roomCode);
+        if (refreshed.ok && !('unchanged' in refreshed.data)) {
+          applyRoomUpdate(refreshed.data as OnlineRoomView);
+          const retry = await submitOnlineAction(
+            room.roomCode,
+            action,
+            (refreshed.data as OnlineRoomView).version,
+          );
+          setActionBusy(false);
+          if (retry.ok) {
+            setSelectedBuryIds([]);
+            setPendingUnknownOption(null);
+            applyRoomUpdate(retry.data);
+            scheduleNextPoll(retry.data.nextTickAt, retry.data.serverNow, retry.data.game?.phase ?? null);
+            return;
+          }
+          flashError(retry.error);
+          return;
+        }
+      }
       setActionBusy(false);
       if (!res.ok) {
         if (res.room) applyRoomUpdate(res.room);
@@ -426,6 +488,124 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     return getPlayerHandSlots(gs, viewerSeat);
   }, [gs, viewerSeat]);
 
+  const handSlotCount = Math.max(1, handSlots.length);
+
+  // Mirror play.tsx's exact dynamic mobile-first card sizing & 2-row trick/hand grids
+  const useTwoRowHand =
+    isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
+
+  const handCardWidth = useMemo(() => {
+    if (isLandscapeShort) return handSlotCount > 8 ? 48 : 54;
+    if (useTwoRowHand) {
+      const cols = Math.ceil(handSlotCount / 2);
+      const available = width - 16 - (cols - 1) * 4;
+      return Math.max(56, Math.min(78, Math.floor(available / cols)));
+    }
+    if (isVeryShort && isMobile) {
+      const available = width - 14;
+      const overlapAllowance = handSlotCount > 7 ? 22 : 20;
+      const ideal = Math.floor(
+        (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
+      );
+      return Math.max(48, Math.min(handSlotCount > 7 ? 64 : 78, ideal));
+    }
+    if (isWide && isShort) return handSlotCount > 8 ? 68 : 78;
+    if (isWide) return handSlotCount > 8 ? 78 : 94;
+    if (isMobile) {
+      const available = width - 14;
+      const overlapAllowance = height >= 810 ? 36 : 34;
+      const ideal = Math.floor((available + (handSlotCount - 1) * overlapAllowance) / handSlotCount);
+      return Math.max(70, Math.min(98, ideal));
+    }
+    if (isShort) {
+      const available = width - 22;
+      const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
+      return Math.max(52, Math.min(72, ideal));
+    }
+    const available = width - 20;
+    const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
+    if (perCardClean >= 54) return Math.min(82, perCardClean);
+    const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
+    return Math.max(52, Math.min(82, ideal));
+  }, [handSlotCount, isLandscapeShort, useTwoRowHand, isVeryShort, isMobile, isWide, isShort, width, height]);
+
+  const handCardHeight = Math.round(handCardWidth * 1.4);
+
+  const handOverlap = useMemo(() => {
+    if (useTwoRowHand) return 4;
+    if (handSlotCount <= 1) return 0;
+    const totalW = handSlotCount * handCardWidth;
+    const maxW = isLandscapeShort
+      ? width - 170
+      : isMobile
+        ? width - 14
+        : Math.min(width - 16, isWide ? 820 : width - 16);
+    const gapTotal = (handSlotCount - 1) * 4;
+    if (totalW + gapTotal <= maxW) return 4;
+    if (totalW <= maxW) return Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
+    const neededOverlap = Math.ceil((totalW - maxW) / (handSlotCount - 1));
+    return -Math.min(neededOverlap, Math.floor(handCardWidth * 0.56));
+  }, [useTwoRowHand, handSlotCount, handCardWidth, isLandscapeShort, isMobile, isWide, width]);
+
+  const useLeftAlignedHandIndices = handOverlap < -6;
+
+  const isMyTurnForLayout = Boolean(
+    gs && gs.turnSeat === viewerSeat && gs.phase !== 'trick-over' && gs.phase !== 'hand-over',
+  );
+  const showActionBar = Boolean(
+    isMyTurnForLayout &&
+      gs &&
+      (gs.phase === 'picking' || gs.phase === 'burying' || gs.phase === 'calling' || gs.phase === 'cracking'),
+  );
+
+  const mobileAvailableForFelt = useMemo(() => {
+    if (!isMobile || isLandscapeShort) return 0;
+    const topBarH = 44;
+    const opponentsH = 78;
+    const viewerH = 52;
+    const actionH = showActionBar ? 54 : 0;
+    const handAreaH = useTwoRowHand ? handCardHeight * 2 + 24 : handCardHeight + 16;
+    const used = topBarH + opponentsH + viewerH + actionH + handAreaH + insets.top + insets.bottom + 14;
+    return Math.max(200, height - used);
+  }, [isMobile, isLandscapeShort, showActionBar, useTwoRowHand, handCardHeight, insets.top, insets.bottom, height]);
+
+  const playerCount = gs?.rules.playerCount ?? 5;
+  const useTwoRowTrick =
+    isMobile && !isLandscapeShort && playerCount === 5 && mobileAvailableForFelt >= 300;
+
+  const trickCardWidth = useMemo(() => {
+    if (isLandscapeShort) return 44;
+    if (isWide && isShort) return 70;
+    if (isWide) return 86;
+    if (isMobile) {
+      if (useTwoRowTrick) {
+        const gap = 8;
+        const maxPerCol = Math.floor((width - 28 - gap * 2) / 3);
+        const feltOverhead = 24 + 28 + 26 + 38 * 2;
+        const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
+        const maxByHeight = Math.floor(maxCardH / 1.4);
+        const targetCap = Math.min(104, handCardWidth + 4);
+        return Math.max(60, Math.min(maxByHeight, maxPerCol, targetCap));
+      }
+      const gap = 6;
+      const slots = Math.max(3, playerCount);
+      const maxPerSlot = Math.floor((width - 28 - gap * (slots - 1)) / slots);
+      const ceiling = playerCount === 3 ? 110 : 78;
+      return Math.max(54, Math.min(ceiling, maxPerSlot));
+    }
+    return 76;
+  }, [isLandscapeShort, isWide, isShort, isMobile, useTwoRowTrick, width, mobileAvailableForFelt, handCardWidth, playerCount]);
+
+  const trickCardHeight = Math.round(trickCardWidth * 1.4);
+  const trickRowHeight = trickCardHeight + 34;
+  const feltOvalFixedHeight = useMemo(() => {
+    if (isLandscapeShort) return 180;
+    if (useTwoRowTrick) {
+      return Math.max(290, 28 + 24 + trickRowHeight * 2 + 8 + 28);
+    }
+    return Math.max(210, 28 + 24 + trickRowHeight + 28);
+  }, [isLandscapeShort, useTwoRowTrick, trickRowHeight]);
+
   const derivedFatal = !validCode
     ? 'Invalid room code.'
     : !isAuthenticated
@@ -492,14 +672,48 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const suspectSet = new Set(suspectSeats);
   const isHost = viewerSeat === room.hostSeat;
   const mySeatSummary = room.seats[viewerSeat];
-  const cardWidth = isMobile
-    ? Math.max(54, Math.min(76, Math.floor((width - 36) / Math.min(6, Math.max(5, handSlots.length)))))
-    : Math.min(92, Math.max(72, Math.floor((width - 140) / 6)));
-  const handOverlap = isMobile && handSlots.length > 5 ? -10 : 4;
-  const trickCardWidth = isMobile ? Math.min(72, Math.max(56, Math.floor((width - 64) / 3))) : 80;
   const reactionDef = activeReaction ? getReactionById(activeReaction.reactionId) : undefined;
-  const buryPoints = sortHand(gs.hands[viewerSeat] ?? [])
-    .filter((c) => selectedBuryIds.includes(c.id));
+  const buryPoints = sortHand(gs.hands[viewerSeat] ?? []).filter((c) =>
+    selectedBuryIds.includes(c.id),
+  );
+
+  const renderTrickCard = (play: (typeof gs.currentTrick.plays)[number]) => {
+    const isWinner =
+      gs.phase === 'trick-over' &&
+      currentWinningPlay?.seat === play.seat &&
+      currentWinningPlay?.card.id === play.card.id;
+    const role = getSeatRoleIndicator(gs, viewerSeat, play.seat, suspectSet);
+    return (
+      <View key={`${play.seat}-${play.card.id}`} style={[styles.trickCardSlot, { width: trickCardWidth + 8 }]}>
+        <SvgCard
+          card={play.card}
+          deckStyle={settings.deckStyle}
+          colorMode={settings.deckColorMode}
+          width={trickCardWidth}
+          selected={isWinner}
+          selectedLift={-6}
+          showTrumpBadge={settings.showTrumpBadges}
+          showPointBadge={settings.showPointBadges}
+        />
+        <Text style={styles.trickPlayerLabel} numberOfLines={1}>
+          {play.seat === viewerSeat ? 'You' : gs.players[play.seat]?.name}
+          {play.isCardUnder ? ' · UNDER' : ''}
+        </Text>
+        {role && role !== 'suspect' && (
+          <Text style={[styles.trickRoleTag, role === 'picker' ? styles.roleGold : styles.roleGreen]}>
+            {role === 'picker' ? (gs.goingAlone ? 'ALONE' : 'PICKER') : 'PARTNER'}
+          </Text>
+        )}
+      </View>
+    );
+  };
+
+  const handRows = useTwoRowHand
+    ? [
+        handSlots.slice(0, Math.ceil(handSlots.length / 2)),
+        handSlots.slice(Math.ceil(handSlots.length / 2)),
+      ]
+    : [handSlots];
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -554,6 +768,19 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         </View>
       </View>
 
+      {/* Reconnecting Banner */}
+      {connStatus === 'reconnecting' && (
+        <Pressable
+          onPress={() => {
+            failCountRef.current = 0;
+            pollOnce();
+          }}
+          style={styles.reconnBanner}
+        >
+          <Text style={styles.reconnText}>Reconnecting to table… Tap to retry now</Text>
+        </Pressable>
+      )}
+
       {/* Reaction Picker Strip */}
       {reactOpen && (
         <View style={styles.reactBar}>
@@ -579,7 +806,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           if (!p) return null;
           const isSuspect = suspectSet.has(seat);
           const oppWidth = isMobile
-            ? Math.max(76, Math.floor((width - 24 - (opponentSeats.length - 1) * 5) / opponentSeats.length))
+            ? Math.max(76, Math.floor((width - 22 - (opponentSeats.length - 1) * 5) / opponentSeats.length))
             : Math.min(184, Math.floor((width - 48) / opponentSeats.length));
           return (
             <PlayerSeatBadge
@@ -602,10 +829,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         })}
       </View>
 
-      {/* Felt Center Arena */}
+      {/* Felt Center Arena (Zero-Shift Fixed Height) */}
       <View style={styles.feltOuter}>
-        <View style={styles.feltOval}>
-          {/* Trick Header */}
+        <View style={[styles.feltOval, { height: feltOvalFixedHeight }]}>
           <View style={styles.trickHeader}>
             <Text style={styles.trickMeta}>
               TRICK {currentTrickNum}/{totalTricks} · {gs.currentTrick.points} pts
@@ -622,7 +848,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             </View>
           </View>
 
-          {/* Floating Reaction Toast */}
           {activeReaction && reactionDef && (
             <View style={styles.reactionToast}>
               <Text style={styles.reactionToastText}>
@@ -631,7 +856,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             </View>
           )}
 
-          {/* Trick Cards */}
           <View style={styles.trickCardsWrap}>
             {gs.currentTrick.plays.length === 0 ? (
               <View style={styles.emptyTrickBox}>
@@ -670,43 +894,24 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                   </Text>
                 )}
               </View>
+            ) : useTwoRowTrick ? (
+              <View style={styles.trickTwoRowWrap}>
+                <View style={styles.trickCardsRow}>
+                  {gs.currentTrick.plays.slice(0, 3).map(renderTrickCard)}
+                </View>
+                {gs.currentTrick.plays.length > 3 && (
+                  <View style={styles.trickCardsRow}>
+                    {gs.currentTrick.plays.slice(3).map(renderTrickCard)}
+                  </View>
+                )}
+              </View>
             ) : (
               <View style={styles.trickCardsRow}>
-                {gs.currentTrick.plays.map((play) => {
-                  const isWinner =
-                    gs.phase === 'trick-over' &&
-                    currentWinningPlay?.seat === play.seat &&
-                    currentWinningPlay?.card.id === play.card.id;
-                  const role = getSeatRoleIndicator(gs, viewerSeat, play.seat, suspectSet);
-                  return (
-                    <View key={`${play.seat}-${play.card.id}`} style={styles.trickCardSlot}>
-                      <SvgCard
-                        card={play.card}
-                        deckStyle={settings.deckStyle}
-                        colorMode={settings.deckColorMode}
-                        width={trickCardWidth}
-                        selected={isWinner}
-                        selectedLift={-6}
-                        showTrumpBadge={settings.showTrumpBadges}
-                        showPointBadge={settings.showPointBadges}
-                      />
-                      <Text style={styles.trickPlayerLabel} numberOfLines={1}>
-                        {play.seat === viewerSeat ? 'You' : gs.players[play.seat]?.name}
-                        {play.isCardUnder ? ' · UNDER' : ''}
-                      </Text>
-                      {role && role !== 'suspect' && (
-                        <Text style={[styles.trickRoleTag, role === 'picker' ? styles.roleGold : styles.roleGreen]}>
-                          {role === 'picker' ? (gs.goingAlone ? 'ALONE' : 'PICKER') : 'PARTNER'}
-                        </Text>
-                      )}
-                    </View>
-                  );
-                })}
+                {gs.currentTrick.plays.map(renderTrickCard)}
               </View>
             )}
           </View>
 
-          {/* Status Footer */}
           <View style={styles.trickFooter}>
             {gs.phase === 'trick-over' && currentWinningPlay ? (
               <Text style={styles.winnerBanner}>
@@ -716,7 +921,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 trick (+{gs.currentTrick.points} pts) · advancing…
               </Text>
             ) : (
-              <Text style={styles.turnStatusText}>
+              <Text style={[styles.turnStatusText, isMyTurn && styles.turnStatusActive]}>
                 {isMyTurn
                   ? 'YOUR TURN'
                   : gs.phase === 'hand-over'
@@ -841,55 +1046,64 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           viewerSeat={viewerSeat}
           slim
           showPillsInSlim
-          width={Math.min(width - 24, 520)}
+          width={Math.min(width - 18, isWide ? 620 : 520)}
           cardsLeftOverride={gs.handCounts[viewerSeat]}
         />
       </View>
 
-      {/* Player Hand */}
-      <View style={styles.handArea}>
-        <View style={styles.handRow}>
-          {handSlots.map((slot, idx) => {
-            if (slot.played) {
+      {/* Player Hand (Dynamic Mobile Jumbo Sizing + Left-Aligned Overlapped Indices) */}
+      <View style={[styles.handArea, { paddingBottom: Math.max(8, insets.bottom ? 4 : 10) }]}>
+        {handRows.map((rowSlots, rowIdx) => (
+          <View
+            key={`row-${rowIdx}`}
+            style={[
+              styles.handRow,
+              useTwoRowHand && rowIdx > 0 && { marginTop: 6 },
+              { minHeight: handCardHeight + 6 },
+            ]}
+          >
+            {rowSlots.map((slot, idx) => {
+              if (slot.played) {
+                return (
+                  <View
+                    key={slot.card.id}
+                    style={[
+                      styles.playedHalo,
+                      {
+                        width: handCardWidth,
+                        height: handCardHeight,
+                        marginLeft: idx === 0 ? 0 : handOverlap,
+                      },
+                    ]}
+                  />
+                );
+              }
+              const isSelected = selectedBuryIds.includes(slot.card.id);
+              const isPlayDisabled =
+                gs.phase === 'playing' && isMyTurn && !legalPlaySet.has(slot.card.id);
               return (
                 <View
                   key={slot.card.id}
-                  style={[
-                    styles.playedHalo,
-                    {
-                      width: cardWidth,
-                      height: Math.round(cardWidth * 1.4),
-                      marginLeft: idx === 0 ? 0 : handOverlap,
-                    },
-                  ]}
-                />
+                  style={{ marginLeft: idx === 0 ? 0 : handOverlap }}
+                >
+                  <SvgCard
+                    card={slot.card}
+                    deckStyle={settings.deckStyle}
+                    colorMode={settings.deckColorMode}
+                    width={handCardWidth}
+                    selected={isSelected}
+                    highlighted={isMyTurn && gs.phase === 'playing' && legalPlaySet.has(slot.card.id)}
+                    disabled={isPlayDisabled}
+                    showTrumpBadge={settings.showTrumpBadges}
+                    showPointBadge={settings.showPointBadges}
+                    leftAlignedIndices={!useTwoRowHand && useLeftAlignedHandIndices}
+                    onPress={() => handleCardPress(slot.card.id)}
+                  />
+                </View>
               );
-            }
-            const isSelected = selectedBuryIds.includes(slot.card.id);
-            const isPlayDisabled =
-              gs.phase === 'playing' && isMyTurn && !legalPlaySet.has(slot.card.id);
-            return (
-              <View
-                key={slot.card.id}
-                style={{ marginLeft: idx === 0 ? 0 : handOverlap }}
-              >
-                <SvgCard
-                  card={slot.card}
-                  deckStyle={settings.deckStyle}
-                  colorMode={settings.deckColorMode}
-                  width={cardWidth}
-                  selected={isSelected}
-                  highlighted={isMyTurn && gs.phase === 'playing' && legalPlaySet.has(slot.card.id)}
-                  disabled={isPlayDisabled}
-                  showTrumpBadge={settings.showTrumpBadges}
-                  showPointBadge={settings.showPointBadges}
-                  leftAlignedIndices={handOverlap < -6}
-                  onPress={() => handleCardPress(slot.card.id)}
-                />
-              </View>
-            );
-          })}
-        </View>
+            })}
+          </View>
+        ))}
       </View>
 
       {/* Hand-Over Result Modal (Online Ready-Sync) */}
@@ -1069,7 +1283,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,
     gap: 6,
@@ -1135,6 +1349,19 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
+  reconnBanner: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.gold,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+  },
+  reconnText: {
+    color: THEME.goldLight,
+    fontSize: 12,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
   reactBar: {
     backgroundColor: THEME.bgCard,
     borderBottomWidth: 1,
@@ -1160,12 +1387,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
   },
   feltOuter: {
     flex: 1,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     justifyContent: 'center',
   },
   feltOval: {
@@ -1173,16 +1400,15 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: THEME.feltBorder,
     borderRadius: 24,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 10,
-    minHeight: 240,
     justifyContent: 'space-between',
   },
   trickHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    minHeight: 24,
+    height: 24,
   },
   trickHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   trickMeta: {
@@ -1207,55 +1433,61 @@ const styles = StyleSheet.create({
   },
   lastTrickText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
   reactionToast: {
+    position: 'absolute',
+    top: 32,
     alignSelf: 'center',
-    backgroundColor: 'rgba(24, 24, 21, 0.92)',
+    zIndex: 20,
+    backgroundColor: 'rgba(24, 24, 21, 0.94)',
     borderWidth: 1,
     borderColor: THEME.gold,
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 4,
-    marginVertical: 2,
   },
   reactionToastText: { color: THEME.goldLight, fontSize: 12, fontWeight: '800' },
   trickCardsWrap: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    minHeight: 150,
+  },
+  trickTwoRowWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
   emptyTrickBox: { alignItems: 'center', gap: 6, paddingHorizontal: 12 },
   emptyTrickText: {
     color: '#FFFFFF',
-    fontSize: 14.5,
+    fontSize: 15,
     fontWeight: '800',
     textAlign: 'center',
   },
-  blindHint: { color: 'rgba(255,255,255,0.7)', fontSize: 12, fontWeight: '700' },
+  blindHint: { color: 'rgba(255,255,255,0.72)', fontSize: 12.5, fontWeight: '700' },
   trickCardsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'flex-end',
-    gap: 8,
+    gap: 6,
   },
-  trickCardSlot: { alignItems: 'center', gap: 3 },
+  trickCardSlot: { alignItems: 'center', gap: 2 },
   trickPlayerLabel: {
     color: '#FFFFFF',
     fontSize: 10.5,
     fontWeight: '800',
-    maxWidth: 82,
+    textAlign: 'center',
   },
   trickRoleTag: { fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
   roleGold: { color: THEME.goldLight },
   roleGreen: { color: '#4ADE80' },
-  trickFooter: { minHeight: 22, alignItems: 'center', justifyContent: 'center' },
+  trickFooter: { height: 24, alignItems: 'center', justifyContent: 'center' },
   winnerBanner: { color: THEME.goldLight, fontSize: 12.5, fontWeight: '900' },
   turnStatusText: {
-    color: 'rgba(255,255,255,0.9)',
+    color: 'rgba(255,255,255,0.85)',
     fontSize: 12,
     fontWeight: '900',
     letterSpacing: 0.6,
   },
+  turnStatusActive: { color: THEME.goldLight },
   errorToast: {
     marginHorizontal: 12,
     marginVertical: 4,
@@ -1285,10 +1517,9 @@ const styles = StyleSheet.create({
   callScroll: { gap: 8, alignItems: 'center' },
   unknownRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   unknownText: { flex: 1, color: THEME.goldLight, fontSize: 12.5, fontWeight: '800' },
-  viewerStrip: { alignItems: 'center', paddingTop: 6, paddingBottom: 4 },
+  viewerStrip: { alignItems: 'center', paddingTop: 4, paddingBottom: 4 },
   handArea: {
-    paddingHorizontal: 8,
-    paddingBottom: 10,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'flex-end',
   },

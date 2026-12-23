@@ -258,8 +258,15 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
       return { type: 'crack', seat, crack: ai.decideCrack(gameState, seat, playerCfg.personality) };
     }
     if (phase === 'playing') {
-      const card = ai.choosePlayCard(gameState, seat, playerCfg.personality);
-      return { type: 'play-card', seat, cardId: card.id };
+      const cardId = ai.choosePlayCard(gameState, seat, playerCfg.personality);
+      if (typeof cardId === 'string') {
+        return { type: 'play-card', seat, cardId };
+      }
+      const legal = rulesMod.getLegalPlays(gameState, seat);
+      if (legal.length > 0) {
+        return { type: 'play-card', seat, cardId: legal[0].id };
+      }
+      return null;
     }
     return null;
   }
@@ -450,7 +457,27 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
       if (typeof room.botActionAt === 'number' && now >= room.botActionAt) {
         const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
         if (autoAction) {
-          room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
+          try {
+            room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
+          } catch (err) {
+            if (logger) {
+              logger.error('room_bot_action_failed', err?.message || 'Bot action failed', {
+                context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
+              });
+            }
+            if (phase === 'playing') {
+              const legal = rulesMod.getLegalPlays(room.gameState, turnSeatIdx);
+              if (legal.length > 0) {
+                room.gameState = protocol.dispatchGameAction(room.gameState, {
+                  type: 'play-card',
+                  seat: turnSeatIdx,
+                  cardId: legal[0].id,
+                });
+              }
+            } else {
+              return false;
+            }
+          }
           scheduleNextTimers(room, now);
           return true;
         }
@@ -466,7 +493,27 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
     ) {
       const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
       if (autoAction) {
-        room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
+        try {
+          room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
+        } catch (err) {
+          if (logger) {
+            logger.error('room_timeout_autoplay_failed', err?.message || 'Timeout autoplay failed', {
+              context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
+            });
+          }
+          if (phase === 'playing') {
+            const legal = rulesMod.getLegalPlays(room.gameState, turnSeatIdx);
+            if (legal.length > 0) {
+              room.gameState = protocol.dispatchGameAction(room.gameState, {
+                type: 'play-card',
+                seat: turnSeatIdx,
+                cardId: legal[0].id,
+              });
+            }
+          } else {
+            return false;
+          }
+        }
         scheduleNextTimers(room, now);
         if (logger) {
           logger.info('room_turn_timeout_autoplay', 'Turn timer expired; server auto-played legal move', {

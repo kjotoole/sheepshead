@@ -85,14 +85,29 @@ export default function OnlineRoomLobbyScreen() {
     const initTimer = setTimeout(() => {
       pollOnce();
     }, 0);
+    const isVisible = () =>
+      typeof document !== 'undefined'
+        ? document.visibilityState !== 'hidden'
+        : AppState.currentState === 'active';
     const timer = setInterval(() => {
-      if (AppState.currentState === 'active') {
+      if (isVisible()) {
         pollOnce();
       }
     }, 2000);
+    const onVis = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        pollOnce();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVis);
+    }
     return () => {
       clearTimeout(initTimer);
       clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVis);
+      }
     };
   }, [authHydrated, validCode, isAuthenticated, pollOnce]);
 
