@@ -1,0 +1,59 @@
+name: Performance Suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run performance helper unit tests
+        run: npm run test:perf
+
+      - name: Build web bundle
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: npm run build:web
+
+      - name: Build server engine
+        run: npm run build:server
+
+      - name: Run quick performance suite (bundle, engine, api, web)
+        run: npm run perf:quick
+
+      - name: Publish summary to workflow step summary
+        if: always()
+        run: |
+          if [ -f reports/perf/summary.md ]; then
+            cat reports/perf/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload performance reports artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-reports
+          path: reports/perf/
+          retention-days: 30

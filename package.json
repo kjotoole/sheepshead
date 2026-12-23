@@ -30,6 +30,7 @@
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
     "lockfile-lint": "^5.1.1",
+    "tinybench": "^6.2.6",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -55,7 +56,15 @@
     "security:lockfile": "lockfile-lint --type npm --path package-lock.json --allowed-hosts npm --validate-https --validate-package-names --validate-integrity",
     "security:check": "node scripts/security-check.mjs",
     "security:check:offline": "node scripts/security-check.mjs --offline",
-    "test:security": "node --test scripts/__tests__/security-lib.test.mjs"
+    "test:security": "node --test scripts/__tests__/security-lib.test.mjs",
+    "perf": "node scripts/run-perf.mjs",
+    "perf:quick": "node scripts/run-perf.mjs --quick",
+    "perf:bundle": "node perf/bundle.perf.mjs",
+    "perf:engine": "tsc -p tsconfig.test.json && node perf/engine.perf.mjs",
+    "perf:api": "npm run build:server && node perf/api-load.perf.mjs",
+    "perf:web": "node scripts/run-perf.mjs --suite=web",
+    "perf:live": "node scripts/run-perf.mjs --suite=live",
+    "test:perf": "node --test perf/__tests__/*.test.mjs"
   },
   "private": true,
   "overrides": {

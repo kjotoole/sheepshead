@@ -1,0 +1,81 @@
+{
+  "meta": {
+    "description": "Performance budgets for The Sheepshead Fold across bundle size, pure engine throughput, Node.js API concurrency, and Playwright Web Vitals. Calibrated from measured baselines (2026-12-23) with deterministic 13-19% bundle headroom and resilient CPU headroom for CI runners.",
+    "cloudRunMemoryLimitBytes": 268435456
+  },
+  "bundle": [
+    { "metric": "initialRouteJsGzipBytes", "max": 500000, "unit": "B", "label": "Initial / route JS (gzip)" },
+    { "metric": "initialRouteJsRawBytes", "max": 1850000, "unit": "B", "label": "Initial / route JS (raw)" },
+    { "metric": "playChunkGzipBytes", "max": 92000, "unit": "B", "label": "Play route chunk (gzip)" },
+    { "metric": "largestJsChunkGzipBytes", "max": 355000, "unit": "B", "label": "Largest single JS chunk (gzip)" },
+    { "metric": "audioTotalRawBytes", "max": 350000, "unit": "B", "label": "Audio WAV assets (raw)" },
+    { "metric": "imagesTotalRawBytes", "max": 580000, "unit": "B", "label": "Image assets (raw)" },
+    { "metric": "totalDistGzipBytes", "max": 1500000, "unit": "B", "label": "Total dist/ (gzip)" },
+    { "metric": "totalDistRawBytes", "max": 3300000, "unit": "B", "label": "Total dist/ (raw)" }
+  ],
+  "engine": [
+    { "metric": "startNewHand_5p_opsSec", "min": 100000, "unit": "ops/s", "label": "startNewHand (5P)" },
+    { "metric": "getLegalPlays_5p_opsSec", "min": 1500000, "unit": "ops/s", "label": "getLegalPlays (5P)" },
+    { "metric": "applyPlayCard_5p_opsSec", "min": 1000000, "unit": "ops/s", "label": "applyPlayCard (5P)" },
+    { "metric": "choosePlayCard_hard_5p_opsSec", "min": 1000000, "unit": "ops/s", "label": "choosePlayCard hard (5P)" },
+    { "metric": "chooseBury_hard_5p_opsSec", "min": 250000, "unit": "ops/s", "label": "chooseBury hard (5P)" },
+    { "metric": "getStrategicAdvice_5p_opsSec", "min": 1000000, "unit": "ops/s", "label": "getStrategicAdvice (5P)" },
+    { "metric": "evaluateHumanDecision_5p_opsSec", "min": 200000, "unit": "ops/s", "label": "evaluateHumanDecision (5P)" },
+    { "metric": "analyzeSuspicionThroughTrick_5p_opsSec", "min": 100000, "unit": "ops/s", "label": "analyzeSuspicionThroughTrick (5P)" },
+    { "metric": "sanitizeOnlineGameState_5p_opsSec", "min": 250000, "unit": "ops/s", "label": "sanitizeOnlineGameState (5P)" },
+    { "metric": "buildOnlineReplayFrames_5p_opsSec", "min": 1000000, "unit": "ops/s", "label": "buildOnlineReplayFrames (5P)" },
+    { "metric": "isValidActiveMatchSnapshot_opsSec", "min": 180000, "unit": "ops/s", "label": "isValidActiveMatchSnapshot" },
+    { "metric": "reconcileProfileConflict_opsSec", "min": 1000000, "unit": "ops/s", "label": "reconcileProfileConflict" },
+    { "metric": "fullHandSim_5p_club_opsSec", "min": 5000, "unit": "ops/s", "label": "Full 5P hand simulation" }
+  ],
+  "api": [
+    { "metric": "healthRps", "min": 1500, "unit": "req/s", "label": "GET /api/health throughput" },
+    { "metric": "healthP95Ms", "max": 25, "unit": "ms", "label": "GET /api/health p95" },
+    { "metric": "sessionRps", "min": 2000, "unit": "req/s", "label": "GET /api/auth/session throughput" },
+    { "metric": "sessionP95Ms", "max": 25, "unit": "ms", "label": "GET /api/auth/session p95" },
+    { "metric": "profilePutRps", "min": 1500, "unit": "req/s", "label": "PUT /api/profile throughput" },
+    { "metric": "profilePutP95Ms", "max": 35, "unit": "ms", "label": "PUT /api/profile p95" },
+    { "metric": "actionP95Ms", "max": 50, "unit": "ms", "label": "Concurrent room POST /action p95" },
+    { "metric": "longPollWakeupP95Ms", "max": 60, "unit": "ms", "label": "Long-poll wakeup p95" },
+    { "metric": "eventLoopDelayP99Ms", "max": 80, "unit": "ms", "label": "Event loop delay p99" },
+    { "metric": "rssBytes", "max": 230686720, "unit": "B", "label": "Server process RSS (<220 MiB)" },
+    { "metric": "errorCount", "max": 0, "unit": "", "label": "Unexpected API errors" }
+  ],
+  "apiLive": [
+    { "metric": "live_healthP95Ms", "max": 1000, "unit": "ms", "label": "Live GET /health p95" },
+    { "metric": "live_rootP95Ms", "max": 1500, "unit": "ms", "label": "Live GET / p95" },
+    { "metric": "live_playP95Ms", "max": 1500, "unit": "ms", "label": "Live GET /play p95" },
+    { "metric": "live_apiHealthP95Ms", "max": 1000, "unit": "ms", "label": "Live GET /api/health p95" },
+    { "metric": "live_authConfigP95Ms", "max": 1000, "unit": "ms", "label": "Live GET /api/auth/config p95" },
+    { "metric": "live_authSessionP95Ms", "max": 1000, "unit": "ms", "label": "Live GET /api/auth/session p95" },
+    { "metric": "live_errorCount", "max": 0, "unit": "", "label": "Live endpoint errors" }
+  ],
+  "web": [
+    { "metric": "desktop_lcpMs", "max": 2000, "unit": "ms", "label": "Desktop LCP" },
+    { "metric": "desktop_cls", "max": 0.02, "unit": "", "label": "Desktop CLS" },
+    { "metric": "desktop_tbtMs", "max": 300, "unit": "ms", "label": "Desktop TBT" },
+    { "metric": "desktop_playLaunchMs", "max": 1500, "unit": "ms", "label": "Desktop Play launch" },
+    { "metric": "desktop_trickPlayFps", "min": 45, "unit": "fps", "label": "Desktop Auto-Sim FPS" },
+    { "metric": "desktop_trickPlayCls", "max": 0.02, "unit": "", "label": "Desktop trick-play CLS" },
+    { "metric": "desktop_domNodes", "max": 2600, "unit": "nodes", "label": "Desktop Play DOM nodes" },
+    { "metric": "mobile_lcpMs", "max": 3000, "unit": "ms", "label": "Mobile 4x CPU LCP" },
+    { "metric": "mobile_cls", "max": 0.02, "unit": "", "label": "Mobile 4x CPU CLS" },
+    { "metric": "mobile_tbtMs", "max": 900, "unit": "ms", "label": "Mobile 4x CPU TBT" },
+    { "metric": "mobile_playLaunchMs", "max": 2500, "unit": "ms", "label": "Mobile 4x CPU Play launch" },
+    { "metric": "mobile_menuOpenMs", "max": 500, "unit": "ms", "label": "Mobile menu open" },
+    { "metric": "mobile_trickPlayFps", "min": 30, "unit": "fps", "label": "Mobile 4x CPU Auto-Sim FPS" },
+    { "metric": "mobile_domNodes", "max": 2200, "unit": "nodes", "label": "Mobile Play DOM nodes" },
+    { "metric": "navLeak_heapGrowthBytes", "max": 4194304, "unit": "B", "label": "Multi-route heap growth (<4 MiB)" },
+    { "metric": "navLeak_nodeGrowth", "max": 100, "unit": "nodes", "label": "Multi-route DOM node growth" }
+  ],
+  "webLive": [
+    { "metric": "desktop_lcpMs", "max": 6000, "unit": "ms", "label": "Live Desktop LCP" },
+    { "metric": "desktop_cls", "max": 0.05, "unit": "", "label": "Live Desktop CLS" },
+    { "metric": "desktop_playLaunchMs", "max": 4000, "unit": "ms", "label": "Live Desktop Play launch" },
+    { "metric": "desktop_trickPlayFps", "min": 25, "unit": "fps", "label": "Live Desktop Auto-Sim FPS" },
+    { "metric": "mobile_lcpMs", "max": 8000, "unit": "ms", "label": "Live Mobile 4x CPU LCP" },
+    { "metric": "mobile_cls", "max": 0.05, "unit": "", "label": "Live Mobile 4x CPU CLS" },
+    { "metric": "mobile_playLaunchMs", "max": 5000, "unit": "ms", "label": "Live Mobile Play launch" },
+    { "metric": "mobile_trickPlayFps", "min": 18, "unit": "fps", "label": "Live Mobile 4x CPU Auto-Sim FPS" }
+  ]
+}

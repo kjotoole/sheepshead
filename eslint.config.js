@@ -5,7 +5,7 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*', '.test-dist/*', '.server-dist/*', 'playwright-report/*', 'test-results/*'],
+    ignores: ['dist/*', '.test-dist/*', '.server-dist/*', 'playwright-report/*', 'test-results/*', 'reports/*'],
   },
   {
     files: ['scripts/**/*.mjs', 'server/**/*.mjs'],
@@ -21,7 +21,7 @@ module.exports = defineConfig([
     },
   },
   {
-    files: ['e2e/**/*.ts', 'playwright.config.ts'],
+    files: ['e2e/**/*.ts', 'playwright.config.ts', 'perf/**/*.ts', 'playwright.perf.config.ts'],
     rules: {
       'react-hooks/rules-of-hooks': 'off',
     },
@@ -30,11 +30,28 @@ module.exports = defineConfig([
         console: 'readonly',
         document: 'readonly',
         fetch: 'readonly',
+        performance: 'readonly',
         process: 'readonly',
         setInterval: 'readonly',
         setTimeout: 'readonly',
         window: 'readonly',
         MutationObserver: 'readonly',
+        PerformanceObserver: 'readonly',
+      },
+    },
+  },
+  {
+    files: ['perf/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        Buffer: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        performance: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        URL: 'readonly',
       },
     },
   },

@@ -33,6 +33,7 @@ android
 .github
 docs
 e2e
+perf
 scripts
 server/__tests__
 src/engine/__tests__
@@ -43,6 +44,7 @@ AGENTS.md
 LICENSE
 stryker.config.mjs
 playwright.config.ts
+playwright.perf.config.ts
 eslint.config.js
 eas.json
 tsconfig.test.json
