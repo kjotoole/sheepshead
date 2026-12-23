@@ -77,9 +77,16 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
       'This bury leaves no callable partner card (such as burying the Ace of your only fail suit without holding all 3 fail Aces), forcing you to Go It Alone (1 vs. 4) for 4x stakes.';
     tip = 'Change your bury if you want to call a partner.';
   } else {
-    explanation =
-      'No partner card is callable from this hand (Call-10 requires holding all 3 fail Aces), so you will Go It Alone (1 vs. 4) for 4x stakes.';
-    tip = 'Go back if you want to adjust which 2 cards you bury for a solo hand.';
+    explanation = warning.canUseCallTenRule
+      ? 'You hold all 3 fail Aces and Call-10 is turned off, so you must Go It Alone (1 vs. 4) for 4x stakes.'
+      : warning.canUseUnknownRule
+        ? 'No Ace is callable in this hand (Call-10 requires holding all 3 fail Aces), so you must Go It Alone (1 vs. 4) for 4x stakes.'
+        : 'No partner card is callable from this hand (Call-10 requires holding all 3 fail Aces), so you will Go It Alone (1 vs. 4) for 4x stakes.';
+    tip = warning.canUseCallTenRule
+      ? 'Enable Call-10 Fallback in Settings → Rules to call a 10 next time, or go back to adjust your bury for a solo hand.'
+      : warning.canUseUnknownRule
+        ? 'Enable Call Unknown (Card Under) in Settings → Rules to call a void-suit Ace next time, or go back to adjust your bury.'
+        : 'Go back if you want to adjust which 2 cards you bury for a solo hand.';
   }
 
   return (

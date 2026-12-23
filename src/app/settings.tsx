@@ -788,8 +788,8 @@ export default function SettingsScreen() {
                   onValueChange={setShowPointBadges}
                 />
                 <ToggleRow
-                  label="Confirm Solo Bury"
-                  sub="Warn before burying when no fail cards (or callable partner) remain, forcing Going It Alone (4x)."
+                  label="Confirm Solo Pick & Bury"
+                  sub="Warn before picking or burying when no callable partner is available, risking or forcing Going It Alone (4x)."
                   value={settings.confirmSoloBury}
                   onValueChange={setConfirmSoloBury}
                 />

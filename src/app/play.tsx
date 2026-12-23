@@ -33,6 +33,7 @@ import { QuickRulesModal } from '../components/game/QuickRulesModal';
 import { RoleBadge } from '../components/game/RoleBadge';
 import { RuleReminderModal } from '../components/game/RuleReminderModal';
 import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
+import { SoloPickConfirmModal } from '../components/game/SoloPickConfirmModal';
 import { ChessButton } from '../components/ui/ChessButton';
 import { SuitText } from '../components/ui/SuitText';
 import { getStrategicAdvice } from '../engine/advisor';
@@ -89,7 +90,7 @@ import {
 import { createPlayerView, GameAction, getPlayerHandSlots } from '../engine/protocol';
 import {
   analyzeBuryGoAloneWarning,
-  analyzeHandForcedGoAlone,
+  analyzePrePickGoAloneWarning,
   getCallableOptions,
   getForcedSoloCallOption,
 } from '../engine/rules';
@@ -539,7 +540,7 @@ function PlayTable({
   const [handoffTick, setHandoffTick] = useState(0);
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingSoloBuryIds, setPendingSoloBuryIds] = useState<[CardId, CardId] | null>(null);
-  const [dismissedForcedAloneKey, setDismissedForcedAloneKey] = useState<string | null>(null);
+  const [pendingPickConfirm, setPendingPickConfirm] = useState(false);
   const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
   const [selectedUnderCardId, setSelectedUnderCardId] = useState<CardId | null>(null);
   const [dismissedReminderKeys, setDismissedReminderKeys] = useState<string[]>([]);
@@ -1051,17 +1052,19 @@ function PlayTable({
     pendingHandoffSeat === null &&
     Boolean(state.players[viewerSeat]?.isHuman);
 
-  const forcedGoAloneKey = `${state.handNumber}:${viewerSeat}`;
-  const forcedGoAloneAfterPick = useMemo(() => {
-    if (!isHumanTurn || autoPlay || state.phase !== 'burying') {
+  const prePickGoAloneWarning = useMemo(() => {
+    if (!isHumanTurn || autoPlay || state.phase !== 'picking') {
       return null;
     }
-    return analyzeHandForcedGoAlone(state.hands[viewerSeat] ?? [], state.rules);
+    return analyzePrePickGoAloneWarning(state.hands[viewerSeat] ?? [], state.rules);
   }, [isHumanTurn, autoPlay, state.phase, state.hands, viewerSeat, state.rules]);
 
-  const showForcedAlonePickBanner = Boolean(
-    forcedGoAloneAfterPick?.forcesGoAlone &&
-      dismissedForcedAloneKey !== forcedGoAloneKey,
+  const soloPickModalVisible = Boolean(
+    pendingPickConfirm &&
+      prePickGoAloneWarning?.forcesGoAlone &&
+      state.phase === 'picking' &&
+      isHumanTurn &&
+      !autoPlay,
   );
 
   const activePendingUnknownOption =
@@ -1141,6 +1144,7 @@ function PlayTable({
     !showMobileMenu &&
     !showRulesModal &&
     !lastTrickModalVisible &&
+    !soloPickModalVisible &&
     !soloBuryModalVisible;
 
   const activeRuleReminderContent = useMemo(
@@ -1170,6 +1174,7 @@ function PlayTable({
     showMobileMenu ||
     lastTrickModalVisible ||
     showRulesModal ||
+    soloPickModalVisible ||
     soloBuryModalVisible ||
     ruleReminderModalVisible ||
     pendingHandoffSeat !== null;
@@ -1206,6 +1211,7 @@ function PlayTable({
       showLeaveModal ||
       showMobileMenu ||
       lastTrickModalVisible ||
+      soloPickModalVisible ||
       soloBuryModalVisible ||
       shouldPromptRuleReminder
     ) return;
@@ -1342,6 +1348,7 @@ function PlayTable({
     showLeaveModal,
     showMobileMenu,
     lastTrickModalVisible,
+    soloPickModalVisible,
     soloBuryModalVisible,
     shouldPromptRuleReminder,
     settings.animationSpeed,
@@ -1402,7 +1409,7 @@ function PlayTable({
   );
 
   // Human Actions (guarded against stale double-taps)
-  const handlePick = useCallback(
+  const executePick = useCallback(
     (pick: boolean) => {
       const cur = transport.getState();
       if (cur.phase !== 'picking' || cur.turnSeat !== viewerSeat) return;
@@ -1413,10 +1420,47 @@ function PlayTable({
         playSound('pass', { pitchJitter: 0.05 });
       }
       setSelectedBuryIds([]);
-      setDismissedForcedAloneKey(null);
+      setPendingPickConfirm(false);
       dispatchAction({ type: 'pick', seat: viewerSeat, pick }, true);
     },
     [transport, dispatchAction, viewerSeat],
+  );
+
+  const requestPick = useCallback(
+    (pick: boolean) => {
+      const cur = transport.getState();
+      if (cur.phase !== 'picking' || cur.turnSeat !== viewerSeat) return;
+      if (pick && settings.confirmSoloBury) {
+        const warning = analyzePrePickGoAloneWarning(cur.hands[viewerSeat] ?? [], cur.rules);
+        if (warning.forcesGoAlone) {
+          triggerLightHaptic();
+          playSound('select', { pitchJitter: 0.05 });
+          setPendingPickConfirm(true);
+          return;
+        }
+      }
+      executePick(pick);
+    },
+    [transport, viewerSeat, settings.confirmSoloBury, executePick],
+  );
+
+  const handleCancelSoloPick = useCallback(() => {
+    triggerLightHaptic();
+    setPendingPickConfirm(false);
+  }, []);
+
+  const handlePassFromSoloPick = useCallback(() => {
+    executePick(false);
+  }, [executePick]);
+
+  const handleConfirmSoloPick = useCallback(
+    (dontShowAgain: boolean) => {
+      if (dontShowAgain) {
+        setConfirmSoloBury(false);
+      }
+      executePick(true);
+    },
+    [setConfirmSoloBury, executePick],
   );
 
   const handleToggleBuryCard = useCallback((cardId: CardId) => {
@@ -1609,15 +1653,15 @@ function PlayTable({
   const handleApplyAdvice = useCallback(() => {
     if (!advice?.recommendedAction) return;
     const act = advice.recommendedAction;
-    if (act.type === 'pick') handlePick(true);
-    else if (act.type === 'pass') handlePick(false);
+    if (act.type === 'pick') requestPick(true);
+    else if (act.type === 'pass') requestPick(false);
     else if (act.type === 'bury') {
       requestBury(act.cardIds);
     } else if (act.type === 'call') handleCallOption(act.option);
     else if (act.type === 'crack') handleCrack(true);
     else if (act.type === 'no-crack') handleCrack(false);
     else if (act.type === 'play') handlePlayCard(act.cardId);
-  }, [advice, handleCallOption, handleCrack, handlePick, handlePlayCard, requestBury]);
+  }, [advice, handleCallOption, handleCrack, requestPick, handlePlayCard, requestBury]);
 
   const handleAdvanceTrick = useCallback(() => {
     if (!trickPolicy.canSkipTrickWait) return;
@@ -1631,7 +1675,7 @@ function PlayTable({
     triggerMediumHaptic();
     setSelectedBuryIds([]);
     setPendingSoloBuryIds(null);
-    setDismissedForcedAloneKey(null);
+    setPendingPickConfirm(false);
     setPendingUnknownOption(null);
     setSelectedUnderCardId(null);
     setDismissedReminderKeys([]);
@@ -1650,6 +1694,7 @@ function PlayTable({
     if (!transport.capabilities.supportsAutoSim) return;
     triggerLightHaptic();
     playSound('select', { pitchJitter: 0.05 });
+    setPendingPickConfirm(false);
     setPendingSoloBuryIds(null);
     setAutoPlay((prev) => !prev);
   }, [transport.capabilities.supportsAutoSim]);
@@ -1706,6 +1751,10 @@ function PlayTable({
       setShowLastTrickModal(false);
       return;
     }
+    if (soloPickModalVisible) {
+      setPendingPickConfirm(false);
+      return;
+    }
     if (soloBuryModalVisible) {
       setPendingSoloBuryIds(null);
       return;
@@ -1721,6 +1770,7 @@ function PlayTable({
     showMobileMenu,
     showRulesModal,
     showLastTrickModal,
+    soloPickModalVisible,
     soloBuryModalVisible,
     ruleReminderModalVisible,
     handleDismissRuleReminder,
@@ -1774,6 +1824,8 @@ function PlayTable({
           setShowRulesModal(false);
         } else if (showLastTrickModal) {
           setShowLastTrickModal(false);
+        } else if (soloPickModalVisible) {
+          setPendingPickConfirm(false);
         } else if (soloBuryModalVisible) {
           setPendingSoloBuryIds(null);
         } else if (ruleReminderModalVisible) {
@@ -1790,6 +1842,7 @@ function PlayTable({
         showMobileMenu ||
         showRulesModal ||
         showLastTrickModal ||
+        soloPickModalVisible ||
         soloBuryModalVisible ||
         ruleReminderModalVisible ||
         showLeaveModal
@@ -1842,8 +1895,8 @@ function PlayTable({
 
       if (!isHumanTurn || autoPlay) return;
       if (state.phase === 'picking') {
-        if (key === 'p') handlePick(true);
-        else if (key === 'x') handlePick(false);
+        if (key === 'p') requestPick(true);
+        else if (key === 'x') requestPick(false);
         return;
       }
       if (state.phase === 'burying' && e.key === 'Enter' && selectedBuryIds.length === 2) {
@@ -1869,6 +1922,7 @@ function PlayTable({
     showMobileMenu,
     showRulesModal,
     showLastTrickModal,
+    soloPickModalVisible,
     soloBuryModalVisible,
     ruleReminderModalVisible,
     showLeaveModal,
@@ -1887,7 +1941,7 @@ function PlayTable({
     handleOpenLastTrick,
     handleAdvanceTrick,
     handleNextHand,
-    handlePick,
+    requestPick,
     handleConfirmBury,
     handleDismissRuleReminder,
     handleHandCardPress,
@@ -2744,48 +2798,6 @@ function PlayTable({
                 {state.phase === 'burying' &&
                   isHumanTurn &&
                   !autoPlay &&
-                  showForcedAlonePickBanner &&
-                  forcedGoAloneAfterPick && (
-                    <View style={styles.forcedAloneBanner}>
-                      <View style={styles.forcedAloneBannerCopy}>
-                        <Text style={styles.forcedAloneBannerTitle}>
-                          {forcedGoAloneAfterPick.reason === 'holding-both-jacks'
-                            ? '⚠️ Must Go It Alone (Hold J♦ & J♥)'
-                            : forcedGoAloneAfterPick.reason === 'no-fail-cards'
-                              ? '⚠️ All Trump — Must Go It Alone (4x)'
-                              : '⚠️ No Callable Partner — Must Go It Alone (4x)'}
-                        </Text>
-                        <Text style={styles.forcedAloneBannerSub}>
-                          {forcedGoAloneAfterPick.reason === 'holding-both-jacks'
-                            ? 'You hold both J♦ and J♥, so there is no partner to call up regardless of your bury.'
-                            : forcedGoAloneAfterPick.canUseCallTenRule
-                              ? 'You hold all 3 fail Aces and Call-10 is off, so you must play 1 vs. 4. Enable Call-10 in Settings for next time.'
-                              : forcedGoAloneAfterPick.canUseUnknownRule
-                                ? 'No Ace is callable in this hand (Call-10 requires all 3 fail Aces). You must play 1 vs. 4, or enable Call Unknown in Settings.'
-                                : 'No partner card is callable from this hand regardless of which 2 cards you bury.'}
-                        </Text>
-                      </View>
-                      <Pressable
-                        onPress={() => {
-                          triggerLightHaptic();
-                          setDismissedForcedAloneKey(forcedGoAloneKey);
-                        }}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel="Dismiss forced solo warning"
-                        style={({ pressed }) => [
-                          styles.forcedAloneDismissBtn,
-                          pressed && { opacity: 0.7 },
-                        ]}
-                      >
-                        <Text style={styles.forcedAloneDismissText}>Dismiss</Text>
-                      </Pressable>
-                    </View>
-                  )}
-                {state.phase === 'burying' &&
-                  isHumanTurn &&
-                  !autoPlay &&
-                  !showForcedAlonePickBanner &&
                   selectedBuryWarning?.forcesGoAlone && (
                     <View style={styles.soloBuryWarnPill}>
                       <Text style={styles.soloBuryWarnText}>
@@ -3146,13 +3158,13 @@ function PlayTable({
                 <ChessButton
                   title="Pick Up Blind"
                   size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={() => handlePick(true)}
+                  onPress={() => requestPick(true)}
                   variant="primary"
                 />
                 <ChessButton
                   title="Pass"
                   size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={() => handlePick(false)}
+                  onPress={() => requestPick(false)}
                   variant="secondary"
                 />
               </View>
@@ -3569,6 +3581,15 @@ function PlayTable({
         onClose={handleCloseLastTrick}
       />
 
+      {/* Solo Pick Confirmation Modal (No Callable Partner in Current 6-Card Hand) */}
+      <SoloPickConfirmModal
+        visible={soloPickModalVisible}
+        warning={prePickGoAloneWarning}
+        onCancel={handleCancelSoloPick}
+        onPass={handlePassFromSoloPick}
+        onConfirm={handleConfirmSoloPick}
+      />
+
       {/* Solo Bury Confirmation Modal (No Fail Cards / No Callable Partner) */}
       <SoloBuryConfirmModal
         visible={soloBuryModalVisible}
@@ -3948,46 +3969,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '800',
     textAlign: 'center',
-  },
-  forcedAloneBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(247, 198, 49, 0.16)',
-    borderWidth: 1.5,
-    borderColor: THEME.borderGold,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    maxWidth: 460,
-    width: '100%',
-  },
-  forcedAloneBannerCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  forcedAloneBannerTitle: {
-    color: THEME.goldLight,
-    fontSize: 12.5,
-    fontWeight: '900',
-  },
-  forcedAloneBannerSub: {
-    color: THEME.textPrimary,
-    fontSize: 11.5,
-    lineHeight: 15.5,
-  },
-  forcedAloneDismissBtn: {
-    backgroundColor: 'rgba(0, 0, 0, 0.28)',
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  forcedAloneDismissText: {
-    color: THEME.goldLight,
-    fontSize: 11.5,
-    fontWeight: '800',
   },
   cardUnderBadge: {
     backgroundColor: 'rgba(247, 198, 49, 0.22)',

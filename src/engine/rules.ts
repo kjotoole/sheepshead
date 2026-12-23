@@ -324,6 +324,90 @@ export interface BuryGoAloneWarning {
   reason: BuryGoAloneReason | null;
   remainingFailCount: number;
   canAvoidGoAlone: boolean;
+  canUseUnknownRule?: boolean;
+  canUseCallTenRule?: boolean;
+}
+
+export interface PrePickGoAloneWarning {
+  forcesGoAlone: boolean;
+  reason: BuryGoAloneReason | null;
+  /** True only when the blind cannot possibly introduce a callable partner (e.g., holding both J♦ & J♥). */
+  isCertain: boolean;
+  holdsAllThreeFailAces: boolean;
+  hasBothJacks: boolean;
+  canUseUnknownRule: boolean;
+  canUseCallTenRule: boolean;
+}
+
+/**
+ * Checks a pre-pick 6-card hand in 5-player mode (Called Ace or Jack of Diamonds)
+ * before picking up the blind to warn when no partner is currently callable.
+ * In Called Ace mode the 2-card blind might still supply a callable card, so `isCertain` is false.
+ */
+export function analyzePrePickGoAloneWarning(
+  hand: readonly Card[],
+  rules: HouseRules,
+): PrePickGoAloneWarning {
+  if (rules.playerCount !== 5) {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      isCertain: false,
+      holdsAllThreeFailAces: false,
+      hasBothJacks: false,
+      canUseUnknownRule: false,
+      canUseCallTenRule: false,
+    };
+  }
+
+  if (rules.partnerRule === 'jack-of-diamonds') {
+    const hasJD = hand.some((c) => c.id === 'J-diamonds');
+    const hasJH = hand.some((c) => c.id === 'J-hearts');
+    const hasBothJacks = hasJD && hasJH;
+    return {
+      forcesGoAlone: hasBothJacks,
+      reason: hasBothJacks ? 'holding-both-jacks' : null,
+      isCertain: hasBothJacks,
+      holdsAllThreeFailAces: false,
+      hasBothJacks,
+      canUseUnknownRule: false,
+      canUseCallTenRule: false,
+    };
+  }
+
+  const initialFailCount = hand.filter((c) => !c.isTrump).length;
+  const holdsAllThreeFailAces = FAIL_SUITS.every((s) =>
+    hand.some((c) => c.id === ACE_CARD_IDS[s]),
+  );
+  const hasCallableNow = getCallableOptions(hand, rules).some((opt) => opt.type !== 'alone');
+
+  if (hasCallableNow) {
+    return {
+      forcesGoAlone: false,
+      reason: null,
+      isCertain: false,
+      holdsAllThreeFailAces,
+      hasBothJacks: false,
+      canUseUnknownRule: false,
+      canUseCallTenRule: false,
+    };
+  }
+
+  const canUseUnknownRule = !rules.allowUnknown && !holdsAllThreeFailAces;
+  const canUseCallTenRule =
+    !rules.allowCallTen &&
+    holdsAllThreeFailAces &&
+    FAIL_SUITS.some((s) => !hand.some((c) => c.id === TEN_CARD_IDS[s]));
+
+  return {
+    forcesGoAlone: true,
+    reason: initialFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
+    isCertain: false,
+    holdsAllThreeFailAces,
+    hasBothJacks: false,
+    canUseUnknownRule,
+    canUseCallTenRule,
+  };
 }
 
 export interface ForcedGoAloneHandAnalysis {
@@ -505,11 +589,22 @@ export function analyzeBuryGoAloneWarning(
     }
   }
 
+  const holdsAllThreeFailAces = FAIL_SUITS.every((s) =>
+    hand.some((c) => c.id === ACE_CARD_IDS[s]),
+  );
+  const canUseUnknownRule = !rules.allowUnknown && !holdsAllThreeFailAces;
+  const canUseCallTenRule =
+    !rules.allowCallTen &&
+    holdsAllThreeFailAces &&
+    FAIL_SUITS.some((s) => !hand.some((c) => c.id === TEN_CARD_IDS[s]));
+
   return {
     forcesGoAlone: true,
     reason: remainingFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
     remainingFailCount,
     canAvoidGoAlone,
+    canUseUnknownRule,
+    canUseCallTenRule,
   };
 }
 

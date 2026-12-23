@@ -11,6 +11,7 @@ import {
   advanceAfterTrick,
   analyzeBuryGoAloneWarning,
   analyzeHandForcedGoAlone,
+  analyzePrePickGoAloneWarning,
   applyBury,
   applyCallDecision,
   applyCrackDecision,
@@ -356,6 +357,8 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-fail-cards',
     remainingFailCount: 0,
     canAvoidGoAlone: true,
+    canUseUnknownRule: true,
+    canUseCallTenRule: false,
   });
 
   // Keeping a callable fail card produces no warning
@@ -388,6 +391,8 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-fail-cards',
     remainingFailCount: 0,
     canAvoidGoAlone: false,
+    canUseUnknownRule: true,
+    canUseCallTenRule: false,
   });
 
   // 3. Burying the Ace of your only fail suit while keeping a fail card of that suit (without all 3 fail Aces)
@@ -411,6 +416,8 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-callable-partner',
     remainingFailCount: 1,
     canAvoidGoAlone: false,
+    canUseUnknownRule: true,
+    canUseCallTenRule: false,
   });
 
   const buriedAceNoCallTenWarn = analyzeBuryGoAloneWarning(
@@ -423,6 +430,8 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-callable-partner',
     remainingFailCount: 1,
     canAvoidGoAlone: false,
+    canUseUnknownRule: true,
+    canUseCallTenRule: false,
   });
 
   // 4. Call-10 requires ALL 3 fail Aces: keeping only 1 fail Ace forces Go It Alone even when allowCallTen: true
@@ -436,6 +445,8 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-callable-partner',
     remainingFailCount: 1,
     canAvoidGoAlone: false,
+    canUseUnknownRule: true,
+    canUseCallTenRule: false,
   });
 
   // With all 3 fail Aces in hand + bury, keeping a fail Ace with unburied 10 IS safe when allowCallTen: true
@@ -466,6 +477,8 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-callable-partner',
     remainingFailCount: 2,
     canAvoidGoAlone: false,
+    canUseUnknownRule: false,
+    canUseCallTenRule: true,
   });
 
   // 5. 5-player Jack of Diamonds mode warns ONLY when holding both J♦ and J♥
@@ -1224,4 +1237,103 @@ test('analyzeHandForcedGoAlone works for Called Ace and Jack of Diamonds post-pi
     buriedJDBuryIds.map(getCard),
   );
   assert.ok(buriedJDOpts.some((o) => o.type === 'call-jack-hearts'));
+});
+
+test('analyzePrePickGoAloneWarning checks 6-card hand before picking up blind', () => {
+  // 1. Called Ace: void in clubs/hearts, holds A♠ -> warns when Unknown is off, safe when Unknown is on
+  const sixNoCallableIds: CardId[] = ['Q-hearts', 'J-spades', 'J-hearts', 'J-diamonds', '8-diamonds', 'A-spades'];
+  const warnOff = analyzePrePickGoAloneWarning(sixNoCallableIds.map(getCard), {
+    ...DEFAULT_HOUSE_RULES,
+    allowCallTen: true,
+    allowUnknown: false,
+  });
+  assert.deepEqual(warnOff, {
+    forcesGoAlone: true,
+    reason: 'no-callable-partner',
+    isCertain: false,
+    holdsAllThreeFailAces: false,
+    hasBothJacks: false,
+    canUseUnknownRule: true,
+    canUseCallTenRule: false,
+  });
+
+  assert.equal(
+    analyzePrePickGoAloneWarning(sixNoCallableIds.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      allowCallTen: true,
+      allowUnknown: true,
+    }).forcesGoAlone,
+    false,
+  );
+
+  // 2. Called Ace: has callable suit in 6-card hand -> no warning
+  const sixCallableIds: CardId[] = ['Q-hearts', 'J-spades', 'J-hearts', '8-diamonds', 'A-spades', 'K-hearts'];
+  assert.equal(
+    analyzePrePickGoAloneWarning(sixCallableIds.map(getCard), DEFAULT_HOUSE_RULES).forcesGoAlone,
+    false,
+  );
+
+  // 3. Called Ace: all 3 fail Aces -> safe with allowCallTen: true, warns with canUseCallTenRule: true when off
+  const sixAllAcesIds: CardId[] = ['Q-clubs', 'Q-spades', 'J-clubs', 'A-clubs', 'A-spades', 'A-hearts'];
+  assert.equal(
+    analyzePrePickGoAloneWarning(sixAllAcesIds.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      allowCallTen: true,
+      allowUnknown: false,
+    }).forcesGoAlone,
+    false,
+  );
+  const sixAllAcesOff = analyzePrePickGoAloneWarning(sixAllAcesIds.map(getCard), {
+    ...DEFAULT_HOUSE_RULES,
+    allowCallTen: false,
+    allowUnknown: true,
+  });
+  assert.equal(sixAllAcesOff.forcesGoAlone, true);
+  assert.equal(sixAllAcesOff.isCertain, false);
+  assert.equal(sixAllAcesOff.canUseCallTenRule, true);
+  assert.equal(sixAllAcesOff.canUseUnknownRule, false);
+
+  // 4. Called Ace: all trump 6-card hand -> no-fail-cards warning
+  const sixTrumpIds: CardId[] = ['Q-clubs', 'Q-spades', 'J-clubs', 'J-spades', 'A-diamonds', '7-diamonds'];
+  const sixTrumpWarn = analyzePrePickGoAloneWarning(sixTrumpIds.map(getCard), DEFAULT_HOUSE_RULES);
+  assert.equal(sixTrumpWarn.forcesGoAlone, true);
+  assert.equal(sixTrumpWarn.reason, 'no-fail-cards');
+  assert.equal(sixTrumpWarn.isCertain, false);
+
+  // 5. Jack of Diamonds: holds both J♦ and J♥ -> certain forced-solo warning
+  const sixBothJacksIds: CardId[] = ['Q-clubs', 'J-diamonds', 'J-hearts', '8-diamonds', '7-clubs', '9-spades'];
+  assert.deepEqual(
+    analyzePrePickGoAloneWarning(sixBothJacksIds.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      partnerRule: 'jack-of-diamonds',
+    }),
+    {
+      forcesGoAlone: true,
+      reason: 'holding-both-jacks',
+      isCertain: true,
+      holdsAllThreeFailAces: false,
+      hasBothJacks: true,
+      canUseUnknownRule: false,
+      canUseCallTenRule: false,
+    },
+  );
+
+  // Jack of Diamonds: only J♦ -> safe
+  const sixJdOnlyIds: CardId[] = ['Q-clubs', 'J-diamonds', 'J-clubs', '8-diamonds', '7-clubs', '9-spades'];
+  assert.equal(
+    analyzePrePickGoAloneWarning(sixJdOnlyIds.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      partnerRule: 'jack-of-diamonds',
+    }).forcesGoAlone,
+    false,
+  );
+
+  // 6. 3-player mode -> never warns
+  assert.equal(
+    analyzePrePickGoAloneWarning(sixTrumpIds.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 3,
+    }).forcesGoAlone,
+    false,
+  );
 });
