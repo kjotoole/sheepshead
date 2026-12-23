@@ -5,7 +5,7 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*', '.test-dist/*'],
+    ignores: ['dist/*', '.test-dist/*', '.server-dist/*', 'playwright-report/*', 'test-results/*'],
   },
   {
     files: ['scripts/**/*.mjs', 'server/**/*.mjs'],
@@ -15,6 +15,24 @@ module.exports = defineConfig([
         console: 'readonly',
         performance: 'readonly',
         process: 'readonly',
+      },
+    },
+  },
+  {
+    files: ['e2e/**/*.ts', 'playwright.config.ts'],
+    rules: {
+      'react-hooks/rules-of-hooks': 'off',
+    },
+    languageOptions: {
+      globals: {
+        console: 'readonly',
+        document: 'readonly',
+        fetch: 'readonly',
+        process: 'readonly',
+        setInterval: 'readonly',
+        setTimeout: 'readonly',
+        window: 'readonly',
+        MutationObserver: 'readonly',
       },
     },
   },

@@ -1,0 +1,195 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+
+async function assertNoHorizontalOverflow(page: Page) {
+  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(
+    scrollWidth,
+    `Horizontal overflow detected: scrollWidth=${scrollWidth} > innerWidth=${innerWidth}`,
+  ).toBeLessThanOrEqual(innerWidth + 1);
+}
+
+async function assertHandNotBottomClipped(page: Page) {
+  const hand = page.getByTestId('play-hand-fan');
+  await expect(hand).toBeVisible();
+  const box = await hand.boundingBox();
+  expect(box, 'play-hand-fan boundingBox should exist').not.toBeNull();
+  const innerHeight = await page.evaluate(() => window.innerHeight);
+  expect(
+    box!.y + box!.height,
+    `Bottom hand clipping detected: hand bottom=${Math.round(box!.y + box!.height)} > innerHeight=${innerHeight}`,
+  ).toBeLessThanOrEqual(innerHeight + 2);
+}
+
+async function startAutoSimDesktop(page: Page) {
+  const autoSimBtn = page.getByRole('button', { name: 'Toggle live AI simulation' });
+  await expect(autoSimBtn).toBeVisible();
+  await autoSimBtn.click();
+}
+
+async function startAutoSimMobile(page: Page) {
+  const menuBtn = page.getByRole('button', { name: /Open table menu/i });
+  await expect(menuBtn).toBeVisible();
+  await menuBtn.click();
+  await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+  const autoSimRow = page.getByRole('button', { name: /Live AI Auto-Sim/i });
+  await expect(autoSimRow).toBeVisible();
+  await autoSimRow.click();
+}
+
+async function assertFeltOvalZeroShiftDuringTrickPlay(page: Page) {
+  const felt = page.getByTestId('play-felt-oval');
+  await expect(felt).toBeVisible();
+
+  // Wait until trick play starts (TRICK 1/Y appears inside the felt oval)
+  await expect
+    .poll(async () => ((await felt.textContent()) || '').toUpperCase(), {
+      timeout: 20_000,
+      intervals: [100],
+      message: 'Expected Auto-Sim to enter trick play (TRICK 1/)',
+    })
+    .toMatch(/TRICK\s+1\//);
+
+  // Measure baseline immediately once trick play is active
+  const baseline = await felt.boundingBox();
+  expect(baseline, 'feltOval baseline boundingBox should exist').not.toBeNull();
+
+  // Poll across trick cards 1 -> N and into trick-over / trick 2
+  const samples = 14;
+  for (let i = 0; i < samples; i++) {
+    await page.waitForTimeout(180);
+    const current = await felt.boundingBox();
+    if (!current) continue;
+    const dy = Math.abs(current.y - baseline!.y);
+    const dh = Math.abs(current.height - baseline!.height);
+    expect(
+      dy,
+      `feltOval vertical shift detected during trick play (sample ${i}): dy=${dy.toFixed(1)}px (baseline y=${baseline!.y.toFixed(1)}, current y=${current.y.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+    expect(
+      dh,
+      `feltOval height delta detected during trick play (sample ${i}): dh=${dh.toFixed(1)}px (baseline h=${baseline!.height.toFixed(1)}, current h=${current.height.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+  }
+}
+
+async function setQuickModeBeforePlay(
+  page: Page,
+  options: { playerCount?: 3 | 5; coachMode?: 'coach' | 'hints' | 'challenge' },
+) {
+  await page.goto('/');
+  // Let initial AsyncStorage/GameSettingsContext hydration settle so clicks aren't overwritten.
+  await page.waitForTimeout(150);
+
+  if (options.playerCount) {
+    const seatsBtn = page.getByRole('button', { name: /Table size:/i });
+    const wanted = `${options.playerCount}-Player`;
+    await expect(async () => {
+      const txt = (await seatsBtn.textContent()) || '';
+      if (!txt.includes(wanted)) {
+        await seatsBtn.click();
+      }
+      await expect(seatsBtn).toContainText(wanted, { timeout: 400 });
+    }).toPass({ timeout: 8_000, intervals: [150, 250, 400] });
+  }
+  if (options.coachMode) {
+    const targetLabel =
+      options.coachMode === 'coach'
+        ? 'Coach ON'
+        : options.coachMode === 'hints'
+          ? 'Hints Only'
+          : 'Challenge';
+    const assistBtn = page.getByRole('button', { name: /Coach assist mode:/i });
+    await expect(async () => {
+      const txt = (await assistBtn.textContent()) || '';
+      if (!txt.includes(targetLabel)) {
+        await assistBtn.click();
+      }
+      await expect(assistBtn).toContainText(targetLabel, { timeout: 400 });
+    }).toPass({ timeout: 8_000, intervals: [150, 250, 400] });
+  }
+}
+
+test.describe('Visual & layout verification matrix', () => {
+  test('desktop 1280x800: top bar, classic default, no overflow, zero feltOval shift @smoke', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: /Card deck style:/i })).toContainText('Classic');
+
+    await page.goto('/play?mode=solo-bots');
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Toggle live AI simulation' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cycle card deck style' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open quick rules reference' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open settings' })).toBeVisible();
+
+    await assertNoHorizontalOverflow(page);
+    await assertHandNotBottomClipped(page);
+
+    await startAutoSimDesktop(page);
+    await assertFeltOvalZeroShiftDuringTrickPlay(page);
+  });
+
+  test('phone 384x735 (Coach ON): mobile menu, no overflow, no hand clip, zero feltOval shift', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await setQuickModeBeforePlay(page, { coachMode: 'coach' });
+
+    await page.goto('/play?mode=solo-bots');
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await assertHandNotBottomClipped(page);
+
+    await startAutoSimMobile(page);
+    await assertFeltOvalZeroShiftDuringTrickPlay(page);
+  });
+
+  test('phone 384x735 (Coach OFF / Solo): no overflow, no hand clip, coach hidden', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await setQuickModeBeforePlay(page, { coachMode: 'challenge' });
+
+    await page.goto('/play?mode=solo-bots');
+    await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+    await expect(page.getByTestId('play-coach-slot')).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+    await assertHandNotBottomClipped(page);
+  });
+
+  test('standard/tall phones 384x780 & 412x846 (5P + 3P): jumbo default, no overflow, no hand clip', async ({
+    page,
+  }) => {
+    for (const vp of [
+      { width: 384, height: 780 },
+      { width: 412, height: 846 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/');
+      await expect(page.getByRole('button', { name: /Card deck style:/i })).toContainText('Jumbo');
+
+      await setQuickModeBeforePlay(page, { playerCount: 5 });
+      await page.goto('/play?mode=solo-bots&fresh=1&nonce=p5');
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+
+      await setQuickModeBeforePlay(page, { playerCount: 3 });
+      await page.goto('/play?mode=solo-bots&fresh=1&nonce=p3');
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+    }
+  });
+
+  test('small phone 360x640: no overflow and no bottom hand clipping', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto('/play?mode=solo-bots');
+    await assertNoHorizontalOverflow(page);
+    await assertHandNotBottomClipped(page);
+  });
+});

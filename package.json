@@ -23,6 +23,7 @@
     "react-native-web": "^0.21.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@stryker-mutator/core": "^10.2.0",
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
@@ -44,7 +45,11 @@
     "simulate": "tsc -p tsconfig.test.json && node scripts/simulate-game.mjs",
     "simulate:online": "npm run build:server && node scripts/simulate-online.mjs",
     "test:mutation-target": "tsc -p tsconfig.test.json && node --test .test-dist/engine/__tests__/online.test.js && npm run build:server && node --test server/__tests__/roomService.test.mjs server/__tests__/onlineDisconnectAndRaces.test.mjs",
-    "test:mutation": "npx stryker run stryker.config.mjs"
+    "test:mutation": "npx stryker run stryker.config.mjs",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:e2e:build": "npm run build:web && npm run build:server && node scripts/run-e2e.mjs",
+    "test:e2e:smoke": "node scripts/run-e2e.mjs --grep @smoke",
+    "test:e2e:mutation": "node scripts/mutate-e2e.mjs"
   },
   "private": true
 }

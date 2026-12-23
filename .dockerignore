@@ -8,6 +8,8 @@ web-build
 .auth-data
 .stryker-tmp
 reports
+playwright-report
+test-results
 *.tsbuildinfo
 
 # Version control and OS noise
@@ -29,6 +31,7 @@ android
 
 # Docs, tests, tooling, and non-runtime files
 docs
+e2e
 scripts
 server/__tests__
 src/engine/__tests__
@@ -36,6 +39,7 @@ README.md
 AGENTS.md
 LICENSE
 stryker.config.mjs
+playwright.config.ts
 eslint.config.js
 eas.json
 tsconfig.test.json

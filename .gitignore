@@ -37,6 +37,8 @@ yarn-error.*
 .auth-data/
 .stryker-tmp/
 reports/
+playwright-report/
+test-results/
 
 # typescript
 *.tsbuildinfo

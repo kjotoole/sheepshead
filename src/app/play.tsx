@@ -2455,6 +2455,7 @@ function PlayTable({
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Top Navigation & Table HUD Bar */}
       <View
+        testID="play-top-bar"
         style={[
           styles.topBar,
           (isMobile || isLandscapeShort) && styles.topBarMobile,
@@ -2741,6 +2742,7 @@ function PlayTable({
         >
           <View style={styles.feltCenterInner}>
           <View
+            testID="play-felt-oval"
             style={[
               styles.feltOval,
               isShort && styles.feltOvalShort,
@@ -3303,6 +3305,7 @@ function PlayTable({
             {/* Chess.com Coach Panel (fixed-height slot during play so middle felt box never shifts) */}
             {showCoachSlot && (
               <View
+                testID="play-coach-slot"
                 style={[
                   styles.coachSlot,
                   isTrickPhase && { height: coachSlotHeight },
@@ -3329,6 +3332,7 @@ function PlayTable({
 
             {/* Viewer Seat + Fanned Hand */}
             <View
+              testID="play-human-zone"
               onLayout={(e: LayoutChangeEvent) => {
                 const { x, y, width: w, height: h } = e.nativeEvent.layout;
                 setHumanZoneLayout((prev) =>
@@ -3408,6 +3412,7 @@ function PlayTable({
               )}
 
               <View
+                testID="play-hand-fan"
                 onLayout={(e: LayoutChangeEvent) => {
                   const { x, y, width: w, height: h } = e.nativeEvent.layout;
                   setHandFanLayout((prev) =>

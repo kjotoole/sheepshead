@@ -89,10 +89,12 @@ Follow these invariants whenever changing `src/app/play.tsx`, cards, badges, or 
   - Lock heights during trick play for `feltOval` (`feltOvalFixedHeight`, not just `minHeight`), `trickHeader`, `trickCardsArea`, `trickFooterSlot` (ensure `tapAdvanceBtn` stays shorter than the slot), `tickerSlot` (keep mounted with `opacity: 0` on mobile `trick-over` instead of unmounting), `coachSlot`, and `humanHeaderRow`.
   - Use `selectedLift={-6}` on winning trick cards inside `AnimatedTrickCard` (hand cards keep default `-14`).
   - Playing the final card of a trick must produce **`0px` vertical shift** and **`0px` height delta** on `feltOval`.
-- **Visual & Layout Verification Matrix**:
-  - After UI/layout changes to `play.tsx`, cards, or HUD components, verify in a real headless browser (zero console errors, `scrollWidth <= innerWidth`, no bottom hand clipping, `0px` `feltOval` shift across cards `1→5` through `trick-over`) across:
+- **Visual & Layout Verification Matrix (`e2e/layout-matrix.spec.ts`)**:
+  - After UI/layout changes to `play.tsx`, cards, or HUD components, run `npm run test:e2e:build` (or `npm run test:e2e` if `dist/` is fresh) to verify in headless Chromium (zero console/page errors, `scrollWidth <= innerWidth`, no bottom hand clipping, `0px` `feltOval` shift across cards `1→5` through `trick-over`) across:
     - Phone with status/nav bars: `384×735` (Coach ON **and** Coach OFF / Solo mode)
     - Standard/tall phone: `384×780` & `412×846` (5P + 3P + mobile `⋯` menu + Jumbo default)
     - Small phone: `360×640`
-    - Desktop: `1280×800` (verify Classic default, all 8 top-bar controls, Coach avatar, inline `Auto ✓`/pace pills, floating banter bubble)
+    - Desktop: `1280×800` (verify Classic default, top-bar controls, and zero `feltOval` shift)
+  - To verify the E2E suite actually kills UI/layout/persistence/API regressions, run `npm run test:e2e:mutation` (`scripts/mutate-e2e.mjs` + `e2e/mutants.ts`, writes `reports/mutation/e2e-mutation.json`).
+  - To run live smoke checks against Cloud Run, set `E2E_BASE_URL=https://<service-url>` and run `npm run test:e2e:smoke`.
   - On Windows when `~/.expo` is read-only inside sandboxes, run web export with `CI=1 EXPO_NO_TELEMETRY=1 npx expo export --platform web`.

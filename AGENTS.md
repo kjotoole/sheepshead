@@ -8,7 +8,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/`, `deploy/` & `scripts/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), sound generator (`generate-card-sounds.mjs`), brand asset generator (`generate-brand-assets.mjs`), and headless simulator (`simulate-game.mjs`).
+- `assets/sounds/`, `public/`, `deploy/`, `scripts/` & `e2e/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), generators/simulators/E2E runners (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`), and Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`).
 
 ## Reference Docs (Read As Needed)
 
@@ -45,6 +45,10 @@ npm run build:web           # expo export --platform web (outputs to dist/; set 
 npm run simulate            # headless game simulation via scripts/simulate-game.mjs
 npm run simulate:online     # online multiplayer multi-latency + disconnect/reclaim simulation (scripts/simulate-online.mjs)
 npm run test:mutation       # StrykerJS mutation testing on src/engine/online.ts & server/roomService.mjs (stryker.config.mjs)
+npm run test:e2e            # Playwright Chromium E2E tests against dist/ via scripts/serve-e2e.mjs (or E2E_BASE_URL)
+npm run test:e2e:build      # build web & server engine, then run Playwright E2E suite
+npm run test:e2e:smoke      # run @smoke-tagged Playwright checks (used for live Cloud Run validation)
+npm run test:e2e:mutation   # fault-injection E2E mutation runner verifying 100% mutant kill score (scripts/mutate-e2e.mjs)
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
