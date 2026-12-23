@@ -1,16 +1,18 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const REPORT_PATH = path.join(ROOT_DIR, 'reports', 'mutation', 'e2e-mutation.json');
 const PORT = Number(process.env.E2E_MUTATION_PORT || 4179);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
-const NPX_CMD = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-const NPM_CMD = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const PLAYWRIGHT_CLI = require.resolve('@playwright/test/cli');
+const EXPO_CLI = require.resolve('expo/bin/cli');
 
 const MUTANTS = [
   {
@@ -71,7 +73,6 @@ function runCommand(cmd, args, options = {}) {
       cwd: ROOT_DIR,
       stdio: options.capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       env: { ...process.env, ...options.env },
-      shell: process.platform === 'win32',
     });
     let stdout = '';
     let stderr = '';
@@ -118,7 +119,7 @@ async function main() {
 
   if (!skipBuild || !fs.existsSync(distIndex)) {
     console.log('[mutate-e2e] Building web bundle (dist/)...');
-    const build = await runCommand(NPM_CMD, ['run', 'build:web'], {
+    const build = await runCommand(process.execPath, [EXPO_CLI, 'export', '--platform', 'web'], {
       env: { CI: '1', EXPO_NO_TELEMETRY: '1' },
     });
     if (build.code !== 0) {
@@ -130,7 +131,7 @@ async function main() {
   }
 
   console.log(`[mutate-e2e] Starting shared E2E server at ${BASE_URL}...`);
-  const server = spawn('node', ['scripts/serve-e2e.mjs'], {
+  const server = spawn(process.execPath, ['scripts/serve-e2e.mjs'], {
     cwd: ROOT_DIR,
     stdio: ['pipe', 'ignore', 'pipe'],
     env: { ...process.env, E2E_PORT: String(PORT) },
@@ -167,14 +168,14 @@ async function main() {
     for (const mutant of MUTANTS) {
       const start = Date.now();
       const args = [
-        'playwright',
+        PLAYWRIGHT_CLI,
         'test',
         ...mutant.specs,
         '--reporter=line',
         '--retries=0',
         '--workers=2',
       ];
-      const run = await runCommand(NPX_CMD, args, {
+      const run = await runCommand(process.execPath, args, {
         capture: true,
         timeoutMs: 90_000,
         env: {

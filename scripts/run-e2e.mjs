@@ -1,15 +1,17 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PORT = Number(process.env.E2E_PORT || 4173);
 const externalBaseURL = process.env.E2E_BASE_URL?.trim();
 const localBaseURL = `http://127.0.0.1:${PORT}`;
-const NPX_CMD = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+const PLAYWRIGHT_CLI = require.resolve('@playwright/test/cli');
 const extraArgs = process.argv.slice(2);
 
 async function waitForHealth(url, timeoutMs = 15_000) {
@@ -28,11 +30,10 @@ async function waitForHealth(url, timeoutMs = 15_000) {
 
 function runPlaywright(baseURL) {
   return new Promise((resolve) => {
-    const child = spawn(NPX_CMD, ['playwright', 'test', ...extraArgs], {
+    const child = spawn(process.execPath, [PLAYWRIGHT_CLI, 'test', ...extraArgs], {
       cwd: ROOT_DIR,
       stdio: 'inherit',
       env: { ...process.env, E2E_BASE_URL: baseURL },
-      shell: process.platform === 'win32',
     });
     child.on('close', (code) => resolve(code ?? 1));
     child.on('error', () => resolve(1));
@@ -51,7 +52,7 @@ async function main() {
     process.exit(1);
   }
 
-  const server = spawn('node', ['scripts/serve-e2e.mjs'], {
+  const server = spawn(process.execPath, ['scripts/serve-e2e.mjs'], {
     cwd: ROOT_DIR,
     stdio: ['pipe', 'ignore', 'inherit'],
     env: { ...process.env, E2E_PORT: String(PORT) },
