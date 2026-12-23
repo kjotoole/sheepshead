@@ -280,6 +280,26 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
     assert.equal(typeof conflictData.updatedAt, 'number');
     assert.equal(conflictData.profile.stats.handsPlayed, 14);
 
+    // Server guards against stale/out-of-order PUT regressing handsPlayed back to 0
+    const regressedPut = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: activeCookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        expectedSyncVersion: 2,
+        stats: { handsPlayed: 0, handsWon: 0, netScore: 0 },
+        settings: { deckStyle: 'jumbo', humanRating: 1335 },
+      }),
+    });
+    assert.equal(regressedPut.status, 200);
+    const regressedData = await regressedPut.json();
+    assert.equal(regressedData.profile.stats.handsPlayed, 14);
+    assert.equal(regressedData.syncVersion, 3);
+
     // Reject Play link without games_lite scope
     const badScopeResp = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
       method: 'POST',

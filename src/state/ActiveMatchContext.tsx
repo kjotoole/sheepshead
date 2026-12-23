@@ -103,7 +103,9 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
       activeMatchRef.current = snapshot;
       setActiveMatch(snapshot);
       AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(snapshot)).catch(() => {});
-      scheduleCloudSync();
+      // Debounce mid-hand match snapshots so every card play doesn't hammer Firestore
+      // while hand completions and clears still flush immediately.
+      scheduleCloudSync({ debounceMs: 3500 });
     },
     [scheduleCloudSync],
   );
@@ -113,7 +115,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
     activeMatchRef.current = null;
     setActiveMatch(null);
     AsyncStorage.removeItem(storageKeyRef.current).catch(() => {});
-    scheduleCloudSync();
+    scheduleCloudSync({ immediate: true });
   }, [scheduleCloudSync]);
 
   const createMatchId = useCallback(() => {

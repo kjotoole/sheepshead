@@ -49,7 +49,7 @@ import { logger } from '../utils/logger';
 import {
   completeGoogleOAuthCallback,
   deleteAccountOnBackend,
-  fetchBackendProfile,
+  fetchBackendProfileWithStatus,
   fetchBackendSession,
   logoutFromBackend,
   logoutOtherSessionsOnBackend,
@@ -105,6 +105,7 @@ interface AuthContextValue {
   profiles: UserProfileRecord[];
   isGuest: boolean;
   isAuthenticated: boolean;
+  sessionExpired: boolean;
   storageKeys: ProfileStorageKeys;
   authConfig: AuthRuntimeConfig;
   authBusy: boolean;
@@ -132,8 +133,9 @@ interface AuthContextValue {
   requestGuestImport: () => Promise<void>;
   resolveGuestImport: (importGuestData: boolean) => Promise<void>;
   syncNow: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   deleteActiveAccount: () => Promise<{ ok: boolean; error?: string }>;
-  scheduleCloudSync: () => void;
+  scheduleCloudSync: (opts?: { immediate?: boolean; debounceMs?: number }) => void;
   registerSettingsSync: (fns: {
     getSnapshot: () => unknown;
     applySnapshot: (raw: unknown) => void;
@@ -266,6 +268,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
   const tabIdRef = useRef('');
   const performSyncRef = useRef<((overrides?: SyncOverrides) => Promise<void>) | null>(null);
+  // Monotonic mutation counters prevent an in-flight PUT response from ever overwriting
+  // newer local stats/displayName or clearing dirty state after a hand finishes mid-request.
+  const localProfileRevRef = useRef(0);
+  const localMutationRevRef = useRef(0);
 
   const persistStore = useCallback(
     (updater: (prev: ProfileStoreSnapshot) => ProfileStoreSnapshot) => {
@@ -290,6 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const markLocalDirty = useCallback(
     (profileId: string) => {
       if (!authConfig.isBackendConfigured || profileId === GUEST_PROFILE_ID) return;
+      localMutationRevRef.current += 1;
       const existing = baselineByProfileRef.current.get(profileId);
       const profile = storeRef.current.profiles.find((p) => p.id === profileId);
       if (!profile) return;
@@ -443,15 +450,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSyncStatus('syncing');
 
       try {
-        // Resolve current local state cleanly (prefer explicit overrides -> mounted refs -> AsyncStorage)
+        // Resolve current local state cleanly (read AsyncStorage BEFORE snapshotting live refs
+        // so mutations that happen during the async read are never missed)
         const storedLocal = await readLocalProfileState(targetProfileId);
+        if (storeRef.current.activeProfileId !== targetProfileId) {
+          return;
+        }
+        const liveProfile =
+          storeRef.current.profiles.find((p) => p.id === targetProfileId) ?? current;
+
         let activeBaseline =
           overrides?.forceBaseline !== undefined
             ? overrides.forceBaseline
             : (baselineByProfileRef.current.get(targetProfileId) ?? storedLocal.baseline);
 
-        let localDisplayName = overrides?.displayName ?? current.displayName;
-        let localStats = overrides?.stats ?? current.stats;
+        let localDisplayName = overrides?.displayName ?? liveProfile.displayName;
+        let localStats = overrides?.stats ?? liveProfile.stats;
         let localSettings: ValidatedSettings | null =
           overrides?.settings !== undefined
             ? overrides.settings
@@ -462,9 +476,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? overrides.activeMatch
             : (matchSyncRef.current?.getSnapshot() ?? storedLocal.activeMatch);
 
-        let expectedSyncVersion = activeBaseline?.syncVersion ?? current.syncVersion;
+        let expectedSyncVersion = activeBaseline?.syncVersion ?? liveProfile.syncVersion;
 
         for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt++) {
+          const startedProfileRev = localProfileRevRef.current;
+          const startedMutationRev = localMutationRevRef.current;
+
           const result = await pushBackendProfile({
             expectedSyncVersion,
             displayName: localDisplayName,
@@ -480,33 +497,71 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           if (result.ok) {
             backendSessionActiveRef.current = true;
-            persistStore((prev) => upsertProfileInStore(prev, result.profile));
+            const profileChangedInFlight = localProfileRevRef.current !== startedProfileRev;
+            const anyChangedInFlight = localMutationRevRef.current !== startedMutationRev;
+
+            // Preserve any newer local stats/displayName if the user finished a hand or edited
+            // their name while this HTTP request was in flight!
+            persistStore((prev) => {
+              const latestLocal = prev.profiles.find((p) => p.id === targetProfileId);
+              if (!profileChangedInFlight || !latestLocal) {
+                return upsertProfileInStore(prev, result.profile);
+              }
+              return upsertProfileInStore(prev, {
+                ...result.profile,
+                displayName: latestLocal.displayName,
+                stats: latestLocal.stats,
+                lastActiveAt: Math.max(result.profile.lastActiveAt, latestLocal.lastActiveAt),
+              });
+            });
+
             const nextBaseline = createSyncBaseline({
               profile: result.profile,
               settings: localSettings,
               activeMatch: localActiveMatch,
               updatedAt: result.updatedAt,
-              dirty: false,
+              dirty: anyChangedInFlight,
             });
             await saveBaseline(targetProfileId, nextBaseline);
             setLastSyncedAt(result.updatedAt);
             setSyncStatus('synced');
             broadcastSync(targetProfileId, result.profile.syncVersion, result.updatedAt);
+
+            if (anyChangedInFlight) {
+              syncQueuedRef.current = true;
+            }
             return;
           }
 
           if (result.conflict && result.serverSnapshot) {
             backendSessionActiveRef.current = true;
             const snap = result.serverSnapshot;
+            const latestLocalProfile =
+              storeRef.current.profiles.find((p) => p.id === targetProfileId) ?? current;
+            const latestLocalSettings =
+              localMutationRevRef.current !== startedMutationRev
+                ? (validatePersistedSettings(settingsSyncRef.current?.getSnapshot()) ??
+                  localSettings)
+                : localSettings;
+            const latestLocalMatch =
+              localMutationRevRef.current !== startedMutationRev
+                ? (matchSyncRef.current?.getSnapshot() ?? localActiveMatch)
+                : localActiveMatch;
             const merged = reconcileProfileConflict({
               baseline: activeBaseline,
               localProfile: {
-                ...current,
-                displayName: localDisplayName,
-                stats: localStats,
+                ...latestLocalProfile,
+                displayName:
+                  localProfileRevRef.current !== startedProfileRev
+                    ? latestLocalProfile.displayName
+                    : localDisplayName,
+                stats:
+                  localProfileRevRef.current !== startedProfileRev
+                    ? latestLocalProfile.stats
+                    : localStats,
               },
-              localSettings,
-              localActiveMatch,
+              localSettings: latestLocalSettings,
+              localActiveMatch: latestLocalMatch,
               serverProfile: snap.profile,
               serverSettings: snap.settings,
               serverActiveMatch: snap.activeMatch,
@@ -600,18 +655,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await performSync();
   }, [cancelPendingSync, performSync]);
 
-  const scheduleCloudSync = useCallback(() => {
-    const profileId = storeRef.current.activeProfileId;
-    if (!authConfig.isBackendConfigured) return;
-    if (profileId === GUEST_PROFILE_ID) return;
-    markLocalDirty(profileId);
-    if (!backendSessionActiveRef.current) return;
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(() => {
-      syncTimerRef.current = null;
-      performSync().catch(() => {});
-    }, 1500);
-  }, [authConfig.isBackendConfigured, markLocalDirty, performSync]);
+  const scheduleCloudSync = useCallback(
+    (opts?: { immediate?: boolean; debounceMs?: number }) => {
+      const profileId = storeRef.current.activeProfileId;
+      if (!authConfig.isBackendConfigured) return;
+      if (profileId === GUEST_PROFILE_ID) return;
+      markLocalDirty(profileId);
+      if (!backendSessionActiveRef.current) return;
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      // Use a tiny 50ms coalesce window for immediate flushes so sibling calls at hand-over
+      // (rating + playerMemory + profile stats) land in one atomic PUT /api/profile.
+      const delay = opts?.immediate ? 50 : (opts?.debounceMs ?? 1500);
+      syncTimerRef.current = setTimeout(() => {
+        syncTimerRef.current = null;
+        performSync().catch(() => {});
+      }, delay);
+    },
+    [authConfig.isBackendConfigured, markLocalDirty, performSync],
+  );
 
   const reconcileOrApplyServerSnapshot = useCallback(
     async (
@@ -750,8 +811,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!opts?.force && now - lastPullAtRef.current < PULL_THROTTLE_MS) return;
       lastPullAtRef.current = now;
 
-      const snap = await fetchBackendProfile();
-      if (!snap) return;
+      const fetchRes = await fetchBackendProfileWithStatus();
+      if (!fetchRes.ok) {
+        if (fetchRes.unauthorized && storeRef.current.activeProfileId === targetProfileId) {
+          backendSessionActiveRef.current = false;
+          setSyncStatus('session-expired');
+          logger.warn(
+            'auth_session_expired',
+            'Profile refresh returned 401; pausing cloud sync until user signs in again.',
+            { report: false },
+          );
+        }
+        return;
+      }
+      const snap = fetchRes.snapshot;
       if (storeRef.current.activeProfileId !== targetProfileId) return;
       if (snap.profile.id !== targetProfileId) return;
 
@@ -932,7 +1005,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [activeProfile.id],
   );
 
+  const refreshProfile = useCallback(async () => {
+    await pullLatestFromServer({ force: true });
+  }, [pullLatestFromServer]);
+
   const isGuest = activeProfile.id === GUEST_PROFILE_ID;
+  const sessionExpired = !isGuest && syncStatus === 'session-expired';
   const isAuthenticated =
     !isGuest && Boolean(getLinkedAccount(activeProfile, 'google')?.verified);
 
@@ -1171,10 +1249,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       refreshGuestImportAvailability(updated).catch(() => {});
       if (authConfig.isBackendConfigured && profileId !== GUEST_PROFILE_ID) {
-        fetchBackendProfile()
-          .then((snap) => {
+        fetchBackendProfileWithStatus()
+          .then((res) => {
+            if (!res.ok) {
+              if (res.unauthorized && storeRef.current.activeProfileId === profileId) {
+                backendSessionActiveRef.current = false;
+                setSyncStatus('session-expired');
+              }
+              return;
+            }
+            const snap = res.snapshot;
             if (
-              snap &&
               snap.profile.id === profileId &&
               storeRef.current.activeProfileId === profileId
             ) {
@@ -1199,6 +1284,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const updateProfileDisplayName = useCallback(
     (name: string) => {
       const clean = sanitizePlayerNameInput(name);
+      localProfileRevRef.current += 1;
       persistStore((prev) => {
         const current = prev.profiles.find((p) => p.id === prev.activeProfileId);
         if (!current) return prev;
@@ -1215,6 +1301,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const recordProfileHandResult = useCallback(
     (seatDelta: number, meta?: CareerHandMeta) => {
+      localProfileRevRef.current += 1;
       persistStore((prev) => {
         const current = prev.profiles.find((p) => p.id === prev.activeProfileId);
         if (!current) return prev;
@@ -1224,7 +1311,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           stats: recordCareerHandResult(current.stats, seatDelta, meta),
         });
       });
-      scheduleCloudSync();
+      scheduleCloudSync({ immediate: true });
     },
     [persistStore, scheduleCloudSync],
   );
@@ -1269,6 +1356,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         let mergedProfile: UserProfileRecord | null = null;
+        localProfileRevRef.current += 1;
         persistStore((prev) => {
           const guest = prev.profiles.find((p) => p.id === GUEST_PROFILE_ID);
           const target = prev.profiles.find((p) => p.id === pending.targetProfileId);
@@ -1347,6 +1435,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profiles: store.profiles,
       isGuest,
       isAuthenticated,
+      sessionExpired,
       storageKeys,
       authConfig,
       authBusy,
@@ -1370,6 +1459,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       requestGuestImport,
       resolveGuestImport,
       syncNow,
+      refreshProfile,
       deleteActiveAccount,
       scheduleCloudSync,
       registerSettingsSync,
@@ -1381,6 +1471,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       activeProfile,
       isGuest,
       isAuthenticated,
+      sessionExpired,
       storageKeys,
       authConfig,
       authBusy,
@@ -1404,6 +1495,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       requestGuestImport,
       resolveGuestImport,
       syncNow,
+      refreshProfile,
       deleteActiveAccount,
       scheduleCloudSync,
       registerSettingsSync,

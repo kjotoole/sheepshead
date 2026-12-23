@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import React, { useState } from 'react';
 import {
   Pressable,
@@ -44,8 +44,16 @@ export default function HomeScreen() {
     toggleDeckColorMode,
   } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, clearActiveMatch } = useActiveMatch();
-  const { activeProfile, isAuthenticated, isGuest } = useAuth();
+  const { activeProfile, isAuthenticated, isGuest, sessionExpired, refreshProfile } = useAuth();
   const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
+
+  useFocusEffect(
+    React.useCallback(() => {
+      if (isAuthenticated) {
+        refreshProfile().catch(() => {});
+      }
+    }, [isAuthenticated, refreshProfile]),
+  );
   const [abandonIntent, setAbandonIntent] = useState<'start-new' | 'abandon-only' | null>(null);
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
   const suitColors = getSuitColors(settings.deckColorMode);
@@ -129,7 +137,9 @@ export default function HomeScreen() {
               <PlayerAvatar
                 avatarId={settings.humanAvatarId}
                 size={isNarrow ? 30 : 34}
-                connectionStatus={isAuthenticated ? 'connected' : undefined}
+                connectionStatus={
+                  isAuthenticated ? (sessionExpired ? 'reconnecting' : 'connected') : undefined
+                }
               />
               {isNarrow ? (
                 <Text style={styles.profileRatingCompact}>{settings.humanRating}</Text>
@@ -139,7 +149,14 @@ export default function HomeScreen() {
                     {isGuest ? (humanPlayer?.name ?? 'Guest') : activeProfile.displayName}
                   </Text>
                   <Text style={styles.profileRating}>
-                    {isAuthenticated ? (playLinked ? 'Google + Play' : 'Google') : 'Guest'} · {settings.humanRating}
+                    {isAuthenticated
+                      ? sessionExpired
+                        ? 'Re-auth'
+                        : playLinked
+                          ? 'Google + Play'
+                          : 'Google'
+                      : 'Guest'}{' '}
+                    · {settings.humanRating}
                   </Text>
                 </View>
               )}

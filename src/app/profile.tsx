@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import React, { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -54,6 +54,7 @@ export default function ProfileScreen() {
     profiles,
     isGuest,
     isAuthenticated,
+    sessionExpired,
     authConfig,
     authBusy,
     authError,
@@ -73,8 +74,17 @@ export default function ProfileScreen() {
     requestGuestImport,
     resolveGuestImport,
     syncNow,
+    refreshProfile,
     deleteActiveAccount,
   } = useAuth();
+
+  useFocusEffect(
+    useCallback(() => {
+      if (isAuthenticated && authConfig.isBackendConfigured) {
+        refreshProfile().catch(() => {});
+      }
+    }, [authConfig.isBackendConfigured, isAuthenticated, refreshProfile]),
+  );
   const { settings, updatePlayerName } = useGameSettings();
   const { activeMatch } = useActiveMatch();
 
@@ -251,6 +261,25 @@ export default function ProfileScreen() {
             </View>
           ) : null}
 
+          {sessionExpired ? (
+            <View style={styles.errorBanner} accessibilityRole="alert">
+              <View style={styles.bannerTextWrap}>
+                <Text style={styles.errorTitle}>Session Expired — Not Syncing</Text>
+                <Text style={styles.errorBody}>
+                  Your Google session on this browser ended or was signed out. Games played here are
+                  only saved locally until you sign in again.
+                </Text>
+              </View>
+              <Pressable
+                onPress={handleGoogleSignIn}
+                disabled={authBusy}
+                style={styles.dismissBtn}
+              >
+                <Text style={styles.dismissBtnText}>Sign In</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           {statusNotice ? (
             <View style={styles.noticeBanner}>
               <Text style={styles.noticeText}>{statusNotice}</Text>
@@ -275,7 +304,9 @@ export default function ProfileScreen() {
                   <PlayerAvatar
                     avatarId={settings.humanAvatarId}
                     size={64}
-                    connectionStatus={isAuthenticated ? 'connected' : undefined}
+                    connectionStatus={
+                      isAuthenticated ? (sessionExpired ? 'reconnecting' : 'connected') : undefined
+                    }
                   />
                 )}
               </View>
@@ -285,18 +316,24 @@ export default function ProfileScreen() {
                   <View
                     style={[
                       styles.accountPill,
-                      isAuthenticated ? styles.accountPillGoogle : styles.accountPillGuest,
+                      isAuthenticated && !sessionExpired
+                        ? styles.accountPillGoogle
+                        : styles.accountPillGuest,
                     ]}
                   >
                     <Text
                       style={[
                         styles.accountPillText,
-                        isAuthenticated
+                        isAuthenticated && !sessionExpired
                           ? styles.accountPillTextGoogle
                           : styles.accountPillTextGuest,
                       ]}
                     >
-                      {isAuthenticated ? '✓ GOOGLE VERIFIED' : 'GUEST SESSION'}
+                      {isAuthenticated
+                        ? sessionExpired
+                          ? '⚠ SIGN IN TO SYNC'
+                          : '✓ GOOGLE VERIFIED'
+                        : 'GUEST SESSION'}
                     </Text>
                   </View>
                   {playAccount ? (

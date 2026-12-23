@@ -802,6 +802,16 @@ export function createAuthServer(config = {}) {
           return;
         }
         const includeState = urlObj.searchParams.get('includeState') === '1';
+        log.info('auth_session_active', 'Session verified', {
+          ...traceMeta,
+          context: {
+            includeState,
+            syncVersion: auth.userRecord.profile.syncVersion,
+            handsPlayed: auth.userRecord.profile.stats?.handsPlayed ?? 0,
+            hasSettings: Boolean(auth.userRecord.settings),
+            hasActiveMatch: Boolean(auth.userRecord.activeMatch),
+          },
+        });
         sendJson(
           res,
           200,
@@ -914,13 +924,37 @@ export function createAuthServer(config = {}) {
         }
 
         const now = nowFn();
+        let nextStats = current.stats;
+        let statsRegressionBlocked = false;
+        if (body.stats !== undefined) {
+          const incomingStats = sanitizeCareerStats(body.stats);
+          if (incomingStats.handsPlayed < current.stats.handsPlayed) {
+            // Prevent a stale browser tab or out-of-order PUT from wiping recorded hands back to 0
+            statsRegressionBlocked = true;
+            log.warn(
+              'stats_regression_blocked',
+              'Blocked stale PUT /api/profile that would decrease career handsPlayed',
+              {
+                ...traceMeta,
+                route: safePath,
+                context: {
+                  incomingHands: incomingStats.handsPlayed,
+                  serverHands: current.stats.handsPlayed,
+                  serverSyncVersion: current.syncVersion,
+                },
+              },
+            );
+          } else {
+            nextStats = incomingStats;
+          }
+        }
         const nextProfile = {
           ...current,
           displayName:
             body.displayName !== undefined
               ? sanitizeDisplayName(body.displayName, current.displayName)
               : current.displayName,
-          stats: body.stats !== undefined ? sanitizeCareerStats(body.stats) : current.stats,
+          stats: nextStats,
           lastActiveAt: now,
           syncVersion: current.syncVersion + 1,
         };
@@ -977,6 +1011,22 @@ export function createAuthServer(config = {}) {
           );
           return;
         }
+
+        log.info('profile_synced', 'Profile saved to store', {
+          ...traceMeta,
+          route: safePath,
+          context: {
+            syncVersion: nextProfile.syncVersion,
+            handsPlayed: nextProfile.stats.handsPlayed,
+            humanRating:
+              nextSettings && typeof nextSettings.humanRating === 'number'
+                ? nextSettings.humanRating
+                : null,
+            hasSettings: Boolean(nextSettings),
+            hasActiveMatch: Boolean(nextActiveMatch),
+            statsRegressionBlocked,
+          },
+        });
 
         sendJson(
           res,

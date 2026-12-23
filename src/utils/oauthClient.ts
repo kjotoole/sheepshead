@@ -334,9 +334,15 @@ export async function fetchBackendSession(opts?: {
   }
 }
 
-export async function fetchBackendProfile(): Promise<BackendProfileSnapshot | null> {
+export type BackendProfileFetchResult =
+  | { ok: true; snapshot: BackendProfileSnapshot }
+  | { ok: false; status: number; unauthorized: boolean };
+
+export async function fetchBackendProfileWithStatus(): Promise<BackendProfileFetchResult> {
   const config = getAuthRuntimeConfig();
-  if (!config.isBackendConfigured) return null;
+  if (!config.isBackendConfigured) {
+    return { ok: false, status: 0, unauthorized: false };
+  }
   try {
     const headers = await buildApiHeaders(false);
     const resp = await fetch(`${config.authApiUrl}/api/profile`, {
@@ -345,20 +351,32 @@ export async function fetchBackendProfile(): Promise<BackendProfileSnapshot | nu
       referrerPolicy: 'no-referrer',
       headers,
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, unauthorized: resp.status === 401 };
+    }
     const data = (await resp.json()) as Record<string, unknown>;
     const profile = validateUserProfile(data.profile);
-    if (!profile) return null;
+    if (!profile) {
+      return { ok: false, status: resp.status, unauthorized: false };
+    }
     return {
-      profile,
-      settings: data.settings ?? null,
-      activeMatch: data.activeMatch ?? null,
-      updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
-      syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
+      ok: true,
+      snapshot: {
+        profile,
+        settings: data.settings ?? null,
+        activeMatch: data.activeMatch ?? null,
+        updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
+        syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
+      },
     };
   } catch {
-    return null;
+    return { ok: false, status: 0, unauthorized: false };
   }
+}
+
+export async function fetchBackendProfile(): Promise<BackendProfileSnapshot | null> {
+  const res = await fetchBackendProfileWithStatus();
+  return res.ok ? res.snapshot : null;
 }
 
 export async function pushBackendProfile(payload: {
