@@ -301,7 +301,11 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
         room.gameState.pickerSeat === viewerSeat &&
         room.gameState.turnSeat === viewerSeat;
       const callableOptions = isCallingTurn
-        ? rulesMod.getCallableOptions(room.gameState, viewerSeat)
+        ? rulesMod.getCallableOptions(
+            room.gameState.hands[viewerSeat] || [],
+            room.gameState.rules,
+            room.gameState.buried || [],
+          )
         : undefined;
       viewerPrivate = online.buildOnlineViewerPrivate(
         room.gameState,
@@ -950,7 +954,11 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
         } else if (act.type === 'play-card') {
           dispatchable = { type: 'play-card', seat: viewerSeat, cardId: act.cardId };
         } else if (act.type === 'call') {
-          const allowedOptions = rulesMod.getCallableOptions(gs, viewerSeat);
+          const allowedOptions = rulesMod.getCallableOptions(
+            gs.hands[viewerSeat] || [],
+            gs.rules,
+            gs.buried || [],
+          );
           const matched = allowedOptions.find((opt) => {
             if (opt.type !== act.option.type) return false;
             if (opt.type === 'alone' || opt.type === 'call-jack-hearts') return true;

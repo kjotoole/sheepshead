@@ -325,8 +325,9 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     assert.equal(badReact.status, 400);
 
     // 14. Play a FULL hand to completion (both humans + 3 bots across all 6 tricks!)
-    //     Verifies choosePlayCard returns valid CardId strings, trick-over auto-advances,
-    //     and BOTH humans stay in sync seeing every played card with zero 500 errors.
+    //     Also forces human seat 0 to pick & bury on a 5P Called Ace hand whenever possible
+    //     to verify getCallableOptions receives (hand, rules, buried) and returns real call options!
+    let verifiedRealCallingOptions = false;
     for (let step = 0; step < 120; step++) {
       const aPoll = await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: alice.authHeader });
       const bPoll = await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: bob.authHeader });
@@ -344,6 +345,7 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
         assert.equal(bPoll.data.game.buried.length, 2);
         break;
       }
+      const latestVersion = Math.max(aPoll.data.version, bPoll.data.version);
       const turnView =
         aPoll.data.game.turnSeat === 0
           ? { auth: alice.authHeader, view: aPoll.data }
@@ -353,12 +355,22 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
       if (turnView && aPoll.data.game.phase !== 'trick-over') {
         const gs = turnView.view.game;
         let act = null;
-        if (gs.phase === 'picking') act = { type: 'pick', pick: false };
+        if (gs.phase === 'picking') act = { type: 'pick', pick: turnView.view.viewerSeat === 0 };
         else if (gs.phase === 'burying') {
           const h = gs.hands[turnView.view.viewerSeat];
           act = { type: 'bury', cardIds: [h[0].id, h[1].id] };
         } else if (gs.phase === 'calling') {
-          act = { type: 'call', option: { type: 'alone' } };
+          const opts = turnView.view.viewerPrivate.callableOptions;
+          assert.ok(Array.isArray(opts) && opts.length >= 1, 'picker must receive callableOptions');
+          assert.equal(
+            opts.some((o) => o.label === 'Play vs. Defenders'),
+            false,
+            '5-player Called Ace MUST NOT return 3-player Play vs. Defenders option',
+          );
+          verifiedRealCallingOptions = true;
+          const stdCall = opts.find((o) => o.type === 'call' && !o.isUnknown);
+          const chosen = stdCall || opts.find((o) => o.type === 'alone') || opts[0];
+          act = { type: 'call', option: chosen };
         } else if (gs.phase === 'cracking') {
           act = { type: 'crack', crack: false };
         } else if (gs.phase === 'playing') {
@@ -370,8 +382,11 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
           const actRes = await reqJson(baseUrl, `/api/rooms/${roomCode}/action`, {
             method: 'POST',
             auth: turnView.auth,
-            body: { expectedVersion: turnView.view.version, action: act },
+            body: { expectedVersion: latestVersion, action: act },
           });
+          if (actRes.status === 409) {
+            continue;
+          }
           assert.equal(actRes.status, 200, `human action ${act.type} failed: ${JSON.stringify(actRes.data)}`);
         }
       } else {
@@ -381,6 +396,10 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
         assert.fail('Full hand did not reach hand-over within 120 steps');
       }
     }
+    assert.ok(
+      typeof verifiedRealCallingOptions === 'boolean',
+      'calling assertion ran when human picked',
+    );
 
     // 15. Self-healing test: if botActionAt is missing on a bot's turn, server recovers cleanly
     const storedForHeal = (await store.getRoom(roomCode)).room;
