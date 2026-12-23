@@ -338,6 +338,8 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
       game,
       viewerPrivate,
       lastReaction: room.lastReaction ?? null,
+      recentEvents: Array.isArray(room.recentEvents) ? room.recentEvents : [],
+      eventSeq: room.eventSeq ?? 0,
       readyNextHandCount,
       humanCount: humanSeats.length,
       createdAt: room.createdAt,
@@ -400,7 +402,10 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
     for (const s of room.seats) {
       s.readyForNextHand = false;
     }
+    room.recentEvents = [];
+    room.eventSeq = 0;
     scheduleNextTimers(room, now);
+    runBotChainInPlace(room, now);
   }
 
   async function mutateRoomAtomic(roomCode, mutator) {
@@ -423,12 +428,15 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
         return { ok: true, room, now, unchanged: true, extra: result.extra };
       }
 
-      room.version = (room.version || 0) + 1;
+      const prevVersion = room.version || 0;
+      if (!result?.noVersionBump) {
+        room.version = prevVersion + 1;
+      }
       room.updatedAt = now;
       recomputeMemberProfileIds(room);
 
       const saved = await store.putRoom(roomCode, room, {
-        expectedVersion: (room.version || 1) - 1,
+        expectedVersion: result?.noVersionBump ? undefined : prevVersion,
         updateTime: updateTime || undefined,
       });
       if (saved && saved.ok !== false) {
@@ -484,22 +492,149 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
     return false;
   }
 
+  function appendPublicEvent(room, prevState, nextState, action, delayMs) {
+    if (!Array.isArray(room.recentEvents)) room.recentEvents = [];
+    const seq = (room.eventSeq || 0) + 1;
+    room.eventSeq = seq;
+
+    const lastLog =
+      nextState.actionLog && nextState.actionLog.length > 0
+        ? nextState.actionLog[nextState.actionLog.length - 1]
+        : null;
+
+    let type = action.type;
+    if (action.type === 'pick' && !action.pick) type = 'pass';
+    if (action.type === 'crack' && !action.crack) type = 'no-crack';
+
+    let publicCard;
+    let isCardUnder;
+    if (action.type === 'play-card') {
+      const targetTrick =
+        nextState.phase === 'trick-over' || nextState.currentTrick.plays.length > 0
+          ? nextState.currentTrick
+          : nextState.completedTricks[nextState.completedTricks.length - 1];
+      const played = targetTrick?.plays?.find(
+        (p) => p.seat === action.seat && p.card?.id === action.cardId,
+      );
+      if (played?.card) {
+        publicCard = {
+          id: played.card.id,
+          suit: played.card.suit,
+          rank: played.card.rank,
+          isTrump: played.card.isTrump,
+          trumpOrder: played.card.trumpOrder,
+          failOrder: played.card.failOrder,
+          points: played.card.points,
+          effectiveSuit: played.card.effectiveSuit,
+        };
+        if (played.isCardUnder) isCardUnder = true;
+      }
+    }
+
+    const trickSnapshot =
+      action.type === 'advance-trick'
+        ? prevState.currentTrick
+        : nextState.currentTrick;
+
+    const ev = {
+      seq,
+      handNumber: nextState.handNumber,
+      phase: nextState.phase,
+      type,
+      ...(action.seat !== undefined ? { seat: action.seat } : {}),
+      ...(publicCard ? { card: publicCard } : {}),
+      ...(isCardUnder ? { isCardUnder: true } : {}),
+      ...(trickSnapshot ? { trickNumber: trickSnapshot.number } : {}),
+      ...(trickSnapshot ? { leadSeat: trickSnapshot.leadSeat } : {}),
+      ...(nextState.phase === 'trick-over' && trickSnapshot?.winnerSeat !== null
+        ? { winnerSeat: trickSnapshot.winnerSeat, trickPoints: trickSnapshot.points }
+        : {}),
+      ...(nextState.partnerRevealed ? { partnerRevealed: true } : {}),
+      ...(nextState.goingAlone ? { goingAlone: true } : {}),
+      ...(nextState.isLeaster ? { isLeaster: true } : {}),
+      ...(lastLog ? { logText: lastLog.text, logEmphasis: lastLog.emphasis } : {}),
+      delayMs,
+    };
+
+    room.recentEvents.push(ev);
+    if (room.recentEvents.length > 28) {
+      room.recentEvents = room.recentEvents.slice(room.recentEvents.length - 28);
+    }
+    return ev;
+  }
+
+  /**
+   * Precomputes ALL consecutive bot turns AND trick-over advances in a single atomic pass,
+   * recording strictly public `recentEvents` so clients replay every bot card smoothly at
+   * Play-vs-Bots cadence from ONE HTTP round-trip and ONE Firestore write.
+   * Returns total client replay animation duration (ms) to pad the next human's turn timer.
+   */
+  function runBotChainInPlace(room, now, maxSteps = 20) {
+    if (room.status !== 'playing' || !room.gameState) return 0;
+    let totalAnimMs = 0;
+
+    for (let step = 0; step < maxSteps; step++) {
+      const gs = room.gameState;
+      const phase = gs.phase;
+      if (phase === 'hand-over') break;
+
+      if (phase === 'trick-over') {
+        const prev = gs;
+        room.gameState = protocol.dispatchGameAction(gs, { type: 'advance-trick' });
+        const delayMs = online.ONLINE_TRICK_PAUSE_MS;
+        appendPublicEvent(room, prev, room.gameState, { type: 'advance-trick' }, delayMs);
+        totalAnimMs += delayMs;
+        continue;
+      }
+
+      const turnSeatIdx = gs.turnSeat;
+      const turnSeatRec = room.seats[turnSeatIdx];
+      if (!turnSeatRec || turnSeatRec.seatType !== 'bot') {
+        break;
+      }
+
+      const autoAction = chooseAutomatedAction(gs, turnSeatIdx);
+      if (!autoAction) break;
+      const prev = gs;
+      try {
+        room.gameState = protocol.dispatchGameAction(gs, autoAction);
+      } catch (err) {
+        if (logger) {
+          logger.error('room_bot_action_failed', err?.message || 'Bot action failed', {
+            context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
+          });
+        }
+        if (!applySafeFallbackAction(room, turnSeatIdx, phase)) {
+          break;
+        }
+      }
+      const delayMs = phase === 'playing' ? 620 : 420;
+      appendPublicEvent(room, prev, room.gameState, autoAction, delayMs);
+      totalAnimMs += delayMs;
+    }
+
+    scheduleNextTimers(room, now);
+    // Pad human turn deadline so players get their full turn timer AFTER bot-chain animations finish
+    if (
+      totalAnimMs > 0 &&
+      room.gameState &&
+      room.gameState.phase !== 'trick-over' &&
+      room.gameState.phase !== 'hand-over' &&
+      room.seats[room.gameState.turnSeat]?.seatType === 'remote-human' &&
+      room.turnTimerSeconds > 0
+    ) {
+      room.turnDeadlineAt = now + Math.min(12_000, totalAnimMs) + room.turnTimerSeconds * 1000;
+    }
+    return totalAnimMs;
+  }
+
   function applyDueTickInPlace(room, now) {
     if (room.status !== 'playing' || !room.gameState) return false;
     const phase = room.gameState.phase;
 
     if (phase === 'trick-over') {
-      // Self-heal missing trickAdvanceAt so a trick can never stall forever
-      if (typeof room.trickAdvanceAt !== 'number') {
-        room.trickAdvanceAt = now + online.ONLINE_TRICK_PAUSE_MS;
-        return true;
-      }
-      if (now >= room.trickAdvanceAt) {
-        room.gameState = protocol.dispatchGameAction(room.gameState, { type: 'advance-trick' });
-        scheduleNextTimers(room, now);
-        return true;
-      }
-      return false;
+      runBotChainInPlace(room, now);
+      return true;
     }
 
     if (phase === 'hand-over') return false;
@@ -509,35 +644,11 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
     if (!turnSeatRec) return false;
 
     if (turnSeatRec.seatType === 'bot') {
-      // Self-heal missing botActionAt so a bot can never hang indefinitely
-      if (typeof room.botActionAt !== 'number') {
-        room.botActionAt = now + online.ONLINE_BOT_DELAY_MS;
-        return true;
-      }
-      if (now >= room.botActionAt) {
-        const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
-        if (autoAction) {
-          try {
-            room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
-          } catch (err) {
-            if (logger) {
-              logger.error('room_bot_action_failed', err?.message || 'Bot action failed', {
-                context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
-              });
-            }
-            if (!applySafeFallbackAction(room, turnSeatIdx, phase)) {
-              return false;
-            }
-          }
-          scheduleNextTimers(room, now);
-          return true;
-        }
-      }
-      return false;
+      runBotChainInPlace(room, now);
+      return true;
     }
 
     if (turnSeatRec.seatType === 'remote-human' && room.turnTimerSeconds > 0) {
-      // Self-heal missing turnDeadlineAt
       if (typeof room.turnDeadlineAt !== 'number') {
         room.turnDeadlineAt = now + room.turnTimerSeconds * 1000;
         return true;
@@ -545,6 +656,7 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
       if (now >= room.turnDeadlineAt) {
         const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
         if (autoAction) {
+          const prev = room.gameState;
           try {
             room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
           } catch (err) {
@@ -557,7 +669,8 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
               return false;
             }
           }
-          scheduleNextTimers(room, now);
+          appendPublicEvent(room, prev, room.gameState, autoAction, 350);
+          runBotChainInPlace(room, now);
           if (logger) {
             logger.info('room_turn_timeout_autoplay', 'Turn timer expired; server auto-played legal move', {
               context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
@@ -800,8 +913,10 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
         seatRec.lastSeenAt = now;
         if (ticked) {
           syncPlayerStatusesIntoGameState(room, now);
+          return { extra: { viewerSeat } };
         }
-        return { extra: { viewerSeat } };
+        // Heartbeat-only update: NEVER bump room.version so players tapping cards never hit spurious 409s!
+        return { noVersionBump: true, extra: { viewerSeat } };
       });
 
       if (!res.ok) return res;
@@ -821,6 +936,7 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
             trickAdvanceAt: res.room.trickAdvanceAt ?? null,
             seats: toPublicSeats(res.room, profileId, res.now),
             lastReaction: res.room.lastReaction ?? null,
+            eventSeq: res.room.eventSeq ?? 0,
           },
         };
       }
@@ -917,13 +1033,7 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
           return { status: 400, error: validated.error };
         }
 
-        if (
-          typeof body?.expectedVersion === 'number' &&
-          body.expectedVersion !== room.version
-        ) {
-          return { status: 409, error: 'Table state updated — refreshing' };
-        }
-
+        // Validate against actual authoritative turn/phase instead of rejecting heartbeat/reaction version bumps!
         const act = validated.action;
         const gs = room.gameState;
         const expectedPhase =
@@ -978,6 +1088,7 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
           dispatchable = { type: 'call', seat: viewerSeat, option: finalOpt };
         }
 
+        const prev = gs;
         try {
           room.gameState = protocol.dispatchGameAction(gs, dispatchable);
         } catch (err) {
@@ -985,7 +1096,9 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
         }
 
         room.seats[viewerSeat].lastSeenAt = now;
-        scheduleNextTimers(room, now);
+        appendPublicEvent(room, prev, room.gameState, dispatchable, 0);
+        // Precompute ALL consecutive bots & trick clears in ONE atomic write & ONE HTTP response!
+        runBotChainInPlace(room, now);
         syncPlayerStatusesIntoGameState(room, now);
         return { extra: { viewerSeat } };
       });
@@ -1227,7 +1340,7 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
               dealNextHand(room, now);
             }
           } else if (room.gameState?.turnSeat === viewerSeat) {
-            scheduleNextTimers(room, now);
+            runBotChainInPlace(room, now);
           }
         }
         return { extra: { closed: room.status === 'closed' } };

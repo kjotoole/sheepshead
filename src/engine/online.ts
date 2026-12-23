@@ -75,6 +75,31 @@ export interface OnlineReactionEvent {
   createdAt: number;
 }
 
+/**
+ * Strictly public, zero-hidden-information event emitted for each authoritative
+ * step inside a batched bot chain so clients can replay bot turns & trick clears
+ * smoothly at Play-vs-Bots cadence from a SINGLE server round-trip.
+ */
+export interface OnlineActionEvent {
+  seq: number;
+  handNumber: number;
+  phase: GameState['phase'];
+  type: 'pick' | 'pass' | 'bury' | 'call' | 'crack' | 'no-crack' | 'play-card' | 'advance-trick';
+  seat?: number;
+  card?: Card;
+  isCardUnder?: boolean;
+  trickNumber?: number;
+  leadSeat?: number;
+  winnerSeat?: number | null;
+  trickPoints?: number;
+  partnerRevealed?: boolean;
+  goingAlone?: boolean;
+  isLeaster?: boolean;
+  logText?: string;
+  logEmphasis?: 'normal' | 'highlight' | 'warn';
+  delayMs: number;
+}
+
 export interface OnlineSeatSummary {
   seat: number;
   occupied: boolean;
@@ -154,6 +179,8 @@ export interface OnlineRoomView {
   game: SanitizedOnlineGameState | null;
   viewerPrivate: OnlineViewerPrivate | null;
   lastReaction: OnlineReactionEvent | null;
+  recentEvents?: OnlineActionEvent[];
+  eventSeq?: number;
   readyNextHandCount: number;
   humanCount: number;
   createdAt: number;
@@ -171,6 +198,7 @@ export interface OnlineRoomPollUnchanged {
   trickAdvanceAt: number | null;
   seats: OnlineSeatSummary[];
   lastReaction: OnlineReactionEvent | null;
+  eventSeq?: number;
 }
 
 export type ClientOnlineAction =

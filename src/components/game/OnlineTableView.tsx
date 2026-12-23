@@ -35,6 +35,7 @@ import {
   ONLINE_REACTIONS,
   OnlineReactionEvent,
   OnlineReactionId,
+  OnlineActionEvent,
   OnlineRoomView,
 } from '../../engine/online';
 import { getPlayerHandSlots } from '../../engine/protocol';
@@ -45,7 +46,7 @@ import {
   getSeatRoleIndicator,
   togglePartnerSuspect,
 } from '../../engine/tableRoles';
-import { CallOption, CardId } from '../../engine/types';
+import { CallOption, Card, CardId, PlayedCard } from '../../engine/types';
 import { useAuth } from '../../state/AuthContext';
 import { useGameSettings } from '../../state/GameSettingsContext';
 import { THEME } from '../../theme/colors';
@@ -70,6 +71,145 @@ import { RoleBadge } from './RoleBadge';
 
 interface OnlineTableViewProps {
   roomCode: string;
+}
+
+interface ReplayFrame {
+  trickNumber: number;
+  plays: PlayedCard[];
+  phase: 'picking' | 'burying' | 'calling' | 'cracking' | 'playing' | 'trick-over';
+  winnerSeat: number | null;
+  trickPoints: number;
+  activeSeat: number | null;
+  logText?: string;
+  logEmphasis?: 'normal' | 'highlight' | 'warn';
+  durationMs: number;
+  sound?: 'play' | 'trumpSlam' | 'sweep' | 'bury' | 'select';
+}
+
+interface OptimisticPlay {
+  cardId: CardId;
+  card: Card;
+  seat: number;
+  trickNumber: number;
+}
+
+function buildReplayFrames(
+  events: OnlineActionEvent[],
+  baseTrickNumber: number,
+  basePlays: PlayedCard[],
+  basePhase: string,
+  baseWinnerSeat: number | null,
+  viewerSeat: number,
+): ReplayFrame[] {
+  const frames: ReplayFrame[] = [];
+  let curTrickNum = baseTrickNumber;
+  let curPlays = [...basePlays];
+  let curPhase: ReplayFrame['phase'] =
+    basePhase === 'trick-over'
+      ? 'trick-over'
+      : basePhase === 'picking' ||
+          basePhase === 'burying' ||
+          basePhase === 'calling' ||
+          basePhase === 'cracking'
+        ? basePhase
+        : 'playing';
+  let curWinner: number | null = baseWinnerSeat;
+  let curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
+
+  for (const ev of events) {
+    const isSelf = ev.seat === viewerSeat;
+
+    if (ev.type === 'play-card' && ev.card && typeof ev.seat === 'number') {
+      const evTrickNum = ev.trickNumber ?? curTrickNum;
+      if (evTrickNum !== curTrickNum) {
+        curTrickNum = evTrickNum;
+        curPlays = [];
+        curWinner = null;
+        curPhase = 'playing';
+      }
+      if (!curPlays.some((p) => p.seat === ev.seat && p.card.id === ev.card!.id)) {
+        curPlays = [
+          ...curPlays,
+          {
+            seat: ev.seat,
+            card: ev.card,
+            ...(ev.isCardUnder ? { isCardUnder: true } : {}),
+          },
+        ];
+      }
+      curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
+      if (ev.phase === 'trick-over') {
+        curPhase = 'trick-over';
+        curWinner = ev.winnerSeat ?? null;
+      } else {
+        curPhase = 'playing';
+        curWinner = null;
+      }
+      if (!isSelf && ev.delayMs > 0) {
+        const isBigTrump = ev.card.isTrump && ev.card.trumpOrder >= 11;
+        frames.push({
+          trickNumber: curTrickNum,
+          plays: curPlays,
+          phase: curPhase,
+          winnerSeat: curWinner,
+          trickPoints: ev.trickPoints ?? curPoints,
+          activeSeat: ev.seat,
+          logText: ev.logText,
+          logEmphasis: ev.logEmphasis,
+          durationMs: ev.delayMs,
+          sound: isBigTrump ? 'trumpSlam' : 'play',
+        });
+      }
+      continue;
+    }
+
+    if (ev.type === 'advance-trick') {
+      if (curPlays.length > 0 && ev.delayMs > 0) {
+        frames.push({
+          trickNumber: ev.trickNumber ?? curTrickNum,
+          plays: curPlays,
+          phase: 'trick-over',
+          winnerSeat: curWinner,
+          trickPoints: curPoints,
+          activeSeat: null,
+          logText: ev.logText,
+          logEmphasis: ev.logEmphasis,
+          durationMs: ev.delayMs,
+          sound: 'sweep',
+        });
+      }
+      curTrickNum = (ev.trickNumber ?? curTrickNum) + 1;
+      curPlays = [];
+      curPhase = 'playing';
+      curWinner = null;
+      curPoints = 0;
+      continue;
+    }
+
+    if (!isSelf && ev.delayMs > 0) {
+      curPhase =
+        ev.phase === 'picking' ||
+        ev.phase === 'burying' ||
+        ev.phase === 'calling' ||
+        ev.phase === 'cracking'
+          ? ev.phase
+          : curPhase;
+      frames.push({
+        trickNumber: ev.trickNumber ?? curTrickNum,
+        plays: curPlays,
+        phase: curPhase,
+        winnerSeat: curWinner,
+        trickPoints: curPoints,
+        activeSeat: ev.seat ?? null,
+        logText: ev.logText,
+        logEmphasis: ev.logEmphasis,
+        durationMs: ev.delayMs,
+        sound: ev.type === 'bury' ? 'bury' : 'select',
+      });
+    }
+  }
+
+  return frames;
 }
 
 function isAppVisible(): boolean {
@@ -97,8 +237,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [loading, setLoading] = useState(true);
   const [connStatus, setConnStatus] = useState<'live' | 'reconnecting'>('live');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [optimisticPlay, setOptimisticPlay] = useState<OptimisticPlay | null>(null);
+  const [replayFrame, setReplayFrame] = useState<ReplayFrame | null>(null);
 
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
@@ -116,6 +259,16 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const versionRef = useRef<number | undefined>(undefined);
   const phaseRef = useRef<string | null>(null);
   const lastSeenReactionIdRef = useRef<string | null>(null);
+  const lastSeenEventSeqRef = useRef<number | null>(null);
+  const lastHandNumberRef = useRef<number>(0);
+  const replaySnapshotRef = useRef<{
+    trickNumber: number;
+    plays: PlayedCard[];
+    phase: string;
+    winnerSeat: number | null;
+  }>({ trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null });
+  const replayQueueRef = useRef<ReplayFrame[]>([]);
+  const replayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSoundKeyRef = useRef<string>('');
   const recordedHandRef = useRef<number>(0);
   const suspectHandRef = useRef<number>(0);
@@ -124,11 +277,52 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const pollInFlightRef = useRef(false);
   const failCountRef = useRef(0);
 
+  const stopReplay = useCallback(() => {
+    if (replayTimerRef.current) {
+      clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
+    replayQueueRef.current = [];
+    if (mountedRef.current) setReplayFrame(null);
+  }, []);
+
+  const pumpReplayQueueRef = useRef<() => void>(() => {});
+  const pumpReplayQueue = useCallback(() => {
+    if (!mountedRef.current) return;
+    if (replayTimerRef.current) return;
+    const nextFrame = replayQueueRef.current.shift();
+    if (!nextFrame) {
+      setReplayFrame(null);
+      return;
+    }
+    setReplayFrame(nextFrame);
+    if (nextFrame.sound === 'sweep') {
+      playSound('sweep', { volumeScale: 0.65 });
+    } else if (nextFrame.sound === 'trumpSlam') {
+      playSound('trumpSlam');
+    } else if (nextFrame.sound === 'play') {
+      playSound('play', { pitchJitter: 0.05 });
+    } else if (nextFrame.sound === 'bury') {
+      playSound('bury');
+    } else if (nextFrame.sound === 'select') {
+      playSound('select', { pitchJitter: 0.05, volumeScale: 0.55 });
+    }
+    replayTimerRef.current = setTimeout(() => {
+      replayTimerRef.current = null;
+      pumpReplayQueueRef.current();
+    }, nextFrame.durationMs);
+  }, []);
+
+  useEffect(() => {
+    pumpReplayQueueRef.current = pumpReplayQueue;
+  }, [pumpReplayQueue]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
     };
   }, []);
 
@@ -150,8 +344,15 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     }, 2800);
   }, []);
 
+  const flashInfo = useCallback((msg: string) => {
+    setInfoNotice(msg);
+    setTimeout(() => {
+      if (mountedRef.current) setInfoNotice((prev) => (prev === msg ? null : prev));
+    }, 2200);
+  }, []);
+
   const applyRoomUpdate = useCallback(
-    (next: OnlineRoomView) => {
+    (next: OnlineRoomView, options?: { fromLocalAction?: boolean }) => {
       if (versionRef.current !== undefined && next.version < versionRef.current) {
         return;
       }
@@ -160,6 +361,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       failCountRef.current = 0;
       setServerOffsetMs(next.serverNow - Date.now());
       setRoom(next);
+      setOptimisticPlay(null);
       setLoading(false);
       setConnStatus('live');
       setFatalError(null);
@@ -168,12 +370,28 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       }
 
       if (next.status === 'waiting') {
+        stopReplay();
         router.replace(`/room?code=${encodeURIComponent(roomCode)}`);
         return;
       }
 
       const gs = next.game;
       if (!gs) return;
+
+      const isInitialLoad = lastSeenEventSeqRef.current === null;
+      const isNewHand = lastHandNumberRef.current !== 0 && gs.handNumber !== lastHandNumberRef.current;
+
+      if (isNewHand) {
+        lastSeenEventSeqRef.current = 0;
+        replaySnapshotRef.current = {
+          trickNumber: 1,
+          plays: [],
+          phase: 'picking',
+          winnerSeat: null,
+        };
+        stopReplay();
+      }
+      lastHandNumberRef.current = gs.handNumber;
 
       if (gs.handNumber !== suspectHandRef.current) {
         suspectHandRef.current = gs.handNumber;
@@ -184,11 +402,49 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         playSound('shuffle', { volumeScale: 0.7 });
       }
 
+      const events = Array.isArray(next.recentEvents) ? next.recentEvents : [];
+      const eventSeq = next.eventSeq ?? (events.length > 0 ? events[events.length - 1].seq : 0);
+
+      let enqueuedReplay = false;
+      if (isInitialLoad) {
+        lastSeenEventSeqRef.current = eventSeq;
+      } else {
+        const lastSeq = lastSeenEventSeqRef.current ?? 0;
+        const freshEvents = events.filter((ev) => ev.seq > lastSeq && ev.handNumber === gs.handNumber);
+        if (freshEvents.length > 0) {
+          const snap = replaySnapshotRef.current;
+          const frames = buildReplayFrames(
+            freshEvents,
+            snap.trickNumber,
+            snap.plays,
+            snap.phase,
+            snap.winnerSeat,
+            next.viewerSeat,
+          );
+          if (frames.length > 0) {
+            replayQueueRef.current.push(...frames);
+            pumpReplayQueue();
+            enqueuedReplay = true;
+          }
+          lastSeenEventSeqRef.current = Math.max(lastSeq, eventSeq);
+        } else if (eventSeq > lastSeq) {
+          lastSeenEventSeqRef.current = eventSeq;
+        }
+      }
+
+      // Update baseline snapshot to the latest authoritative state for the NEXT delta
+      replaySnapshotRef.current = {
+        trickNumber: gs.currentTrick.number,
+        plays: gs.currentTrick.plays,
+        phase: gs.phase,
+        winnerSeat: gs.currentTrick.winnerSeat,
+      };
+
       const soundKey = `${gs.handNumber}-${gs.phase}-${gs.completedTricks.length}-${gs.currentTrick.plays.length}`;
       if (soundKey !== lastSoundKeyRef.current) {
         const prevKey = lastSoundKeyRef.current;
         lastSoundKeyRef.current = soundKey;
-        if (prevKey) {
+        if (prevKey && !enqueuedReplay && !options?.fromLocalAction) {
           if (gs.phase === 'trick-over') {
             playSound('sweep', { volumeScale: 0.65 });
           } else if (gs.phase === 'playing' && gs.currentTrick.plays.length > 0) {
@@ -224,7 +480,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         });
       }
     },
-    [roomCode, showReaction, recordHumanHandResult, recordProfileHandResult],
+    [roomCode, showReaction, stopReplay, pumpReplayQueue, recordHumanHandResult, recordProfileHandResult],
   );
 
   const pollOnceRef = useRef<() => void>(() => {});
@@ -354,11 +610,19 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       setActionBusy(true);
       setErrorBanner(null);
       const res = await submitOnlineAction(room.roomCode, action, versionRef.current ?? room.version);
+      if (res.ok && res.data) {
+        // Note: action responses already return the full next OnlineRoomView
+      }
       if (!res.ok && allowRetry && (res.status === 0 || res.status === 409)) {
+        setOptimisticPlay(null);
         if (res.room) {
           applyRoomUpdate(res.room);
           setActionBusy(false);
-          flashError(res.error);
+          if (res.status === 409) {
+            flashInfo('Table synced');
+          } else {
+            flashError(res.error);
+          }
           return;
         }
         const refreshed = await fetchOnlineRoomState(room.roomCode);
@@ -374,27 +638,37 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             setSelectedBuryIds([]);
             setPendingUnknownOption(null);
             setSelectedUnderCardId(null);
-            applyRoomUpdate(retry.data);
+            applyRoomUpdate(retry.data, { fromLocalAction: true });
             scheduleNextPoll(retry.data.nextTickAt, retry.data.serverNow, retry.data.game?.phase ?? null);
             return;
           }
-          flashError(retry.error);
+          if (retry.status === 409) {
+            if (retry.room) applyRoomUpdate(retry.room);
+            flashInfo('Table synced');
+          } else {
+            flashError(retry.error);
+          }
           return;
         }
       }
       setActionBusy(false);
       if (!res.ok) {
+        setOptimisticPlay(null);
         if (res.room) applyRoomUpdate(res.room);
-        flashError(res.error);
+        if (res.status === 409) {
+          flashInfo('Table synced');
+        } else {
+          flashError(res.error);
+        }
         return;
       }
       setSelectedBuryIds([]);
       setPendingUnknownOption(null);
       setSelectedUnderCardId(null);
-      applyRoomUpdate(res.data);
+      applyRoomUpdate(res.data, { fromLocalAction: true });
       scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, res.data.game?.phase ?? null);
     },
-    [room, actionBusy, applyRoomUpdate, flashError, scheduleNextPoll],
+    [room, actionBusy, applyRoomUpdate, flashError, flashInfo, scheduleNextPoll],
   );
 
   const handleToggleBuryCard = (cardId: CardId) => {
@@ -454,12 +728,26 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       return;
     }
 
-    if (gs.phase === 'playing' && isMyTurn) {
+    if (gs.phase === 'playing' && isMyTurn && !replayFrame) {
       const legalSet = new Set(room.viewerPrivate?.legalPlayIds ?? []);
       if (!legalSet.has(cardId)) {
         const reason = room.viewerPrivate?.illegalPlayReasons?.[cardId];
         flashError(reason || 'You cannot play that card right now.');
         return;
+      }
+      const playedCard = (gs.hands[room.viewerSeat] ?? []).find((c) => c.id === cardId);
+      if (playedCard) {
+        setOptimisticPlay({
+          cardId,
+          card: playedCard,
+          seat: room.viewerSeat,
+          trickNumber: gs.currentTrick.number,
+        });
+        if (playedCard.isTrump && playedCard.trumpOrder >= 11) {
+          playSound('trumpSlam');
+        } else {
+          playSound('play', { pitchJitter: 0.05 });
+        }
       }
       triggerLightHaptic();
       sendAction({ type: 'play-card', cardId });
@@ -713,14 +1001,53 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     );
   }
 
+  const isReplaying = replayFrame !== null;
+  const displayPhase = replayFrame ? replayFrame.phase : gs.phase;
+  const activeOptimistic =
+    !replayFrame &&
+    optimisticPlay &&
+    optimisticPlay.trickNumber === gs.currentTrick.number &&
+    !gs.currentTrick.plays.some((p) => p.seat === optimisticPlay.seat && p.card.id === optimisticPlay.cardId)
+      ? optimisticPlay
+      : null;
+
   const isMyTurn =
-    gs.turnSeat === viewerSeat && gs.phase !== 'trick-over' && gs.phase !== 'hand-over';
+    !isReplaying &&
+    !activeOptimistic &&
+    gs.turnSeat === viewerSeat &&
+    gs.phase !== 'trick-over' &&
+    gs.phase !== 'hand-over';
   const legalPlaySet = new Set(room.viewerPrivate?.legalPlayIds ?? []);
   const callOptions = room.viewerPrivate?.callableOptions ?? [];
   const totalTricks = gs.rules.playerCount === 5 ? 6 : 10;
-  const currentTrickNum =
-    gs.phase === 'hand-over' ? totalTricks : Math.min(totalTricks, gs.completedTricks.length + 1);
-  const currentWinningPlay = getTrickWinningPlay(gs.currentTrick);
+  const currentTrickNum = replayFrame
+    ? replayFrame.trickNumber
+    : gs.phase === 'hand-over'
+      ? totalTricks
+      : Math.min(totalTricks, gs.completedTricks.length + 1);
+  const displayPlays = replayFrame
+    ? replayFrame.plays
+    : activeOptimistic
+      ? [
+          ...gs.currentTrick.plays,
+          { seat: activeOptimistic.seat, card: activeOptimistic.card },
+        ]
+      : gs.currentTrick.plays;
+  const displayTrickPoints = replayFrame
+    ? replayFrame.trickPoints
+    : activeOptimistic
+      ? gs.currentTrick.points + activeOptimistic.card.points
+      : gs.currentTrick.points;
+  const currentWinningPlay = replayFrame
+    ? replayFrame.winnerSeat !== null
+      ? displayPlays.find((p) => p.seat === replayFrame.winnerSeat) ?? null
+      : null
+    : getTrickWinningPlay(gs.currentTrick);
+  const displayActiveSeat = replayFrame
+    ? replayFrame.activeSeat
+    : activeOptimistic
+      ? null
+      : gs.turnSeat;
   const serverNowEst = clockNow + serverOffsetMs;
   const turnSecondsLeft =
     room.turnDeadlineAt && gs.phase !== 'trick-over' && gs.phase !== 'hand-over'
@@ -774,14 +1101,16 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 ? 'J♦'
                 : `${gs.rules.playerCount}P`;
 
-  const lastLog = gs.actionLog[gs.actionLog.length - 1];
+  const lastLog = replayFrame?.logText
+    ? { text: replayFrame.logText, emphasis: replayFrame.logEmphasis }
+    : gs.actionLog[gs.actionLog.length - 1];
   const lastTrick = gs.completedTricks.length > 0 ? gs.completedTricks[gs.completedTricks.length - 1] : null;
   const canToggleSuspects = canUsePartnerSuspects(gs, viewerSeat);
   const suspectSet = new Set(suspectSeats);
   const isHost = viewerSeat === room.hostSeat;
   const mySeatSummary = room.seats[viewerSeat];
   const reactionDef = activeReaction ? getReactionById(activeReaction.reactionId) : undefined;
-  const isTrickPhase = gs.phase === 'playing' || gs.phase === 'trick-over';
+  const isTrickPhase = displayPhase === 'playing' || displayPhase === 'trick-over';
   const activePendingUnknown =
     gs.phase === 'calling' && isMyTurn && pendingUnknownOption?.type === 'call'
       ? pendingUnknownOption
@@ -789,7 +1118,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const renderTrickCard = (play: (typeof gs.currentTrick.plays)[number]) => {
     const isWinner =
-      gs.phase === 'trick-over' &&
+      displayPhase === 'trick-over' &&
       currentWinningPlay?.seat === play.seat &&
       currentWinningPlay?.card.id === play.card.id;
     const role = getSeatRoleIndicator(gs, viewerSeat, play.seat, suspectSet);
@@ -1005,7 +1334,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 compact={!isMobile && !isWide}
                 width={oppWidth}
                 cardsLeftOverride={gs.handCounts[seat]}
-                isThinking={!isMyTurn && gs.turnSeat === seat && p.seatType === 'bot' && isTrickPhase}
+                isThinking={!isMyTurn && displayActiveSeat === seat && p.seatType === 'bot' && isTrickPhase}
                 isPartnerSuspect={isSuspect}
                 canToggleSuspect={canMarkSeatAsSuspect(gs, viewerSeat, seat)}
                 onToggleSuspect={(targetSeat) => {
@@ -1032,7 +1361,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 isShort && styles.feltOvalShort,
                 isMobile && styles.feltOvalMobile,
                 isLandscapeShort && styles.feltOvalLandscape,
-                gs.phase === 'trick-over' && styles.feltOvalTrickOver,
+                displayPhase === 'trick-over' && styles.feltOvalTrickOver,
                 { height: feltOvalFixedHeight },
               ]}
             >
@@ -1045,7 +1374,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               )}
 
               {/* Phase: Picking -> Show Real Face-Down Blind Cards */}
-              {gs.phase === 'picking' && (
+              {displayPhase === 'picking' && (
                 <View style={styles.blindBox}>
                   <Text style={styles.feltLabel}>THE BLIND ({gs.blindCount} CARDS)</Text>
                   <View style={styles.blindCards}>
@@ -1055,22 +1384,22 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                   <Text style={styles.feltSub} numberOfLines={2}>
                     {isMyTurn
                       ? 'Your turn: Pick up the blind or Pass?'
-                      : `Waiting on ${objectName(gs.players[gs.turnSeat]?.name ?? 'player')}...`}
+                      : `Waiting on ${objectName(gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player')}...`}
                   </Text>
                 </View>
               )}
 
               {/* Phase: Burying / Calling / Cracking -> Exact Play vs. Bots guidance */}
-              {(gs.phase === 'burying' || gs.phase === 'calling' || gs.phase === 'cracking') && (
+              {(displayPhase === 'burying' || displayPhase === 'calling' || displayPhase === 'cracking') && (
                 <View style={styles.blindBox}>
                   <Text style={styles.feltLabel}>
-                    {gs.phase === 'burying'
+                    {displayPhase === 'burying'
                       ? 'BURY 2 CARDS'
-                      : gs.phase === 'calling'
+                      : displayPhase === 'calling'
                         ? 'PARTNER CALL'
                         : 'CRACKING STAKES'}
                   </Text>
-                  {gs.phase === 'burying' && isMyTurn && (
+                  {displayPhase === 'burying' && isMyTurn && (
                     <View style={styles.buryPreviewRow}>
                       {selectedBuryCards.map((c) => (
                         <View key={c.id} style={styles.buryCardChip}>
@@ -1138,7 +1467,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               )}
 
               {/* Phase: Playing / Trick Over / Hand Over -> Exact Trick Arena */}
-              {(isTrickPhase || gs.phase === 'hand-over') && (
+              {(isTrickPhase || displayPhase === 'hand-over') && (
                 <View style={styles.trickBox}>
                   <View
                     style={[
@@ -1152,7 +1481,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                     </Text>
                     <View style={[styles.trickPtsPill, isMobile && styles.headerPillCompact]}>
                       <Text style={styles.trickPtsText}>
-                        {gs.currentTrick.points} pts
+                        {displayTrickPoints} pts
                       </Text>
                     </View>
                     <Text style={styles.roomCodeChip}>
@@ -1177,24 +1506,26 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                       { height: trickCardsAreaHeight },
                     ]}
                   >
-                    {gs.currentTrick.plays.length === 0 ? (
+                    {displayPlays.length === 0 ? (
                       <Text style={styles.feltSub}>
-                        {gs.phase === 'hand-over'
+                        {displayPhase === 'hand-over'
                           ? 'Hand complete'
                           : isMyTurn
                             ? 'Your lead — tap a highlighted card!'
-                            : gs.players[gs.turnSeat]?.seatType === 'bot'
-                              ? `${gs.players[gs.turnSeat]?.name ?? 'Bot'} is thinking…`
-                              : `Waiting on ${objectName(gs.players[gs.turnSeat]?.name ?? 'player')}…`}
+                            : activeOptimistic
+                              ? 'Playing…'
+                              : gs.players[displayActiveSeat ?? gs.turnSeat]?.seatType === 'bot'
+                                ? `${gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'Bot'} is thinking…`
+                                : `Waiting on ${objectName(gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player')}…`}
                       </Text>
                     ) : useTwoRowTrick ? (
                       <View style={styles.trickTwoRowWrap}>
                         <View style={styles.trickTwoRowLine}>
-                          {gs.currentTrick.plays.slice(0, 3).map(renderTrickCard)}
+                          {displayPlays.slice(0, 3).map(renderTrickCard)}
                         </View>
-                        {gs.currentTrick.plays.length > 3 && (
+                        {displayPlays.length > 3 && (
                           <View style={styles.trickTwoRowLine}>
-                            {gs.currentTrick.plays.slice(3).map(renderTrickCard)}
+                            {displayPlays.slice(3).map(renderTrickCard)}
                           </View>
                         )}
                       </View>
@@ -1206,30 +1537,32 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                           styles.trickCardsNoWrap,
                         ]}
                       >
-                        {gs.currentTrick.plays.map(renderTrickCard)}
+                        {displayPlays.map(renderTrickCard)}
                       </View>
                     )}
                   </View>
 
                   <View style={[styles.trickFooterSlot, { height: trickFooterHeight }]}>
-                    {gs.phase === 'trick-over' && currentWinningPlay ? (
+                    {displayPhase === 'trick-over' && currentWinningPlay ? (
                       <View style={styles.tapAdvanceBtn}>
                         <Text style={styles.tapAdvanceText}>
                           {currentWinningPlay.seat === viewerSeat
                             ? 'You won'
                             : `${gs.players[currentWinningPlay.seat]?.name} won`}{' '}
-                          (+{gs.currentTrick.points} pts) · Auto-advancing…
+                          (+{displayTrickPoints} pts) · Next trick…
                         </Text>
                       </View>
                     ) : (
                       <Text style={[styles.turnStatusText, isMyTurn && styles.turnStatusActive]}>
                         {isMyTurn
                           ? 'YOUR TURN — tap a highlighted card'
-                          : gs.phase === 'hand-over'
+                          : displayPhase === 'hand-over'
                             ? 'Scores updated'
-                            : gs.players[gs.turnSeat]?.seatType === 'bot'
-                              ? `${gs.players[gs.turnSeat]?.name ?? 'Bot'} is thinking…`
-                              : `Waiting for ${gs.players[gs.turnSeat]?.name ?? 'player'}…`}
+                            : activeOptimistic
+                              ? 'Sending move…'
+                              : gs.players[displayActiveSeat ?? gs.turnSeat]?.seatType === 'bot'
+                                ? `${gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'Bot'} is playing…`
+                                : `Waiting for ${gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player'}…`}
                       </Text>
                     )}
                   </View>
@@ -1260,6 +1593,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         {errorBanner && (
           <View style={styles.errorToast}>
             <Text style={styles.errorToastText}>{errorBanner}</Text>
+          </View>
+        )}
+
+        {!errorBanner && infoNotice && (
+          <View style={styles.infoToast}>
+            <Text style={styles.infoToastText}>{infoNotice}</Text>
           </View>
         )}
 
@@ -1435,7 +1774,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 ]}
               >
                 {rowSlots.map((slot, idx) => {
-                  if (slot.played) {
+                  const isOptimisticallyPlayed = activeOptimistic?.cardId === slot.card.id;
+                  if (slot.played || isOptimisticallyPlayed) {
                     return (
                       <View
                         key={slot.card.id}
@@ -1491,8 +1831,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         </View>
       </View>
 
-      {/* Hand-Over Result Modal (Online Ready-Sync) */}
-      <Modal visible={gs.phase === 'hand-over' && Boolean(gs.lastHandResult)} transparent animationType="fade">
+      {/* Hand-Over Result Modal (Online Ready-Sync; waits for final trick replay!) */}
+      <Modal
+        visible={gs.phase === 'hand-over' && !isReplaying && Boolean(gs.lastHandResult)}
+        transparent
+        animationType="fade"
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.resultSheet}>
             <Text style={styles.resultKicker}>
@@ -1978,6 +2322,17 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   errorToastText: { color: '#FCA5A5', fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  infoToast: {
+    alignSelf: 'center',
+    marginVertical: 4,
+    backgroundColor: 'rgba(24, 24, 21, 0.85)',
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  infoToastText: { color: THEME.textSecondary, fontSize: 11.5, fontWeight: '700', textAlign: 'center' },
   actionDock: {
     flexDirection: 'row',
     justifyContent: 'center',
