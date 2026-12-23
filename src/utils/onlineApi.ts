@@ -80,12 +80,15 @@ async function apiRequest<T>(
     };
   }
   const method = options.method ?? 'GET';
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
   try {
     const headers = await buildHeaders(options.body !== undefined);
     const resp = await fetch(`${base}${path}`, {
       method,
       headers,
       credentials: getCredentials(),
+      ...(controller ? { signal: controller.signal } : {}),
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });
     const json = await resp.json().catch(() => null);
@@ -107,6 +110,8 @@ async function apiRequest<T>(
       status: 0,
       error: 'Unable to reach the game server. Check your connection.',
     };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 

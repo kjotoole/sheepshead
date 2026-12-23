@@ -145,6 +145,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const applyRoomUpdate = useCallback(
     (next: OnlineRoomView) => {
+      // Strictly monotonic version guard: never let a stale in-flight poll overwrite newer state
+      if (versionRef.current !== undefined && next.version < versionRef.current) {
+        return;
+      }
       versionRef.current = next.version;
       phaseRef.current = next.game?.phase ?? null;
       failCountRef.current = 0;
@@ -270,6 +274,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     failCountRef.current = 0;
     setConnStatus('live');
     if ('unchanged' in res.data && res.data.unchanged) {
+      if (versionRef.current !== undefined && res.data.version < versionRef.current) {
+        scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, phaseRef.current);
+        return;
+      }
       setServerOffsetMs(res.data.serverNow - Date.now());
       if (res.data.lastReaction) showReaction(res.data.lastReaction);
       setRoom((prev) =>
@@ -923,10 +931,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             ) : (
               <Text style={[styles.turnStatusText, isMyTurn && styles.turnStatusActive]}>
                 {isMyTurn
-                  ? 'YOUR TURN'
+                  ? gs.phase === 'playing'
+                    ? 'YOUR TURN — tap a highlighted card'
+                    : 'YOUR TURN'
                   : gs.phase === 'hand-over'
                     ? 'Scores updated'
-                    : `${gs.players[gs.turnSeat]?.name ?? 'Player'}’s turn`}
+                    : gs.players[gs.turnSeat]?.seatType === 'bot'
+                      ? `${gs.players[gs.turnSeat]?.name ?? 'Bot'} is thinking…`
+                      : `Waiting for ${gs.players[gs.turnSeat]?.name ?? 'Player'}…`}
               </Text>
             )}
           </View>

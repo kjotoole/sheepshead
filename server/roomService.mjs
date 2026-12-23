@@ -434,12 +434,63 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
     return { ok: false, status: 409, error: 'Table updated by another player — please retry' };
   }
 
+  function applySafeFallbackAction(room, seat, phase) {
+    try {
+      if (phase === 'picking') {
+        room.gameState = protocol.dispatchGameAction(room.gameState, { type: 'pick', seat, pick: false });
+        return true;
+      }
+      if (phase === 'burying') {
+        const hand = room.gameState.hands[seat] || [];
+        if (hand.length >= 2) {
+          room.gameState = protocol.dispatchGameAction(room.gameState, {
+            type: 'bury',
+            seat,
+            cardIds: [hand[0].id, hand[1].id],
+          });
+          return true;
+        }
+      }
+      if (phase === 'calling') {
+        room.gameState = protocol.dispatchGameAction(room.gameState, {
+          type: 'call',
+          seat,
+          option: { type: 'alone', label: 'Go Alone', description: '' },
+        });
+        return true;
+      }
+      if (phase === 'cracking') {
+        room.gameState = protocol.dispatchGameAction(room.gameState, { type: 'crack', seat, crack: false });
+        return true;
+      }
+      if (phase === 'playing') {
+        const legal = rulesMod.getLegalPlays(room.gameState, seat);
+        if (legal.length > 0) {
+          room.gameState = protocol.dispatchGameAction(room.gameState, {
+            type: 'play-card',
+            seat,
+            cardId: legal[0].id,
+          });
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
   function applyDueTickInPlace(room, now) {
     if (room.status !== 'playing' || !room.gameState) return false;
     const phase = room.gameState.phase;
 
     if (phase === 'trick-over') {
-      if (typeof room.trickAdvanceAt === 'number' && now >= room.trickAdvanceAt) {
+      // Self-heal missing trickAdvanceAt so a trick can never stall forever
+      if (typeof room.trickAdvanceAt !== 'number') {
+        room.trickAdvanceAt = now + online.ONLINE_TRICK_PAUSE_MS;
+        return true;
+      }
+      if (now >= room.trickAdvanceAt) {
         room.gameState = protocol.dispatchGameAction(room.gameState, { type: 'advance-trick' });
         scheduleNextTimers(room, now);
         return true;
@@ -454,7 +505,12 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
     if (!turnSeatRec) return false;
 
     if (turnSeatRec.seatType === 'bot') {
-      if (typeof room.botActionAt === 'number' && now >= room.botActionAt) {
+      // Self-heal missing botActionAt so a bot can never hang indefinitely
+      if (typeof room.botActionAt !== 'number') {
+        room.botActionAt = now + online.ONLINE_BOT_DELAY_MS;
+        return true;
+      }
+      if (now >= room.botActionAt) {
         const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
         if (autoAction) {
           try {
@@ -465,16 +521,7 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
                 context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
               });
             }
-            if (phase === 'playing') {
-              const legal = rulesMod.getLegalPlays(room.gameState, turnSeatIdx);
-              if (legal.length > 0) {
-                room.gameState = protocol.dispatchGameAction(room.gameState, {
-                  type: 'play-card',
-                  seat: turnSeatIdx,
-                  cardId: legal[0].id,
-                });
-              }
-            } else {
+            if (!applySafeFallbackAction(room, turnSeatIdx, phase)) {
               return false;
             }
           }
@@ -485,42 +532,35 @@ export function createRoomService({ store, sessionSecret, nowFn = () => Date.now
       return false;
     }
 
-    if (
-      turnSeatRec.seatType === 'remote-human' &&
-      room.turnTimerSeconds > 0 &&
-      typeof room.turnDeadlineAt === 'number' &&
-      now >= room.turnDeadlineAt
-    ) {
-      const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
-      if (autoAction) {
-        try {
-          room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
-        } catch (err) {
+    if (turnSeatRec.seatType === 'remote-human' && room.turnTimerSeconds > 0) {
+      // Self-heal missing turnDeadlineAt
+      if (typeof room.turnDeadlineAt !== 'number') {
+        room.turnDeadlineAt = now + room.turnTimerSeconds * 1000;
+        return true;
+      }
+      if (now >= room.turnDeadlineAt) {
+        const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
+        if (autoAction) {
+          try {
+            room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
+          } catch (err) {
+            if (logger) {
+              logger.error('room_timeout_autoplay_failed', err?.message || 'Timeout autoplay failed', {
+                context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
+              });
+            }
+            if (!applySafeFallbackAction(room, turnSeatIdx, phase)) {
+              return false;
+            }
+          }
+          scheduleNextTimers(room, now);
           if (logger) {
-            logger.error('room_timeout_autoplay_failed', err?.message || 'Timeout autoplay failed', {
+            logger.info('room_turn_timeout_autoplay', 'Turn timer expired; server auto-played legal move', {
               context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
             });
           }
-          if (phase === 'playing') {
-            const legal = rulesMod.getLegalPlays(room.gameState, turnSeatIdx);
-            if (legal.length > 0) {
-              room.gameState = protocol.dispatchGameAction(room.gameState, {
-                type: 'play-card',
-                seat: turnSeatIdx,
-                cardId: legal[0].id,
-              });
-            }
-          } else {
-            return false;
-          }
+          return true;
         }
-        scheduleNextTimers(room, now);
-        if (logger) {
-          logger.info('room_turn_timeout_autoplay', 'Turn timer expired; server auto-played legal move', {
-            context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
-          });
-        }
-        return true;
       }
     }
 

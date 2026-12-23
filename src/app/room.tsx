@@ -50,6 +50,9 @@ export default function OnlineRoomLobbyScreen() {
 
   const applyRoom = useCallback(
     (next: OnlineRoomView) => {
+      if (versionRef.current !== undefined && next.version < versionRef.current) {
+        return;
+      }
       versionRef.current = next.version;
       setRoom(next);
       setLoading(false);

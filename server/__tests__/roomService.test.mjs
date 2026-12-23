@@ -382,7 +382,19 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
       }
     }
 
-    // 15. Bob leaves mid-game -> seat converted seamlessly to bot substitute; Alice stays host
+    // 15. Self-healing test: if botActionAt is missing on a bot's turn, server recovers cleanly
+    const storedForHeal = (await store.getRoom(roomCode)).room;
+    storedForHeal.botActionAt = null;
+    await store.putRoom(roomCode, storedForHeal);
+    const healed = await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: alice.authHeader });
+    assert.equal(healed.status, 200);
+    if (healed.data.game.phase !== 'hand-over') {
+      fakeNow += 2_000;
+      const healedAfter = await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: alice.authHeader });
+      assert.equal(healedAfter.status, 200);
+    }
+
+    // 16. Bob leaves mid-game -> seat converted seamlessly to bot substitute; Alice stays host
     const bobLeave = await reqJson(baseUrl, `/api/rooms/${roomCode}/leave`, {
       method: 'POST',
       auth: bob.authHeader,
