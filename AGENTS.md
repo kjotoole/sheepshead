@@ -47,7 +47,7 @@ npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run tests, lint, and typecheck before declaring any task done. After validation passes, always commit (using Conventional Commits) and push changes to `origin/main` (unless the user explicitly asks not to).
+Run tests, lint, and typecheck before declaring any task done. After changes are ready, follow the full release workflow: **deploy to Cloud Run** (per `docs/deployment.md`), **test and validate live**, and **commit (using Conventional Commits) and push to `origin/main`** (unless the user explicitly asks not to).
 
 ## Navigation & Routing
 

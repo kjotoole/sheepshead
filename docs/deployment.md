@@ -171,11 +171,12 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
 - **Post-deploy verification**: Confirm these return `200`:
   - `GET /health` → `ok` (do not rely on `/healthz` externally; Google Front End reserves it)
   - `GET /` → HTML with title `The Sheepshead Fold`, `Cache-Control: no-cache`, and CSP/HSTS/`X-Frame-Options: DENY`/`X-Content-Type-Options: nosniff` headers
-  - `GET /play`, `/profile`, `/auth/callback` → `200` HTML (SPA fallback check)
+  - `GET /play`, `/profile`, `/auth/callback`, `/multiplayer`, `/join`, `/room` → `200` HTML (SPA fallback check)
   - `GET /manifest.json` → `200` JSON containing `"The Sheepshead Fold"`
   - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`
   - `GET /api/auth/config` → `200` `{"ok":true,"oauthConfigured":true,"storageBackend":"firestore"}`
   - `GET /api/auth/session` → `200` `{"authenticated":false}`
+  - `POST /api/rooms` (no auth) → `401` (and `403` without `X-Requested-With: SheepsheadFold`), `GET /api/rooms/mine` (no auth) → `401`, `GET /api/rooms/K7P4M9TX2R/preview` (no/bad token) → identical `404`
 - **Troubleshooting notes**:
   - `UREQ_PROJECT_BILLING_NOT_FOUND`: Confirm billing is linked specifically on the target project ID.
   - `listen [::]:${PORT}` startup failure on IPv4-only runtimes: keep `listen ${PORT};` IPv4-only in `deploy/nginx.conf.template`.
