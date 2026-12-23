@@ -1,0 +1,440 @@
+import { formatCardShort } from './cards';
+import { formatContractStatusAction } from './grammar';
+import type { OnlineReplayFrame } from './online';
+import type { GameState } from './types';
+
+export interface TableLayoutInput {
+  width: number;
+  height: number;
+  insetTop: number;
+  insetBottom: number;
+  playerCount: number;
+  handSlotCount: number;
+  opponentCount: number;
+  showCoachSlot: boolean;
+  coachSlotHeightOverride?: number;
+}
+
+export interface TableLayoutMetrics {
+  isMobile: boolean;
+  isVeryNarrow: boolean;
+  isWide: boolean;
+  isShort: boolean;
+  isVeryShort: boolean;
+  isLandscapeShort: boolean;
+  useTwoRowHand: boolean;
+  handCardWidth: number;
+  handCardHeight: number;
+  handOverlap: number;
+  useLeftAlignedHandIndices: boolean;
+  coachSlotHeight: number;
+  mobileAvailableForFelt: number;
+  useTwoRowTrick: boolean;
+  trickCardWidth: number;
+  trickCardHeight: number;
+  trickRowHeight: number;
+  trickRowGap: number;
+  trickCardsAreaHeight: number;
+  trickHeaderHeight: number;
+  trickFooterHeight: number;
+  feltOvalFixedHeight: number;
+  nonTrickFeltMinHeight: number;
+  opponentBadgeWidth: number;
+}
+
+/**
+ * Pure cross-platform table layout calculator shared by PlayTable (bot / pass & play)
+ * and OnlineTableView (online multiplayer) so both modes render identical card sizing,
+ * 2-row trick geometry, and zero-shift felt heights.
+ */
+export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics {
+  const {
+    width,
+    height,
+    insetTop,
+    insetBottom,
+    playerCount,
+    handSlotCount: rawHandSlotCount,
+    opponentCount,
+    showCoachSlot,
+    coachSlotHeightOverride,
+  } = input;
+
+  const isMobile = width < 600;
+  const isVeryNarrow = width < 420;
+  const isWide = width >= 820;
+  const isShort = height < 790;
+  const isVeryShort = height < 680;
+  const isLandscapeShort = height < 520;
+
+  const handSlotCount = Math.max(1, rawHandSlotCount);
+  const useTwoRowHand = isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
+
+  let handCardWidth: number;
+  if (isLandscapeShort) {
+    handCardWidth = handSlotCount > 8 ? 48 : 54;
+  } else if (useTwoRowHand) {
+    const cols = Math.ceil(handSlotCount / 2);
+    const available = width - 16 - (cols - 1) * 4;
+    handCardWidth = Math.max(56, Math.min(78, Math.floor(available / cols)));
+  } else if (isVeryShort && isMobile) {
+    const available = width - 14;
+    const overlapAllowance = handSlotCount > 7 ? 22 : 20;
+    const ideal = Math.floor(
+      (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
+    );
+    handCardWidth = Math.max(48, Math.min(handSlotCount > 7 ? 64 : 78, ideal));
+  } else if (isWide) {
+    const gap = 8;
+    const maxContainer = Math.min(width - 40, 1120);
+    const byWidth = Math.floor((maxContainer - (handSlotCount - 1) * gap) / handSlotCount);
+    const heightCap =
+      handSlotCount > 8
+        ? height >= 900
+          ? 106
+          : height >= 790
+            ? 96
+            : height >= 700
+              ? 88
+              : 78
+        : height >= 900
+          ? 122
+          : height >= 790
+            ? 110
+            : height >= 700
+              ? 100
+              : 88;
+    handCardWidth = Math.max(76, Math.min(heightCap, byWidth));
+  } else if (isMobile) {
+    // Portrait phone 5P (6-8 slots): overlap smoothly with left-aligned indices for large, thumb-friendly cards
+    const available = width - 14;
+    const overlapAllowance = height >= 810 ? 36 : 34;
+    const ideal = Math.floor(
+      (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
+    );
+    handCardWidth = Math.max(70, Math.min(98, ideal));
+  } else if (isShort) {
+    const available = width - 22;
+    const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
+    handCardWidth = Math.max(52, Math.min(72, ideal));
+  } else {
+    const available = width - 20;
+    const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
+    if (perCardClean >= 54) {
+      handCardWidth = Math.min(82, perCardClean);
+    } else {
+      const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
+      handCardWidth = Math.max(52, Math.min(82, ideal));
+    }
+  }
+
+  const handCardHeight = Math.round(handCardWidth * 1.4);
+
+  let handOverlap: number;
+  if (useTwoRowHand || handSlotCount <= 1) {
+    handOverlap = useTwoRowHand ? 4 : 0;
+  } else {
+    const totalW = handSlotCount * handCardWidth;
+    const maxW = isLandscapeShort
+      ? width - 170
+      : isMobile
+        ? width - 14
+        : Math.min(width - 16, isWide ? 1120 : width - 16);
+    const gapTotal = (handSlotCount - 1) * 4;
+    if (totalW + gapTotal <= maxW) {
+      handOverlap = 4;
+    } else if (totalW <= maxW) {
+      handOverlap = Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
+    } else {
+      const neededOverlap = Math.ceil((totalW - maxW) / (handSlotCount - 1));
+      handOverlap = -Math.min(neededOverlap, Math.floor(handCardWidth * 0.56));
+    }
+  }
+
+  const useLeftAlignedHandIndices = handOverlap < -6;
+  const coachSlotHeight = coachSlotHeightOverride ?? (isVeryShort ? 58 : isMobile ? 68 : 78);
+
+  const mobileHandFanChromeH = useTwoRowHand ? 24 : 16;
+  let mobileAvailableForFelt = 0;
+  if (isMobile && !isLandscapeShort) {
+    const topBarH = 44;
+    const arenaPadV = 6;
+    const opponentsRowH = 68;
+    const feltCenterPadV = 4;
+    const tickerSlotH = 20;
+    const coachH = showCoachSlot ? coachSlotHeight : 0;
+    const humanHeaderH = 44;
+    const handAreaH = useTwoRowHand
+      ? handCardHeight * 2 + mobileHandFanChromeH
+      : handCardHeight + mobileHandFanChromeH;
+    const used =
+      insetTop +
+      insetBottom +
+      topBarH +
+      arenaPadV +
+      opponentsRowH +
+      feltCenterPadV +
+      tickerSlotH +
+      coachH +
+      humanHeaderH +
+      handAreaH;
+    mobileAvailableForFelt = Math.max(0, height - used);
+  }
+
+  const useTwoRowTrick =
+    isMobile && !isLandscapeShort && playerCount === 5 && mobileAvailableForFelt >= 316;
+
+  let trickCardWidth: number;
+  if (isLandscapeShort) {
+    trickCardWidth = 44;
+  } else if (isWide) {
+    const gap = 12;
+    const maxContainer = Math.min(width - 64, 960);
+    const slots = Math.max(3, playerCount);
+    const byWidth = Math.floor((maxContainer - (slots - 1) * gap) / slots);
+    const heightCap = height >= 900 ? 114 : height >= 790 ? 104 : height >= 700 ? 94 : 82;
+    trickCardWidth = Math.max(76, Math.min(heightCap, byWidth));
+  } else if (isMobile) {
+    if (useTwoRowTrick) {
+      const gap = 8;
+      const maxPerCol = Math.floor((width - 20 - gap * 2) / 3);
+      const feltOverhead = 26 + 30 + 18 + 4 + 42 * 2;
+      const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
+      const maxByHeight = Math.floor(maxCardH / 1.4);
+      const targetCap = Math.min(104, handCardWidth + 4);
+      trickCardWidth = Math.max(60, Math.min(maxByHeight, maxPerCol, targetCap));
+    } else {
+      const gap = playerCount === 3 ? 6 : 4;
+      const maxRowWidth = width - 20;
+      const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
+      const feltOverhead = 26 + 30 + 18 + 42;
+      const maxByHeight =
+        mobileAvailableForFelt > feltOverhead
+          ? Math.floor((mobileAvailableForFelt - feltOverhead) / 1.4)
+          : 64;
+      const ceiling = playerCount === 3 ? 110 : 76;
+      trickCardWidth = Math.max(52, Math.min(ceiling, maxPerSlot, maxByHeight));
+    }
+  } else {
+    const gap = 10;
+    const maxRowWidth = Math.min(width - 64, 700);
+    const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
+    const ceiling = isShort ? 58 : 72;
+    trickCardWidth = Math.max(46, Math.min(ceiling, maxPerSlot));
+  }
+
+  let opponentBadgeWidth: number;
+  const count = Math.max(opponentCount, 1);
+  if (isWide) {
+    opponentBadgeWidth = 184;
+  } else if (!isMobile && !isLandscapeShort) {
+    const available = width - 20 - (count - 1) * 8;
+    opponentBadgeWidth = Math.max(124, Math.min(156, Math.floor(available / count)));
+  } else {
+    const gap = isMobile ? 4 : 6;
+    const available = width - (isMobile ? 10 : 16) - (count - 1) * gap;
+    opponentBadgeWidth = Math.max(76, Math.min(168, Math.floor(available / count)));
+  }
+
+  const trickCardHeight = Math.round(trickCardWidth * 1.4);
+  const trickRowHeight =
+    trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 42 : isVeryShort ? 40 : 46);
+  const trickRowGap = 4;
+  const trickCardsAreaHeight = useTwoRowTrick
+    ? trickRowHeight * 2 + trickRowGap
+    : trickRowHeight;
+  const trickFooterHeight = isLandscapeShort ? 26 : isMobile ? 30 : 32;
+  const trickHeaderHeight = isLandscapeShort ? 22 : 26;
+  const chromeH = isLandscapeShort ? 14 : isMobile ? 18 : isShort ? 26 : 34;
+  const feltOvalFixedHeight = trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
+  const nonTrickFeltMinHeight = isLandscapeShort
+    ? 104
+    : isVeryShort
+      ? 128
+      : isMobile
+        ? 210
+        : isShort
+          ? 148
+          : 184;
+
+  return {
+    isMobile,
+    isVeryNarrow,
+    isWide,
+    isShort,
+    isVeryShort,
+    isLandscapeShort,
+    useTwoRowHand,
+    handCardWidth,
+    handCardHeight,
+    handOverlap,
+    useLeftAlignedHandIndices,
+    coachSlotHeight,
+    mobileAvailableForFelt,
+    useTwoRowTrick,
+    trickCardWidth,
+    trickCardHeight,
+    trickRowHeight,
+    trickRowGap,
+    trickCardsAreaHeight,
+    trickHeaderHeight,
+    trickFooterHeight,
+    feltOvalFixedHeight,
+    nonTrickFeltMinHeight,
+    opponentBadgeWidth,
+  };
+}
+
+export interface ContractStatusOptions {
+  modeTag?: string;
+  autoPlay?: boolean;
+  /** When replaying an online picking sequence, mask the picker/contract until picking finishes. */
+  maskPicking?: boolean;
+}
+
+export function formatContractStatus(
+  state: Pick<
+    GameState,
+    | 'isLeaster'
+    | 'pickerSeat'
+    | 'doublerMultiplier'
+    | 'rules'
+    | 'players'
+    | 'goingAlone'
+    | 'calledCard'
+    | 'calledPartnerCardId'
+    | 'phase'
+    | 'crackedBySeat'
+    | 'recracked'
+  >,
+  options: ContractStatusOptions = {},
+): string {
+  const { modeTag = '', autoPlay = false, maskPicking = false } = options;
+  const prefix = autoPlay ? 'AUTO-SIM · ' : modeTag;
+
+  if (maskPicking) {
+    if (state.doublerMultiplier <= 1 && !state.rules.doubleOnTheBump) {
+      return `${prefix}Picking Phase`;
+    }
+    const parts: string[] = ['Picking'];
+    if (state.doublerMultiplier > 1) parts.push(`${state.doublerMultiplier}x Doubler`);
+    if (state.rules.doubleOnTheBump) parts.push('Bump 2x');
+    return `${prefix}${parts.join(' · ')}`;
+  }
+
+  if (state.isLeaster) return `${prefix}LEASTER (Lowest Total Wins)`;
+  if (state.pickerSeat === null) {
+    if (state.doublerMultiplier <= 1 && !state.rules.doubleOnTheBump) {
+      return `${prefix}Picking Phase`;
+    }
+    const parts: string[] = ['Picking'];
+    if (state.doublerMultiplier > 1) parts.push(`${state.doublerMultiplier}x Doubler`);
+    if (state.rules.doubleOnTheBump) parts.push('Bump 2x');
+    return `${prefix}${parts.join(' · ')}`;
+  }
+  const pickerName = state.players[state.pickerSeat]?.name ?? 'Picker';
+  const parts: string[] = [];
+  if (state.goingAlone) {
+    parts.push(formatContractStatusAction(pickerName, 'alone'));
+  } else if (state.calledCard) {
+    parts.push(
+      `Partner: ${formatCardShort(state.calledCard.cardId)}${state.calledCard.isUnknown ? ' (Unknown)' : ''}`,
+    );
+  } else if (state.calledPartnerCardId) {
+    parts.push(`Partner: ${formatCardShort(state.calledPartnerCardId)}`);
+  } else if (state.phase === 'burying') {
+    parts.push(formatContractStatusAction(pickerName, 'burying'));
+  } else if (state.phase === 'calling') {
+    parts.push(formatContractStatusAction(pickerName, 'calling'));
+  } else {
+    parts.push(formatContractStatusAction(pickerName, 'picked'));
+  }
+  if (state.crackedBySeat !== null) {
+    parts.push(state.recracked ? 'Recracked 4x' : 'Cracked 2x');
+  } else if (state.doublerMultiplier > 1) {
+    parts.push(`${state.doublerMultiplier}x Doubler`);
+  }
+  if (state.rules.doubleOnTheBump) {
+    parts.push('Bump 2x');
+  }
+  return `${prefix}${parts.join(' · ')}`;
+}
+
+export function formatCompactContractStatus(
+  state: Pick<
+    GameState,
+    | 'isLeaster'
+    | 'pickerSeat'
+    | 'doublerMultiplier'
+    | 'rules'
+    | 'goingAlone'
+    | 'calledCard'
+    | 'calledPartnerCardId'
+    | 'phase'
+    | 'crackedBySeat'
+    | 'recracked'
+  >,
+  options: { autoPlay?: boolean; maskPicking?: boolean } = {},
+): string {
+  const { autoPlay = false, maskPicking = false } = options;
+  if (autoPlay) return 'AUTO-SIM';
+  if (maskPicking) {
+    if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
+    return 'Picking';
+  }
+  if (state.isLeaster) return 'Leaster';
+  if (state.pickerSeat === null) {
+    if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
+    return 'Picking';
+  }
+  const parts: string[] = [];
+  if (state.goingAlone) {
+    parts.push('Solo');
+  } else if (state.calledCard) {
+    parts.push(
+      `${formatCardShort(state.calledCard.cardId)}${state.calledCard.isUnknown ? ' (U)' : ''}`,
+    );
+  } else if (state.calledPartnerCardId) {
+    parts.push(formatCardShort(state.calledPartnerCardId));
+  } else if (state.phase === 'burying') {
+    parts.push('Bury');
+  } else if (state.phase === 'calling') {
+    parts.push('Call');
+  } else {
+    parts.push('Picked');
+  }
+  if (state.crackedBySeat !== null) {
+    parts.push(state.recracked ? '4x' : '2x');
+  } else if (state.doublerMultiplier > 1) {
+    parts.push(`${state.doublerMultiplier}x`);
+  }
+  if (state.rules.doubleOnTheBump) {
+    parts.push('B2x');
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Determines whether the final queued online replay frame can yield immediately to the
+ * authoritative game state so the viewer does not sit through a trailing 480–640ms lock
+ * after the last bot action lands when it is already their turn.
+ */
+export function shouldYieldTrailingReplayFrame(
+  frame: Pick<OnlineReplayFrame, 'phase' | 'trickNumber' | 'plays'>,
+  remainingQueueLength: number,
+  gameState: Pick<GameState, 'phase' | 'turnSeat' | 'currentTrick'> | null,
+  viewerSeat: number,
+): boolean {
+  if (remainingQueueLength > 0) return false;
+  if (frame.phase === 'trick-over') return false;
+  if (!gameState) return false;
+  if (gameState.phase !== frame.phase) return false;
+  if (gameState.turnSeat !== viewerSeat) return false;
+  if (frame.phase === 'playing') {
+    return (
+      gameState.currentTrick.number === frame.trickNumber &&
+      gameState.currentTrick.plays.length === frame.plays.length
+    );
+  }
+  return true;
+}

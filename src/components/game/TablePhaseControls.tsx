@@ -1,0 +1,442 @@
+import React from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { formatCardShort, SUIT_NAMES } from '../../engine/cards';
+import {
+  formatSubjectVerb,
+  isSecondPerson,
+  objectName,
+  pluralize,
+} from '../../engine/grammar';
+import type { BuryGoAloneWarning } from '../../engine/rules';
+import type {
+  CallOption,
+  Card,
+  CardId,
+  DeckColorMode,
+  DeckStyleId,
+  GameState,
+} from '../../engine/types';
+import { THEME } from '../../theme/colors';
+import { SvgCard } from '../cards/SvgCard';
+import { ChessButton } from '../ui/ChessButton';
+import { SuitText } from '../ui/SuitText';
+
+export interface FeltPhasePromptProps {
+  phase: GameState['phase'];
+  state: GameState;
+  deckStyle: DeckStyleId;
+  colorMode: DeckColorMode;
+  trickCardWidth: number;
+  isMyTurn: boolean;
+  autoPlay?: boolean;
+  selectedBuryCards: Card[];
+  selectedBuryCount: number;
+  selectedBuryPoints: number;
+  selectedBuryWarning: BuryGoAloneWarning | null;
+  activePendingUnknownOption: Extract<CallOption, { type: 'call' }> | null;
+  callOptions: CallOption[];
+  waitingSeat?: number;
+}
+
+/**
+ * Shared center-felt prompt for non-trick phases (`picking`, `burying`, `calling`, `cracking`).
+ */
+export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
+  phase,
+  state,
+  deckStyle,
+  colorMode,
+  trickCardWidth,
+  isMyTurn,
+  autoPlay = false,
+  selectedBuryCards,
+  selectedBuryCount,
+  selectedBuryPoints,
+  selectedBuryWarning,
+  activePendingUnknownOption,
+  callOptions,
+  waitingSeat,
+}: FeltPhasePromptProps) {
+  const activeSeat = waitingSeat ?? state.turnSeat;
+
+  if (phase === 'picking') {
+    return (
+      <View style={styles.blindBox}>
+        <Text style={styles.feltLabel}>THE BLIND (2 CARDS)</Text>
+        <View style={styles.blindCards}>
+          <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
+          <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
+        </View>
+        <Text style={styles.feltSub} numberOfLines={2}>
+          {autoPlay
+            ? isSecondPerson(state.players[activeSeat]?.name)
+              ? 'Auto-Sim: Evaluating your hand...'
+              : `Auto-Sim: ${state.players[activeSeat]?.name} is evaluating...`
+            : isMyTurn
+              ? 'Your turn: Pick up the blind or Pass?'
+              : `Waiting on ${objectName(state.players[activeSeat]?.name)}...`}
+        </Text>
+      </View>
+    );
+  }
+
+  if (phase !== 'burying' && phase !== 'calling' && phase !== 'cracking') {
+    return null;
+  }
+
+  return (
+    <View style={styles.blindBox}>
+      <Text style={styles.feltLabel}>
+        {phase === 'burying'
+          ? 'BURY 2 CARDS'
+          : phase === 'calling'
+            ? 'PARTNER CALL'
+            : 'CRACKING STAKES'}
+      </Text>
+      {phase === 'burying' && isMyTurn && !autoPlay && (
+        <View style={styles.buryPreviewRow}>
+          {selectedBuryCards.map((c) => (
+            <View key={c.id} style={styles.buryCardChip}>
+              <SuitText
+                text={`${formatCardShort(c)} · ${pluralize(c.points, 'pt')}`}
+                colorMode={colorMode}
+                style={styles.buryCardChipText}
+              />
+            </View>
+          ))}
+          <View
+            style={[
+              styles.trickPtsPill,
+              selectedBuryPoints > 0 && styles.buryTotalPillActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.buryTotalText,
+                selectedBuryPoints > 0 && styles.trickPtsText,
+              ]}
+            >
+              {selectedBuryPoints > 0 ? `Burying +${selectedBuryPoints} pts` : 'Burying 0 pts'}
+            </Text>
+          </View>
+        </View>
+      )}
+      {phase === 'burying' &&
+        isMyTurn &&
+        !autoPlay &&
+        selectedBuryWarning?.forcesGoAlone && (
+          <View style={styles.soloBuryWarnPill}>
+            <Text style={styles.soloBuryWarnText}>
+              {selectedBuryWarning.reason === 'holding-both-jacks'
+                ? '⚠️ Hold J♦ & J♥ — Going It Alone (4x)'
+                : selectedBuryWarning.reason === 'no-fail-cards'
+                  ? '⚠️ No fail cards left — Going It Alone (4x)'
+                  : '⚠️ No callable partner — Going It Alone (4x)'}
+            </Text>
+          </View>
+        )}
+      <Text style={styles.feltSub} numberOfLines={3}>
+        {isMyTurn && !autoPlay
+          ? phase === 'burying'
+            ? `Tap 2 cards in your hand to bury (${selectedBuryCount}/2 selected). Buried points count for you!`
+            : phase === 'calling'
+              ? activePendingUnknownOption
+                ? `Tap 1 card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknownOption.cardId)} (loses when ${SUIT_NAMES[activePendingUnknownOption.suit]} is led).`
+                : callOptions.some((o) => o.type === 'call-jack-hearts')
+                  ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
+                  : callOptions.some((o) => o.type === 'call' && o.rank === '10')
+                    ? 'You hold all 3 fail Aces — call a fail 10 as your secret partner, or Go It Alone!'
+                    : callOptions.some((o) => o.type === 'call' && o.isUnknown)
+                      ? 'Void in an unheld fail Ace — call an Unknown Ace (Card Under), or Go It Alone!'
+                      : callOptions.some((o) => o.type === 'call')
+                        ? 'Choose a fail Ace to call as your secret partner, or Go It Alone!'
+                        : 'No partner card is callable — Go It Alone for 4x stakes!'
+              : state.turnSeat === state.pickerSeat
+                ? 'A defender cracked! Recrack for 4x stakes or accept 2x?'
+                : 'Want to Crack (double stakes) against the Picker?'
+          : `${formatSubjectVerb(state.players[activeSeat]?.name, 'are', 'is')} deciding...`}
+      </Text>
+    </View>
+  );
+});
+
+export interface TableActionDockProps {
+  phase: GameState['phase'];
+  isMyTurn: boolean;
+  isPickerCracking: boolean;
+  isShort: boolean;
+  isCompactSize: boolean;
+  disabled?: boolean;
+  selectedBuryCount: number;
+  selectedBuryPoints: number;
+  selectedBuryWarning: BuryGoAloneWarning | null;
+  activePendingUnknownOption: Extract<CallOption, { type: 'call' }> | null;
+  activeSelectedUnderCardId: CardId | null;
+  callOptions: CallOption[];
+  onPick: (pick: boolean) => void;
+  onConfirmBury: () => void;
+  onClearBury: () => void;
+  onConfirmUnknownCall: () => void;
+  onCancelUnknownCall: () => void;
+  onCallOption: (opt: CallOption) => void;
+  onCrack: (crack: boolean) => void;
+}
+
+/**
+ * Shared contextual action buttons dock rendered below the felt during
+ * picking, burying, calling, and cracking turns.
+ */
+export const TableActionDock = React.memo(function TableActionDock({
+  phase,
+  isMyTurn,
+  isPickerCracking,
+  isShort,
+  isCompactSize,
+  disabled = false,
+  selectedBuryCount,
+  selectedBuryPoints,
+  selectedBuryWarning,
+  activePendingUnknownOption,
+  activeSelectedUnderCardId,
+  callOptions,
+  onPick,
+  onConfirmBury,
+  onClearBury,
+  onConfirmUnknownCall,
+  onCancelUnknownCall,
+  onCallOption,
+  onCrack,
+}: TableActionDockProps) {
+  if (!isMyTurn) return null;
+  const btnSize = isCompactSize ? 'sm' : 'md';
+
+  if (phase === 'picking') {
+    return (
+      <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+        <ChessButton
+          title="Pick Up Blind"
+          size={btnSize}
+          disabled={disabled}
+          onPress={() => onPick(true)}
+          variant="primary"
+        />
+        <ChessButton
+          title="Pass"
+          size={btnSize}
+          disabled={disabled}
+          onPress={() => onPick(false)}
+          variant="secondary"
+        />
+      </View>
+    );
+  }
+
+  if (phase === 'burying') {
+    return (
+      <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+        <ChessButton
+          title={
+            selectedBuryCount === 2
+              ? selectedBuryWarning?.forcesGoAlone
+                ? `Bury & Go Alone (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
+                : `Confirm Bury (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
+              : selectedBuryCount === 1
+                ? `Confirm Bury (1/2 · ${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
+                : 'Confirm Bury (0/2)'
+          }
+          size={btnSize}
+          onPress={onConfirmBury}
+          disabled={selectedBuryCount !== 2 || disabled}
+          variant={
+            selectedBuryCount === 2 && selectedBuryWarning?.forcesGoAlone
+              ? 'gold'
+              : 'primary'
+          }
+        />
+        {selectedBuryCount > 0 && (
+          <ChessButton
+            title="Clear"
+            size={btnSize}
+            disabled={disabled}
+            onPress={onClearBury}
+            variant="secondary"
+          />
+        )}
+      </View>
+    );
+  }
+
+  if (phase === 'calling') {
+    if (activePendingUnknownOption) {
+      return (
+        <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+          <ChessButton
+            title={
+              activeSelectedUnderCardId
+                ? `Confirm ${formatCardShort(activePendingUnknownOption.cardId)} (Under: ${formatCardShort(activeSelectedUnderCardId)})`
+                : 'Select Card Under'
+            }
+            size={btnSize}
+            onPress={onConfirmUnknownCall}
+            disabled={!activeSelectedUnderCardId || disabled}
+            variant="gold"
+          />
+          <ChessButton
+            title="Back"
+            size={btnSize}
+            disabled={disabled}
+            onPress={onCancelUnknownCall}
+            variant="secondary"
+          />
+        </View>
+      );
+    }
+
+    return (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
+      >
+        {callOptions.map((opt) => (
+          <ChessButton
+            key={opt.label}
+            title={opt.label}
+            size={btnSize}
+            disabled={disabled}
+            onPress={() => onCallOption(opt)}
+            variant={
+              opt.type === 'alone'
+                ? 'danger'
+                : opt.type === 'call' && opt.isUnknown
+                  ? 'gold'
+                  : 'primary'
+            }
+          />
+        ))}
+      </ScrollView>
+    );
+  }
+
+  if (phase === 'cracking') {
+    return (
+      <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+        <ChessButton
+          title={isPickerCracking ? 'Recrack (4x)!' : 'Crack (2x)!'}
+          size={btnSize}
+          disabled={disabled}
+          onPress={() => onCrack(true)}
+          variant="danger"
+        />
+        <ChessButton
+          title={isPickerCracking ? 'Accept 2x' : 'No Crack'}
+          size={btnSize}
+          disabled={disabled}
+          onPress={() => onCrack(false)}
+          variant="secondary"
+        />
+      </View>
+    );
+  }
+
+  return null;
+});
+
+const styles = StyleSheet.create({
+  blindBox: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  blindCards: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  feltLabel: {
+    color: THEME.goldLight,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1.0,
+  },
+  feltSub: {
+    color: THEME.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    maxWidth: 460,
+    lineHeight: 18,
+  },
+  buryPreviewRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+  },
+  buryCardChip: {
+    backgroundColor: THEME.bgCard,
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  buryCardChipText: {
+    color: THEME.goldLight,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  trickPtsPill: {
+    backgroundColor: THEME.bgDeep,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  trickPtsText: {
+    color: THEME.chessGreenLight,
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  buryTotalPillActive: {
+    borderWidth: 1,
+    borderColor: THEME.chessGreen,
+  },
+  buryTotalText: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  soloBuryWarnPill: {
+    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  soloBuryWarnText: {
+    color: THEME.goldLight,
+    fontSize: 11.5,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  actionDock: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    marginBottom: 6,
+  },
+  actionDockShort: {
+    gap: 8,
+    marginBottom: 4,
+  },
+  callDock: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    marginBottom: 6,
+  },
+});

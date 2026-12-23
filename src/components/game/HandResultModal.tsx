@@ -30,6 +30,12 @@ interface HandResultModalProps {
   reviewSummary?: HandReviewSummary | null;
   ratingChange?: { before: number; after: number; delta: number } | null;
   viewerSeat?: number;
+  kickerSuffix?: string;
+  seatReadyMap?: Record<number, boolean>;
+  primaryActionTitle?: string;
+  primaryActionVariant?: 'primary' | 'secondary';
+  primaryActionDisabled?: boolean;
+  secondaryFooterAction?: { title: string; onPress: () => void; disabled?: boolean };
 }
 
 const REVIEW_ORDER: MoveClassification[] = ['best', 'good', 'mistake', 'blunder'];
@@ -46,6 +52,12 @@ export const HandResultModal = React.memo(function HandResultModal({
   reviewSummary = null,
   ratingChange = null,
   viewerSeat = 0,
+  kickerSuffix,
+  seatReadyMap,
+  primaryActionTitle,
+  primaryActionVariant = 'primary',
+  primaryActionDisabled = false,
+  secondaryFooterAction,
 }: HandResultModalProps) {
   const [tab, setTab] = useState<'summary' | 'review'>('summary');
   const [inspectedTrickNumber, setInspectedTrickNumber] = useState<number | null>(null);
@@ -98,7 +110,9 @@ export const HandResultModal = React.memo(function HandResultModal({
         <View style={styles.card}>
           {/* Top Banner */}
           <View style={[styles.banner, { borderBottomColor: headerAccent }]}>
-            <Text style={styles.kicker}>HAND #{state.handNumber} COMPLETE</Text>
+            <Text style={styles.kicker}>
+              HAND #{state.handNumber} COMPLETE{kickerSuffix ? ` · ${kickerSuffix}` : ''}
+            </Text>
             <Text style={styles.title}>{title}</Text>
             {ratingChange && ratingChange.delta !== 0 && afterTier ? (
               <>
@@ -273,6 +287,9 @@ export const HandResultModal = React.memo(function HandResultModal({
                             {p.name}
                           </Text>
                           <Text style={styles.tdRating}>({getPlayerRating(p)})</Text>
+                          {seatReadyMap?.[p.seat] ? (
+                            <Text style={styles.readyTag}>✓</Text>
+                          ) : null}
                         </View>
                         <Text style={[styles.tdMuted, { flex: 1, textAlign: 'center' }]}>{role}</Text>
                         <Text
@@ -511,12 +528,26 @@ export const HandResultModal = React.memo(function HandResultModal({
             )}
 
             <ChessButton
-              title={result.isDoublerRedeal ? 'Deal Doubler Hand' : 'Deal Next Hand'}
+              title={
+                primaryActionTitle ??
+                (result.isDoublerRedeal ? 'Deal Doubler Hand' : 'Deal Next Hand')
+              }
               onPress={onNextHand}
-              variant="primary"
+              variant={primaryActionVariant}
+              disabled={primaryActionDisabled}
               size="lg"
               style={{ marginTop: 6 }}
             />
+            {secondaryFooterAction ? (
+              <ChessButton
+                title={secondaryFooterAction.title}
+                onPress={secondaryFooterAction.onPress}
+                disabled={secondaryFooterAction.disabled}
+                variant="secondary"
+                size="md"
+                style={{ marginTop: 8 }}
+              />
+            ) : null}
             {onRequestLeave ? (
               <ChessButton
                 title="Leave Table"
@@ -796,6 +827,11 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+  },
+  readyTag: {
+    color: THEME.chessGreenLight,
+    fontSize: 11,
+    fontWeight: '900',
   },
   tdMuted: {
     color: THEME.textSecondary,

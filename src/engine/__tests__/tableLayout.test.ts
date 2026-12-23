@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { getCard } from '../cards';
+import {
+  computeTableLayout,
+  formatCompactContractStatus,
+  formatContractStatus,
+  shouldYieldTrailingReplayFrame,
+} from '../tableLayout';
+import type { GameState, PlayerConfig } from '../types';
+
+function makePlayers(count: number): PlayerConfig[] {
+  return Array.from({ length: count }, (_, seat) => ({
+    seat,
+    name: seat === 0 ? 'You' : `Bot ${seat}`,
+    isHuman: seat === 0,
+    avatar: '',
+    personality: {
+      preset: 'balanced',
+      difficulty: 'medium',
+      riskAppetite: 50,
+      goAloneTendency: 50,
+      schmearAggression: 50,
+      trumpAggression: 50,
+    },
+  }));
+}
+
+function makeContractState(overrides: Partial<GameState> = {}): GameState {
+  return {
+    handNumber: 1,
+    dealerSeat: 0,
+    doublerMultiplier: 1,
+    rules: {
+      playerCount: 5,
+      partnerRule: 'called-ace',
+      allPassRule: 'leasters',
+      allowCracking: false,
+      allowCallTen: true,
+      allowUnknown: false,
+      schneiderBonus: true,
+      noTrickerBonus: true,
+      doubleOnTheBump: false,
+    },
+    players: makePlayers(5),
+    hands: [[], [], [], [], []],
+    blind: [],
+    buried: [],
+    phase: 'picking',
+    turnSeat: 0,
+    passedSeats: [],
+    pickerSeat: null,
+    partnerSeat: null,
+    partnerRevealed: false,
+    goingAlone: false,
+    isLeaster: false,
+    calledCard: null,
+    calledPartnerCardId: null,
+    calledSuitLed: false,
+    crackingQueue: [],
+    crackedBySeat: null,
+    recracked: false,
+    currentTrick: {
+      number: 1,
+      leadSeat: 0,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+    completedTricks: [],
+    trickPoints: [0, 0, 0, 0, 0],
+    trickCounts: [0, 0, 0, 0, 0],
+    scores: [0, 0, 0, 0, 0],
+    lastHandResult: null,
+    actionLog: [],
+    ...overrides,
+  };
+}
+
+test('computeTableLayout matches desktop, phone, 3P, and landscape breakpoints', () => {
+  const desktop = computeTableLayout({
+    width: 1280,
+    height: 800,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: true,
+  });
+  assert.equal(desktop.isWide, true);
+  assert.equal(desktop.isMobile, false);
+  assert.equal(desktop.useTwoRowHand, false);
+  assert.equal(desktop.useTwoRowTrick, false);
+  assert.equal(desktop.opponentBadgeWidth, 184);
+  assert.equal(desktop.trickRowGap, 4);
+
+  const phoneCoachOff = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+  });
+  assert.equal(phoneCoachOff.isMobile, true);
+  assert.equal(phoneCoachOff.useTwoRowTrick, true);
+  assert.equal(
+    phoneCoachOff.trickCardsAreaHeight,
+    phoneCoachOff.trickRowHeight * 2 + phoneCoachOff.trickRowGap,
+  );
+
+  const phoneCoachOn = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: true,
+  });
+  assert.ok(phoneCoachOff.mobileAvailableForFelt > phoneCoachOn.mobileAvailableForFelt);
+
+  const phone3P = computeTableLayout({
+    width: 412,
+    height: 846,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 3,
+    handSlotCount: 10,
+    opponentCount: 2,
+    showCoachSlot: false,
+  });
+  assert.equal(phone3P.useTwoRowHand, true);
+  assert.equal(phone3P.handOverlap, 4);
+  assert.equal(phone3P.useTwoRowTrick, false);
+
+  const landscape = computeTableLayout({
+    width: 800,
+    height: 460,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+  });
+  assert.equal(landscape.isLandscapeShort, true);
+  assert.equal(landscape.trickCardWidth, 44);
+  assert.equal(landscape.useTwoRowTrick, false);
+});
+
+test('formatContractStatus and formatCompactContractStatus honor maskPicking and match bot play', () => {
+  const picking = makeContractState();
+  assert.equal(formatContractStatus(picking), 'Picking Phase');
+  assert.equal(formatCompactContractStatus(picking), 'Picking');
+
+  const called = makeContractState({
+    phase: 'playing',
+    pickerSeat: 1,
+    calledCard: { suit: 'clubs', rank: 'A', cardId: 'A-clubs', isUnknown: true },
+    crackedBySeat: 2,
+  });
+  assert.equal(formatContractStatus(called), 'Partner: A♣ (Unknown) · Cracked 2x');
+  assert.equal(formatCompactContractStatus(called), 'A♣ (U) · 2x');
+  assert.equal(formatContractStatus(called, { maskPicking: true }), 'Picking Phase');
+  assert.equal(formatCompactContractStatus(called, { maskPicking: true }), 'Picking');
+
+  const leaster = makeContractState({ phase: 'playing', isLeaster: true });
+  assert.equal(formatContractStatus(leaster), 'LEASTER (Lowest Total Wins)');
+  assert.equal(formatCompactContractStatus(leaster), 'Leaster');
+});
+
+test('shouldYieldTrailingReplayFrame yields immediately only on final frame at viewer turn', () => {
+  const qc = getCard('Q-clubs');
+  const baseFrame = {
+    trickNumber: 1,
+    plays: [{ seat: 1, card: qc }],
+    phase: 'playing' as const,
+  };
+  const gs = {
+    phase: 'playing' as const,
+    turnSeat: 0,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump' as const,
+      plays: [{ seat: 1, card: qc }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+
+  assert.equal(shouldYieldTrailingReplayFrame(baseFrame, 0, gs, 0), true);
+  assert.equal(shouldYieldTrailingReplayFrame(baseFrame, 1, gs, 0), false);
+  assert.equal(
+    shouldYieldTrailingReplayFrame({ ...baseFrame, phase: 'trick-over' }, 0, { ...gs, phase: 'trick-over' }, 0),
+    false,
+  );
+  assert.equal(shouldYieldTrailingReplayFrame(baseFrame, 0, { ...gs, turnSeat: 2 }, 0), false);
+  assert.equal(
+    shouldYieldTrailingReplayFrame(
+      baseFrame,
+      0,
+      { ...gs, currentTrick: { ...gs.currentTrick, number: 2 } },
+      0,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldYieldTrailingReplayFrame(
+      baseFrame,
+      0,
+      { ...gs, currentTrick: { ...gs.currentTrick, plays: [] } },
+      0,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldYieldTrailingReplayFrame(
+      { trickNumber: 1, plays: [], phase: 'picking' },
+      0,
+      { ...gs, phase: 'picking', turnSeat: 0 },
+      0,
+    ),
+    true,
+  );
+});

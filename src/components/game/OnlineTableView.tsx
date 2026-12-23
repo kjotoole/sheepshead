@@ -1,8 +1,10 @@
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   AppState,
+  LayoutChangeEvent,
   Modal,
   Platform,
   Pressable,
@@ -13,18 +15,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  countPoints,
-  formatCardShort,
-  sortHand,
-  SUIT_NAMES,
-} from '../../engine/cards';
-import {
-  formatContractStatusAction,
-  formatSubjectVerb,
-  objectName,
-  pluralize,
-} from '../../engine/grammar';
+import { countPoints, sortHand } from '../../engine/cards';
+import { objectName } from '../../engine/grammar';
 import {
   buildInviteUrl,
   buildOnlineReplayFrames,
@@ -43,12 +35,16 @@ import {
 import { getPlayerHandSlots } from '../../engine/protocol';
 import { analyzeBuryGoAloneWarning, getTrickWinningPlay } from '../../engine/rules';
 import {
-  canMarkSeatAsSuspect,
+  computeTableLayout,
+  formatCompactContractStatus,
+  formatContractStatus,
+  shouldYieldTrailingReplayFrame,
+} from '../../engine/tableLayout';
+import {
   canUsePartnerSuspects,
-  getSeatRoleIndicator,
   togglePartnerSuspect,
 } from '../../engine/tableRoles';
-import { CallOption, Card, CardId, PlayedCard } from '../../engine/types';
+import { CallOption, Card, CardId, DeckStyleId, PlayedCard } from '../../engine/types';
 import { useAuth } from '../../state/AuthContext';
 import { useGameSettings } from '../../state/GameSettingsContext';
 import { THEME } from '../../theme/colors';
@@ -64,13 +60,19 @@ import {
 } from '../../utils/onlineApi';
 import { copyTextToClipboard } from '../../utils/shareInvite';
 import { playSound } from '../../utils/sounds';
-import { SvgCard } from '../cards/SvgCard';
+import { DECK_STYLES } from '../cards/deckStyles';
 import { ChessButton } from '../ui/ChessButton';
 import { SuitText } from '../ui/SuitText';
+import type { RectLayout } from './BotBanterBubble';
+import { HandResultModal } from './HandResultModal';
+import { IllegalPlayTooltip } from './IllegalPlayTooltip';
 import { LastTrickModal } from './LastTrickModal';
+import { MobileTableMenuModal } from './MobileTableMenuModal';
+import { PlayerHandFan } from './PlayerHandFan';
 import { PlayerSeatBadge } from './PlayerSeatBadge';
 import { QuickRulesModal } from './QuickRulesModal';
-import { RoleBadge } from './RoleBadge';
+import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
+import { TrickCardsGrid } from './TrickCardsGrid';
 
 interface OnlineTableViewProps {
   roomCode: string;
@@ -94,15 +96,27 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
 
-  const { settings, toggleSound, recordHumanHandResult } = useGameSettings();
+  const { settings, toggleSound, setDeckStyle, recordHumanHandResult } = useGameSettings();
   const { isAuthenticated, recordProfileHandResult } = useAuth();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const isMobile = width < 600;
-  const isWide = width >= 820;
-  const isShort = height < 790;
-  const isVeryShort = height < 680;
-  const isLandscapeShort = height < 520;
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled?.()
+      .then((enabled) => {
+        if (active) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+      setReduceMotion(Boolean(enabled));
+    });
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, []);
 
   const [room, setRoom] = useState<OnlineRoomView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,7 +134,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [suspectSeats, setSuspectSeats] = useState<number[]>([]);
   const [lastTrickVisible, setLastTrickVisible] = useState(false);
   const [rulesVisible, setRulesVisible] = useState(false);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
+  const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
+  const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
+  const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
+  const [handSlotLayouts, setHandSlotLayouts] = useState<Partial<Record<CardId, RectLayout>>>({});
   const [reactOpen, setReactOpen] = useState(false);
   const [activeReaction, setActiveReaction] = useState<OnlineReactionEvent | null>(null);
   const [activeTableNotice, setActiveTableNotice] = useState<OnlineTableNotice | null>(null);
@@ -153,6 +172,21 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pollInFlightRef = useRef(false);
   const failCountRef = useRef(0);
+  const roomRef = useRef<OnlineRoomView | null>(null);
+  const replayFrameRef = useRef<OnlineReplayFrame | null>(null);
+  const pendingUnknownOptionRef = useRef<CallOption | null>(null);
+
+  useEffect(() => {
+    roomRef.current = room;
+  }, [room]);
+
+  useEffect(() => {
+    replayFrameRef.current = replayFrame;
+  }, [replayFrame]);
+
+  useEffect(() => {
+    pendingUnknownOptionRef.current = pendingUnknownOption;
+  }, [pendingUnknownOption]);
 
   const stopReplay = useCallback(() => {
     if (replayTimerRef.current) {
@@ -169,10 +203,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     if (replayTimerRef.current) return;
     const nextFrame = replayQueueRef.current.shift();
     if (!nextFrame) {
+      replayFrameRef.current = null;
       setReplayFrame(null);
       return;
     }
-    setReplayFrame(nextFrame);
     if (nextFrame.sound === 'sweep') {
       playSound('sweep', { volumeScale: 0.65 });
     } else if (nextFrame.sound === 'trumpSlam') {
@@ -184,6 +218,22 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     } else if (nextFrame.sound === 'select') {
       playSound('select', { pitchJitter: 0.05, volumeScale: 0.55 });
     }
+    // Eliminate trailing 480–640ms lock after the final bot action when it is already the viewer's turn
+    const curRoom = roomRef.current;
+    if (
+      shouldYieldTrailingReplayFrame(
+        nextFrame,
+        replayQueueRef.current.length,
+        curRoom?.game ?? null,
+        curRoom?.viewerSeat ?? 0,
+      )
+    ) {
+      replayFrameRef.current = null;
+      setReplayFrame(null);
+      return;
+    }
+    replayFrameRef.current = nextFrame;
+    setReplayFrame(nextFrame);
     replayTimerRef.current = setTimeout(() => {
       replayTimerRef.current = null;
       pumpReplayQueueRef.current();
@@ -204,12 +254,27 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     };
   }, []);
 
+  const hasActiveCountdown = Boolean(
+    room?.game &&
+      ((room.turnDeadlineAt &&
+        room.game.phase !== 'trick-over' &&
+        room.game.phase !== 'hand-over') ||
+        room.seats.some(
+          (s) =>
+            !s.isYou &&
+            s.seatType === 'remote-human' &&
+            s.connectionStatus === 'disconnected' &&
+            typeof s.disconnectDeadlineAt === 'number',
+        )),
+  );
+
   useEffect(() => {
+    if (!hasActiveCountdown) return;
     const id = setInterval(() => {
       setClockNow(Date.now());
     }, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [hasActiveCountdown]);
 
   const showReaction = useCallback((rx: OnlineReactionEvent | null) => {
     if (!rx || rx.id === lastSeenReactionIdRef.current) return;
@@ -249,6 +314,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       phaseRef.current = next.game?.phase ?? null;
       failCountRef.current = 0;
       setServerOffsetMs(next.serverNow - Date.now());
+      roomRef.current = next;
       setRoom(next);
       setOptimisticPlay((prev) => {
         if (!prev) return null;
@@ -672,16 +738,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     }
   }, [room, reclaiming, applyRoomUpdate, flashInfo, flashError, scheduleNextPoll]);
 
-  const handleToggleBuryCard = (cardId: CardId) => {
-    triggerLightHaptic();
-    playSound('select', { pitchJitter: 0.06 });
-    setSelectedBuryIds((prev) => {
-      if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
-      if (prev.length >= 2) return [prev[1], cardId];
-      return [...prev, cardId];
-    });
-  };
-
   const handleConfirmBury = () => {
     if (selectedBuryIds.length !== 2) return;
     triggerMediumHaptic();
@@ -712,63 +768,96 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     });
   };
 
-  const handleCardPress = (cardId: CardId) => {
-    if (!room?.game) return;
-    const gs = room.game;
-    const isMyTurn = gs.turnSeat === room.viewerSeat;
+  const handleCardPress = useCallback(
+    (cardId: CardId) => {
+      const curRoom = roomRef.current;
+      if (!curRoom?.game) return;
+      const gs = curRoom.game;
+      const isMyTurn = gs.turnSeat === curRoom.viewerSeat;
 
-    if (gs.phase === 'burying' && isMyTurn) {
-      handleToggleBuryCard(cardId);
-      return;
-    }
-
-    if (gs.phase === 'calling' && isMyTurn && pendingUnknownOption) {
-      triggerLightHaptic();
-      playSound('select', { pitchJitter: 0.06 });
-      setSelectedUnderCardId((prev) => (prev === cardId ? null : cardId));
-      return;
-    }
-
-    if (gs.phase === 'playing' && isMyTurn && !replayFrame) {
-      if (actionBusyRef.current) return;
-      const legalSet = new Set(room.viewerPrivate?.legalPlayIds ?? []);
-      if (!legalSet.has(cardId)) {
-        const reason = room.viewerPrivate?.illegalPlayReasons?.[cardId];
-        flashError(reason || 'You cannot play that card right now.');
+      if (gs.phase === 'burying' && isMyTurn) {
+        triggerLightHaptic();
+        playSound('select', { pitchJitter: 0.06 });
+        setSelectedBuryIds((prev) => {
+          if (prev.includes(cardId)) return prev.filter((id) => id !== cardId);
+          if (prev.length >= 2) return [prev[1], cardId];
+          return [...prev, cardId];
+        });
         return;
       }
-      const playedCard = (gs.hands[room.viewerSeat] ?? []).find((c) => c.id === cardId);
-      if (playedCard) {
-        setOptimisticPlay({
-          cardId,
-          card: playedCard,
-          seat: room.viewerSeat,
-          trickNumber: gs.currentTrick.number,
-        });
-        if (playedCard.isTrump && playedCard.trumpOrder >= 11) {
-          playSound('trumpSlam');
-        } else {
-          playSound('play', { pitchJitter: 0.05 });
-        }
+
+      if (gs.phase === 'calling' && isMyTurn && pendingUnknownOptionRef.current) {
+        triggerLightHaptic();
+        playSound('select', { pitchJitter: 0.06 });
+        setSelectedUnderCardId((prev) => (prev === cardId ? null : cardId));
+        return;
       }
-      triggerLightHaptic();
-      sendAction({ type: 'play-card', cardId });
+
+      if (gs.phase === 'playing' && isMyTurn && !replayFrameRef.current) {
+        if (actionBusyRef.current) return;
+        const legalSet = new Set(curRoom.viewerPrivate?.legalPlayIds ?? []);
+        if (!legalSet.has(cardId)) {
+          const reason = curRoom.viewerPrivate?.illegalPlayReasons?.[cardId];
+          flashError(reason || 'You cannot play that card right now.');
+          return;
+        }
+        const playedCard = (gs.hands[curRoom.viewerSeat] ?? []).find((c) => c.id === cardId);
+        if (playedCard) {
+          setOptimisticPlay({
+            cardId,
+            card: playedCard,
+            seat: curRoom.viewerSeat,
+            trickNumber: gs.currentTrick.number,
+          });
+          if (playedCard.isTrump && playedCard.trumpOrder >= 11) {
+            playSound('trumpSlam');
+          } else {
+            playSound('play', { pitchJitter: 0.05 });
+          }
+        }
+        triggerLightHaptic();
+        sendAction({ type: 'play-card', cardId });
+      }
+    },
+    [flashError, sendAction],
+  );
+
+  const handleToggleReadyNextHand = async (forceDeal = false) => {
+    if (!room || actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    triggerLightHaptic();
+    setActionBusy(true);
+    try {
+      const res = await toggleOnlineReady(
+        room.roomCode,
+        forceDeal ? { forceDeal: true } : undefined,
+      );
+      if (res.ok) {
+        applyRoomUpdate(res.data);
+        scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, res.data.game?.phase ?? null);
+      } else {
+        flashError(res.error);
+      }
+    } finally {
+      actionBusyRef.current = false;
+      if (mountedRef.current) setActionBusy(false);
     }
   };
 
-  const handleToggleReadyNextHand = async (forceDeal = false) => {
-    if (!room || actionBusy) return;
+  const handleCycleDeck = useCallback(() => {
     triggerLightHaptic();
-    setActionBusy(true);
-    const res = await toggleOnlineReady(room.roomCode, forceDeal ? { forceDeal: true } : undefined);
-    setActionBusy(false);
-    if (res.ok) {
-      applyRoomUpdate(res.data);
-      scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, res.data.game?.phase ?? null);
-    } else {
-      flashError(res.error);
-    }
-  };
+    const order = DECK_STYLES.map((d) => d.id) as DeckStyleId[];
+    const nextIdx = (order.indexOf(settings.deckStyle) + 1) % order.length;
+    setDeckStyle(order[nextIdx]);
+  }, [settings.deckStyle, setDeckStyle]);
+
+  const handleCardPointerEnter = useCallback((cardId: CardId) => {
+    setHoveredHandCardId(cardId);
+  }, []);
+
+  const handleCardPointerLeave = useCallback((cardId: CardId) => {
+    setHoveredHandCardId((cur) => (cur === cardId ? null : cur));
+  }, []);
 
   const handleSendReaction = async (reactionId: OnlineReactionId) => {
     if (!room) return;
@@ -813,151 +902,44 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     return getPlayerHandSlots(gs, viewerSeat);
   }, [gs, viewerSeat]);
 
-  const handSlotCount = Math.max(1, handSlots.length);
-  const useTwoRowHand =
-    isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
-
-  const handCardWidth = useMemo(() => {
-    if (isLandscapeShort) return handSlotCount > 8 ? 48 : 54;
-    if (useTwoRowHand) {
-      const cols = Math.ceil(handSlotCount / 2);
-      const available = width - 16 - (cols - 1) * 4;
-      return Math.max(56, Math.min(78, Math.floor(available / cols)));
-    }
-    if (isVeryShort && isMobile) {
-      const available = width - 14;
-      const overlapAllowance = handSlotCount > 7 ? 22 : 20;
-      const ideal = Math.floor(
-        (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
-      );
-      return Math.max(48, Math.min(handSlotCount > 7 ? 64 : 78, ideal));
-    }
-    if (isWide) {
-      const gap = 8;
-      const maxContainer = Math.min(width - 40, 1120);
-      const byWidth = Math.floor((maxContainer - (handSlotCount - 1) * gap) / handSlotCount);
-      const heightCap =
-        handSlotCount > 8
-          ? height >= 900
-            ? 106
-            : height >= 790
-              ? 96
-              : height >= 700
-                ? 88
-                : 78
-          : height >= 900
-            ? 122
-            : height >= 790
-              ? 110
-              : height >= 700
-                ? 100
-                : 88;
-      return Math.max(76, Math.min(heightCap, byWidth));
-    }
-    if (isMobile) {
-      const available = width - 14;
-      const overlapAllowance = height >= 810 ? 36 : 34;
-      const ideal = Math.floor((available + (handSlotCount - 1) * overlapAllowance) / handSlotCount);
-      return Math.max(70, Math.min(98, ideal));
-    }
-    if (isShort) {
-      const available = width - 22;
-      const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
-      return Math.max(52, Math.min(72, ideal));
-    }
-    const available = width - 20;
-    const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
-    if (perCardClean >= 54) return Math.min(82, perCardClean);
-    const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
-    return Math.max(52, Math.min(82, ideal));
-  }, [handSlotCount, isLandscapeShort, useTwoRowHand, isVeryShort, isMobile, isWide, isShort, width, height]);
-
-  const handCardHeight = Math.round(handCardWidth * 1.4);
-
-  const handOverlap = useMemo(() => {
-    if (useTwoRowHand) return 4;
-    if (handSlotCount <= 1) return 0;
-    const totalW = handSlotCount * handCardWidth;
-    const maxW = isLandscapeShort
-      ? width - 170
-      : isMobile
-        ? width - 14
-        : Math.min(width - 16, isWide ? 1120 : width - 16);
-    const gapTotal = (handSlotCount - 1) * 4;
-    if (totalW + gapTotal <= maxW) return 4;
-    if (totalW <= maxW) return Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
-    const neededOverlap = Math.ceil((totalW - maxW) / (handSlotCount - 1));
-    return -Math.min(neededOverlap, Math.floor(handCardWidth * 0.56));
-  }, [useTwoRowHand, handSlotCount, handCardWidth, isLandscapeShort, isMobile, isWide, width]);
-
-  const useLeftAlignedHandIndices = handOverlap < -6;
-
-  const isMyTurnLayout = Boolean(
-    gs && gs.turnSeat === viewerSeat && gs.phase !== 'trick-over' && gs.phase !== 'hand-over',
-  );
-  const showActionBar = Boolean(
-    isMyTurnLayout &&
-      gs &&
-      (gs.phase === 'picking' || gs.phase === 'burying' || gs.phase === 'calling' || gs.phase === 'cracking'),
-  );
-
-  const mobileAvailableForFelt = useMemo(() => {
-    if (!isMobile || isLandscapeShort) return 0;
-    const topBarH = 44;
-    const opponentsH = 74;
-    const tickerH = 26;
-    const viewerH = 48;
-    const actionH = showActionBar ? 54 : 0;
-    const handAreaH = useTwoRowHand ? handCardHeight * 2 + 24 : handCardHeight + 16;
-    const used = topBarH + opponentsH + tickerH + viewerH + actionH + handAreaH + insets.top + insets.bottom + 12;
-    return Math.max(200, height - used);
-  }, [isMobile, isLandscapeShort, showActionBar, useTwoRowHand, handCardHeight, insets.top, insets.bottom, height]);
-
   const playerCount = gs?.rules.playerCount ?? 5;
-  const useTwoRowTrick =
-    isMobile && !isLandscapeShort && playerCount === 5 && mobileAvailableForFelt >= 300;
-
-  const trickCardWidth = useMemo(() => {
-    if (isLandscapeShort) return 44;
-    if (isWide) {
-      const gap = 12;
-      const maxContainer = Math.min(width - 64, 960);
-      const slots = Math.max(3, playerCount);
-      const byWidth = Math.floor((maxContainer - (slots - 1) * gap) / slots);
-      const heightCap = height >= 900 ? 114 : height >= 790 ? 104 : height >= 700 ? 94 : 82;
-      return Math.max(76, Math.min(heightCap, byWidth));
-    }
-    if (isMobile) {
-      if (useTwoRowTrick) {
-        const gap = 8;
-        const maxPerCol = Math.floor((width - 20 - gap * 2) / 3);
-        const feltOverhead = 24 + 28 + 26 + 40 * 2;
-        const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
-        const maxByHeight = Math.floor(maxCardH / 1.4);
-        const targetCap = Math.min(104, handCardWidth + 4);
-        return Math.max(60, Math.min(maxByHeight, maxPerCol, targetCap));
-      }
-      const gap = 5;
-      const slots = Math.max(3, playerCount);
-      const maxPerSlot = Math.floor((width - 22 - gap * (slots - 1)) / slots);
-      const ceiling = playerCount === 3 ? 110 : 76;
-      return Math.max(52, Math.min(ceiling, maxPerSlot));
-    }
-    return 74;
-  }, [isLandscapeShort, isWide, isMobile, useTwoRowTrick, width, height, mobileAvailableForFelt, handCardWidth, playerCount]);
-
-  const trickCardHeight = Math.round(trickCardWidth * 1.4);
-  const trickHeaderHeight = isLandscapeShort ? 22 : isMobile ? 24 : 26;
-  const trickFooterHeight = isLandscapeShort ? 24 : isMobile ? 26 : 30;
-  const trickRowHeight = trickCardHeight + 42;
-  const trickCardsAreaHeight = useTwoRowTrick ? trickRowHeight * 2 + 6 : trickRowHeight;
-  const feltOvalFixedHeight = useMemo(() => {
-    const padV = isLandscapeShort ? 12 : isMobile ? 10 : 24;
-    return Math.max(
-      isLandscapeShort ? 168 : isMobile ? 210 : 236,
-      padV + trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + 8,
-    );
-  }, [isLandscapeShort, isMobile, trickHeaderHeight, trickCardsAreaHeight, trickFooterHeight]);
+  const handSlotCount = Math.max(handSlots.length, playerCount === 5 ? 6 : 10);
+  const layout = useMemo(
+    () =>
+      computeTableLayout({
+        width,
+        height,
+        insetTop: insets.top,
+        insetBottom: insets.bottom,
+        playerCount,
+        handSlotCount,
+        opponentCount: opponentSeats.length,
+        showCoachSlot: false,
+      }),
+    [width, height, insets.top, insets.bottom, playerCount, handSlotCount, opponentSeats.length],
+  );
+  const {
+    isMobile,
+    isWide,
+    isShort,
+    isVeryShort,
+    isLandscapeShort,
+    useTwoRowHand,
+    handCardWidth,
+    handCardHeight,
+    handOverlap,
+    useLeftAlignedHandIndices,
+    useTwoRowTrick,
+    trickCardWidth,
+    trickRowHeight,
+    trickRowGap,
+    trickCardsAreaHeight,
+    trickHeaderHeight,
+    trickFooterHeight,
+    feltOvalFixedHeight,
+    nonTrickFeltMinHeight,
+    opponentBadgeWidth,
+  } = layout;
 
   const selectedBuryCards = useMemo(() => {
     if (!gs) return [];
@@ -1056,57 +1038,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       ? Math.max(0, Math.ceil((room.turnDeadlineAt - serverNowEst) / 1000))
       : null;
 
-  // Match Play vs. Bots contract status line verbatim (keep spoiler-free while replaying picking)
-  const contractStatus = (() => {
-    const parts: string[] = [];
-    if (displayPhase === 'picking') {
-      parts.push(gs.rules.playerCount === 5 ? '5P · Pick/Pass' : '3P · Pick/Pass');
-    } else if (gs.isLeaster) {
-      parts.push('Leaster (Lowest Wins)');
-    } else if (gs.pickerSeat === null) {
-      parts.push(gs.rules.playerCount === 5 ? '5P · Pick/Pass' : '3P · Pick/Pass');
-    } else {
-      const pickerName =
-        gs.pickerSeat === viewerSeat ? 'You' : gs.players[gs.pickerSeat]?.name ?? 'Picker';
-      if (gs.phase === 'burying') {
-        parts.push(formatContractStatusAction(pickerName, 'burying'));
-      } else if (gs.phase === 'calling') {
-        parts.push(formatContractStatusAction(pickerName, 'calling'));
-      } else if (gs.goingAlone) {
-        parts.push(`${pickerName} Alone`);
-      } else if (gs.calledCard) {
-        parts.push(`Call ${formatCardShort(gs.calledCard.cardId)}${gs.calledCard.isUnknown ? ' (Under)' : ''}`);
-      } else if (gs.calledPartnerCardId) {
-        parts.push(`Call ${formatCardShort(gs.calledPartnerCardId)}`);
-      } else if (gs.rules.partnerRule === 'jack-of-diamonds' && gs.rules.playerCount === 5) {
-        parts.push('Partner: J♦');
-      } else {
-        parts.push(`${pickerName} picked`);
-      }
-    }
-    if (gs.doublerMultiplier > 1) parts.push(`${gs.doublerMultiplier}x Doubler`);
-    if (gs.crackedBySeat !== null) parts.push(gs.recracked ? '4x Recrack' : '2x Crack');
-    return parts.join(' · ');
-  })();
-
-  const compactContractStatus =
-    displayPhase === 'picking'
-      ? `${gs.rules.playerCount}P`
-      : gs.isLeaster
-    ? 'Leaster'
-    : gs.goingAlone
-      ? 'Alone'
-      : gs.calledCard
-        ? `Call ${formatCardShort(gs.calledCard.cardId)}`
-        : gs.calledPartnerCardId
-          ? `Call ${formatCardShort(gs.calledPartnerCardId)}`
-          : gs.phase === 'burying'
-            ? 'Bury'
-            : gs.phase === 'calling'
-              ? 'Call'
-              : gs.rules.partnerRule === 'jack-of-diamonds' && gs.rules.playerCount === 5
-                ? 'J♦'
-                : `${gs.rules.playerCount}P`;
+  const contractStatus = formatContractStatus(gs, { maskPicking: displayPhase === 'picking' });
+  const compactContractStatus = formatCompactContractStatus(gs, {
+    maskPicking: displayPhase === 'picking',
+  });
 
   const lastLog = replayFrame?.logText
     ? { text: replayFrame.logText, emphasis: replayFrame.logEmphasis }
@@ -1122,80 +1057,46 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     gs.phase === 'calling' && isMyTurn && pendingUnknownOption?.type === 'call'
       ? pendingUnknownOption
       : null;
-
-  const renderTrickCard = (play: (typeof gs.currentTrick.plays)[number]) => {
-    const isWinner =
-      displayPhase === 'trick-over' &&
-      currentWinningPlay?.seat === play.seat &&
-      currentWinningPlay?.card.id === play.card.id;
-    const role = getSeatRoleIndicator(gs, viewerSeat, play.seat, suspectSet);
-    const label =
-      play.seat === viewerSeat
-        ? 'You'
-        : gs.players[play.seat]?.name ?? `Seat ${play.seat + 1}`;
-    const showFullRole = trickCardWidth >= 72 || !isMobile;
-    return (
-      <View key={`${play.seat}-${play.card.id}`} style={[styles.trickCardSlot, { width: trickCardWidth + 8 }]}>
-        <SvgCard
-          card={play.card}
-          deckStyle={settings.deckStyle}
-          colorMode={settings.deckColorMode}
-          width={trickCardWidth}
-          selected={isWinner}
-          selectedLift={-6}
-          showTrumpBadge={settings.showTrumpBadges}
-          showPointBadge={settings.showPointBadges}
-        />
-        <Text
-          style={[
-            styles.trickPlayerTag,
-            isMobile && styles.trickPlayerTagCompact,
-            isWinner && styles.trickWinnerTag,
-          ]}
-          numberOfLines={1}
-        >
-          {label}
-        </Text>
-        <View style={[styles.trickRoleSlot, isMobile && styles.trickRoleSlotCompact]}>
-          {play.isCardUnder ? (
-            <View style={styles.cardUnderBadge}>
-              <Text style={styles.cardUnderBadgeText}>UNDER</Text>
-            </View>
-          ) : role ? (
-            <RoleBadge
-              role={role}
-              label={
-                role === 'picker'
-                  ? gs.goingAlone
-                    ? 'ALONE'
-                    : showFullRole
-                      ? 'PICKER'
-                      : 'PICK'
-                  : role === 'partner'
-                    ? showFullRole
-                      ? 'PARTNER'
-                      : 'PART'
-                    : undefined
-              }
-              compact={!showFullRole}
-            />
-          ) : null}
-        </View>
-      </View>
-    );
-  };
-
-  const handRows = useTwoRowHand
-    ? [
-        handSlots.slice(0, Math.ceil(handSlots.length / 2)),
-        handSlots.slice(Math.ceil(handSlots.length / 2)),
-      ]
-    : [handSlots];
+  const seatReadyMap: Record<number, boolean> = {};
+  for (const s of room.seats) {
+    if (s.seatType === 'remote-human' && s.readyForNextHand) {
+      seatReadyMap[s.seat] = true;
+    }
+  }
+  const illegalPlayReasons = room.viewerPrivate?.illegalPlayReasons ?? {};
+  const activeIllegalTooltip = (() => {
+    if (
+      !hoveredHandCardId ||
+      !isMyTurn ||
+      gs.phase !== 'playing' ||
+      rulesVisible ||
+      showMobileMenu ||
+      lastTrickVisible ||
+      leaveConfirmVisible
+    ) {
+      return null;
+    }
+    const reason = illegalPlayReasons[hoveredHandCardId];
+    if (!reason) return null;
+    const slotLayout = handSlotLayouts[hoveredHandCardId];
+    if (!humanZoneLayout || !handFanLayout || !slotLayout) return null;
+    const arenaBottomPad = isShort ? 5 : 8;
+    const anchorCenterX =
+      humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2;
+    const anchorBottomOffset =
+      arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6;
+    return {
+      cardId: hoveredHandCardId,
+      reason,
+      anchorCenterX,
+      anchorBottomOffset,
+    };
+  })();
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Top Bar — mirrors Play vs. Bots */}
-      <View style={[styles.topBar, isMobile && styles.topBarMobile]}>
+      <View testID="play-top-bar" style={[styles.topBar, isMobile && styles.topBarMobile]}>
         <View style={[styles.topLeft, isMobile && styles.topLeftMobile]}>
           <Pressable
             onPress={() => setLeaveConfirmVisible(true)}
@@ -1260,14 +1161,39 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           >
             <Text style={styles.topBtnText}>{settings.soundEnabled ? '🔊' : '🔇'}</Text>
           </Pressable>
-          <Pressable
-            onPress={() => setRulesVisible(true)}
-            style={[styles.topBtn, isMobile && styles.topBtnMobile]}
-            accessibilityRole="button"
-            accessibilityLabel="Quick rules reference"
-          >
-            <Text style={styles.topBtnText}>{isMobile ? '📖' : '📖 Rules'}</Text>
-          </Pressable>
+          {!isMobile && (
+            <>
+              <Pressable
+                onPress={handleCycleDeck}
+                style={styles.topBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Cycle card deck style"
+              >
+                <Text style={styles.topBtnText}>🃏 Deck</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setRulesVisible(true)}
+                style={styles.topBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Quick rules reference"
+              >
+                <Text style={styles.topBtnText}>📖 Rules</Text>
+              </Pressable>
+            </>
+          )}
+          {isMobile && (
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                setShowMobileMenu(true);
+              }}
+              style={[styles.topBtn, styles.topBtnMobile]}
+              accessibilityRole="button"
+              accessibilityLabel="Open table menu for deck, rules, and settings"
+            >
+              <Text style={styles.topBtnText}>⋯</Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -1346,12 +1272,15 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       )}
 
       {/* Full Tournament Felt Arena — matches Play vs. Bots */}
-      <View
-        style={[
+      <ScrollView
+        style={styles.arenaScrollView}
+        contentContainerStyle={[
           styles.arena,
           isShort && styles.arenaShort,
           isMobile && styles.arenaMobile,
         ]}
+        bounces={false}
+        showsVerticalScrollIndicator={false}
       >
         {/* Opponents Row */}
         <View style={[styles.opponentsRow, isMobile && styles.opponentsRowMobile]}>
@@ -1359,11 +1288,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             const p = gs.players[seat];
             if (!p) return null;
             const isSuspect = suspectSet.has(seat);
-            const oppWidth = isMobile
-              ? Math.max(76, Math.floor((width - 22 - (opponentSeats.length - 1) * 4) / opponentSeats.length))
-              : isWide
-                ? Math.min(184, Math.floor((width - 48) / opponentSeats.length))
-                : 142;
             const seatSummary = room.seats[seat];
             const dcSecondsLeft =
               seatSummary &&
@@ -1381,13 +1305,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 ultraCompact={isMobile}
                 slim={isLandscapeShort}
                 compact={!isMobile && !isWide}
-                width={oppWidth}
+                width={opponentBadgeWidth}
                 cardsLeftOverride={gs.handCounts[seat]}
                 disconnectSecondsLeft={dcSecondsLeft}
                 botReplacedHuman={Boolean(seatSummary?.botReplacedHuman)}
                 isThinking={!isMyTurn && displayActiveSeat === seat && p.seatType === 'bot' && isTrickPhase}
                 isPartnerSuspect={isSuspect}
-                canToggleSuspect={canMarkSeatAsSuspect(gs, viewerSeat, seat)}
+                canToggleSuspect={canToggleSuspects && seat !== viewerSeat}
                 onToggleSuspect={(targetSeat) => {
                   triggerLightHaptic();
                   setSuspectSeats((prev) => togglePartnerSuspect(prev, gs, viewerSeat, targetSeat));
@@ -1407,13 +1331,16 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         >
           <View style={styles.feltCenterInner}>
             <View
+              testID="play-felt-oval"
               style={[
                 styles.feltOval,
                 isShort && styles.feltOvalShort,
                 isMobile && styles.feltOvalMobile,
                 isLandscapeShort && styles.feltOvalLandscape,
+                isTrickPhase
+                  ? { height: feltOvalFixedHeight }
+                  : { minHeight: nonTrickFeltMinHeight },
                 displayPhase === 'trick-over' && styles.feltOvalTrickOver,
-                { height: feltOvalFixedHeight },
               ]}
             >
               {activeReaction && reactionDef && (
@@ -1424,98 +1351,22 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 </View>
               )}
 
-              {/* Phase: Picking -> Show Real Face-Down Blind Cards */}
-              {displayPhase === 'picking' && (
-                <View style={styles.blindBox}>
-                  <Text style={styles.feltLabel}>THE BLIND ({gs.blindCount} CARDS)</Text>
-                  <View style={styles.blindCards}>
-                    <SvgCard faceDown deckStyle={settings.deckStyle} width={trickCardWidth} />
-                    <SvgCard faceDown deckStyle={settings.deckStyle} width={trickCardWidth} />
-                  </View>
-                  <Text style={styles.feltSub} numberOfLines={2}>
-                    {isMyTurn
-                      ? 'Your turn: Pick up the blind or Pass?'
-                      : `Waiting on ${objectName(gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player')}...`}
-                  </Text>
-                </View>
-              )}
-
-              {/* Phase: Burying / Calling / Cracking -> Exact Play vs. Bots guidance */}
-              {(displayPhase === 'burying' || displayPhase === 'calling' || displayPhase === 'cracking') && (
-                <View style={styles.blindBox}>
-                  <Text style={styles.feltLabel}>
-                    {displayPhase === 'burying'
-                      ? 'BURY 2 CARDS'
-                      : displayPhase === 'calling'
-                        ? 'PARTNER CALL'
-                        : 'CRACKING STAKES'}
-                  </Text>
-                  {displayPhase === 'burying' && isMyTurn && (
-                    <View style={styles.buryPreviewRow}>
-                      {selectedBuryCards.map((c) => (
-                        <View key={c.id} style={styles.buryCardChip}>
-                          <SuitText
-                            text={`${formatCardShort(c)} · ${pluralize(c.points, 'pt')}`}
-                            colorMode={settings.deckColorMode}
-                            style={styles.buryCardChipText}
-                          />
-                        </View>
-                      ))}
-                      <View
-                        style={[
-                          styles.trickPtsPill,
-                          selectedBuryPoints > 0 && styles.buryTotalPillActive,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.buryTotalText,
-                            selectedBuryPoints > 0 && styles.trickPtsText,
-                          ]}
-                        >
-                          {selectedBuryPoints > 0
-                            ? `Burying +${selectedBuryPoints} pts`
-                            : 'Burying 0 pts'}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                  {gs.phase === 'burying' &&
-                    isMyTurn &&
-                    selectedBuryWarning?.forcesGoAlone && (
-                      <View style={styles.soloBuryWarnPill}>
-                        <Text style={styles.soloBuryWarnText}>
-                          {selectedBuryWarning.reason === 'holding-both-jacks'
-                            ? '⚠️ Hold J♦ & J♥ — Going It Alone (4x)'
-                            : selectedBuryWarning.reason === 'no-fail-cards'
-                              ? '⚠️ No fail cards left — Going It Alone (4x)'
-                              : '⚠️ No callable partner — Going It Alone (4x)'}
-                        </Text>
-                      </View>
-                    )}
-                  <Text style={styles.feltSub} numberOfLines={3}>
-                    {isMyTurn
-                      ? gs.phase === 'burying'
-                        ? `Tap 2 cards in your hand to bury (${selectedBuryIds.length}/2 selected). Buried points count for you!`
-                        : gs.phase === 'calling'
-                          ? activePendingUnknown
-                            ? `Tap 1 card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknown.cardId)} (loses when ${SUIT_NAMES[activePendingUnknown.suit]} is led).`
-                            : callOptions.some((o) => o.type === 'call-jack-hearts')
-                              ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
-                              : callOptions.some((o) => o.type === 'call' && o.rank === '10')
-                                ? 'You hold all 3 fail Aces — call a fail 10 as your secret partner, or Go It Alone!'
-                                : callOptions.some((o) => o.type === 'call' && o.isUnknown)
-                                  ? 'Void in an unheld fail Ace — call an Unknown Ace (Card Under), or Go It Alone!'
-                                  : callOptions.some((o) => o.type === 'call')
-                                    ? 'Choose a fail Ace to call as your secret partner, or Go It Alone!'
-                                    : 'No partner card is callable — Go It Alone for 4x stakes!'
-                          : gs.turnSeat === gs.pickerSeat
-                            ? 'A defender cracked! Recrack for 4x stakes or accept 2x?'
-                            : 'Want to Crack (double stakes) against the Picker?'
-                      : `${formatSubjectVerb(gs.players[gs.turnSeat]?.name, 'are', 'is')} deciding...`}
-                  </Text>
-                </View>
-              )}
+              {/* Phase: Picking / Burying / Calling / Cracking (shared with Play vs. Bots) */}
+              <FeltPhasePrompt
+                phase={displayPhase}
+                state={gs}
+                deckStyle={settings.deckStyle}
+                colorMode={settings.deckColorMode}
+                trickCardWidth={trickCardWidth}
+                isMyTurn={isMyTurn}
+                selectedBuryCards={selectedBuryCards}
+                selectedBuryCount={selectedBuryIds.length}
+                selectedBuryPoints={selectedBuryPoints}
+                selectedBuryWarning={selectedBuryWarning}
+                activePendingUnknownOption={activePendingUnknown}
+                callOptions={callOptions}
+                waitingSeat={displayActiveSeat ?? gs.turnSeat}
+              />
 
               {/* Phase: Playing / Trick Over / Hand Over -> Exact Trick Arena */}
               {(isTrickPhase || displayPhase === 'hand-over') && (
@@ -1557,9 +1408,39 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                       { height: trickCardsAreaHeight },
                     ]}
                   >
-                    {displayPlays.length === 0 ? (
-                      <Text style={styles.feltSub}>
-                        {displayPhase === 'hand-over'
+                    <TrickCardsGrid
+                      plays={displayPlays}
+                      phase={displayPhase}
+                      winnerSeat={currentWinningPlay?.seat ?? null}
+                      players={gs.players}
+                      state={gs}
+                      viewerSeat={viewerSeat}
+                      viewerSuspectSeats={suspectSet}
+                      deckStyle={settings.deckStyle}
+                      colorMode={settings.deckColorMode}
+                      showTrumpBadges={settings.showTrumpBadges}
+                      showPointBadges={settings.showPointBadges}
+                      trickCardWidth={trickCardWidth}
+                      trickRowHeight={trickRowHeight}
+                      trickRowGap={trickRowGap}
+                      useTwoRowTrick={useTwoRowTrick}
+                      isMobile={isMobile}
+                      width={width}
+                      canToggleSuspects={canToggleSuspects}
+                      onToggleSuspect={(targetSeat) => {
+                        triggerLightHaptic();
+                        setSuspectSeats((prev) =>
+                          togglePartnerSuspect(prev, gs, viewerSeat, targetSeat),
+                        );
+                      }}
+                      reduceMotion={reduceMotion}
+                      getPlayerLabel={(seat) =>
+                        seat === viewerSeat
+                          ? 'You'
+                          : (gs.players[seat]?.name ?? `Seat ${seat + 1}`)
+                      }
+                      emptyText={
+                        displayPhase === 'hand-over'
                           ? 'Hand complete'
                           : isMyTurn
                             ? 'Your lead — tap a highlighted card!'
@@ -1567,30 +1448,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                               ? 'Playing…'
                               : gs.players[displayActiveSeat ?? gs.turnSeat]?.seatType === 'bot'
                                 ? `${gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'Bot'} is thinking…`
-                                : `Waiting on ${objectName(gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player')}…`}
-                      </Text>
-                    ) : useTwoRowTrick ? (
-                      <View style={styles.trickTwoRowWrap}>
-                        <View style={styles.trickTwoRowLine}>
-                          {displayPlays.slice(0, 3).map(renderTrickCard)}
-                        </View>
-                        {displayPlays.length > 3 && (
-                          <View style={styles.trickTwoRowLine}>
-                            {displayPlays.slice(3).map(renderTrickCard)}
-                          </View>
-                        )}
-                      </View>
-                    ) : (
-                      <View
-                        style={[
-                          styles.trickCardsRow,
-                          isMobile && styles.trickCardsRowMobile,
-                          styles.trickCardsNoWrap,
-                        ]}
-                      >
-                        {displayPlays.map(renderTrickCard)}
-                      </View>
-                    )}
+                                : `Waiting on ${objectName(gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player')}…`
+                      }
+                    />
                   </View>
 
                   <View style={[styles.trickFooterSlot, { height: trickFooterHeight }]}>
@@ -1659,130 +1519,51 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           </View>
         )}
 
-        {/* Contextual Action Controls — exact Play vs. Bots dock & ChessButton variants */}
-        {isMyTurn && gs.phase === 'picking' && (
-          <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-            <ChessButton
-              title="Pick Up Blind"
-              size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-              disabled={actionBusy}
-              onPress={() => sendAction({ type: 'pick', pick: true })}
-              variant="primary"
-            />
-            <ChessButton
-              title="Pass"
-              size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-              disabled={actionBusy}
-              onPress={() => sendAction({ type: 'pick', pick: false })}
-              variant="secondary"
-            />
-          </View>
-        )}
+        {/* Contextual Action Controls — shared with Play vs. Bots */}
+        <TableActionDock
+          phase={gs.phase}
+          isMyTurn={isMyTurn}
+          isPickerCracking={gs.turnSeat === gs.pickerSeat}
+          isShort={isShort}
+          isCompactSize={isVeryShort || isLandscapeShort}
+          disabled={actionBusy}
+          selectedBuryCount={selectedBuryIds.length}
+          selectedBuryPoints={selectedBuryPoints}
+          selectedBuryWarning={selectedBuryWarning}
+          activePendingUnknownOption={activePendingUnknown}
+          activeSelectedUnderCardId={selectedUnderCardId}
+          callOptions={callOptions}
+          onPick={(pick) => sendAction({ type: 'pick', pick })}
+          onConfirmBury={handleConfirmBury}
+          onClearBury={() => setSelectedBuryIds([])}
+          onConfirmUnknownCall={handleConfirmUnknownCall}
+          onCancelUnknownCall={() => {
+            setPendingUnknownOption(null);
+            setSelectedUnderCardId(null);
+          }}
+          onCallOption={handleCallOption}
+          onCrack={(crack) => sendAction({ type: 'crack', crack })}
+        />
 
-        {isMyTurn && gs.phase === 'burying' && (
-          <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-            <ChessButton
-              title={
-                selectedBuryIds.length === 2
-                  ? selectedBuryWarning?.forcesGoAlone
-                    ? `Bury & Go Alone (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
-                    : `Confirm Bury (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
-                  : selectedBuryIds.length === 1
-                    ? `Confirm Bury (1/2 · ${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
-                    : 'Confirm Bury (0/2)'
-              }
-              size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-              onPress={handleConfirmBury}
-              disabled={selectedBuryIds.length !== 2 || actionBusy}
-              variant={
-                selectedBuryIds.length === 2 && selectedBuryWarning?.forcesGoAlone
-                  ? 'gold'
-                  : 'primary'
-              }
-            />
-            {selectedBuryIds.length > 0 && (
-              <ChessButton
-                title="Clear"
-                size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                onPress={() => setSelectedBuryIds([])}
-                variant="secondary"
-              />
-            )}
-          </View>
-        )}
-
-        {isMyTurn && gs.phase === 'calling' && (
-          activePendingUnknown ? (
-            <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-              <ChessButton
-                title={
-                  selectedUnderCardId
-                    ? `Confirm ${formatCardShort(activePendingUnknown.cardId)} (Under: ${formatCardShort(selectedUnderCardId)})`
-                    : 'Select Card Under'
-                }
-                size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                onPress={handleConfirmUnknownCall}
-                disabled={!selectedUnderCardId || actionBusy}
-                variant="gold"
-              />
-              <ChessButton
-                title="Back"
-                size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                onPress={() => {
-                  setPendingUnknownOption(null);
-                  setSelectedUnderCardId(null);
-                }}
-                variant="secondary"
-              />
-            </View>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
-            >
-              {callOptions.map((opt) => (
-                <ChessButton
-                  key={opt.label}
-                  title={opt.label}
-                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  disabled={actionBusy}
-                  onPress={() => handleCallOption(opt)}
-                  variant={
-                    opt.type === 'alone'
-                      ? 'danger'
-                      : opt.type === 'call' && opt.isUnknown
-                        ? 'gold'
-                        : 'primary'
-                  }
-                />
-              ))}
-            </ScrollView>
-          )
-        )}
-
-        {isMyTurn && gs.phase === 'cracking' && (
-          <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-            <ChessButton
-              title={gs.turnSeat === gs.pickerSeat ? 'Recrack (4x)!' : 'Crack (2x)!'}
-              size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-              disabled={actionBusy}
-              onPress={() => sendAction({ type: 'crack', crack: true })}
-              variant="danger"
-            />
-            <ChessButton
-              title={gs.turnSeat === gs.pickerSeat ? 'Accept 2x' : 'No Crack'}
-              size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-              disabled={actionBusy}
-              onPress={() => sendAction({ type: 'crack', crack: false })}
-              variant="secondary"
-            />
-          </View>
-        )}
-
-        {/* Viewer Seat Header Row + Hand Fan (matches Play vs. Bots) */}
-        <View style={[styles.humanZone, isMobile && styles.humanZoneMobile]}>
-          <View style={[styles.humanHeaderRow, isMobile && styles.humanHeaderRowTight]}>
+        {/* Viewer Seat Header Row + Hand Fan (shared with Play vs. Bots) */}
+        <View
+          testID="play-human-zone"
+          onLayout={(e: LayoutChangeEvent) => {
+            const { x, y, width: w, height: h } = e.nativeEvent.layout;
+            setHumanZoneLayout((prev) =>
+              prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
+                ? prev
+                : { x, y, width: w, height: h },
+            );
+          }}
+          style={[
+            styles.humanZone,
+            isShort && styles.humanZoneShort,
+            isMobile && styles.humanZoneMobile,
+            isLandscapeShort && styles.humanZoneLandscape,
+          ]}
+        >
+          <View style={[styles.humanHeaderRow, (isVeryShort || isMobile) && styles.humanHeaderRowTight]}>
             <PlayerSeatBadge
               player={gs.players[viewerSeat]}
               state={gs}
@@ -1820,183 +1601,143 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             )}
           </View>
 
-          <View style={[styles.handArea, { paddingBottom: Math.max(4, insets.bottom ? 2 : 6) }]}>
-            {handRows.map((rowSlots, rowIdx) => (
-              <View
-                key={`row-${rowIdx}`}
-                style={[
-                  styles.handRow,
-                  useTwoRowHand && rowIdx > 0 && { marginTop: 6 },
-                  { minHeight: handCardHeight + 6 },
-                ]}
-              >
-                {rowSlots.map((slot, idx) => {
-                  const isOptimisticallyPlayed = activeOptimistic?.cardId === slot.card.id;
-                  if (slot.played || isOptimisticallyPlayed) {
-                    return (
-                      <View
-                        key={slot.card.id}
-                        style={[
-                          styles.playedHalo,
-                          {
-                            width: handCardWidth,
-                            height: handCardHeight,
-                            marginLeft: idx === 0 ? 0 : handOverlap,
-                          },
-                        ]}
-                      />
-                    );
-                  }
-                  const isSelected =
-                    selectedBuryIds.includes(slot.card.id) ||
-                    (activePendingUnknown !== null && selectedUnderCardId === slot.card.id);
-                  const isPlayDisabled =
-                    gs.phase === 'playing' && isMyTurn && !legalPlaySet.has(slot.card.id);
-                  const isUnderCard =
-                    gs.calledCard?.isUnknown &&
-                    gs.calledCard.underCardId === slot.card.id &&
-                    viewerSeat === gs.pickerSeat;
-                  return (
-                    <View
-                      key={slot.card.id}
-                      style={{ marginLeft: idx === 0 ? 0 : handOverlap, position: 'relative' }}
-                    >
-                      <SvgCard
-                        card={slot.card}
-                        deckStyle={settings.deckStyle}
-                        colorMode={settings.deckColorMode}
-                        width={handCardWidth}
-                        selected={isSelected}
-                        highlighted={isMyTurn && gs.phase === 'playing' && legalPlaySet.has(slot.card.id)}
-                        disabled={isPlayDisabled}
-                        showTrumpBadge={settings.showTrumpBadges}
-                        showPointBadge={settings.showPointBadges}
-                        leftAlignedIndices={!useTwoRowHand && useLeftAlignedHandIndices}
-                        onPress={() => handleCardPress(slot.card.id)}
-                      />
-                      {isUnderCard && (
-                        <View style={styles.handUnderPill} pointerEvents="none">
-                          <Text style={styles.handUnderPillText}>UNDER</Text>
-                        </View>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-            ))}
-          </View>
-        </View>
-      </View>
-
-      {/* Hand-Over Result Modal (Online Ready-Sync; waits for final trick replay!) */}
-      <Modal
-        visible={gs.phase === 'hand-over' && !isReplaying && Boolean(gs.lastHandResult)}
-        transparent
-        animationType="fade"
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.resultSheet}>
-            <Text style={styles.resultKicker}>
-              HAND #{gs.handNumber} COMPLETE · ONLINE TABLE
-            </Text>
-            <Text style={styles.resultTitle}>
-              {gs.lastHandResult?.isDoublerRedeal
-                ? `All Passed — ${gs.lastHandResult.multiplier}x Doubler!`
-                : gs.lastHandResult?.isLeaster
-                  ? 'Leaster Complete'
-                  : gs.lastHandResult?.pickerWon
-                    ? 'Picker Side Wins!'
-                    : 'Defenders Win!'}
-            </Text>
-
-            {gs.lastHandResult && (
-              <View style={styles.scoreSummaryBox}>
-                <Text style={styles.scoreSummaryLine}>
-                  Picker {gs.lastHandResult.pickerPoints} pts · Defenders{' '}
-                  {gs.lastHandResult.defenderPoints} pts · {gs.lastHandResult.multiplier}x
-                </Text>
-                {gs.lastHandResult.reasons[0] && (
-                  <Text style={styles.scoreReasonText}>{gs.lastHandResult.reasons[0]}</Text>
-                )}
-              </View>
+          <PlayerHandFan
+            handSlots={handSlots}
+            state={gs}
+            viewerSeat={viewerSeat}
+            deckStyle={settings.deckStyle}
+            colorMode={settings.deckColorMode}
+            showTrumpBadges={settings.showTrumpBadges}
+            showPointBadges={settings.showPointBadges}
+            useTwoRowHand={useTwoRowHand}
+            handCardWidth={handCardWidth}
+            handCardHeight={handCardHeight}
+            handOverlap={handOverlap}
+            useLeftAlignedHandIndices={useLeftAlignedHandIndices}
+            isShort={isShort}
+            isMobile={isMobile}
+            isLandscapeShort={isLandscapeShort}
+            canInteract={Boolean(
+              isMyTurn &&
+                (gs.phase === 'burying' ||
+                  gs.phase === 'playing' ||
+                  (gs.phase === 'calling' && activePendingUnknown !== null)),
             )}
-
-            {gs.buried.length > 0 && (
-              <View style={styles.buriedRevealRow}>
-                <Text style={styles.buriedRevealLabel}>Buried:</Text>
-                {gs.buried.map((c) => (
-                  <SvgCard
-                    key={c.id}
-                    card={c}
-                    deckStyle={settings.deckStyle}
-                    colorMode={settings.deckColorMode}
-                    width={46}
-                    showTrumpBadge={settings.showTrumpBadges}
-                    showPointBadge={settings.showPointBadges}
-                  />
-                ))}
-              </View>
-            )}
-
-            <View style={styles.deltasList}>
-              {gs.players.map((p) => {
-                const delta = gs.lastHandResult?.seatDeltas[p.seat] ?? 0;
-                const total = gs.scores[p.seat] ?? 0;
-                const isReady = room.seats[p.seat]?.readyForNextHand;
-                return (
-                  <View key={p.seat} style={styles.deltaRow}>
-                    <Text style={styles.deltaName}>
-                      {p.seat === viewerSeat ? `${p.name} (You)` : p.name}
-                      {gs.pickerSeat === p.seat
-                        ? ' · Picker'
-                        : gs.partnerSeat === p.seat
-                          ? ' · Partner'
-                          : ''}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.deltaValue,
-                        delta > 0 ? styles.pos : delta < 0 ? styles.neg : null,
-                      ]}
-                    >
-                      {delta > 0 ? `+${delta}` : delta} (Total {total > 0 ? `+${total}` : total})
-                      {room.seats[p.seat]?.seatType === 'remote-human' && isReady ? ' · Ready ✓' : ''}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-
-            <View style={styles.resultActions}>
-              <ChessButton
-                title={
-                  mySeatSummary?.readyForNextHand
-                    ? `Waiting (${room.readyNextHandCount}/${room.humanCount} Ready)`
-                    : `Ready for Next Hand (${room.readyNextHandCount}/${room.humanCount})`
+            onCardPress={handleCardPress}
+            selectedCardIds={
+              activePendingUnknown !== null
+                ? selectedUnderCardId
+                  ? [selectedUnderCardId]
+                  : []
+                : selectedBuryIds
+            }
+            legalPlayIds={legalPlaySet}
+            illegalPlayReasons={illegalPlayReasons}
+            isPlayDisabledActive={gs.phase === 'playing' && isMyTurn}
+            optimisticallyPlayedCardId={activeOptimistic?.cardId ?? null}
+            onHandFanLayout={(layout) =>
+              setHandFanLayout((prev) =>
+                prev &&
+                prev.x === layout.x &&
+                prev.y === layout.y &&
+                prev.width === layout.width &&
+                prev.height === layout.height
+                  ? prev
+                  : layout,
+              )
+            }
+            onCardSlotLayout={(cardId, layout) =>
+              setHandSlotLayouts((prev) => {
+                const cur = prev[cardId];
+                if (
+                  cur &&
+                  cur.x === layout.x &&
+                  cur.y === layout.y &&
+                  cur.width === layout.width &&
+                  cur.height === layout.height
+                ) {
+                  return prev;
                 }
-                variant={mySeatSummary?.readyForNextHand ? 'secondary' : 'primary'}
-                size="md"
-                disabled={actionBusy}
-                onPress={() => handleToggleReadyNextHand(false)}
-              />
-              {isHost && room.humanCount > 1 && (
-                <Pressable
-                  onPress={() => handleToggleReadyNextHand(true)}
-                  style={styles.hostDealBtn}
-                >
-                  <Text style={styles.hostDealText}>Deal Next Hand Now (Host)</Text>
-                </Pressable>
-              )}
-              <Pressable
-                onPress={() => setLeaveConfirmVisible(true)}
-                style={styles.hostDealBtn}
-              >
-                <Text style={styles.leaveLinkText}>Leave Table</Text>
-              </Pressable>
-            </View>
-          </View>
+                return { ...prev, [cardId]: layout };
+              })
+            }
+            onCardPointerEnter={handleCardPointerEnter}
+            onCardPointerLeave={handleCardPointerLeave}
+          />
         </View>
-      </Modal>
+
+        {activeIllegalTooltip && (
+          <IllegalPlayTooltip
+            reason={activeIllegalTooltip.reason}
+            colorMode={settings.deckColorMode}
+            containerWidth={width}
+            horizontalPad={isMobile || isLandscapeShort ? 6 : 10}
+            anchorCenterX={activeIllegalTooltip.anchorCenterX}
+            anchorBottomOffset={activeIllegalTooltip.anchorBottomOffset}
+            isWide={isWide}
+          />
+        )}
+      </ScrollView>
+
+      {/* Hand-Over Result Modal (shared with Play vs. Bots; waits for final trick replay!) */}
+      <HandResultModal
+        visible={gs.phase === 'hand-over' && !isReplaying && Boolean(gs.lastHandResult)}
+        state={gs}
+        deckStyle={settings.deckStyle}
+        colorMode={settings.deckColorMode}
+        showTrumpBadges={settings.showTrumpBadges}
+        showPointBadges={settings.showPointBadges}
+        viewerSeat={viewerSeat}
+        kickerSuffix="ONLINE TABLE"
+        seatReadyMap={seatReadyMap}
+        primaryActionTitle={
+          mySeatSummary?.readyForNextHand
+            ? `Waiting (${room.readyNextHandCount}/${room.humanCount} Ready)`
+            : `Ready for Next Hand (${room.readyNextHandCount}/${room.humanCount})`
+        }
+        primaryActionVariant={mySeatSummary?.readyForNextHand ? 'secondary' : 'primary'}
+        primaryActionDisabled={actionBusy}
+        onNextHand={() => handleToggleReadyNextHand(false)}
+        secondaryFooterAction={
+          isHost && room.humanCount > 1
+            ? {
+                title: 'Deal Next Hand Now (Host)',
+                onPress: () => handleToggleReadyNextHand(true),
+                disabled: actionBusy,
+              }
+            : undefined
+        }
+        onRequestLeave={() => setLeaveConfirmVisible(true)}
+      />
+
+      {/* Mobile Overflow Table Options Sheet (shared with Play vs. Bots) */}
+      <MobileTableMenuModal
+        visible={showMobileMenu}
+        handNumber={gs.handNumber}
+        contractStatus={contractStatus}
+        colorMode={settings.deckColorMode}
+        deckStyle={settings.deckStyle}
+        soundEnabled={settings.soundEnabled}
+        showBotBanter={false}
+        supportsBotBanter={false}
+        supportsAutoSim={false}
+        autoPlay={false}
+        supportsCoachLive={false}
+        coachMode="challenge"
+        canCustomizeProgression={false}
+        autoAdvanceTricks
+        animationSpeed="normal"
+        onClose={() => setShowMobileMenu(false)}
+        onToggleSound={toggleSound}
+        onToggleBotBanter={() => {}}
+        onToggleAutoPlay={() => {}}
+        onCycleCoachMode={() => {}}
+        onToggleAutoAdvance={() => {}}
+        onCycleAnimationSpeed={() => {}}
+        onCycleDeckStyle={handleCycleDeck}
+        onOpenRules={() => setRulesVisible(true)}
+        onOpenSettings={() => router.push('/settings?from=play')}
+      />
 
       {/* Leave Confirmation Modal */}
       <Modal visible={leaveConfirmVisible} transparent animationType="fade">
@@ -2185,14 +1926,19 @@ const styles = StyleSheet.create({
   },
   reactEmoji: { fontSize: 14 },
   reactLabel: { color: THEME.textPrimary, fontSize: 11.5, fontWeight: '700' },
-  arena: {
+  arenaScrollView: {
     flex: 1,
+    backgroundColor: THEME.bgFelt,
+  },
+  arena: {
+    flexGrow: 1,
+    position: 'relative',
     backgroundColor: THEME.bgFelt,
     justifyContent: 'space-between',
     paddingTop: 8,
-    paddingBottom: 6,
+    paddingBottom: 8,
   },
-  arenaShort: { paddingTop: 5, paddingBottom: 4 },
+  arenaShort: { paddingTop: 5, paddingBottom: 5 },
   arenaMobile: { paddingTop: 3, paddingBottom: 3 },
   opponentsRow: {
     flexDirection: 'row',
@@ -2409,7 +2155,16 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   humanZone: { alignItems: 'center', gap: 4, paddingHorizontal: 6 },
+  humanZoneShort: { paddingHorizontal: 8, paddingTop: 0 },
   humanZoneMobile: { gap: 2, paddingHorizontal: 4 },
+  humanZoneLandscape: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 2,
+  },
   humanHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',

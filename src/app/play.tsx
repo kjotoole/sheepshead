@@ -2,7 +2,6 @@ import { router, useIsFocused, useLocalSearchParams, usePreventRemove } from 'ex
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  Animated,
   LayoutChangeEvent,
   Platform,
   Pressable,
@@ -11,12 +10,10 @@ import {
   Text,
   useWindowDimensions,
   View,
-  ViewStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
-import { SvgCard } from '../components/cards/SvgCard';
 import { CoachPanel } from '../components/game/AdviceBanner';
 import {
   BotBanterBubble,
@@ -30,11 +27,13 @@ import { OnlineTableView } from '../components/game/OnlineTableView';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
 import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
 import { MobileTableMenuModal } from '../components/game/MobileTableMenuModal';
+import { PlayerHandFan } from '../components/game/PlayerHandFan';
 import { QuickRulesModal } from '../components/game/QuickRulesModal';
-import { RoleBadge } from '../components/game/RoleBadge';
 import { RuleReminderModal } from '../components/game/RuleReminderModal';
 import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
 import { SoloPickConfirmModal } from '../components/game/SoloPickConfirmModal';
+import { FeltPhasePrompt, TableActionDock } from '../components/game/TablePhaseControls';
+import { TrickCardsGrid } from '../components/game/TrickCardsGrid';
 import { ChessButton } from '../components/ui/ChessButton';
 import { SuitText } from '../components/ui/SuitText';
 import { getStrategicAdvice } from '../engine/advisor';
@@ -71,13 +70,11 @@ import {
   resolveActiveRuleReminder,
   RuleReminderId,
 } from '../engine/ruleReminders';
-import { countPoints, formatCardShort, getCard, SUIT_NAMES } from '../engine/cards';
+import { countPoints, getCard } from '../engine/cards';
 import {
-  formatContractStatusAction,
   formatSubjectVerb,
   isSecondPerson,
   objectName,
-  pluralize,
 } from '../engine/grammar';
 import { evaluateHumanDecision, summarizeHandReview } from '../engine/coachReview';
 import { createPassAndPlayPlayers, LocalMatchTransport } from '../engine/matchController';
@@ -98,10 +95,13 @@ import {
 import {
   canMarkSeatAsSuspect,
   canUsePartnerSuspects,
-  getSeatRoleIndicator,
-  SeatRoleIndicator,
   togglePartnerSuspect,
 } from '../engine/tableRoles';
+import {
+  computeTableLayout,
+  formatCompactContractStatus,
+  formatContractStatus,
+} from '../engine/tableLayout';
 import {
   formatAnimationSpeedLabel,
   formatTrickPauseLabel,
@@ -111,10 +111,7 @@ import {
 } from '../engine/tablePace';
 import {
   CallOption,
-  Card,
   CardId,
-  DeckColorMode,
-  DeckStyleId,
   GameState,
   MoveReviewEntry,
 } from '../engine/types';
@@ -136,191 +133,6 @@ import {
 } from '../utils/sounds';
 
 const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
-const USE_NATIVE_DRIVER = Platform.OS !== 'web';
-const ILLEGAL_CARD_WEB_STYLE =
-  Platform.OS === 'web' ? ({ cursor: 'not-allowed' } as unknown as ViewStyle) : null;
-
-const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
-  card,
-  deckStyle,
-  colorMode,
-  width,
-  isWinner,
-  showTrumpBadge,
-  showPointBadge,
-  playerName,
-  compact,
-  seat,
-  roleIndicator,
-  goingAlone,
-  partnerRevealed,
-  isCardUnder = false,
-  canToggleSuspect,
-  onToggleSuspect,
-  blockBackdropPress = false,
-  reduceMotion = false,
-}: {
-  card: Card;
-  deckStyle: DeckStyleId;
-  colorMode: DeckColorMode;
-  width: number;
-  isWinner: boolean;
-  showTrumpBadge: boolean;
-  showPointBadge: boolean;
-  playerName: string;
-  compact: boolean;
-  seat: number;
-  roleIndicator: SeatRoleIndicator;
-  goingAlone: boolean;
-  partnerRevealed: boolean;
-  isCardUnder?: boolean;
-  canToggleSuspect: boolean;
-  onToggleSuspect?: (seat: number) => void;
-  blockBackdropPress?: boolean;
-  reduceMotion?: boolean;
-}) {
-  const [anim] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
-  const [winScale] = useState(() => new Animated.Value(1));
-  const [translateY] = useState(() =>
-    anim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [-14, 0],
-    }),
-  );
-  const [enterScale] = useState(() =>
-    anim.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.88, 1],
-    }),
-  );
-  const [combinedScale] = useState(() => Animated.multiply(enterScale, winScale));
-
-  useEffect(() => {
-    if (reduceMotion) {
-      anim.setValue(1);
-      return;
-    }
-    Animated.timing(anim, {
-      toValue: 1,
-      duration: 180,
-      useNativeDriver: USE_NATIVE_DRIVER,
-    }).start();
-  }, [anim, reduceMotion]);
-
-  useEffect(() => {
-    if (isWinner && !reduceMotion) {
-      Animated.spring(winScale, {
-        toValue: 1.06,
-        friction: 6,
-        tension: 120,
-        useNativeDriver: USE_NATIVE_DRIVER,
-      }).start();
-    } else {
-      winScale.setValue(isWinner ? 1.04 : 1);
-    }
-  }, [isWinner, winScale, reduceMotion]);
-
-  const useFullRoleLabel = width >= 72 || !compact;
-  const roleBadge =
-    roleIndicator === 'picker' ? (
-      <RoleBadge
-        role="picker"
-        label={goingAlone ? (useFullRoleLabel ? 'ALONE' : 'SOLO') : useFullRoleLabel ? 'PICKER' : 'PICK'}
-        compact={!useFullRoleLabel}
-      />
-    ) : roleIndicator === 'partner' ? (
-      <RoleBadge
-        role="partner"
-        label={useFullRoleLabel ? (partnerRevealed ? 'PARTNER' : 'SECRET') : 'PART'}
-        compact={!useFullRoleLabel}
-      />
-    ) : roleIndicator === 'suspect' ? (
-      <RoleBadge
-        role="suspect"
-        compact
-      />
-    ) : null;
-
-  const slotContent = (
-    <>
-      <SvgCard
-        card={card}
-        deckStyle={deckStyle}
-        colorMode={colorMode}
-        width={width}
-        selected={isWinner}
-        selectedLift={-6}
-        showTrumpBadge={showTrumpBadge}
-        showPointBadge={showPointBadge}
-      />
-      <Text
-        style={[
-          styles.trickPlayerTag,
-          compact && styles.trickPlayerTagCompact,
-          { maxWidth: Math.max(width + 4, compact ? 66 : 82) },
-          isWinner && styles.trickWinnerTag,
-        ]}
-        numberOfLines={1}
-      >
-        {isWinner ? '★ ' : ''}
-        {playerName}
-      </Text>
-      <View style={[styles.trickRoleSlot, compact && styles.trickRoleSlotCompact]}>
-        {isCardUnder ? (
-          <View style={styles.cardUnderBadge}>
-            <Text style={styles.cardUnderBadgeText}>UNDER</Text>
-          </View>
-        ) : (
-          roleBadge
-        )}
-      </View>
-    </>
-  );
-
-  return (
-    <Animated.View
-      pointerEvents="auto"
-      style={[
-        styles.trickCardSlot,
-        {
-          opacity: anim,
-          transform: [{ translateY }, { scale: combinedScale }],
-        },
-      ]}
-    >
-      {canToggleSuspect && onToggleSuspect ? (
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation?.();
-            onToggleSuspect(seat);
-          }}
-          style={({ pressed }) => [
-            styles.trickCardSlotPressable,
-            pressed && styles.trickCardSlotPressed,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel={
-            roleIndicator === 'suspect'
-              ? `Remove partner suspect mark from ${objectName(playerName)}`
-              : `Mark ${objectName(playerName)} as a partner suspect`
-          }
-          accessibilityState={{ selected: roleIndicator === 'suspect' }}
-        >
-          {slotContent}
-        </Pressable>
-      ) : blockBackdropPress ? (
-        <View
-          onStartShouldSetResponder={() => true}
-          style={styles.trickCardSlotPressable}
-        >
-          {slotContent}
-        </View>
-      ) : (
-        slotContent
-      )}
-    </Animated.View>
-  );
-});
 
 type ResolvedSession = {
   matchId: string;
@@ -1973,296 +1785,74 @@ function PlayTable({
     return summarizeHandReview(viewerSeat, handReviewEntries);
   }, [state.phase, mode, handReviewEntries, viewerSeat]);
 
-  // Responsive card sizing for hand & trick
+  // Responsive card sizing for hand & trick (shared with OnlineTableView)
   const handSlotCount = Math.max(
     handSlots.length,
     state.rules.playerCount === 5 ? 6 : 10,
   );
-  const useTwoRowHand =
-    isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
-  const handCardWidth = useMemo(() => {
-    if (isLandscapeShort) return handSlotCount > 8 ? 48 : 54;
-    if (useTwoRowHand) {
-      const cols = Math.ceil(handSlotCount / 2);
-      const available = width - 16 - (cols - 1) * 4;
-      return Math.max(56, Math.min(78, Math.floor(available / cols)));
-    }
-    if (isVeryShort && isMobile) {
-      const available = width - 14;
-      const overlapAllowance = handSlotCount > 7 ? 22 : 20;
-      const ideal = Math.floor(
-        (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
-      );
-      return Math.max(48, Math.min(handSlotCount > 7 ? 64 : 78, ideal));
-    }
-    if (isWide) {
-      // Scale monotonically on desktop/laptop so cards never shrink below mobile sizes
-      const gap = 8;
-      const maxContainer = Math.min(width - 40, 1120);
-      const byWidth = Math.floor((maxContainer - (handSlotCount - 1) * gap) / handSlotCount);
-      const heightCap =
-        handSlotCount > 8
-          ? height >= 900
-            ? 106
-            : height >= 790
-              ? 96
-              : height >= 700
-                ? 88
-                : 78
-          : height >= 900
-            ? 122
-            : height >= 790
-              ? 110
-              : height >= 700
-                ? 100
-                : 88;
-      return Math.max(76, Math.min(heightCap, byWidth));
-    }
-    if (isMobile) {
-      // Portrait phone 5P (6-8 slots): overlap smoothly with left-aligned indices for large, thumb-friendly cards
-      const available = width - 14;
-      const overlapAllowance = height >= 810 ? 36 : 34;
-      const ideal = Math.floor((available + (handSlotCount - 1) * overlapAllowance) / handSlotCount);
-      return Math.max(70, Math.min(98, ideal));
-    }
-    if (isShort) {
-      const available = width - 22;
-      const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
-      return Math.max(52, Math.min(72, ideal));
-    }
-    const available = width - 20;
-    const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
-    if (perCardClean >= 54) return Math.min(82, perCardClean);
-    const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
-    return Math.max(52, Math.min(82, ideal));
-  }, [handSlotCount, isLandscapeShort, useTwoRowHand, isVeryShort, isMobile, isWide, isShort, width, height]);
-
-  const handCardHeight = Math.round(handCardWidth * 1.4);
-
-  const handOverlap = useMemo(() => {
-    if (useTwoRowHand) return 4;
-    if (handSlotCount <= 1) return 0;
-    const totalW = handSlotCount * handCardWidth;
-    const maxW = isLandscapeShort
-      ? width - 170
-      : isMobile
-        ? width - 14
-        : Math.min(width - 16, isWide ? 1120 : width - 16);
-    const gapTotal = (handSlotCount - 1) * 4;
-    if (totalW + gapTotal <= maxW) return 4;
-    if (totalW <= maxW) return Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
-    const neededOverlap = Math.ceil((totalW - maxW) / (handSlotCount - 1));
-    return -Math.min(neededOverlap, Math.floor(handCardWidth * 0.56));
-  }, [useTwoRowHand, handSlotCount, handCardWidth, isLandscapeShort, isMobile, isWide, width]);
-
-  const useLeftAlignedHandIndices = handOverlap < -6;
-
   const showCoachSlot =
     transport.capabilities.supportsCoachLive &&
     !autoPlay &&
     !isLandscapeShort &&
     settings.coachMode !== 'challenge';
-  const coachSlotHeight = isVeryShort ? 58 : isMobile ? 68 : 78;
-
-  const mobileHandFanChromeH = useTwoRowHand ? 24 : 16;
-  const mobileAvailableForFelt = useMemo(() => {
-    if (!isMobile || isLandscapeShort) return 0;
-    const topBarH = 44;
-    const arenaPadV = 6;
-    const opponentsRowH = 68;
-    const feltCenterPadV = 4;
-    const tickerSlotH = 20;
-    const coachH = showCoachSlot ? coachSlotHeight : 0;
-    const humanHeaderH = 44;
-    const handAreaH = useTwoRowHand
-      ? handCardHeight * 2 + mobileHandFanChromeH
-      : handCardHeight + mobileHandFanChromeH;
-    const used =
-      insets.top +
-      insets.bottom +
-      topBarH +
-      arenaPadV +
-      opponentsRowH +
-      feltCenterPadV +
-      tickerSlotH +
-      coachH +
-      humanHeaderH +
-      handAreaH;
-    return Math.max(0, height - used);
-  }, [
-    isMobile,
-    isLandscapeShort,
-    showCoachSlot,
-    coachSlotHeight,
+  const layout = useMemo(
+    () =>
+      computeTableLayout({
+        width,
+        height,
+        insetTop: insets.top,
+        insetBottom: insets.bottom,
+        playerCount: state.rules.playerCount,
+        handSlotCount,
+        opponentCount: opponents.length,
+        showCoachSlot,
+      }),
+    [
+      width,
+      height,
+      insets.top,
+      insets.bottom,
+      state.rules.playerCount,
+      handSlotCount,
+      opponents.length,
+      showCoachSlot,
+    ],
+  );
+  const {
     useTwoRowHand,
-    handCardHeight,
-    mobileHandFanChromeH,
-    insets.top,
-    insets.bottom,
-    height,
-  ]);
-
-  const useTwoRowTrick =
-    isMobile &&
-    !isLandscapeShort &&
-    state.rules.playerCount === 5 &&
-    mobileAvailableForFelt >= 316;
-
-  const trickCardWidth = useMemo(() => {
-    if (isLandscapeShort) return 44;
-    if (isWide) {
-      const gap = 12;
-      const maxContainer = Math.min(width - 64, 960);
-      const slots = Math.max(3, state.rules.playerCount);
-      const byWidth = Math.floor((maxContainer - (slots - 1) * gap) / slots);
-      const heightCap = height >= 900 ? 114 : height >= 790 ? 104 : height >= 700 ? 94 : 82;
-      return Math.max(76, Math.min(heightCap, byWidth));
-    }
-    const playerCount = state.rules.playerCount;
-    if (isMobile) {
-      if (useTwoRowTrick) {
-        const gap = 8;
-        const maxPerCol = Math.floor((width - 20 - gap * 2) / 3);
-        const feltOverhead = 26 + 30 + 18 + 4 + 42 * 2;
-        const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
-        const maxByHeight = Math.floor(maxCardH / 1.4);
-        const targetCap = Math.min(104, handCardWidth + 4);
-        return Math.max(60, Math.min(maxByHeight, maxPerCol, targetCap));
-      }
-      const gap = playerCount === 3 ? 6 : 4;
-      const maxRowWidth = width - 20;
-      const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-      const feltOverhead = 26 + 30 + 18 + 42;
-      const maxByHeight =
-        mobileAvailableForFelt > feltOverhead
-          ? Math.floor((mobileAvailableForFelt - feltOverhead) / 1.4)
-          : 64;
-      const ceiling = playerCount === 3 ? 110 : 76;
-      return Math.max(52, Math.min(ceiling, maxPerSlot, maxByHeight));
-    }
-    const gap = 10;
-    const maxRowWidth = Math.min(width - 64, 700);
-    const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-    const ceiling = isShort ? 58 : 72;
-    return Math.max(46, Math.min(ceiling, maxPerSlot));
-  }, [
-    isLandscapeShort,
-    isWide,
-    isMobile,
-    isShort,
-    width,
-    height,
-    state.rules.playerCount,
-    useTwoRowTrick,
-    mobileAvailableForFelt,
     handCardWidth,
-  ]);
-
-  const opponentBadgeWidth = useMemo(() => {
-    const count = Math.max(opponents.length, 1);
-    if (isWide) return 184;
-    if (!isMobile && !isLandscapeShort) {
-      const available = width - 20 - (count - 1) * 8;
-      return Math.max(124, Math.min(156, Math.floor(available / count)));
-    }
-    const gap = isMobile ? 4 : 6;
-    const available = width - (isMobile ? 10 : 16) - (count - 1) * gap;
-    return Math.max(76, Math.min(168, Math.floor(available / count)));
-  }, [opponents.length, isWide, isMobile, isLandscapeShort, width]);
-
-  const trickCardHeight = Math.round(trickCardWidth * 1.4);
-  const trickRowHeight =
-    trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 42 : isVeryShort ? 40 : 46);
-  const trickRowGap = 4;
-  const trickCardsAreaHeight = useTwoRowTrick
-    ? trickRowHeight * 2 + trickRowGap
-    : trickRowHeight;
-  const trickFooterHeight = isLandscapeShort ? 26 : isMobile ? 30 : 32;
-  const trickHeaderHeight = isLandscapeShort ? 22 : 26;
-  const feltOvalFixedHeight = useMemo(() => {
-    const chromeH = isLandscapeShort ? 14 : isMobile ? 18 : isShort ? 26 : 34;
-    return trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
-  }, [isLandscapeShort, isMobile, isShort, trickHeaderHeight, trickCardsAreaHeight, trickFooterHeight]);
-  const nonTrickFeltMinHeight = useMemo(() => {
-    return isLandscapeShort ? 104 : isVeryShort ? 128 : isMobile ? 210 : isShort ? 148 : 184;
-  }, [isLandscapeShort, isVeryShort, isMobile, isShort]);
+    handCardHeight,
+    handOverlap,
+    useLeftAlignedHandIndices,
+    coachSlotHeight,
+    useTwoRowTrick,
+    trickCardWidth,
+    opponentBadgeWidth,
+    trickRowHeight,
+    trickRowGap,
+    trickCardsAreaHeight,
+    trickFooterHeight,
+    trickHeaderHeight,
+    feltOvalFixedHeight,
+    nonTrickFeltMinHeight,
+  } = layout;
   const isTrickPhase = state.phase === 'playing' || state.phase === 'trick-over';
 
   const isTrickOver = state.phase === 'trick-over';
 
-  const contractStatus = useMemo(() => {
-    const modeTag = mode === 'pass-and-play' ? 'PASS & PLAY · ' : autoPlay ? 'AUTO-SIM · ' : '';
-    if (state.isLeaster) return `${modeTag}LEASTER (Lowest Total Wins)`;
-    if (state.pickerSeat === null) {
-      if (state.doublerMultiplier <= 1 && !state.rules.doubleOnTheBump) {
-        return `${modeTag}Picking Phase`;
-      }
-      const parts: string[] = ['Picking'];
-      if (state.doublerMultiplier > 1) parts.push(`${state.doublerMultiplier}x Doubler`);
-      if (state.rules.doubleOnTheBump) parts.push('Bump 2x');
-      return `${modeTag}${parts.join(' · ')}`;
-    }
-    const pickerName = state.players[state.pickerSeat].name;
-    const parts: string[] = [];
-    if (state.goingAlone) {
-      parts.push(formatContractStatusAction(pickerName, 'alone'));
-    } else if (state.calledCard) {
-      parts.push(
-        `Partner: ${formatCardShort(state.calledCard.cardId)}${state.calledCard.isUnknown ? ' (Unknown)' : ''}`,
-      );
-    } else if (state.calledPartnerCardId) {
-      parts.push(`Partner: ${formatCardShort(state.calledPartnerCardId)}`);
-    } else if (state.phase === 'burying') {
-      parts.push(formatContractStatusAction(pickerName, 'burying'));
-    } else if (state.phase === 'calling') {
-      parts.push(formatContractStatusAction(pickerName, 'calling'));
-    } else {
-      parts.push(formatContractStatusAction(pickerName, 'picked'));
-    }
-    if (state.crackedBySeat !== null) {
-      parts.push(state.recracked ? 'Recracked 4x' : 'Cracked 2x');
-    } else if (state.doublerMultiplier > 1) {
-      parts.push(`${state.doublerMultiplier}x Doubler`);
-    }
-    if (state.rules.doubleOnTheBump) {
-      parts.push('Bump 2x');
-    }
-    return `${modeTag}${parts.join(' · ')}`;
-  }, [state, autoPlay, mode]);
+  const contractStatus = useMemo(
+    () =>
+      formatContractStatus(state, {
+        modeTag: mode === 'pass-and-play' ? 'PASS & PLAY · ' : '',
+        autoPlay,
+      }),
+    [state, autoPlay, mode],
+  );
 
-  const compactContractStatus = useMemo(() => {
-    if (autoPlay) return 'AUTO-SIM';
-    if (state.isLeaster) return 'Leaster';
-    if (state.pickerSeat === null) {
-      if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
-      return 'Picking';
-    }
-    const parts: string[] = [];
-    if (state.goingAlone) {
-      parts.push('Solo');
-    } else if (state.calledCard) {
-      parts.push(
-        `${formatCardShort(state.calledCard.cardId)}${state.calledCard.isUnknown ? ' (U)' : ''}`,
-      );
-    } else if (state.calledPartnerCardId) {
-      parts.push(formatCardShort(state.calledPartnerCardId));
-    } else if (state.phase === 'burying') {
-      parts.push('Bury');
-    } else if (state.phase === 'calling') {
-      parts.push('Call');
-    } else {
-      parts.push('Picked');
-    }
-    if (state.crackedBySeat !== null) {
-      parts.push(state.recracked ? '4x' : '2x');
-    } else if (state.doublerMultiplier > 1) {
-      parts.push(`${state.doublerMultiplier}x`);
-    }
-    if (state.rules.doubleOnTheBump) {
-      parts.push('B2x');
-    }
-    return parts.join(' · ');
-  }, [state, autoPlay]);
+  const compactContractStatus = useMemo(
+    () => formatCompactContractStatus(state, { autoPlay }),
+    [state, autoPlay],
+  );
 
   const latestLog = state.actionLog[state.actionLog.length - 1];
   const canInteractWithHand =
@@ -2770,105 +2360,22 @@ function PlayTable({
                 ]}
               />
             )}
-            {/* Phase: Picking -> Show Blind */}
-            {state.phase === 'picking' && (
-              <View style={styles.blindBox}>
-                <Text style={styles.feltLabel}>THE BLIND (2 CARDS)</Text>
-                <View style={styles.blindCards}>
-                  <SvgCard faceDown deckStyle={settings.deckStyle} width={trickCardWidth} />
-                  <SvgCard faceDown deckStyle={settings.deckStyle} width={trickCardWidth} />
-                </View>
-                <Text style={styles.feltSub} numberOfLines={2}>
-                  {autoPlay
-                    ? isSecondPerson(state.players[state.turnSeat]?.name)
-                      ? 'Auto-Sim: Evaluating your hand...'
-                      : `Auto-Sim: ${state.players[state.turnSeat]?.name} is evaluating...`
-                    : isHumanTurn
-                      ? 'Your turn: Pick up the blind or Pass?'
-                      : `Waiting on ${objectName(state.players[state.turnSeat]?.name)}...`}
-                </Text>
-              </View>
-            )}
-
-            {/* Phase: Burying / Calling / Cracking */}
-            {(state.phase === 'burying' ||
-              state.phase === 'calling' ||
-              state.phase === 'cracking') && (
-              <View style={styles.blindBox}>
-                <Text style={styles.feltLabel}>
-                  {state.phase === 'burying'
-                    ? 'BURY 2 CARDS'
-                    : state.phase === 'calling'
-                      ? 'PARTNER CALL'
-                      : 'CRACKING STAKES'}
-                </Text>
-                {state.phase === 'burying' && isHumanTurn && !autoPlay && (
-                  <View style={styles.buryPreviewRow}>
-                    {selectedBuryCards.map((c) => (
-                      <View key={c.id} style={styles.buryCardChip}>
-                        <SuitText
-                          text={`${formatCardShort(c)} · ${pluralize(c.points, 'pt')}`}
-                          colorMode={settings.deckColorMode}
-                          style={styles.buryCardChipText}
-                        />
-                      </View>
-                    ))}
-                    <View
-                      style={[
-                        styles.trickPtsPill,
-                        selectedBuryPoints > 0 && styles.buryTotalPillActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.buryTotalText,
-                          selectedBuryPoints > 0 && styles.trickPtsText,
-                        ]}
-                      >
-                        {selectedBuryPoints > 0
-                          ? `Burying +${selectedBuryPoints} pts`
-                          : 'Burying 0 pts'}
-                      </Text>
-                    </View>
-                  </View>
-                )}
-                {state.phase === 'burying' &&
-                  isHumanTurn &&
-                  !autoPlay &&
-                  selectedBuryWarning?.forcesGoAlone && (
-                    <View style={styles.soloBuryWarnPill}>
-                      <Text style={styles.soloBuryWarnText}>
-                        {selectedBuryWarning.reason === 'holding-both-jacks'
-                          ? '⚠️ Hold J♦ & J♥ — Going It Alone (4x)'
-                          : selectedBuryWarning.reason === 'no-fail-cards'
-                            ? '⚠️ No fail cards left — Going It Alone (4x)'
-                            : '⚠️ No callable partner — Going It Alone (4x)'}
-                      </Text>
-                    </View>
-                  )}
-                <Text style={styles.feltSub} numberOfLines={3}>
-                  {isHumanTurn && !autoPlay
-                    ? state.phase === 'burying'
-                      ? `Tap 2 cards in your hand to bury (${selectedBuryIds.length}/2 selected). Buried points count for you!`
-                      : state.phase === 'calling'
-                        ? activePendingUnknownOption
-                          ? `Tap 1 card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknownOption.cardId)} (loses when ${SUIT_NAMES[activePendingUnknownOption.suit]} is led).`
-                          : callOptions.some((o) => o.type === 'call-jack-hearts')
-                            ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
-                            : callOptions.some((o) => o.type === 'call' && o.rank === '10')
-                              ? 'You hold all 3 fail Aces — call a fail 10 as your secret partner, or Go It Alone!'
-                              : callOptions.some((o) => o.type === 'call' && o.isUnknown)
-                                ? 'Void in an unheld fail Ace — call an Unknown Ace (Card Under), or Go It Alone!'
-                                : callOptions.some((o) => o.type === 'call')
-                                  ? 'Choose a fail Ace to call as your secret partner, or Go It Alone!'
-                                  : 'No partner card is callable — Go It Alone for 4x stakes!'
-                        : state.turnSeat === state.pickerSeat
-                          ? 'A defender cracked! Recrack for 4x stakes or accept 2x?'
-                          : 'Want to Crack (double stakes) against the Picker?'
-                    : `${formatSubjectVerb(state.players[state.turnSeat]?.name, 'are', 'is')} deciding...`}
-                </Text>
-              </View>
-            )}
+            {/* Phase: Picking / Burying / Calling / Cracking */}
+            <FeltPhasePrompt
+              phase={state.phase}
+              state={state}
+              deckStyle={settings.deckStyle}
+              colorMode={settings.deckColorMode}
+              trickCardWidth={trickCardWidth}
+              isMyTurn={isHumanTurn}
+              autoPlay={autoPlay}
+              selectedBuryCards={selectedBuryCards}
+              selectedBuryCount={selectedBuryIds.length}
+              selectedBuryPoints={selectedBuryPoints}
+              selectedBuryWarning={selectedBuryWarning}
+              activePendingUnknownOption={activePendingUnknownOption}
+              callOptions={callOptions}
+            />
 
             {/* Phase: Playing / Trick Over -> Show Trick Cards */}
             {(state.phase === 'playing' || state.phase === 'trick-over') && (
@@ -2978,117 +2485,34 @@ function PlayTable({
                   ]}
                   pointerEvents="box-none"
                 >
-                  {state.currentTrick.plays.length === 0 ? (
-                    <Text style={styles.feltSub} pointerEvents="none">
-                      {isHumanTurn && !autoPlay
+                  <TrickCardsGrid
+                    plays={state.currentTrick.plays}
+                    phase={state.phase}
+                    winnerSeat={state.currentTrick.winnerSeat}
+                    players={state.players}
+                    state={state}
+                    viewerSeat={viewerSeat}
+                    viewerSuspectSeats={viewerSuspectSeats}
+                    deckStyle={settings.deckStyle}
+                    colorMode={settings.deckColorMode}
+                    showTrumpBadges={settings.showTrumpBadges}
+                    showPointBadges={settings.showPointBadges}
+                    trickCardWidth={trickCardWidth}
+                    trickRowHeight={trickRowHeight}
+                    trickRowGap={trickRowGap}
+                    useTwoRowTrick={useTwoRowTrick}
+                    isMobile={isMobile}
+                    width={width}
+                    canToggleSuspects={pendingHandoffSeat === null}
+                    onToggleSuspect={handleTogglePartnerSuspect}
+                    blockBackdropPress={isTrickOver}
+                    reduceMotion={reduceMotion}
+                    emptyText={
+                      isHumanTurn && !autoPlay
                         ? 'Your lead! Tap a card from your hand.'
-                        : `${formatSubjectVerb(state.players[state.turnSeat]?.name, 'lead', 'leads')} next...`}
-                    </Text>
-                  ) : useTwoRowTrick ? (
-                    <View
-                      pointerEvents="box-none"
-                      style={[styles.trickTwoRowWrap, { gap: trickRowGap }]}
-                    >
-                      {[
-                        state.currentTrick.plays.slice(0, 3),
-                        state.currentTrick.plays.slice(3, 5),
-                      ].map((rowPlays, rowIdx) => (
-                        <View
-                          key={rowIdx}
-                          pointerEvents="box-none"
-                          style={[
-                            styles.trickTwoRowLine,
-                            { height: trickRowHeight },
-                          ]}
-                        >
-                          {rowPlays.map((play) => {
-                            const isWinner =
-                              state.phase === 'trick-over' &&
-                              state.currentTrick.winnerSeat === play.seat;
-                            const roleIndicator = getSeatRoleIndicator(
-                              state,
-                              viewerSeat,
-                              play.seat,
-                              viewerSuspectSeats,
-                            );
-                            const canToggleCardSuspect =
-                              pendingHandoffSeat === null &&
-                              canMarkSeatAsSuspect(state, viewerSeat, play.seat);
-                            return (
-                              <AnimatedTrickCard
-                                key={play.card.id}
-                                card={play.card}
-                                deckStyle={settings.deckStyle}
-                                colorMode={settings.deckColorMode}
-                                width={trickCardWidth}
-                                isWinner={isWinner}
-                                showTrumpBadge={settings.showTrumpBadges}
-                                showPointBadge={settings.showPointBadges}
-                                playerName={state.players[play.seat]?.name ?? ''}
-                                compact={isMobile}
-                                seat={play.seat}
-                                roleIndicator={roleIndicator}
-                                goingAlone={state.goingAlone}
-                                partnerRevealed={state.partnerRevealed}
-                                isCardUnder={Boolean(play.isCardUnder)}
-                                canToggleSuspect={canToggleCardSuspect}
-                                onToggleSuspect={handleTogglePartnerSuspect}
-                                blockBackdropPress={isTrickOver}
-                                reduceMotion={reduceMotion}
-                              />
-                            );
-                          })}
-                        </View>
-                      ))}
-                    </View>
-                  ) : (
-                    <View
-                      pointerEvents="box-none"
-                      style={[
-                        styles.trickCardsRow,
-                        isMobile && styles.trickCardsRowMobile,
-                        width >= 340 && styles.trickCardsNoWrap,
-                      ]}
-                    >
-                      {state.currentTrick.plays.map((play) => {
-                        const isWinner =
-                          state.phase === 'trick-over' &&
-                          state.currentTrick.winnerSeat === play.seat;
-                        const roleIndicator = getSeatRoleIndicator(
-                          state,
-                          viewerSeat,
-                          play.seat,
-                          viewerSuspectSeats,
-                        );
-                        const canToggleCardSuspect =
-                          pendingHandoffSeat === null &&
-                          canMarkSeatAsSuspect(state, viewerSeat, play.seat);
-                        return (
-                          <AnimatedTrickCard
-                            key={play.card.id}
-                            card={play.card}
-                            deckStyle={settings.deckStyle}
-                            colorMode={settings.deckColorMode}
-                            width={trickCardWidth}
-                            isWinner={isWinner}
-                            showTrumpBadge={settings.showTrumpBadges}
-                            showPointBadge={settings.showPointBadges}
-                            playerName={state.players[play.seat]?.name ?? ''}
-                            compact={isMobile}
-                            seat={play.seat}
-                            roleIndicator={roleIndicator}
-                            goingAlone={state.goingAlone}
-                            partnerRevealed={state.partnerRevealed}
-                            isCardUnder={Boolean(play.isCardUnder)}
-                            canToggleSuspect={canToggleCardSuspect}
-                            onToggleSuspect={handleTogglePartnerSuspect}
-                            blockBackdropPress={isTrickOver}
-                            reduceMotion={reduceMotion}
-                          />
-                        );
-                      })}
-                    </View>
-                  )}
+                        : `${formatSubjectVerb(state.players[state.turnSeat]?.name, 'lead', 'leads')} next...`
+                    }
+                  />
                 </View>
 
                 <View
@@ -3190,117 +2614,26 @@ function PlayTable({
         ) : (
           <>
             {/* Contextual Action Controls for Active Human */}
-            {isHumanTurn && !autoPlay && state.phase === 'picking' && (
-              <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-                <ChessButton
-                  title="Pick Up Blind"
-                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={() => requestPick(true)}
-                  variant="primary"
-                />
-                <ChessButton
-                  title="Pass"
-                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={() => requestPick(false)}
-                  variant="secondary"
-                />
-              </View>
-            )}
-
-            {isHumanTurn && !autoPlay && state.phase === 'burying' && (
-              <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-                <ChessButton
-                  title={
-                    selectedBuryIds.length === 2
-                      ? selectedBuryWarning?.forcesGoAlone
-                        ? `Bury & Go Alone (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
-                        : `Confirm Bury (${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
-                      : selectedBuryIds.length === 1
-                        ? `Confirm Bury (1/2 · ${selectedBuryPoints > 0 ? `+${selectedBuryPoints}` : '0'} pts)`
-                        : 'Confirm Bury (0/2)'
-                  }
-                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={handleConfirmBury}
-                  disabled={selectedBuryIds.length !== 2}
-                  variant={
-                    selectedBuryIds.length === 2 && selectedBuryWarning?.forcesGoAlone
-                      ? 'gold'
-                      : 'primary'
-                  }
-                />
-                {selectedBuryIds.length > 0 && (
-                  <ChessButton
-                    title="Clear"
-                    size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                    onPress={() => setSelectedBuryIds([])}
-                    variant="secondary"
-                  />
-                )}
-              </View>
-            )}
-
-            {isHumanTurn && !autoPlay && state.phase === 'calling' && (
-              activePendingUnknownOption ? (
-                <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-                  <ChessButton
-                    title={
-                      activeSelectedUnderCardId
-                        ? `Confirm ${formatCardShort(activePendingUnknownOption.cardId)} (Under: ${formatCardShort(activeSelectedUnderCardId)})`
-                        : 'Select Card Under'
-                    }
-                    size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                    onPress={handleConfirmUnknownCall}
-                    disabled={!activeSelectedUnderCardId}
-                    variant="gold"
-                  />
-                  <ChessButton
-                    title="Back"
-                    size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                    onPress={handleCancelUnknownCall}
-                    variant="secondary"
-                  />
-                </View>
-              ) : (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
-                >
-                  {callOptions.map((opt) => (
-                    <ChessButton
-                      key={opt.label}
-                      title={opt.label}
-                      size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                      onPress={() => handleCallOption(opt)}
-                      variant={
-                        opt.type === 'alone'
-                          ? 'danger'
-                          : opt.type === 'call' && opt.isUnknown
-                            ? 'gold'
-                            : 'primary'
-                      }
-                    />
-                  ))}
-                </ScrollView>
-              )
-            )}
-
-            {isHumanTurn && !autoPlay && state.phase === 'cracking' && (
-              <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
-                <ChessButton
-                  title={state.turnSeat === state.pickerSeat ? 'Recrack (4x)!' : 'Crack (2x)!'}
-                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={() => handleCrack(true)}
-                  variant="danger"
-                />
-                <ChessButton
-                  title={state.turnSeat === state.pickerSeat ? 'Accept 2x' : 'No Crack'}
-                  size={isVeryShort || isLandscapeShort ? 'sm' : 'md'}
-                  onPress={() => handleCrack(false)}
-                  variant="secondary"
-                />
-              </View>
-            )}
+            <TableActionDock
+              phase={state.phase}
+              isMyTurn={isHumanTurn && !autoPlay}
+              isPickerCracking={state.turnSeat === state.pickerSeat}
+              isShort={isShort}
+              isCompactSize={isVeryShort || isLandscapeShort}
+              selectedBuryCount={selectedBuryIds.length}
+              selectedBuryPoints={selectedBuryPoints}
+              selectedBuryWarning={selectedBuryWarning}
+              activePendingUnknownOption={activePendingUnknownOption}
+              activeSelectedUnderCardId={activeSelectedUnderCardId}
+              callOptions={callOptions}
+              onPick={requestPick}
+              onConfirmBury={handleConfirmBury}
+              onClearBury={() => setSelectedBuryIds([])}
+              onConfirmUnknownCall={handleConfirmUnknownCall}
+              onCancelUnknownCall={handleCancelUnknownCall}
+              onCallOption={handleCallOption}
+              onCrack={handleCrack}
+            />
 
             {/* Chess.com Coach Panel (fixed-height slot during play so middle felt box never shifts) */}
             {showCoachSlot && (
@@ -3411,141 +2744,64 @@ function PlayTable({
                 />
               )}
 
-              <View
-                testID="play-hand-fan"
-                onLayout={(e: LayoutChangeEvent) => {
-                  const { x, y, width: w, height: h } = e.nativeEvent.layout;
+              <PlayerHandFan
+                handSlots={handSlots}
+                state={state}
+                viewerSeat={viewerSeat}
+                deckStyle={settings.deckStyle}
+                colorMode={settings.deckColorMode}
+                showTrumpBadges={settings.showTrumpBadges}
+                showPointBadges={settings.showPointBadges}
+                useTwoRowHand={useTwoRowHand}
+                handCardWidth={handCardWidth}
+                handCardHeight={handCardHeight}
+                handOverlap={handOverlap}
+                useLeftAlignedHandIndices={useLeftAlignedHandIndices}
+                isShort={isShort}
+                isMobile={isMobile}
+                isLandscapeShort={isLandscapeShort}
+                canInteract={canInteractWithHand}
+                onCardPress={handleHandCardPress}
+                selectedCardIds={
+                  state.phase === 'calling' && activePendingUnknownOption !== null
+                    ? activeSelectedUnderCardId
+                      ? [activeSelectedUnderCardId]
+                      : []
+                    : selectedBuryIds
+                }
+                legalPlayIds={view.legalPlayIds}
+                illegalPlayReasons={view.illegalPlayReasons}
+                isPlayDisabledActive={!autoPlay && isHumanTurn && state.phase === 'playing'}
+                suggestedCardIds={showCoachAdvice && !autoPlay ? highlightedIds : undefined}
+                onHandFanLayout={(layout) =>
                   setHandFanLayout((prev) =>
-                    prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
+                    prev &&
+                    prev.x === layout.x &&
+                    prev.y === layout.y &&
+                    prev.width === layout.width &&
+                    prev.height === layout.height
                       ? prev
-                      : { x, y, width: w, height: h },
-                  );
-                }}
-                style={[
-                  useTwoRowHand ? styles.handGrid : styles.handFan,
-                  isShort && !useTwoRowHand && styles.handFanShort,
-                  isMobile && !useTwoRowHand && styles.handFanMobile,
-                  isLandscapeShort && styles.handFanLandscape,
-                  {
-                    minHeight: useTwoRowHand
-                      ? handCardHeight * 2 + 24
-                      : handCardHeight + (isLandscapeShort ? 8 : isMobile ? 14 : isShort ? 10 : 16),
-                  },
-                ]}
-              >
-                {(useTwoRowHand
-                  ? [
-                      handSlots.slice(0, Math.ceil(handSlots.length / 2)),
-                      handSlots.slice(Math.ceil(handSlots.length / 2)),
-                    ]
-                  : [handSlots]
-                ).map((rowSlots, rowIdx) => (
-                  <View
-                    key={rowIdx}
-                    style={useTwoRowHand ? styles.handGridRow : styles.handSingleRow}
-                  >
-                    {rowSlots.map((slot, idx) => {
-                      const { card, played } = slot;
-                      if (played) {
-                        return (
-                          <View
-                            key={card.id}
-                            pointerEvents="none"
-                            accessible={false}
-                            importantForAccessibility="no-hide-descendants"
-                            style={{
-                              marginLeft: idx === 0 ? 0 : handOverlap,
-                              zIndex: 0,
-                            }}
-                          >
-                            <View
-                              style={[
-                                styles.emptyCardHalo,
-                                { width: handCardWidth, height: handCardHeight },
-                              ]}
-                            >
-                              <View style={styles.emptyCardHaloInner} />
-                            </View>
-                          </View>
-                        );
-                      }
-
-                      const isSelectedForBury =
-                        selectedBuryIds.includes(card.id) ||
-                        (state.phase === 'calling' &&
-                          activePendingUnknownOption !== null &&
-                          activeSelectedUnderCardId === card.id);
-                      const isReservedUnderCard =
-                        !state.goingAlone &&
-                        !state.calledSuitLed &&
-                        viewerSeat === state.pickerSeat &&
-                        state.calledCard?.isUnknown === true &&
-                        state.calledCard.underCardId === card.id;
-                      const isLegalPlay =
-                        isHumanTurn && state.phase === 'playing' && view.legalPlayIds.has(card.id);
-                      const isDisabled =
-                        !autoPlay && isHumanTurn && state.phase === 'playing' && !isLegalPlay;
-                      const illegalReason = isDisabled
-                        ? view.illegalPlayReasons[card.id]
-                        : undefined;
-                      const isSuggested =
-                        showCoachAdvice && !autoPlay && highlightedIds.has(card.id);
-
-                      return (
-                        <View
-                          key={card.id}
-                          onLayout={(e: LayoutChangeEvent) => {
-                            if (useTwoRowHand) return;
-                            const { x, y, width: w, height: h } = e.nativeEvent.layout;
-                            setHandSlotLayouts((prev) => {
-                              const cur = prev[card.id];
-                              if (
-                                cur &&
-                                cur.x === x &&
-                                cur.y === y &&
-                                cur.width === w &&
-                                cur.height === h
-                              ) {
-                                return prev;
-                              }
-                              return { ...prev, [card.id]: { x, y, width: w, height: h } };
-                            });
-                          }}
-                          onPointerEnter={() => handleCardPointerEnter(card.id)}
-                          onPointerLeave={() => handleCardPointerLeave(card.id)}
-                          style={[
-                            {
-                              marginLeft: idx === 0 ? 0 : handOverlap,
-                              zIndex: isSelectedForBury ? 40 : idx + 1,
-                            },
-                            isDisabled && illegalReason ? ILLEGAL_CARD_WEB_STYLE : null,
-                          ]}
-                        >
-                          <SvgCard
-                            card={card}
-                            deckStyle={settings.deckStyle}
-                            colorMode={settings.deckColorMode}
-                            width={handCardWidth}
-                            selected={isSelectedForBury}
-                            highlighted={isSuggested && !isSelectedForBury}
-                            disabled={isDisabled}
-                            disabledReason={illegalReason}
-                            showTrumpBadge={settings.showTrumpBadges}
-                            showPointBadge={settings.showPointBadges}
-                            leftAlignedIndices={useLeftAlignedHandIndices}
-                            onPressCard={canInteractWithHand ? handleHandCardPress : undefined}
-                          />
-                          {isReservedUnderCard && (
-                            <View pointerEvents="none" style={styles.handUnderPill}>
-                              <Text style={styles.handUnderPillText}>UNDER</Text>
-                            </View>
-                          )}
-                        </View>
-                      );
-                    })}
-                  </View>
-                ))}
-              </View>
+                      : layout,
+                  )
+                }
+                onCardSlotLayout={(cardId, layout) =>
+                  setHandSlotLayouts((prev) => {
+                    const cur = prev[cardId];
+                    if (
+                      cur &&
+                      cur.x === layout.x &&
+                      cur.y === layout.y &&
+                      cur.width === layout.width &&
+                      cur.height === layout.height
+                    ) {
+                      return prev;
+                    }
+                    return { ...prev, [cardId]: layout };
+                  })
+                }
+                onCardPointerEnter={handleCardPointerEnter}
+                onCardPointerLeave={handleCardPointerLeave}
+              />
             </View>
           </>
         )}
