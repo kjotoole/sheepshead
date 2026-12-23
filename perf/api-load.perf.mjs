@@ -405,7 +405,7 @@ async function runLocalMode() {
   const elDelay = monitorEventLoopDelay({ resolution: 10 });
   elDelay.enable();
 
-  const burstRequests = IS_QUICK ? 80 : 250;
+  const burstRequests = IS_QUICK ? 120 : 250;
   const burstConcurrency = IS_QUICK ? 10 : 20;
   const roomCount = IS_QUICK ? 4 : 8;
   const handsPerRoom = IS_QUICK ? 2 : 3;

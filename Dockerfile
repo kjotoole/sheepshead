@@ -2,7 +2,7 @@
 # Multi-stage BuildKit build for The Sheepshead Fold (Expo Web SPA + same-origin Auth API on Google Cloud Run)
 
 # 1. Dependency installation layer (isolated from EXPO_PUBLIC_* args so config changes never bust npm ci)
-FROM node:22-alpine AS deps
+FROM node:26-alpine AS deps
 
 WORKDIR /app
 ENV CI=1 EXPO_NO_TELEMETRY=1

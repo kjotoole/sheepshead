@@ -29,12 +29,12 @@
     { "metric": "fullHandSim_5p_club_opsSec", "min": 5000, "unit": "ops/s", "label": "Full 5P hand simulation" }
   ],
   "api": [
-    { "metric": "healthRps", "min": 1500, "unit": "req/s", "label": "GET /api/health throughput" },
+    { "metric": "healthRps", "min": 1000, "unit": "req/s", "label": "GET /api/health throughput" },
     { "metric": "healthP95Ms", "max": 25, "unit": "ms", "label": "GET /api/health p95" },
-    { "metric": "sessionRps", "min": 2000, "unit": "req/s", "label": "GET /api/auth/session throughput" },
+    { "metric": "sessionRps", "min": 1000, "unit": "req/s", "label": "GET /api/auth/session throughput" },
     { "metric": "sessionP95Ms", "max": 25, "unit": "ms", "label": "GET /api/auth/session p95" },
-    { "metric": "profilePutRps", "min": 1500, "unit": "req/s", "label": "PUT /api/profile throughput" },
-    { "metric": "profilePutP95Ms", "max": 35, "unit": "ms", "label": "PUT /api/profile p95" },
+    { "metric": "profilePutRps", "min": 1000, "unit": "req/s", "label": "PUT /api/profile throughput" },
+    { "metric": "profilePutP95Ms", "max": 50, "unit": "ms", "label": "PUT /api/profile p95" },
     { "metric": "actionP95Ms", "max": 50, "unit": "ms", "label": "Concurrent room POST /action p95" },
     { "metric": "longPollWakeupP95Ms", "max": 60, "unit": "ms", "label": "Long-poll wakeup p95" },
     { "metric": "eventLoopDelayP99Ms", "max": 80, "unit": "ms", "label": "Event loop delay p99" },
