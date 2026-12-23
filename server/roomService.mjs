@@ -944,7 +944,7 @@ export function createRoomService({
           break;
         }
       }
-      const delayMs = phase === 'playing' ? 620 : 420;
+      const delayMs = phase === 'playing' ? online.ONLINE_BOT_DELAY_MS : 480;
       appendPublicEvent(room, prev, room.gameState, autoAction, delayMs);
       totalAnimMs += delayMs;
     }
@@ -1257,6 +1257,7 @@ export function createRoomService({
           }
           const seatRec = room.seats[viewerSeat];
           const isActiveHuman = seatRec.seatType === 'remote-human';
+          const prevLastSeenAt = seatRec.lastSeenAt || 0;
           const reconnected = isActiveHuman ? markSeatConnected(room, viewerSeat, now) : false;
           const dcChanged = reconcileDisconnectsInPlace(room, now);
           const ticked = applyDueTickInPlace(room, now);
@@ -1264,7 +1265,7 @@ export function createRoomService({
 
           if (!stateChanged) {
             const needsHeartbeat =
-              isActiveHuman && now - (seatRec.lastSeenAt || 0) >= HEARTBEAT_WRITE_THROTTLE_MS;
+              isActiveHuman && now - prevLastSeenAt >= HEARTBEAT_WRITE_THROTTLE_MS;
             if (!needsHeartbeat) {
               return { noWrite: true, extra: { viewerSeat } };
             }

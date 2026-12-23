@@ -8,6 +8,7 @@ import {
   FailSuit,
   GameState,
   HouseRules,
+  PlayedCard,
   PlayerConfig,
   AvatarId,
   ConnectionStatus,
@@ -19,11 +20,11 @@ export type TurnTimerSeconds = 0 | 30 | 60 | 120;
 export const TURN_TIMER_OPTIONS: readonly TurnTimerSeconds[] = [0, 30, 60, 120];
 export const DEFAULT_TURN_TIMER_SECONDS: TurnTimerSeconds = 60;
 export const ONLINE_TRICK_PAUSE_MS = 1600;
-export const ONLINE_BOT_DELAY_MS = 680;
+export const ONLINE_BOT_DELAY_MS = 640;
 export const ONLINE_ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const ONLINE_DISCONNECT_BANK_MS = 60_000; // 60s per game per human player
-export const ONLINE_RECONNECTING_THRESHOLD_MS = 10_000;
-export const ONLINE_DISCONNECT_THRESHOLD_MS = 15_000;
+export const ONLINE_RECONNECTING_THRESHOLD_MS = 12_000;
+export const ONLINE_DISCONNECT_THRESHOLD_MS = 18_000;
 export const ONLINE_LONG_POLL_MAX_MS = 10_000;
 
 // Unambiguous Crockford-inspired uppercase alphabet (no 0/O/1/I/L)
@@ -653,4 +654,183 @@ export function buildOnlineViewerPrivate(
     illegalPlayReasons: isPlayingTurn ? getIllegalPlayReasons(state, viewerSeat) : {},
     callableOptions: isCallingTurn && callableOptionsForPicker ? callableOptionsForPicker : [],
   };
+}
+
+export interface OnlineReplayFrame {
+  trickNumber: number;
+  plays: PlayedCard[];
+  phase: 'picking' | 'burying' | 'calling' | 'cracking' | 'playing' | 'trick-over';
+  winnerSeat: number | null;
+  trickPoints: number;
+  activeSeat: number | null;
+  logText?: string;
+  logEmphasis?: 'normal' | 'highlight' | 'warn';
+  durationMs: number;
+  sound?: 'play' | 'trumpSlam' | 'sweep' | 'bury' | 'select';
+}
+
+export interface OnlineReplayBaseState {
+  trickNumber: number;
+  plays: PlayedCard[];
+  phase: string;
+  winnerSeat: number | null;
+}
+
+export function buildOnlineReplayFrames(
+  events: OnlineActionEvent[],
+  base: OnlineReplayBaseState,
+  viewerSeat: number,
+  opts?: { isFreshHandStart?: boolean; elapsedMs?: number },
+): OnlineReplayFrame[] {
+  const frames: OnlineReplayFrame[] = [];
+  let curTrickNum = base.trickNumber;
+  let curPlays: PlayedCard[] = [...base.plays];
+  let curPhase: OnlineReplayFrame['phase'] =
+    base.phase === 'trick-over'
+      ? 'trick-over'
+      : base.phase === 'picking' ||
+          base.phase === 'burying' ||
+          base.phase === 'calling' ||
+          base.phase === 'cracking'
+        ? base.phase
+        : 'playing';
+  let curWinner: number | null = base.winnerSeat;
+  let curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
+  let insertedPreBotBeat = false;
+  let lastFrameWasTrickOver = curPhase === 'trick-over';
+
+  if (opts?.isFreshHandStart) {
+    frames.push({
+      trickNumber: 1,
+      plays: [],
+      phase: 'picking',
+      winnerSeat: null,
+      trickPoints: 0,
+      activeSeat: null,
+      logText: 'Dealing new hand…',
+      logEmphasis: 'normal',
+      durationMs: 500,
+    });
+    insertedPreBotBeat = true;
+    lastFrameWasTrickOver = false;
+  }
+
+  for (const ev of events) {
+    const isSelf = ev.seat === viewerSeat;
+
+    if (ev.type === 'play-card' && ev.card && typeof ev.seat === 'number') {
+      const evTrickNum = ev.trickNumber ?? curTrickNum;
+      if (evTrickNum !== curTrickNum) {
+        curTrickNum = evTrickNum;
+        curPlays = [];
+        curWinner = null;
+        curPhase = 'playing';
+        lastFrameWasTrickOver = false;
+      }
+
+      if (!isSelf && ev.delayMs > 0 && !insertedPreBotBeat && !opts?.isFreshHandStart) {
+        const preDelay =
+          typeof opts?.elapsedMs === 'number'
+            ? Math.max(200, ONLINE_BOT_DELAY_MS - opts.elapsedMs)
+            : ONLINE_BOT_DELAY_MS;
+        frames.push({
+          trickNumber: curTrickNum,
+          plays: [...curPlays],
+          phase: 'playing',
+          winnerSeat: null,
+          trickPoints: curPoints,
+          activeSeat: ev.seat,
+          durationMs: preDelay,
+        });
+        insertedPreBotBeat = true;
+      }
+
+      if (!curPlays.some((p) => p.seat === ev.seat && p.card.id === ev.card!.id)) {
+        curPlays = [
+          ...curPlays,
+          {
+            seat: ev.seat,
+            card: ev.card,
+            ...(ev.isCardUnder ? { isCardUnder: true } : {}),
+          },
+        ];
+      }
+      curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
+      if (ev.phase === 'trick-over') {
+        curPhase = 'trick-over';
+        curWinner = ev.winnerSeat ?? null;
+      } else {
+        curPhase = 'playing';
+        curWinner = null;
+      }
+      if (!isSelf && ev.delayMs > 0) {
+        const isBigTrump = ev.card.isTrump && ev.card.trumpOrder >= 11;
+        const isTrickOver = ev.phase === 'trick-over';
+        frames.push({
+          trickNumber: curTrickNum,
+          plays: curPlays,
+          phase: curPhase,
+          winnerSeat: curWinner,
+          trickPoints: ev.trickPoints ?? curPoints,
+          activeSeat: ev.seat,
+          logText: ev.logText,
+          logEmphasis: ev.logEmphasis,
+          durationMs: isTrickOver ? ONLINE_TRICK_PAUSE_MS : ONLINE_BOT_DELAY_MS,
+          sound: isBigTrump ? 'trumpSlam' : 'play',
+        });
+        lastFrameWasTrickOver = isTrickOver;
+        insertedPreBotBeat = true;
+      }
+      continue;
+    }
+
+    if (ev.type === 'advance-trick') {
+      if (curPlays.length > 0 && ev.delayMs > 0) {
+        frames.push({
+          trickNumber: ev.trickNumber ?? curTrickNum,
+          plays: curPlays,
+          phase: 'trick-over',
+          winnerSeat: curWinner,
+          trickPoints: curPoints,
+          activeSeat: null,
+          logText: ev.logText,
+          logEmphasis: ev.logEmphasis,
+          durationMs: lastFrameWasTrickOver ? 120 : ONLINE_TRICK_PAUSE_MS,
+          sound: 'sweep',
+        });
+      }
+      curTrickNum = (ev.trickNumber ?? curTrickNum) + 1;
+      curPlays = [];
+      curPhase = 'playing';
+      curWinner = null;
+      curPoints = 0;
+      lastFrameWasTrickOver = false;
+      continue;
+    }
+
+    if (!isSelf && ev.delayMs > 0) {
+      curPhase =
+        ev.phase === 'picking' ||
+        ev.phase === 'burying' ||
+        ev.phase === 'calling' ||
+        ev.phase === 'cracking'
+          ? ev.phase
+          : curPhase;
+      frames.push({
+        trickNumber: ev.trickNumber ?? curTrickNum,
+        plays: curPlays,
+        phase: curPhase,
+        winnerSeat: curWinner,
+        trickPoints: curPoints,
+        activeSeat: ev.seat ?? null,
+        logText: ev.logText,
+        logEmphasis: ev.logEmphasis,
+        durationMs: ev.delayMs,
+        sound: ev.type === 'bury' ? 'bury' : 'select',
+      });
+      lastFrameWasTrickOver = false;
+    }
+  }
+
+  return frames;
 }

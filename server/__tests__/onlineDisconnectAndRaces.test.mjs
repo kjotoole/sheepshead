@@ -286,3 +286,82 @@ test('race conditions: idempotent action retry, long-poll wakeup, and concurrent
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('heartbeat persistence: focused players polling every 5s across 45s never trigger false disconnects', async () => {
+  let fakeNow = Date.parse('2026-12-23T21:00:00Z');
+  const sessionSecret = crypto.randomBytes(32).toString('base64url');
+  const store = createMemoryStore();
+  const silentLog = { emit: () => {}, info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, notice: () => {}, critical: () => {} };
+
+  const server = createAuthServer({
+    store,
+    sessionSecret,
+    secureCookie: false,
+    nowFn: () => fakeNow,
+    logger: silentLog,
+    rateLimitMax: 500,
+    roomPollRateLimitMax: 1000,
+    roomActionRateLimitMax: 500,
+    reconnectingThresholdMs: 12_000,
+    disconnectThresholdMs: 18_000,
+    disconnectBankMs: 60_000,
+    longPollCheckIntervalMs: 100,
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const alice = await seedUser(store, sessionSecret, fakeNow, {
+      profileId: 'google_hb_alice_111111111111111',
+      displayName: 'Alice',
+      email: 'alice.hb@secret.local',
+    });
+    const bob = await seedUser(store, sessionSecret, fakeNow, {
+      profileId: 'google_hb_bob_22222222222222222',
+      displayName: 'Bob',
+      email: 'bob.hb@secret.local',
+    });
+
+    const created = await reqJson(baseUrl, '/api/rooms', {
+      method: 'POST',
+      auth: alice.authHeader,
+      body: { rules: { playerCount: 5, partnerRule: 'called-ace' }, turnTimerSeconds: 60 },
+    });
+    const { roomCode, inviteToken } = created.data;
+    await reqJson(baseUrl, `/api/rooms/${roomCode}/join`, {
+      method: 'POST',
+      auth: bob.authHeader,
+      body: { inviteToken },
+    });
+    const started = await reqJson(baseUrl, `/api/rooms/${roomCode}/start`, {
+      method: 'POST',
+      auth: alice.authHeader,
+      body: {},
+    });
+    const initialVersion = started.data.version;
+
+    // Advance 45s in 5s steps while both players actively poll
+    for (let i = 0; i < 9; i++) {
+      fakeNow += 5_000;
+      const [aRes, bRes] = await Promise.all([
+        reqJson(baseUrl, `/api/rooms/${roomCode}?sinceVersion=${initialVersion}`, { auth: alice.authHeader }),
+        reqJson(baseUrl, `/api/rooms/${roomCode}?sinceVersion=${initialVersion}`, { auth: bob.authHeader }),
+      ]);
+      assert.equal(aRes.status, 200);
+      assert.equal(bRes.status, 200);
+      assert.equal(aRes.data.seats[0].connectionStatus, 'connected');
+      assert.equal(aRes.data.seats[1].connectionStatus, 'connected');
+      assert.equal(aRes.data.lastTableNotice, null, 'focused players must never emit disconnect/reconnect notice');
+    }
+
+    // Verify lastSeenAt was actually persisted to the store!
+    const stored = (await store.getRoom(roomCode)).room;
+    assert.ok(fakeNow - stored.seats[0].lastSeenAt <= 5_000, 'Alice lastSeenAt must persist');
+    assert.ok(fakeNow - stored.seats[1].lastSeenAt <= 5_000, 'Bob lastSeenAt must persist');
+    assert.equal(stored.version, initialVersion, 'heartbeats must never bump room.version');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

@@ -27,6 +27,7 @@ import {
 } from '../../engine/grammar';
 import {
   buildInviteUrl,
+  buildOnlineReplayFrames,
   ClientOnlineAction,
   formatRoomCodeDisplay,
   getReactionById,
@@ -35,7 +36,7 @@ import {
   ONLINE_REACTIONS,
   OnlineReactionEvent,
   OnlineReactionId,
-  OnlineActionEvent,
+  OnlineReplayFrame,
   OnlineRoomView,
   OnlineTableNotice,
 } from '../../engine/online';
@@ -75,143 +76,11 @@ interface OnlineTableViewProps {
   roomCode: string;
 }
 
-interface ReplayFrame {
-  trickNumber: number;
-  plays: PlayedCard[];
-  phase: 'picking' | 'burying' | 'calling' | 'cracking' | 'playing' | 'trick-over';
-  winnerSeat: number | null;
-  trickPoints: number;
-  activeSeat: number | null;
-  logText?: string;
-  logEmphasis?: 'normal' | 'highlight' | 'warn';
-  durationMs: number;
-  sound?: 'play' | 'trumpSlam' | 'sweep' | 'bury' | 'select';
-}
-
 interface OptimisticPlay {
   cardId: CardId;
   card: Card;
   seat: number;
   trickNumber: number;
-}
-
-function buildReplayFrames(
-  events: OnlineActionEvent[],
-  baseTrickNumber: number,
-  basePlays: PlayedCard[],
-  basePhase: string,
-  baseWinnerSeat: number | null,
-  viewerSeat: number,
-): ReplayFrame[] {
-  const frames: ReplayFrame[] = [];
-  let curTrickNum = baseTrickNumber;
-  let curPlays = [...basePlays];
-  let curPhase: ReplayFrame['phase'] =
-    basePhase === 'trick-over'
-      ? 'trick-over'
-      : basePhase === 'picking' ||
-          basePhase === 'burying' ||
-          basePhase === 'calling' ||
-          basePhase === 'cracking'
-        ? basePhase
-        : 'playing';
-  let curWinner: number | null = baseWinnerSeat;
-  let curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
-
-  for (const ev of events) {
-    const isSelf = ev.seat === viewerSeat;
-
-    if (ev.type === 'play-card' && ev.card && typeof ev.seat === 'number') {
-      const evTrickNum = ev.trickNumber ?? curTrickNum;
-      if (evTrickNum !== curTrickNum) {
-        curTrickNum = evTrickNum;
-        curPlays = [];
-        curWinner = null;
-        curPhase = 'playing';
-      }
-      if (!curPlays.some((p) => p.seat === ev.seat && p.card.id === ev.card!.id)) {
-        curPlays = [
-          ...curPlays,
-          {
-            seat: ev.seat,
-            card: ev.card,
-            ...(ev.isCardUnder ? { isCardUnder: true } : {}),
-          },
-        ];
-      }
-      curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
-      if (ev.phase === 'trick-over') {
-        curPhase = 'trick-over';
-        curWinner = ev.winnerSeat ?? null;
-      } else {
-        curPhase = 'playing';
-        curWinner = null;
-      }
-      if (!isSelf && ev.delayMs > 0) {
-        const isBigTrump = ev.card.isTrump && ev.card.trumpOrder >= 11;
-        frames.push({
-          trickNumber: curTrickNum,
-          plays: curPlays,
-          phase: curPhase,
-          winnerSeat: curWinner,
-          trickPoints: ev.trickPoints ?? curPoints,
-          activeSeat: ev.seat,
-          logText: ev.logText,
-          logEmphasis: ev.logEmphasis,
-          durationMs: ev.delayMs,
-          sound: isBigTrump ? 'trumpSlam' : 'play',
-        });
-      }
-      continue;
-    }
-
-    if (ev.type === 'advance-trick') {
-      if (curPlays.length > 0 && ev.delayMs > 0) {
-        frames.push({
-          trickNumber: ev.trickNumber ?? curTrickNum,
-          plays: curPlays,
-          phase: 'trick-over',
-          winnerSeat: curWinner,
-          trickPoints: curPoints,
-          activeSeat: null,
-          logText: ev.logText,
-          logEmphasis: ev.logEmphasis,
-          durationMs: ev.delayMs,
-          sound: 'sweep',
-        });
-      }
-      curTrickNum = (ev.trickNumber ?? curTrickNum) + 1;
-      curPlays = [];
-      curPhase = 'playing';
-      curWinner = null;
-      curPoints = 0;
-      continue;
-    }
-
-    if (!isSelf && ev.delayMs > 0) {
-      curPhase =
-        ev.phase === 'picking' ||
-        ev.phase === 'burying' ||
-        ev.phase === 'calling' ||
-        ev.phase === 'cracking'
-          ? ev.phase
-          : curPhase;
-      frames.push({
-        trickNumber: ev.trickNumber ?? curTrickNum,
-        plays: curPlays,
-        phase: curPhase,
-        winnerSeat: curWinner,
-        trickPoints: curPoints,
-        activeSeat: ev.seat ?? null,
-        logText: ev.logText,
-        logEmphasis: ev.logEmphasis,
-        durationMs: ev.delayMs,
-        sound: ev.type === 'bury' ? 'bury' : 'select',
-      });
-    }
-  }
-
-  return frames;
 }
 
 function isAppVisible(): boolean {
@@ -243,7 +112,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [optimisticPlay, setOptimisticPlay] = useState<OptimisticPlay | null>(null);
-  const [replayFrame, setReplayFrame] = useState<ReplayFrame | null>(null);
+  const [replayFrame, setReplayFrame] = useState<OnlineReplayFrame | null>(null);
 
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
@@ -273,8 +142,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     phase: string;
     winnerSeat: number | null;
   }>({ trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null });
-  const replayQueueRef = useRef<ReplayFrame[]>([]);
+  const replayQueueRef = useRef<OnlineReplayFrame[]>([]);
   const replayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const actionBusyRef = useRef(false);
+  const optimisticSentAtRef = useRef<number>(0);
   const lastSoundKeyRef = useRef<string>('');
   const recordedHandRef = useRef<number>(0);
   const suspectHandRef = useRef<number>(0);
@@ -316,9 +187,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     replayTimerRef.current = setTimeout(() => {
       replayTimerRef.current = null;
       pumpReplayQueueRef.current();
-    }, replayQueueRef.current.length > 4
-      ? Math.max(nextFrame.sound === 'sweep' ? 700 : 220, Math.round(nextFrame.durationMs * 0.6))
-      : nextFrame.durationMs);
+    }, nextFrame.durationMs);
   }, []);
 
   useEffect(() => {
@@ -381,7 +250,18 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       failCountRef.current = 0;
       setServerOffsetMs(next.serverNow - Date.now());
       setRoom(next);
-      setOptimisticPlay(null);
+      setOptimisticPlay((prev) => {
+        if (!prev) return null;
+        if (options?.fromLocalAction || !actionBusyRef.current) return null;
+        const g = next.game;
+        if (!g) return null;
+        const absorbed =
+          g.phase !== 'playing' ||
+          g.currentTrick.number !== prev.trickNumber ||
+          g.turnSeat !== next.viewerSeat ||
+          g.currentTrick.plays.some((p) => p.seat === prev.seat && p.card.id === prev.cardId);
+        return absorbed ? null : prev;
+      });
       setLoading(false);
       setConnStatus('live');
       setFatalError(null);
@@ -429,20 +309,40 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       const eventSeq = next.eventSeq ?? (events.length > 0 ? events[events.length - 1].seq : 0);
 
       let enqueuedReplay = false;
-      if (isInitialLoad) {
+      const shouldReplayFreshInitial =
+        isInitialLoad &&
+        events.length > 0 &&
+        events[0].seq === 1 &&
+        gs.completedTricks.length === 0;
+
+      if (shouldReplayFreshInitial) {
+        const frames = buildOnlineReplayFrames(
+          events,
+          { trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null },
+          next.viewerSeat,
+          { isFreshHandStart: true },
+        );
+        if (frames.length > 0) {
+          replayQueueRef.current.push(...frames);
+          pumpReplayQueue();
+          enqueuedReplay = true;
+        }
+        lastSeenEventSeqRef.current = eventSeq;
+      } else if (isInitialLoad) {
         lastSeenEventSeqRef.current = eventSeq;
       } else {
         const lastSeq = lastSeenEventSeqRef.current ?? 0;
         const freshEvents = events.filter((ev) => ev.seq > lastSeq && ev.handNumber === gs.handNumber);
         if (freshEvents.length > 0) {
           const snap = replaySnapshotRef.current;
-          const frames = buildReplayFrames(
+          const elapsedMs = options?.fromLocalAction && optimisticSentAtRef.current > 0
+            ? Date.now() - optimisticSentAtRef.current
+            : undefined;
+          const frames = buildOnlineReplayFrames(
             freshEvents,
-            snap.trickNumber,
-            snap.plays,
-            snap.phase,
-            snap.winnerSeat,
+            snap,
             next.viewerSeat,
+            { isFreshHandStart: isNewHand, elapsedMs },
           );
           if (frames.length > 0) {
             replayQueueRef.current.push(...frames);
@@ -633,36 +533,102 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const sendAction = useCallback(
     async (action: ClientOnlineAction, allowRetry = true) => {
-      if (!room || actionBusy) return;
+      if (!room || actionBusyRef.current) return;
+      actionBusyRef.current = true;
+      optimisticSentAtRef.current = Date.now();
       setActionBusy(true);
       setErrorBanner(null);
       pollAbortRef.current?.abort();
       const clientActionId = `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-      let res = await submitOnlineAction(
-        room.roomCode,
-        action,
-        versionRef.current ?? room.version,
-        clientActionId,
-      );
-      // Idempotent retry on transient network failure reusing the same clientActionId
-      if (!res.ok && allowRetry && (res.status === 0 || res.status >= 502)) {
-        for (const backoffMs of [350, 900]) {
-          await new Promise((r) => setTimeout(r, backoffMs));
-          if (!mountedRef.current) return;
-          res = await submitOnlineAction(
-            room.roomCode,
-            action,
-            versionRef.current ?? room.version,
-            clientActionId,
-          );
-          if (res.ok || (res.status !== 0 && res.status < 502)) break;
+      let nextPollArgs: { nextTickAt: number | null; serverNow: number; phase: string | null } = {
+        nextTickAt: null,
+        serverNow: Date.now(),
+        phase: phaseRef.current,
+      };
+      try {
+        let res = await submitOnlineAction(
+          room.roomCode,
+          action,
+          versionRef.current ?? room.version,
+          clientActionId,
+        );
+        // Idempotent retry on transient network failure reusing the same clientActionId
+        if (!res.ok && allowRetry && (res.status === 0 || res.status >= 502)) {
+          for (const backoffMs of [350, 900]) {
+            await new Promise((r) => setTimeout(r, backoffMs));
+            if (!mountedRef.current) return;
+            res = await submitOnlineAction(
+              room.roomCode,
+              action,
+              versionRef.current ?? room.version,
+              clientActionId,
+            );
+            if (res.ok || (res.status !== 0 && res.status < 502)) break;
+          }
         }
-      }
-      if (!res.ok && allowRetry && (res.status === 0 || res.status === 409)) {
-        setOptimisticPlay(null);
-        if (res.room) {
-          applyRoomUpdate(res.room);
-          setActionBusy(false);
+        if (!res.ok && allowRetry && (res.status === 0 || res.status === 409)) {
+          setOptimisticPlay(null);
+          if (res.room) {
+            applyRoomUpdate(res.room);
+            nextPollArgs = {
+              nextTickAt: res.room.nextTickAt,
+              serverNow: res.room.serverNow,
+              phase: res.room.game?.phase ?? null,
+            };
+            if (res.status === 409) {
+              flashInfo('Table synced');
+            } else {
+              flashError(res.error);
+            }
+            return;
+          }
+          const refreshed = await fetchOnlineRoomState(room.roomCode);
+          if (refreshed.ok && !('unchanged' in refreshed.data)) {
+            applyRoomUpdate(refreshed.data as OnlineRoomView);
+            const retry = await submitOnlineAction(
+              room.roomCode,
+              action,
+              (refreshed.data as OnlineRoomView).version,
+              clientActionId,
+            );
+            if (retry.ok) {
+              setSelectedBuryIds([]);
+              setPendingUnknownOption(null);
+              setSelectedUnderCardId(null);
+              applyRoomUpdate(retry.data, { fromLocalAction: true });
+              nextPollArgs = {
+                nextTickAt: retry.data.nextTickAt,
+                serverNow: retry.data.serverNow,
+                phase: retry.data.game?.phase ?? null,
+              };
+              return;
+            }
+            if (retry.status === 409) {
+              if (retry.room) {
+                applyRoomUpdate(retry.room);
+                nextPollArgs = {
+                  nextTickAt: retry.room.nextTickAt,
+                  serverNow: retry.room.serverNow,
+                  phase: retry.room.game?.phase ?? null,
+                };
+              }
+              flashInfo('Table synced');
+            } else {
+              flashError(retry.error);
+            }
+            return;
+          }
+        }
+        if (!res.ok) {
+          setOptimisticPlay(null);
+          if (res.room) {
+            applyRoomUpdate(res.room);
+            nextPollArgs = {
+              nextTickAt: res.room.nextTickAt,
+              serverNow: res.room.serverNow,
+              phase: res.room.game?.phase ?? null,
+            };
+          }
           if (res.status === 409) {
             flashInfo('Table synced');
           } else {
@@ -670,51 +636,24 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           }
           return;
         }
-        const refreshed = await fetchOnlineRoomState(room.roomCode);
-        if (refreshed.ok && !('unchanged' in refreshed.data)) {
-          applyRoomUpdate(refreshed.data as OnlineRoomView);
-          const retry = await submitOnlineAction(
-            room.roomCode,
-            action,
-            (refreshed.data as OnlineRoomView).version,
-            clientActionId,
-          );
+        setSelectedBuryIds([]);
+        setPendingUnknownOption(null);
+        setSelectedUnderCardId(null);
+        applyRoomUpdate(res.data, { fromLocalAction: true });
+        nextPollArgs = {
+          nextTickAt: res.data.nextTickAt,
+          serverNow: res.data.serverNow,
+          phase: res.data.game?.phase ?? null,
+        };
+      } finally {
+        actionBusyRef.current = false;
+        if (mountedRef.current) {
           setActionBusy(false);
-          if (retry.ok) {
-            setSelectedBuryIds([]);
-            setPendingUnknownOption(null);
-            setSelectedUnderCardId(null);
-            applyRoomUpdate(retry.data, { fromLocalAction: true });
-            scheduleNextPoll(retry.data.nextTickAt, retry.data.serverNow, retry.data.game?.phase ?? null);
-            return;
-          }
-          if (retry.status === 409) {
-            if (retry.room) applyRoomUpdate(retry.room);
-            flashInfo('Table synced');
-          } else {
-            flashError(retry.error);
-          }
-          return;
+          scheduleNextPoll(nextPollArgs.nextTickAt, nextPollArgs.serverNow, nextPollArgs.phase);
         }
       }
-      setActionBusy(false);
-      if (!res.ok) {
-        setOptimisticPlay(null);
-        if (res.room) applyRoomUpdate(res.room);
-        if (res.status === 409) {
-          flashInfo('Table synced');
-        } else {
-          flashError(res.error);
-        }
-        return;
-      }
-      setSelectedBuryIds([]);
-      setPendingUnknownOption(null);
-      setSelectedUnderCardId(null);
-      applyRoomUpdate(res.data, { fromLocalAction: true });
-      scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, res.data.game?.phase ?? null);
     },
-    [room, actionBusy, applyRoomUpdate, flashError, flashInfo, scheduleNextPoll],
+    [room, applyRoomUpdate, flashError, flashInfo, scheduleNextPoll],
   );
 
   const handleReclaimSeat = useCallback(async () => {
@@ -791,6 +730,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     }
 
     if (gs.phase === 'playing' && isMyTurn && !replayFrame) {
+      if (actionBusyRef.current) return;
       const legalSet = new Set(room.viewerPrivate?.legalPlayIds ?? []);
       if (!legalSet.has(cardId)) {
         const reason = room.viewerPrivate?.illegalPlayReasons?.[cardId];
@@ -1116,10 +1056,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       ? Math.max(0, Math.ceil((room.turnDeadlineAt - serverNowEst) / 1000))
       : null;
 
-  // Match Play vs. Bots contract status line verbatim
+  // Match Play vs. Bots contract status line verbatim (keep spoiler-free while replaying picking)
   const contractStatus = (() => {
     const parts: string[] = [];
-    if (gs.isLeaster) {
+    if (displayPhase === 'picking') {
+      parts.push(gs.rules.playerCount === 5 ? '5P · Pick/Pass' : '3P · Pick/Pass');
+    } else if (gs.isLeaster) {
       parts.push('Leaster (Lowest Wins)');
     } else if (gs.pickerSeat === null) {
       parts.push(gs.rules.playerCount === 5 ? '5P · Pick/Pass' : '3P · Pick/Pass');
@@ -1147,7 +1089,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     return parts.join(' · ');
   })();
 
-  const compactContractStatus = gs.isLeaster
+  const compactContractStatus =
+    displayPhase === 'picking'
+      ? `${gs.rules.playerCount}P`
+      : gs.isLeaster
     ? 'Leaster'
     : gs.goingAlone
       ? 'Alone'
