@@ -15,7 +15,7 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
    - **Per-profile isolated storage keys** (`getProfileStorageKeys`):
      - Guest uses legacy keys (`sheepshead_club_settings_v1`, `sheepshead_club_active_match_v1`) so existing players keep all progress.
      - Signed-in profiles use `sheepshead_club_profile_<opaqueId>_settings_v1` and `sheepshead_club_profile_<opaqueId>_active_match_v1`.
-2. **Auth & Sync API Server (`server/authServer.mjs`, `server/firestoreStore.mjs`, `server/index.mjs`)**:
+2. **Auth & Sync API Server (`server/authServer.mjs`, `server/firestoreStore.mjs`, `server/logger.mjs`, `server/index.mjs`)**:
    - Zero-dependency Node.js 22+ HTTP service (`npm run server`).
    - Persists profiles, settings, active matches, hashed sessions (`sha256(sessionId)`), and atomic Play ID uniqueness indexes (`sha256(playerId)`) in **Google Cloud Firestore (Native Mode)** via the v1 REST API using Cloud Run metadata server ADC tokens (with atomic local file store fallback for dev and in-memory store for unit tests).
    - Keeps `GOOGLE_CLIENT_SECRET` strictly server-side (Google requires `client_secret` on token exchange for Web/Desktop OAuth clients even when using PKCE).
@@ -25,6 +25,7 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
      - **Native**: Bearer token returned only for `clientType: 'native'` and encrypted in `expo-secure-store` (iOS Keychain / Android Keystore).
    - Endpoints:
      - `GET /health` / `GET /api/health`
+     - `POST /api/logs` (CSRF-guarded, rate-limited, schema-validated client diagnostic logs emitted as structured Cloud Logging JSON)
      - `POST /api/auth/google/exchange`
      - `GET /api/auth/session`
      - `POST /api/auth/logout`

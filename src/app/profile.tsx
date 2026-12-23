@@ -105,13 +105,15 @@ export default function ProfileScreen() {
       ? 'Syncing…'
       : syncStatus === 'synced'
         ? `Synced ${formatRelativeTime(lastSyncedAt)}`
-        : syncStatus === 'offline'
-          ? 'Offline (saved locally)'
-          : syncStatus === 'error'
-            ? 'Sync retry pending'
-            : syncStatus === 'local-only'
-              ? 'Stored locally on device'
-              : 'Ready to sync';
+        : syncStatus === 'session-expired'
+          ? 'Session expired (sign in again to resume sync)'
+          : syncStatus === 'offline'
+            ? 'Offline (saved locally)'
+            : syncStatus === 'error'
+              ? 'Sync retry pending'
+              : syncStatus === 'local-only'
+                ? 'Stored locally on device'
+                : 'Ready to sync';
 
   const handleGoogleSignIn = async () => {
     triggerLightHaptic();
@@ -536,13 +538,21 @@ export default function ProfileScreen() {
                     <Pressable
                       onPress={() => {
                         triggerLightHaptic();
-                        syncNow();
+                        if (syncStatus === 'session-expired') {
+                          handleGoogleSignIn();
+                        } else {
+                          syncNow();
+                        }
                       }}
-                      disabled={syncStatus === 'syncing'}
+                      disabled={syncStatus === 'syncing' || authBusy}
                       style={styles.outlineBtn}
                     >
                       <Text style={styles.outlineBtnText}>
-                        {syncStatus === 'syncing' ? 'Syncing…' : 'Sync Now'}
+                        {syncStatus === 'syncing'
+                          ? 'Syncing…'
+                          : syncStatus === 'session-expired'
+                            ? 'Sign In Again'
+                            : 'Sync Now'}
                       </Text>
                     </Pressable>
                   ) : null}

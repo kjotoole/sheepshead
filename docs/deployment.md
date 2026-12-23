@@ -21,8 +21,8 @@ Why Cloud Run:
 - `deploy/start.sh` — Starts the unprivileged loopback Auth API (`AUTH_HOST=127.0.0.1`, `AUTH_PORT=8787`, `ALLOW_DEGRADED_AUTH=1` until Secret Manager secrets are attached) and execs `nginx`.
 - `deploy/cloudbuild.yaml` — Optional Cloud Build config for passing **public** `EXPO_PUBLIC_*` build args (never secrets!) into the web bundle while keeping secrets strictly in Secret Manager at runtime.
 - `.dockerignore` — Excludes `node_modules`, `.git`, `dist`, `.expo`, `.test-dist`, `.auth-data`, native folders, and docs from Cloud Build uploads.
-- `deploy/nginx.conf.template` — IPv4-only `listen ${PORT}` nginx config template (`NGINX_ENVSUBST_FILTER=PORT` prevents `envsubst` from altering nginx variables like `$uri`), `client_max_body_size 300k`, and `/api/` loopback proxy to `127.0.0.1:8787`.
-- `deploy/security-headers.conf` — Shared CSP (`script-src 'self'`, Google HTTPS avatar `img-src`), HSTS, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy` headers included in each `location` block that sets `Cache-Control` (prevents nginx `add_header` inheritance loss).
+- `deploy/nginx.conf.template` — IPv4-only `listen ${PORT}` nginx config template (`NGINX_ENVSUBST_FILTER=PORT` prevents `envsubst` from altering nginx variables like `$uri`), structured JSON `access_log` using `$uri` (omitting query strings & referrers so OAuth codes never leak), `client_body_buffer_size 300k` / `client_max_body_size 300k`, and `/api/` loopback proxy to `127.0.0.1:8787`.
+- `deploy/security-headers.conf` — Shared CSP (`script-src 'self'`, Google HTTPS avatar `img-src`), HSTS, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` headers included in each `location` block that sets `Cache-Control` (prevents nginx `add_header` inheritance loss).
 
 ## Secure Secret Configuration (Secret Manager + Least-Privilege SA)
 

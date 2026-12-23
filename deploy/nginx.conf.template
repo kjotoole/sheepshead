@@ -1,3 +1,9 @@
+log_format cloud_json escape=json
+  '{"severity":"INFO","timestamp":"$time_iso8601","event":"nginx_request",'
+  '"logging.googleapis.com/labels":{"service":"the-sheepshead-fold","component":"nginx"},'
+  '"httpRequest":{"requestMethod":"$request_method","requestUrl":"$uri","status":$status,'
+  '"responseSize":"$bytes_sent","userAgent":"$http_user_agent","latency":"${request_time}s"}}';
+
 server {
   listen ${PORT};
   server_name _;
@@ -5,9 +11,13 @@ server {
   root /usr/share/nginx/html;
   index index.html;
 
-  # Hide nginx version and cap request body size above Auth API 256KB limit
+  # Structured JSON access logs without query strings or referrers (prevents OAuth code leaks)
+  access_log /dev/stdout cloud_json;
+
+  # Hide nginx version, cap body size above Auth API 256KB limit, and buffer in RAM (no temp-file warnings)
   server_tokens off;
   client_max_body_size 300k;
+  client_body_buffer_size 300k;
 
   # Enable gzip compression for JS, CSS, JSON, SVG, and text assets
   gzip on;

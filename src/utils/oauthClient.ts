@@ -249,6 +249,7 @@ export async function completeGoogleOAuthCallback(params: {
     const resp = await fetch(endpoint, {
       method: 'POST',
       credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
       headers,
       body: JSON.stringify({
         code: params.code,
@@ -301,6 +302,7 @@ export async function fetchBackendSession(): Promise<BackendSessionResponse | nu
     const resp = await fetch(`${config.authApiUrl}/api/auth/session`, {
       method: 'GET',
       credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
       headers,
     });
     if (!resp.ok) return null;
@@ -327,6 +329,7 @@ export async function fetchBackendProfile(): Promise<BackendProfileSnapshot | nu
     const resp = await fetch(`${config.authApiUrl}/api/profile`, {
       method: 'GET',
       credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
       headers,
     });
     if (!resp.ok) return null;
@@ -353,7 +356,13 @@ export async function pushBackendProfile(payload: {
   activeMatch?: unknown;
 }): Promise<
   | { ok: true; profile: UserProfileRecord; syncVersion: number; updatedAt: number }
-  | { ok: false; conflict: boolean; error: string; serverSnapshot?: BackendProfileSnapshot }
+  | {
+      ok: false;
+      conflict: boolean;
+      error: string;
+      status?: number;
+      serverSnapshot?: BackendProfileSnapshot;
+    }
 > {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) {
@@ -364,6 +373,7 @@ export async function pushBackendProfile(payload: {
     const resp = await fetch(`${config.authApiUrl}/api/profile`, {
       method: 'PUT',
       credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
       headers,
       body: JSON.stringify(payload),
     });
@@ -373,6 +383,7 @@ export async function pushBackendProfile(payload: {
       return {
         ok: false,
         conflict: true,
+        status: 409,
         error: 'Newer profile data exists on another device.',
         serverSnapshot: serverProfile
           ? {
@@ -392,6 +403,7 @@ export async function pushBackendProfile(payload: {
       return {
         ok: false,
         conflict: false,
+        status: resp.status,
         error: typeof data?.error === 'string' ? data.error : 'Profile sync failed',
       };
     }
@@ -422,6 +434,7 @@ export async function unlinkGooglePlayOnBackend(): Promise<
     const resp = await fetch(`${config.authApiUrl}/api/profile/link/google-play`, {
       method: 'DELETE',
       credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
       headers,
     });
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
@@ -450,6 +463,7 @@ export async function logoutFromBackend(): Promise<void> {
       await fetch(`${config.authApiUrl}/api/auth/logout`, {
         method: 'POST',
         credentials: getFetchCredentials(),
+        referrerPolicy: 'no-referrer',
         headers,
       });
     }
@@ -470,6 +484,7 @@ export async function deleteAccountOnBackend(): Promise<{ ok: boolean; error?: s
     const resp = await fetch(`${config.authApiUrl}/api/profile`, {
       method: 'DELETE',
       credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
       headers,
     });
     if (!resp.ok) {

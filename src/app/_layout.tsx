@@ -1,31 +1,71 @@
 import { type ErrorBoundaryProps, router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ChessButton } from '../components/ui/ChessButton';
+import { formatErrorForLog, isChunkLoadError } from '../engine/logging';
 import { ActiveMatchProvider } from '../state/ActiveMatchContext';
 import { AuthProvider } from '../state/AuthContext';
 import { GameSettingsProvider } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
+import {
+  attemptStaleBundleReload,
+  installGlobalErrorHandlers,
+  logger,
+} from '../utils/logger';
 
-export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const chunkError = isChunkLoadError(error);
+  const { errorName, errorMessage } = formatErrorForLog(error);
+
+  useEffect(() => {
+    logger.error(
+      chunkError ? 'chunk_load_error' : 'error_boundary_caught',
+      errorMessage || 'ErrorBoundary caught unexpected render error',
+      {
+        error,
+        context: {
+          isChunkLoadError: chunkError,
+          errorName,
+        },
+      },
+    );
+    if (chunkError) {
+      attemptStaleBundleReload('error_boundary');
+    }
+  }, [chunkError, error, errorMessage, errorName]);
+
+  const handlePrimaryAction = () => {
+    if (chunkError && Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.reload) {
+      window.location.reload();
+      return;
+    }
+    retry();
+  };
+
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
       <View style={styles.errorWrap}>
         <View style={styles.errorCard}>
-          <Text style={styles.errorKicker}>UNEXPECTED ERROR</Text>
-          <Text style={styles.errorTitle}>Something interrupted the table</Text>
+          <Text style={styles.errorKicker}>
+            {chunkError ? 'APP UPDATED' : 'UNEXPECTED ERROR'}
+          </Text>
+          <Text style={styles.errorTitle}>
+            {chunkError ? 'A newer version is ready' : 'Something interrupted the table'}
+          </Text>
           <Text style={styles.errorBody}>
-            Your saved match and settings remain stored on this device. Try reloading the screen or head back to the Lobby.
+            {chunkError
+              ? 'The app was updated while this tab was open. Your saved match and settings remain stored on this device. Reload to grab the latest version.'
+              : 'Your saved match and settings remain stored on this device. Try reloading the screen or head back to the Lobby.'}
           </Text>
           <View style={styles.errorActions}>
             <ChessButton
-              title="Try Again"
+              title={chunkError ? 'Reload App' : 'Try Again'}
               variant="primary"
               size="md"
-              onPress={retry}
+              onPress={handlePrimaryAction}
             />
             <ChessButton
               title="Back to Lobby"
@@ -44,6 +84,10 @@ export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    installGlobalErrorHandlers();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>

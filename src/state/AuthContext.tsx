@@ -32,6 +32,7 @@ import {
 } from '../engine/profiles';
 import { sanitizePlayerNameInput, validatePersistedSettings } from '../engine/settingsValidation';
 import { AuthRuntimeConfig, getAuthRuntimeConfig } from '../utils/authConfig';
+import { logger } from '../utils/logger';
 import {
   completeGoogleOAuthCallback,
   deleteAccountOnBackend,
@@ -44,7 +45,14 @@ import {
   unlinkGooglePlayOnBackend,
 } from '../utils/oauthClient';
 
-export type CloudSyncStatus = 'local-only' | 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+export type CloudSyncStatus =
+  | 'local-only'
+  | 'idle'
+  | 'syncing'
+  | 'synced'
+  | 'offline'
+  | 'session-expired'
+  | 'error';
 
 export interface PendingGuestImport {
   targetProfileId: string;
@@ -122,6 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncInFlightRef = useRef(false);
+  const backendSessionActiveRef = useRef(false);
 
   const persistStore = useCallback(
     (updater: (prev: ProfileStoreSnapshot) => ProfileStoreSnapshot) => {
@@ -204,9 +213,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             storeRef.current = nextStore;
             setStore(nextStore);
             AsyncStorage.setItem(PROFILE_STORE_STORAGE_KEY, JSON.stringify(nextStore)).catch(() => {});
+            backendSessionActiveRef.current = true;
             setSyncStatus('synced');
           } else if (session && !session.authenticated) {
-            setSyncStatus('idle');
+            backendSessionActiveRef.current = false;
+            if (storeRef.current.activeProfileId !== GUEST_PROFILE_ID) {
+              setSyncStatus('session-expired');
+              logger.warn(
+                'auth_session_expired',
+                'Backend session is not active for cached signed-in profile; pausing auto-sync until re-auth.',
+                { report: false },
+              );
+            } else {
+              setSyncStatus('idle');
+            }
           } else {
             setSyncStatus('offline');
           }
@@ -301,18 +321,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (result.ok) {
+        backendSessionActiveRef.current = true;
         persistStore((prev) => upsertProfileInStore(prev, result.profile));
         setLastSyncedAt(result.updatedAt);
         setSyncStatus('synced');
       } else if (result.conflict && result.serverSnapshot) {
         // Prefer latest server snapshot on conflict to avoid silent overwrite across devices
+        backendSessionActiveRef.current = true;
         const snap = result.serverSnapshot;
         persistStore((prev) => upsertProfileInStore(prev, snap.profile));
         await applyServerStateForProfile(snap.profile.id, snap.settings, snap.activeMatch);
         setLastSyncedAt(snap.updatedAt);
         setSyncStatus('synced');
+      } else if (result.status === 401) {
+        backendSessionActiveRef.current = false;
+        setSyncStatus('session-expired');
+        logger.warn(
+          'profile_sync_unauthorized',
+          'Cloud sync returned 401; pausing auto-sync until user signs in again.',
+          { context: { status: 401 } },
+        );
       } else {
-        setSyncStatus(result.error.toLowerCase().includes('network') ? 'offline' : 'error');
+        const offline = result.error.toLowerCase().includes('network');
+        setSyncStatus(offline ? 'offline' : 'error');
+        if (!offline) {
+          logger.warn('profile_sync_failed', result.error, {
+            context: { status: result.status ?? null },
+          });
+        }
       }
     } catch {
       if (storeRef.current.activeProfileId === targetProfileId) {
@@ -326,6 +362,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const scheduleCloudSync = useCallback(() => {
     if (!authConfig.isBackendConfigured) return;
     if (storeRef.current.activeProfileId === GUEST_PROFILE_ID) return;
+    if (!backendSessionActiveRef.current) return;
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
       syncTimerRef.current = null;
@@ -394,6 +431,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await AsyncStorage.setItem(PROFILE_STORE_STORAGE_KEY, JSON.stringify(nextStore)).catch(() => {});
 
       await applyServerStateForProfile(result.profile.id, result.settings, result.activeMatch);
+      backendSessionActiveRef.current = authConfig.isBackendConfigured;
       setSyncStatus(authConfig.isBackendConfigured ? 'synced' : 'local-only');
       setLastSyncedAt(Date.now());
       setAuthError(null);
@@ -442,6 +480,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await completeGoogleOAuthCallback(params);
         if (!res.ok) {
+          logger.warn('oauth_callback_failed', res.error, {
+            context: { code: res.code ?? 'unknown' },
+          });
           setAuthError(res.error);
           return res;
         }
@@ -516,6 +557,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     cancelPendingSync();
     try {
       await logoutFromBackend();
+      backendSessionActiveRef.current = false;
       setPendingGuestImport(null);
       persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
       setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
@@ -526,6 +568,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const continueAsGuest = useCallback(() => {
     cancelPendingSync();
+    backendSessionActiveRef.current = false;
     setAuthError(null);
     setPendingGuestImport(null);
     persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
@@ -553,6 +596,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               snap.profile.id === profileId &&
               storeRef.current.activeProfileId === profileId
             ) {
+              backendSessionActiveRef.current = true;
               persistStore((prev) => upsertProfileInStore(prev, snap.profile));
               applyServerStateForProfile(snap.profile.id, snap.settings, snap.activeMatch).catch(
                 () => {},

@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { createFileStore, createMemoryStore } from './firestoreStore.mjs';
+import {
+  createStructuredLogger,
+  extractCloudTrace,
+  sanitizePathForLog,
+  validateClientLogBatch,
+} from './logger.mjs';
 
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -329,9 +335,12 @@ export function createAuthServer(config = {}) {
   const nowFn = config.nowFn || (() => Date.now());
   const rateLimitMax = config.rateLimitMax ?? 30;
   const rateLimitWindowMs = config.rateLimitWindowMs ?? 60_000;
+  const logRateLimitMax = config.logRateLimitMax ?? 20;
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
+  const log = config.logger || createStructuredLogger({ component: 'auth-api' });
   const jwksCache = { keys: null, expiresAt: 0 };
   const rateBuckets = new Map();
+  const logRateBuckets = new Map();
 
   function signSessionToken(sessionId) {
     const mac = crypto
@@ -393,25 +402,33 @@ export function createAuthServer(config = {}) {
     };
   }
 
-  function checkRateLimit(req) {
+  function checkBucket(buckets, req, maxCount) {
     const ip =
       (req.headers['x-forwarded-for'] && String(req.headers['x-forwarded-for']).split(',')[0].trim()) ||
       req.socket?.remoteAddress ||
       'unknown';
     const now = nowFn();
-    let bucket = rateBuckets.get(ip);
+    let bucket = buckets.get(ip);
     if (!bucket || bucket.resetAt <= now) {
       bucket = { count: 0, resetAt: now + rateLimitWindowMs };
-      rateBuckets.set(ip, bucket);
+      buckets.set(ip, bucket);
     }
     bucket.count += 1;
     // Periodically prune expired buckets
-    if (rateBuckets.size > 1000) {
-      for (const [k, v] of rateBuckets.entries()) {
-        if (v.resetAt <= now) rateBuckets.delete(k);
+    if (buckets.size > 1000) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.resetAt <= now) buckets.delete(k);
       }
     }
-    return bucket.count <= rateLimitMax;
+    return bucket.count <= maxCount;
+  }
+
+  function checkRateLimit(req) {
+    return checkBucket(rateBuckets, req, rateLimitMax);
+  }
+
+  function checkLogRateLimit(req) {
+    return checkBucket(logRateBuckets, req, logRateLimitMax);
   }
 
   function isCsrfSafeMutation(req) {
@@ -513,14 +530,53 @@ export function createAuthServer(config = {}) {
     return { ok: true, tokens };
   }
 
+  const gcpProjectId = (
+    config.projectId ||
+    process.env.FIRESTORE_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.GCP_PROJECT ||
+    ''
+  ).trim();
+
   const server = http.createServer(async (req, res) => {
+    const startMs = nowFn();
+    const traceMeta = extractCloudTrace(req, gcpProjectId);
     const corsHeaders = getCorsHeaders(req);
     const urlObj = new URL(req.url || '/', 'http://localhost');
     const pathname = urlObj.pathname;
+    const safePath = sanitizePathForLog(pathname);
     const method = (req.method || 'GET').toUpperCase();
+    res.setHeader('X-Request-Id', traceMeta.requestId);
+
+    res.on('finish', () => {
+      if ((safePath === '/health' || safePath === '/api/health') && res.statusCode < 400) {
+        return;
+      }
+      if (safePath === '/api/logs' && res.statusCode === 204) {
+        return;
+      }
+      const latencyMs = Math.max(0, nowFn() - startMs);
+      const sev =
+        res.statusCode >= 500
+          ? 'ERROR'
+          : res.statusCode >= 400 && safePath !== '/api/auth/session'
+            ? 'WARNING'
+            : 'INFO';
+      log.emit(sev, 'http_request', `${method} ${safePath} ${res.statusCode} (${latencyMs}ms)`, {
+        ...traceMeta,
+        httpRequest: {
+          requestMethod: method,
+          requestUrl: safePath,
+          status: res.statusCode,
+          latency: `${(latencyMs / 1000).toFixed(3)}s`,
+        },
+        context: { latencyMs },
+      });
+    });
 
     if (method === 'OPTIONS') {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
+        log.warn('cors_rejected', `Rejected OPTIONS from disallowed origin`, { ...traceMeta, route: safePath });
         sendJson(res, 403, { error: 'Origin not allowed' });
         return;
       }
@@ -549,14 +605,53 @@ export function createAuthServer(config = {}) {
     }
 
     if (method !== 'GET' && !isCsrfSafeMutation(req)) {
+      log.warn('csrf_rejected', `CSRF check failed for ${method} ${safePath}`, {
+        ...traceMeta,
+        route: safePath,
+      });
       sendJson(res, 403, { error: 'CSRF check failed' }, corsHeaders);
       return;
     }
 
     try {
+      // 0. POST /api/logs (structured client diagnostics -> Cloud Logging)
+      if (pathname === '/api/logs' && method === 'POST') {
+        if (!checkLogRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many log requests' }, corsHeaders);
+          return;
+        }
+        const body = await readJsonBody(req, 8 * 1024);
+        const entries = validateClientLogBatch(body);
+        if (!entries) {
+          sendJson(res, 400, { error: 'Invalid log payload' }, corsHeaders);
+          return;
+        }
+        for (const entry of entries) {
+          log.emit(entry.severity, entry.event, entry.message, {
+            ...traceMeta,
+            component: 'client',
+            timestamp: entry.timestamp,
+            route: entry.route,
+            platform: entry.platform,
+            errorName: entry.errorName,
+            stack: entry.stack,
+            context: entry.context,
+          });
+        }
+        res.writeHead(204, {
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+          ...corsHeaders,
+        });
+        res.end();
+        return;
+      }
+
       // 1. POST /api/auth/google/exchange
       if (pathname === '/api/auth/google/exchange' && method === 'POST') {
         if (!checkRateLimit(req)) {
+          log.warn('rate_limit_exceeded', 'Rate limit hit on Google OAuth exchange', { ...traceMeta });
           sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
           return;
         }
@@ -586,6 +681,10 @@ export function createAuthServer(config = {}) {
 
         const exchange = await exchangeCodeWithGoogle({ code, codeVerifier, redirectUri });
         if (!exchange.ok) {
+          log.warn('oauth_exchange_failed', exchange.error, {
+            ...traceMeta,
+            context: { status: exchange.status, clientType },
+          });
           sendJson(res, exchange.status, { error: exchange.error }, corsHeaders);
           return;
         }
@@ -598,6 +697,7 @@ export function createAuthServer(config = {}) {
           nowSeconds: Math.floor(nowFn() / 1000),
         });
         if (!verified.ok) {
+          log.warn('id_token_verify_failed', verified.error, { ...traceMeta });
           sendJson(res, 401, { error: verified.error }, corsHeaders);
           return;
         }
@@ -734,6 +834,14 @@ export function createAuthServer(config = {}) {
       if (pathname === '/api/profile' && method === 'PUT') {
         const auth = await authenticateRequest(req);
         if (!auth) {
+          log.warn('profile_sync_unauthorized', 'PUT /api/profile rejected without valid session', {
+            ...traceMeta,
+            route: safePath,
+            context: {
+              hasCookieHeader: Boolean(req.headers.cookie),
+              hasAuthHeader: Boolean(req.headers.authorization),
+            },
+          });
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
         }
@@ -1039,6 +1147,13 @@ export function createAuthServer(config = {}) {
     } catch (err) {
       const status = typeof err?.status === 'number' ? err.status : 500;
       const message = status < 500 ? err.message : 'Internal server error';
+      log.emit(status >= 500 ? 'ERROR' : 'WARNING', 'request_error', message, {
+        ...traceMeta,
+        route: safePath,
+        errorName: err?.name,
+        stack: status >= 500 ? err?.stack : undefined,
+        context: { status, method },
+      });
       sendJson(res, status, { error: message }, corsHeaders);
     }
   });
