@@ -1995,8 +1995,29 @@ function PlayTable({
       );
       return Math.max(48, Math.min(handSlotCount > 7 ? 64 : 78, ideal));
     }
-    if (isWide && isShort) return handSlotCount > 8 ? 68 : 78;
-    if (isWide) return handSlotCount > 8 ? 78 : 94;
+    if (isWide) {
+      // Scale monotonically on desktop/laptop so cards never shrink below mobile sizes
+      const gap = 8;
+      const maxContainer = Math.min(width - 40, 1120);
+      const byWidth = Math.floor((maxContainer - (handSlotCount - 1) * gap) / handSlotCount);
+      const heightCap =
+        handSlotCount > 8
+          ? height >= 900
+            ? 106
+            : height >= 790
+              ? 96
+              : height >= 700
+                ? 88
+                : 78
+          : height >= 900
+            ? 122
+            : height >= 790
+              ? 110
+              : height >= 700
+                ? 100
+                : 88;
+      return Math.max(76, Math.min(heightCap, byWidth));
+    }
     if (isMobile) {
       // Portrait phone 5P (6-8 slots): overlap smoothly with left-aligned indices for large, thumb-friendly cards
       const available = width - 14;
@@ -2026,7 +2047,7 @@ function PlayTable({
       ? width - 170
       : isMobile
         ? width - 14
-        : Math.min(width - 16, isWide ? 820 : width - 16);
+        : Math.min(width - 16, isWide ? 1120 : width - 16);
     const gapTotal = (handSlotCount - 1) * 4;
     if (totalW + gapTotal <= maxW) return 4;
     if (totalW <= maxW) return Math.max(0, Math.floor((maxW - totalW) / (handSlotCount - 1)));
@@ -2089,8 +2110,14 @@ function PlayTable({
 
   const trickCardWidth = useMemo(() => {
     if (isLandscapeShort) return 44;
-    if (isWide && isShort) return 68;
-    if (isWide) return 80;
+    if (isWide) {
+      const gap = 12;
+      const maxContainer = Math.min(width - 64, 960);
+      const slots = Math.max(3, state.rules.playerCount);
+      const byWidth = Math.floor((maxContainer - (slots - 1) * gap) / slots);
+      const heightCap = height >= 900 ? 114 : height >= 790 ? 104 : height >= 700 ? 94 : 82;
+      return Math.max(76, Math.min(heightCap, byWidth));
+    }
     const playerCount = state.rules.playerCount;
     if (isMobile) {
       if (useTwoRowTrick) {
@@ -2124,6 +2151,7 @@ function PlayTable({
     isMobile,
     isShort,
     width,
+    height,
     state.rules.playerCount,
     useTwoRowTrick,
     mobileAvailableForFelt,
@@ -3897,7 +3925,7 @@ const styles = StyleSheet.create({
   },
   feltOval: {
     width: '100%',
-    maxWidth: 740,
+    maxWidth: 880,
     backgroundColor: THEME.bgFeltLight,
     borderRadius: 20,
     borderWidth: 2,
