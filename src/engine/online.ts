@@ -21,6 +21,10 @@ export const DEFAULT_TURN_TIMER_SECONDS: TurnTimerSeconds = 60;
 export const ONLINE_TRICK_PAUSE_MS = 1600;
 export const ONLINE_BOT_DELAY_MS = 680;
 export const ONLINE_ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const ONLINE_DISCONNECT_BANK_MS = 60_000; // 60s per game per human player
+export const ONLINE_RECONNECTING_THRESHOLD_MS = 10_000;
+export const ONLINE_DISCONNECT_THRESHOLD_MS = 15_000;
+export const ONLINE_LONG_POLL_MAX_MS = 10_000;
 
 // Unambiguous Crockford-inspired uppercase alphabet (no 0/O/1/I/L)
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -30,6 +34,7 @@ const VALID_CARD_ID_SET = new Set<string>(MASTER_DECK.map((c) => c.id));
 const VALID_FAIL_SUITS = new Set<FailSuit>(['clubs', 'spades', 'hearts']);
 const VALID_ROOM_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/;
 const VALID_INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const VALID_CLIENT_ACTION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 export type OnlineReactionId =
   | 'nice'
@@ -75,6 +80,15 @@ export interface OnlineReactionEvent {
   createdAt: number;
 }
 
+export interface OnlineTableNotice {
+  id: string;
+  type: 'player-disconnected' | 'player-reconnected' | 'bot-takeover' | 'human-returned';
+  seat: number;
+  displayName: string;
+  message: string;
+  createdAt: number;
+}
+
 /**
  * Strictly public, zero-hidden-information event emitted for each authoritative
  * step inside a batched bot chain so clients can replay bot turns & trick clears
@@ -84,7 +98,19 @@ export interface OnlineActionEvent {
   seq: number;
   handNumber: number;
   phase: GameState['phase'];
-  type: 'pick' | 'pass' | 'bury' | 'call' | 'crack' | 'no-crack' | 'play-card' | 'advance-trick';
+  type:
+    | 'pick'
+    | 'pass'
+    | 'bury'
+    | 'call'
+    | 'crack'
+    | 'no-crack'
+    | 'play-card'
+    | 'advance-trick'
+    | 'player-disconnected'
+    | 'player-reconnected'
+    | 'bot-takeover'
+    | 'human-returned';
   seat?: number;
   card?: Card;
   isCardUnder?: boolean;
@@ -115,6 +141,10 @@ export interface OnlineSeatSummary {
   hasPlayBadge: boolean;
   connectionStatus: ConnectionStatus;
   readyForNextHand: boolean;
+  disconnectBankRemainingMs?: number;
+  disconnectDeadlineAt?: number | null;
+  botReplacedHuman?: boolean;
+  canReclaim?: boolean;
 }
 
 export interface OnlineLobbyPreview {
@@ -144,6 +174,7 @@ export interface OnlineMyRoomSummary {
   phase: GameState['phase'] | null;
   isHost: boolean;
   isYourTurn: boolean;
+  replacedByBot?: boolean;
   viewerSeat: number;
   rules: HouseRules;
   updatedAt: number;
@@ -179,6 +210,7 @@ export interface OnlineRoomView {
   game: SanitizedOnlineGameState | null;
   viewerPrivate: OnlineViewerPrivate | null;
   lastReaction: OnlineReactionEvent | null;
+  lastTableNotice?: OnlineTableNotice | null;
   recentEvents?: OnlineActionEvent[];
   eventSeq?: number;
   readyNextHandCount: number;
@@ -198,6 +230,7 @@ export interface OnlineRoomPollUnchanged {
   trickAdvanceAt: number | null;
   seats: OnlineSeatSummary[];
   lastReaction: OnlineReactionEvent | null;
+  lastTableNotice?: OnlineTableNotice | null;
   eventSeq?: number;
 }
 
@@ -226,6 +259,10 @@ export function isValidRoomCode(raw: unknown): raw is string {
 
 export function isValidInviteToken(raw: unknown): raw is string {
   return typeof raw === 'string' && VALID_INVITE_TOKEN_RE.test(raw.trim());
+}
+
+export function isValidClientActionId(raw: unknown): raw is string {
+  return typeof raw === 'string' && VALID_CLIENT_ACTION_ID_RE.test(raw.trim());
 }
 
 export function isValidTurnTimer(raw: unknown): raw is TurnTimerSeconds {

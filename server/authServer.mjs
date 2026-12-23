@@ -339,7 +339,16 @@ export function createAuthServer(config = {}) {
   const logRateLimitMax = config.logRateLimitMax ?? 20;
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
   const log = config.logger || createStructuredLogger({ component: 'auth-api' });
-  const roomService = createRoomService({ store, sessionSecret, nowFn, logger: log });
+  const roomService = createRoomService({
+    store,
+    sessionSecret,
+    nowFn,
+    logger: log,
+    reconnectingThresholdMs: config.reconnectingThresholdMs,
+    disconnectThresholdMs: config.disconnectThresholdMs,
+    disconnectBankMs: config.disconnectBankMs,
+    longPollCheckIntervalMs: config.longPollCheckIntervalMs,
+  });
   const jwksCache = { keys: null, expiresAt: 0 };
   const rateBuckets = new Map();
   const logRateBuckets = new Map();
@@ -1308,16 +1317,30 @@ export function createAuthServer(config = {}) {
           const sinceParam = urlObj.searchParams.get('sinceVersion');
           const sinceVersion =
             sinceParam !== null && /^\d+$/.test(sinceParam) ? Number(sinceParam) : undefined;
-          const result = await roomService.getRoomState(
-            roomCode,
-            auth.userRecord.profile.id,
-            sinceVersion,
-          );
-          if (!result.ok) {
-            sendJson(res, result.status, { error: result.error }, corsHeaders);
-            return;
+          const waitParam = urlObj.searchParams.get('waitMs');
+          const waitMs =
+            waitParam !== null && /^\d+$/.test(waitParam) ? Number(waitParam) : 0;
+          const abortController = new AbortController();
+          const onClose = () => {
+            if (!res.writableEnded) abortController.abort();
+          };
+          req.on('close', onClose);
+          try {
+            const result = await roomService.getRoomState(
+              roomCode,
+              auth.userRecord.profile.id,
+              sinceVersion,
+              { waitMs, signal: abortController.signal },
+            );
+            if (abortController.signal.aborted && res.writableEnded) return;
+            if (!result.ok) {
+              sendJson(res, result.status, { error: result.error }, corsHeaders);
+              return;
+            }
+            sendJson(res, result.status, result.payload, corsHeaders);
+          } finally {
+            req.off('close', onClose);
           }
-          sendJson(res, result.status, result.payload, corsHeaders);
           return;
         }
 
@@ -1369,6 +1392,8 @@ export function createAuthServer(config = {}) {
             result = await roomService.rotateInvite(roomCode, profileId);
           } else if (sub === 'kick') {
             result = await roomService.kickSeat(roomCode, profileId, body);
+          } else if (sub === 'reclaim') {
+            result = await roomService.reclaimSeat(roomCode, profileId);
           } else if (sub === 'leave') {
             result = await roomService.leaveRoom(roomCode, profileId);
           } else {

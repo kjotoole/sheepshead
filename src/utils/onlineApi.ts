@@ -69,7 +69,7 @@ function getCredentials(): RequestCredentials {
 
 async function apiRequest<T>(
   path: string,
-  options: { method?: 'GET' | 'POST'; body?: unknown } = {},
+  options: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<OnlineApiResponse<T>> {
   const base = getApiBaseUrl();
   if (!base) {
@@ -81,7 +81,16 @@ async function apiRequest<T>(
   }
   const method = options.method ?? 'GET';
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller?.abort();
+  if (externalSignal && controller) {
+    if (externalSignal.aborted) {
+      return { ok: false, status: 0, error: 'Request aborted' };
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timeoutMs = options.timeoutMs ?? 12_000;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const headers = await buildHeaders(options.body !== undefined);
     const resp = await fetch(`${base}${path}`, {
@@ -112,6 +121,7 @@ async function apiRequest<T>(
     };
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -156,10 +166,18 @@ export function joinOnlineRoom(
 export function fetchOnlineRoomState(
   roomCode: string,
   sinceVersion?: number,
+  opts?: { waitMs?: number; signal?: AbortSignal },
 ): Promise<OnlineApiResponse<OnlineRoomView | OnlineRoomPollUnchanged>> {
   const code = encodeURIComponent(normalizeRoomCode(roomCode));
-  const query = sinceVersion !== undefined ? `?sinceVersion=${sinceVersion}` : '';
-  return apiRequest<OnlineRoomView | OnlineRoomPollUnchanged>(`/api/rooms/${code}${query}`);
+  const params: string[] = [];
+  if (sinceVersion !== undefined) params.push(`sinceVersion=${sinceVersion}`);
+  if (opts?.waitMs !== undefined && opts.waitMs > 0) params.push(`waitMs=${Math.floor(opts.waitMs)}`);
+  const query = params.length > 0 ? `?${params.join('&')}` : '';
+  const waitMs = opts?.waitMs ?? 0;
+  return apiRequest<OnlineRoomView | OnlineRoomPollUnchanged>(`/api/rooms/${code}${query}`, {
+    timeoutMs: Math.max(12_000, waitMs + 10_000),
+    signal: opts?.signal,
+  });
 }
 
 export function startOnlineRoom(roomCode: string): Promise<OnlineApiResponse<OnlineRoomView>> {
@@ -174,6 +192,7 @@ export function submitOnlineAction(
   roomCode: string,
   action: ClientOnlineAction,
   expectedVersion?: number,
+  clientActionId?: string,
 ): Promise<OnlineApiResponse<OnlineRoomView>> {
   const code = encodeURIComponent(normalizeRoomCode(roomCode));
   return apiRequest<OnlineRoomView>(`/api/rooms/${code}/action`, {
@@ -181,7 +200,16 @@ export function submitOnlineAction(
     body: {
       action,
       ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+      ...(clientActionId ? { clientActionId } : {}),
     },
+  });
+}
+
+export function reclaimOnlineSeat(roomCode: string): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/reclaim`, {
+    method: 'POST',
+    body: {},
   });
 }
 

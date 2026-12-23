@@ -5,6 +5,8 @@ web-build
 .expo
 .test-dist
 .auth-data
+.stryker-tmp
+reports
 *.tsbuildinfo
 
 # Version control and OS noise

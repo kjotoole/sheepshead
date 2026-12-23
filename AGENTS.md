@@ -43,6 +43,8 @@ npm run typecheck           # tsc --noEmit
 npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)
 npm run build:web           # expo export --platform web (outputs to dist/; set CI=1 EXPO_NO_TELEMETRY=1 if ~/.expo is read-only)
 npm run simulate            # headless game simulation via scripts/simulate-game.mjs
+npm run simulate:online     # online multiplayer multi-latency + disconnect/reclaim simulation (scripts/simulate-online.mjs)
+npm run test:mutation       # StrykerJS mutation testing on src/engine/online.ts & server/roomService.mjs (stryker.config.mjs)
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```

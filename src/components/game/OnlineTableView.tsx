@@ -37,6 +37,7 @@ import {
   OnlineReactionId,
   OnlineActionEvent,
   OnlineRoomView,
+  OnlineTableNotice,
 } from '../../engine/online';
 import { getPlayerHandSlots } from '../../engine/protocol';
 import { analyzeBuryGoAloneWarning, getTrickWinningPlay } from '../../engine/rules';
@@ -55,6 +56,7 @@ import {
   fetchOnlineRoomState,
   getAppShareOrigin,
   leaveOnlineRoom,
+  reclaimOnlineSeat,
   sendOnlineReaction,
   submitOnlineAction,
   toggleOnlineReady,
@@ -252,6 +254,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [reactOpen, setReactOpen] = useState(false);
   const [activeReaction, setActiveReaction] = useState<OnlineReactionEvent | null>(null);
+  const [activeTableNotice, setActiveTableNotice] = useState<OnlineTableNotice | null>(null);
+  const [reclaiming, setReclaiming] = useState(false);
   const [copiedFlash, setCopiedFlash] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -259,6 +263,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const versionRef = useRef<number | undefined>(undefined);
   const phaseRef = useRef<string | null>(null);
   const lastSeenReactionIdRef = useRef<string | null>(null);
+  const lastSeenNoticeIdRef = useRef<string | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
   const lastSeenEventSeqRef = useRef<number | null>(null);
   const lastHandNumberRef = useRef<number>(0);
   const replaySnapshotRef = useRef<{
@@ -310,7 +316,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     replayTimerRef.current = setTimeout(() => {
       replayTimerRef.current = null;
       pumpReplayQueueRef.current();
-    }, nextFrame.durationMs);
+    }, replayQueueRef.current.length > 4
+      ? Math.max(nextFrame.sound === 'sweep' ? 700 : 220, Math.round(nextFrame.durationMs * 0.6))
+      : nextFrame.durationMs);
   }, []);
 
   useEffect(() => {
@@ -323,6 +331,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       mountedRef.current = false;
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
+      pollAbortRef.current?.abort();
     };
   }, []);
 
@@ -342,6 +351,17 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         setActiveReaction((prev) => (prev?.id === rx.id ? null : prev));
       }
     }, 2800);
+  }, []);
+
+  const showTableNotice = useCallback((notice: OnlineTableNotice | null | undefined) => {
+    if (!notice || notice.id === lastSeenNoticeIdRef.current) return;
+    lastSeenNoticeIdRef.current = notice.id;
+    setActiveTableNotice(notice);
+    setTimeout(() => {
+      if (mountedRef.current) {
+        setActiveTableNotice((prev) => (prev?.id === notice.id ? null : prev));
+      }
+    }, 3500);
   }, []);
 
   const flashInfo = useCallback((msg: string) => {
@@ -367,6 +387,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       setFatalError(null);
       if (next.lastReaction) {
         showReaction(next.lastReaction);
+      }
+      if (next.lastTableNotice) {
+        showTableNotice(next.lastTableNotice);
       }
 
       if (next.status === 'waiting') {
@@ -480,7 +503,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         });
       }
     },
-    [roomCode, showReaction, stopReplay, pumpReplayQueue, recordHumanHandResult, recordProfileHandResult],
+    [roomCode, showReaction, showTableNotice, stopReplay, pumpReplayQueue, recordHumanHandResult, recordProfileHandResult],
   );
 
   const pollOnceRef = useRef<() => void>(() => {});
@@ -489,26 +512,21 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   >(() => {});
 
   const scheduleNextPoll = useCallback(
-    (nextTickAt: number | null, serverNow: number, phase: string | null) => {
+    (_nextTickAt: number | null, _serverNow: number, _phase: string | null) => {
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       if (!mountedRef.current) return;
 
-      let delayMs = 1350;
-      if (failCountRef.current > 0) {
-        delayMs = Math.min(4000, 900 + failCountRef.current * 500);
-      } else if (typeof nextTickAt === 'number') {
-        const untilTick = nextTickAt - serverNow;
-        delayMs = untilTick <= 0 ? 550 : Math.max(250, Math.min(1500, untilTick + 60));
-      } else if (phase === 'hand-over') {
-        delayMs = 2000;
-      }
+      const delayMs =
+        failCountRef.current > 0
+          ? Math.min(4000, 900 + failCountRef.current * 500)
+          : 150;
 
       pollTimerRef.current = setTimeout(() => {
         if (!mountedRef.current) return;
         if (isAppVisible()) {
           pollOnceRef.current();
         } else {
-          scheduleNextPollRef.current(null, Date.now(), phase);
+          scheduleNextPollRef.current(null, Date.now(), _phase);
         }
       }, delayMs);
     },
@@ -518,9 +536,17 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const pollOnce = useCallback(async () => {
     if (!validCode || !isAuthenticated || pollInFlightRef.current) return;
     pollInFlightRef.current = true;
-    const res = await fetchOnlineRoomState(roomCode, versionRef.current);
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    pollAbortRef.current = ac;
+    const hasVersion = versionRef.current !== undefined;
+    const res = await fetchOnlineRoomState(roomCode, versionRef.current, {
+      waitMs: hasVersion ? 8000 : 0,
+      signal: ac?.signal,
+    });
+    if (pollAbortRef.current === ac) pollAbortRef.current = null;
     pollInFlightRef.current = false;
     if (!mountedRef.current) return;
+    if (ac?.signal.aborted) return;
 
     if (!res.ok) {
       if (res.status === 401 || res.status === 403 || res.status === 404) {
@@ -543,6 +569,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       }
       setServerOffsetMs(res.data.serverNow - Date.now());
       if (res.data.lastReaction) showReaction(res.data.lastReaction);
+      if (res.data.lastTableNotice) showTableNotice(res.data.lastTableNotice);
       setRoom((prev) =>
         prev
           ? {
@@ -562,7 +589,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     const view = res.data as OnlineRoomView;
     applyRoomUpdate(view);
     scheduleNextPoll(view.nextTickAt, view.serverNow, view.game?.phase ?? null);
-  }, [validCode, isAuthenticated, roomCode, applyRoomUpdate, showReaction, scheduleNextPoll]);
+  }, [validCode, isAuthenticated, roomCode, applyRoomUpdate, showReaction, showTableNotice, scheduleNextPoll]);
 
   useEffect(() => {
     pollOnceRef.current = pollOnce;
@@ -609,9 +636,27 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       if (!room || actionBusy) return;
       setActionBusy(true);
       setErrorBanner(null);
-      const res = await submitOnlineAction(room.roomCode, action, versionRef.current ?? room.version);
-      if (res.ok && res.data) {
-        // Note: action responses already return the full next OnlineRoomView
+      pollAbortRef.current?.abort();
+      const clientActionId = `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      let res = await submitOnlineAction(
+        room.roomCode,
+        action,
+        versionRef.current ?? room.version,
+        clientActionId,
+      );
+      // Idempotent retry on transient network failure reusing the same clientActionId
+      if (!res.ok && allowRetry && (res.status === 0 || res.status >= 502)) {
+        for (const backoffMs of [350, 900]) {
+          await new Promise((r) => setTimeout(r, backoffMs));
+          if (!mountedRef.current) return;
+          res = await submitOnlineAction(
+            room.roomCode,
+            action,
+            versionRef.current ?? room.version,
+            clientActionId,
+          );
+          if (res.ok || (res.status !== 0 && res.status < 502)) break;
+        }
       }
       if (!res.ok && allowRetry && (res.status === 0 || res.status === 409)) {
         setOptimisticPlay(null);
@@ -632,6 +677,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             room.roomCode,
             action,
             (refreshed.data as OnlineRoomView).version,
+            clientActionId,
           );
           setActionBusy(false);
           if (retry.ok) {
@@ -670,6 +716,22 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     },
     [room, actionBusy, applyRoomUpdate, flashError, flashInfo, scheduleNextPoll],
   );
+
+  const handleReclaimSeat = useCallback(async () => {
+    if (!room || reclaiming) return;
+    triggerMediumHaptic();
+    setReclaiming(true);
+    setErrorBanner(null);
+    const res = await reclaimOnlineSeat(room.roomCode);
+    setReclaiming(false);
+    if (res.ok) {
+      applyRoomUpdate(res.data);
+      flashInfo('You took back your seat');
+      scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, res.data.game?.phase ?? null);
+    } else {
+      flashError(res.error);
+    }
+  }, [room, reclaiming, applyRoomUpdate, flashInfo, flashError, scheduleNextPoll]);
 
   const handleToggleBuryCard = (cardId: CardId) => {
     triggerLightHaptic();
@@ -1287,6 +1349,40 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         </Pressable>
       )}
 
+      {mySeatSummary?.canReclaim && (
+        <View style={styles.reconnBanner}>
+          <Text style={styles.reconnText}>
+            A bot took over while you were disconnected. No extra disconnect time remains.
+          </Text>
+          <ChessButton
+            title={reclaiming ? 'Reclaiming…' : 'Take Over Seat'}
+            size="sm"
+            variant="gold"
+            disabled={reclaiming}
+            onPress={handleReclaimSeat}
+          />
+        </View>
+      )}
+
+      {(() => {
+        const dcSeat = room.seats.find(
+          (s) =>
+            !s.isYou &&
+            s.seatType === 'remote-human' &&
+            s.connectionStatus === 'disconnected' &&
+            typeof s.disconnectDeadlineAt === 'number',
+        );
+        if (!dcSeat || typeof dcSeat.disconnectDeadlineAt !== 'number') return null;
+        const secs = Math.max(0, Math.ceil((dcSeat.disconnectDeadlineAt - serverNowEst) / 1000));
+        return (
+          <View style={styles.reconnBanner}>
+            <Text style={styles.reconnText}>
+              {dcSeat.displayName} disconnected · Turn paused · Bot takes over in {secs}s
+            </Text>
+          </View>
+        );
+      })()}
+
       {reactOpen && (
         <View style={styles.reactBar}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.reactScroll}>
@@ -1323,6 +1419,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               : isWide
                 ? Math.min(184, Math.floor((width - 48) / opponentSeats.length))
                 : 142;
+            const seatSummary = room.seats[seat];
+            const dcSecondsLeft =
+              seatSummary &&
+              seatSummary.seatType === 'remote-human' &&
+              seatSummary.connectionStatus === 'disconnected' &&
+              typeof seatSummary.disconnectDeadlineAt === 'number'
+                ? Math.max(0, Math.ceil((seatSummary.disconnectDeadlineAt - serverNowEst) / 1000))
+                : null;
             return (
               <PlayerSeatBadge
                 key={seat}
@@ -1334,6 +1438,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 compact={!isMobile && !isWide}
                 width={oppWidth}
                 cardsLeftOverride={gs.handCounts[seat]}
+                disconnectSecondsLeft={dcSecondsLeft}
+                botReplacedHuman={Boolean(seatSummary?.botReplacedHuman)}
                 isThinking={!isMyTurn && displayActiveSeat === seat && p.seatType === 'bot' && isTrickPhase}
                 isPartnerSuspect={isSuspect}
                 canToggleSuspect={canMarkSeatAsSuspect(gs, viewerSeat, seat)}
@@ -1593,6 +1699,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         {errorBanner && (
           <View style={styles.errorToast}>
             <Text style={styles.errorToastText}>{errorBanner}</Text>
+          </View>
+        )}
+
+        {!errorBanner && !infoNotice && activeTableNotice && (
+          <View style={styles.infoToast}>
+            <Text style={styles.infoToastText}>{activeTableNotice.message}</Text>
           </View>
         )}
 

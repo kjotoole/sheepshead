@@ -23,6 +23,10 @@ interface PlayerSeatBadgeProps {
   width?: number;
   /** Override displayed remaining card count for online games where opponent hands are empty. */
   cardsLeftOverride?: number;
+  /** Seconds remaining in disconnected player's 60s grace bank. */
+  disconnectSecondsLeft?: number | null;
+  /** True when a bot temporarily replaced a disconnected human. */
+  botReplacedHuman?: boolean;
 }
 
 function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgeProps): boolean {
@@ -39,7 +43,9 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
     prev.onToggleSuspect !== next.onToggleSuspect ||
     prev.onHoverChange !== next.onHoverChange ||
     prev.width !== next.width ||
-    prev.cardsLeftOverride !== next.cardsLeftOverride
+    prev.cardsLeftOverride !== next.cardsLeftOverride ||
+    prev.disconnectSecondsLeft !== next.disconnectSecondsLeft ||
+    Boolean(prev.botReplacedHuman) !== Boolean(next.botReplacedHuman)
   ) {
     return false;
   }
@@ -77,6 +83,8 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   onHoverChange,
   width,
   cardsLeftOverride,
+  disconnectSecondsLeft,
+  botReplacedHuman,
 }: PlayerSeatBadgeProps) {
   const seat = player.seat;
   const isTurn =
@@ -163,6 +171,16 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           <Text style={styles.pillTextLight}>2x</Text>
         </View>
       )}
+      {disconnectSecondsLeft !== null && disconnectSecondsLeft !== undefined && (
+        <View style={[styles.pill, styles.pillDisconnect]}>
+          <Text style={styles.pillTextLight}>DC {disconnectSecondsLeft}s</Text>
+        </View>
+      )}
+      {botReplacedHuman && (
+        <View style={[styles.pill, styles.pillBotSub]}>
+          <Text style={styles.pillTextDark}>BOT SUB</Text>
+        </View>
+      )}
     </View>
   );
 
@@ -237,6 +255,16 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           {isCracker && (
             <View style={[styles.miniChip, styles.pillCrack]}>
               <Text style={styles.miniChipTextLight}>2x</Text>
+            </View>
+          )}
+          {disconnectSecondsLeft !== null && disconnectSecondsLeft !== undefined && (
+            <View style={[styles.miniChip, styles.pillDisconnect]}>
+              <Text style={styles.miniChipTextLight}>DC {disconnectSecondsLeft}s</Text>
+            </View>
+          )}
+          {botReplacedHuman && (
+            <View style={[styles.miniChip, styles.pillBotSub]}>
+              <Text style={styles.miniChipTextDark}>SUB</Text>
             </View>
           )}
           {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
@@ -694,6 +722,12 @@ const styles = StyleSheet.create({
   },
   pillCrack: {
     backgroundColor: THEME.crimson,
+  },
+  pillDisconnect: {
+    backgroundColor: '#991B1B',
+  },
+  pillBotSub: {
+    backgroundColor: THEME.gold,
   },
   pillTextDark: {
     color: '#1F1E1C',

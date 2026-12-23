@@ -276,9 +276,15 @@ export default function MultiplayerScreen() {
                             Host: {r.hostName} · {r.humanCount} human{r.humanCount === 1 ? '' : 's'}
                           </Text>
                         </View>
-                        <View style={[styles.myRoomBadge, r.isYourTurn && styles.myRoomBadgeTurn]}>
-                          <Text style={[styles.myRoomBadgeText, r.isYourTurn && styles.myRoomBadgeTextTurn]}>
-                            {r.isYourTurn ? 'YOUR TURN' : r.status === 'playing' ? 'REJOIN →' : 'OPEN →'}
+                        <View style={[styles.myRoomBadge, (r.isYourTurn || r.replacedByBot) && styles.myRoomBadgeTurn]}>
+                          <Text style={[styles.myRoomBadgeText, (r.isYourTurn || r.replacedByBot) && styles.myRoomBadgeTextTurn]}>
+                            {r.replacedByBot
+                              ? 'Bot Subbing · Reclaim'
+                              : r.isYourTurn
+                                ? 'YOUR TURN'
+                                : r.status === 'playing'
+                                  ? 'REJOIN →'
+                                  : 'OPEN →'}
                           </Text>
                         </View>
                       </Pressable>

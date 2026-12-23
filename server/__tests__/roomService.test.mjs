@@ -289,8 +289,14 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     assert.equal(forceAdvance.status, 400);
 
     // 11. Advance clock to let server step through bots & verify turn timeout auto-plays!
+    // Keep the on-turn human connected with heartbeats so the disconnect-pauses-turn-clock rule doesn't pause it.
     const versionBefore = aliceView.data.version;
-    fakeNow += 31_000; // exceeds both botActionAt (680ms) and human turnTimerSeconds (30s)
+    for (let i = 0; i < 6; i++) {
+      fakeNow += 6_000;
+      await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: alice.authHeader });
+      await reqJson(baseUrl, `/api/rooms/${roomCode}`, { auth: bob.authHeader });
+    }
+    fakeNow += 15_000;
     const afterTick = await reqJson(baseUrl, `/api/rooms/${roomCode}?sinceVersion=${versionBefore}`, {
       auth: alice.authHeader,
     });

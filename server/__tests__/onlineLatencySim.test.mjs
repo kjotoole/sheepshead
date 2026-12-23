@@ -157,6 +157,8 @@ test('latency simulation: 20 full 5P hands with jittery heartbeats, batched 3-bo
     rateLimitMax: 2000,
     roomPollRateLimitMax: 5000,
     roomActionRateLimitMax: 2000,
+    reconnectingThresholdMs: 12_000,
+    disconnectThresholdMs: 120_000,
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

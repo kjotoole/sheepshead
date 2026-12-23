@@ -35,6 +35,8 @@ yarn-error.*
 .test-dist/
 .server-dist/
 .auth-data/
+.stryker-tmp/
+reports/
 
 # typescript
 *.tsbuildinfo
