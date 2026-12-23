@@ -8,7 +8,7 @@ interface PlayerAvatarProps {
   avatarId?: AvatarId;
   size?: number;
   active?: boolean;
-  badge?: 'BOT' | 'COACH' | 'YOU' | 'HUMAN';
+  badge?: 'BOT' | 'COACH' | 'YOU' | 'HUMAN' | 'HOST' | 'PLAY';
   connectionStatus?: ConnectionStatus;
 }
 
@@ -392,9 +392,13 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
             styles.badge,
             badge === 'COACH'
               ? styles.badgeCoach
-              : badge === 'YOU' || badge === 'HUMAN'
-                ? styles.badgeHuman
-                : styles.badgeBot,
+              : badge === 'HOST'
+                ? styles.badgeHost
+                : badge === 'PLAY'
+                  ? styles.badgePlay
+                  : badge === 'YOU' || badge === 'HUMAN'
+                    ? styles.badgeHuman
+                    : styles.badgeBot,
           ]}
         >
           <Text style={styles.badgeText}>{badge}</Text>
@@ -455,6 +459,12 @@ const styles = StyleSheet.create({
   },
   badgeHuman: {
     backgroundColor: THEME.chessGreenDark,
+  },
+  badgeHost: {
+    backgroundColor: '#B45309',
+  },
+  badgePlay: {
+    backgroundColor: '#0E7490',
   },
   badgeText: {
     color: '#FFFFFF',

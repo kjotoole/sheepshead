@@ -6,11 +6,11 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
 const SENSITIVE_KEY_RE =
-  /(pass(word)?|secret|token|cookie|set-cookie|authorization|auth|bearer|codeverifier|code_verifier|codechallenge|code_challenge|(^|_)code($|_)|(^|_)nonce($|_)|(^|_)state($|_)|email|session|credential|apikey|api_key|sub($|_))/i;
+  /(pass(word)?|secret|token|cookie|set-cookie|authorization|auth|bearer|codeverifier|code_verifier|codechallenge|code_challenge|(^|_)code($|_)|(^|_)nonce($|_)|(^|_)state($|_)|email|session|credential|apikey|api_key|sub($|_)|invite|jointoken|join_token|(^|_)hand(s)?($|_)|cards?|blind|buried|undercard|cardid|partnerseat)/i;
 const EMAIL_INLINE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const BEARER_INLINE_RE = /Bearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 const QUERY_SECRET_RE =
-  /((?:[?&\s]|^)(?:code|state|nonce|id_token|access_token|refresh_token|token|session|code_verifier)=)[^&#\s]*/gi;
+  /((?:[?&\s]|^)(?:code|state|nonce|id_token|access_token|refresh_token|token|session|code_verifier|t|invite)=)[^&#\s]*/gi;
 const JWT_INLINE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const SAFE_EVENT_RE = /^[a-z0-9_.:-]{1,64}$/i;
 const TRACE_HEADER_RE = /^([a-f0-9]{32})(?:\/([0-9]+))?(?:;o=[01])?$/i;

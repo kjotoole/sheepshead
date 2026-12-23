@@ -37,8 +37,9 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test .test-dist/engine/__tests__/*.test.js",
-    "test:server": "node --test server/__tests__/*.test.mjs",
-    "server": "node server/index.mjs",
+    "build:server": "tsc -p tsconfig.server.json",
+    "test:server": "npm run build:server && node --test server/__tests__/*.test.mjs",
+    "server": "npm run build:server && node server/index.mjs",
     "simulate": "tsc -p tsconfig.test.json && node scripts/simulate-game.mjs"
   },
   "private": true

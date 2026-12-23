@@ -21,6 +21,8 @@ interface PlayerSeatBadgeProps {
   onToggleSuspect?: (seat: number) => void;
   onHoverChange?: (seat: number, hovered: boolean) => void;
   width?: number;
+  /** Override displayed remaining card count for online games where opponent hands are empty. */
+  cardsLeftOverride?: number;
 }
 
 function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgeProps): boolean {
@@ -36,7 +38,8 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
     Boolean(prev.canToggleSuspect) !== Boolean(next.canToggleSuspect) ||
     prev.onToggleSuspect !== next.onToggleSuspect ||
     prev.onHoverChange !== next.onHoverChange ||
-    prev.width !== next.width
+    prev.width !== next.width ||
+    prev.cardsLeftOverride !== next.cardsLeftOverride
   ) {
     return false;
   }
@@ -73,6 +76,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   onToggleSuspect,
   onHoverChange,
   width,
+  cardsLeftOverride,
 }: PlayerSeatBadgeProps) {
   const seat = player.seat;
   const isTurn =
@@ -89,7 +93,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   const score = state.scores[seat] ?? 0;
   const trickPts = state.trickPoints[seat] ?? 0;
   const trickCnt = state.trickCounts[seat] ?? 0;
-  const cardsLeft = state.hands[seat]?.length ?? 0;
+  const cardsLeft = cardsLeftOverride ?? state.hands[seat]?.length ?? 0;
 
   const avatarId = getPlayerAvatarId(player);
   const rating = getPlayerRating(player);
@@ -235,7 +239,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
               <Text style={styles.miniChipTextLight}>2x</Text>
             </View>
           )}
-          {!player.isHuman && (
+          {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
             <Text style={styles.cardsStacked} numberOfLines={1}>
               {cardsLeft}🂠
             </Text>
@@ -326,7 +330,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
               {slim ? `${trickCnt}T·${trickPts}p` : `${trickCnt}T · ${trickPts}p`}
             </Text>
           )}
-          {!player.isHuman && (
+          {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
             <Text style={[styles.cardsLeft, slim && styles.metaTextSlim]} numberOfLines={1}>
               {cardsLeft}🂠
             </Text>

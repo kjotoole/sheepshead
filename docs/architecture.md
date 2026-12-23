@@ -57,6 +57,11 @@ All mutations go through `dispatchGameAction(state, action, opts?)` handling the
   - **Privacy Handoff (`pass-and-play`)**: `getPendingHandoffSeat()` returns the next local human seat when turn moves to an unconfirmed human seat (suppressed during `'trick-over'` and `'hand-over'`). `PlayTable` renders a privacy curtain until `transport.confirmHandoff(seat)` is tapped.
   - **Snapshot Restore & `getConfirmedSeat()`**: `LocalMatchTransport` accepts an optional `LocalMatchRestoreState` constructor argument to restore a saved `ActiveMatchSnapshot` mid-hand; in multi-human `pass-and-play` restores, `requireHandoffOnRestore` (default `true`) resets `confirmedSeat` to `null` when a local human holds the turn so the privacy curtain re-engages.
 
+- **`OnlineTableView` (`src/components/game/OnlineTableView.tsx`) & Authoritative Rooms (`server/roomService.mjs`)**:
+  - When `play.tsx` receives `?mode=online-multiplayer&code=...`, it delegates directly to `OnlineTableView` (isolated from `LocalMatchTransport`, `ActiveMatchContext`, `CoachPanel`, and `Auto-Sim`).
+  - Rooms live in `rooms/{roomCode}` (Firestore Native Mode with `currentDocument.updateTime` optimistic concurrency, plus atomic file & memory adapters) with CSPRNG 10-character room codes, SHA-256-hashed + AES-256-GCM-encrypted 192-bit `inviteToken`s (decrypted for the host only), CSPRNG deals (`crypto.randomInt`), lazy server-driven trick advance (`1600ms`) & bot pacing (`680ms`), configurable turn timer auto-play (`0/30/60/120s`), and seamless bot takeover when a human leaves mid-hand.
+  - Every room response passes through strict allowlist projection `sanitizeOnlineGameState` (`src/engine/online.ts`): opponent `hands` are always `[]` (only `handCounts` sent), `blind` is always `[]`, `buried` is hidden from non-pickers until `hand-over`, `partnerSeat` is `null` for non-partners until revealed, and `calledCard.underCardId` is stripped until played or `hand-over`.
+
 ---
 
 ## Table Loop & Timers (`src/app/play.tsx`)

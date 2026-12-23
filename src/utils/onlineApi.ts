@@ -1,0 +1,232 @@
+import { Platform } from 'react-native';
+import {
+  ClientOnlineAction,
+  normalizeRoomCode,
+  OnlineLobbyPreview,
+  OnlineMyRoomSummary,
+  OnlineReactionId,
+  OnlineRoomPollUnchanged,
+  OnlineRoomView,
+  TurnTimerSeconds,
+} from '../engine/online';
+import { HouseRules } from '../engine/types';
+import { getAuthRuntimeConfig } from './authConfig';
+import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from './oauthClient';
+import { loadNativeSessionToken } from './secureStorage';
+
+export interface OnlineApiResult<T> {
+  ok: true;
+  data: T;
+  status: number;
+}
+
+export interface OnlineApiError {
+  ok: false;
+  error: string;
+  status: number;
+  room?: OnlineRoomView;
+}
+
+export type OnlineApiResponse<T> = OnlineApiResult<T> | OnlineApiError;
+
+function getApiBaseUrl(): string {
+  const cfg = getAuthRuntimeConfig();
+  if (cfg.authApiUrl) return cfg.authApiUrl;
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  return '';
+}
+
+export function getAppShareOrigin(): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  const cfg = getAuthRuntimeConfig();
+  if (cfg.authApiUrl) return cfg.authApiUrl;
+  return 'https://your-service.example.run.app';
+}
+
+async function buildHeaders(includeJson = true): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+  };
+  if (includeJson) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (Platform.OS !== 'web') {
+    const token = await loadNativeSessionToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return headers;
+}
+
+function getCredentials(): RequestCredentials {
+  return Platform.OS === 'web' ? 'include' : 'omit';
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: { method?: 'GET' | 'POST'; body?: unknown } = {},
+): Promise<OnlineApiResponse<T>> {
+  const base = getApiBaseUrl();
+  if (!base) {
+    return {
+      ok: false,
+      status: 0,
+      error: 'Online server URL is not configured.',
+    };
+  }
+  const method = options.method ?? 'GET';
+  try {
+    const headers = await buildHeaders(options.body !== undefined);
+    const resp = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      credentials: getCredentials(),
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+    const json = await resp.json().catch(() => null);
+    if (!resp.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        error:
+          json && typeof json.error === 'string'
+            ? json.error
+            : `Request failed (${resp.status})`,
+        ...(json && json.room ? { room: json.room as OnlineRoomView } : {}),
+      };
+    }
+    return { ok: true, status: resp.status, data: json as T };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      error: 'Unable to reach the game server. Check your connection.',
+    };
+  }
+}
+
+export function createOnlineRoom(params: {
+  rules: HouseRules;
+  turnTimerSeconds: TurnTimerSeconds;
+}): Promise<OnlineApiResponse<OnlineRoomView>> {
+  return apiRequest<OnlineRoomView>('/api/rooms', {
+    method: 'POST',
+    body: params,
+  });
+}
+
+export function fetchMyOnlineRooms(): Promise<OnlineApiResponse<{ rooms: OnlineMyRoomSummary[] }>> {
+  return apiRequest<{ rooms: OnlineMyRoomSummary[] }>('/api/rooms/mine');
+}
+
+export function previewOnlineRoom(
+  roomCode: string,
+  inviteToken?: string,
+): Promise<OnlineApiResponse<OnlineLobbyPreview>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  const query = inviteToken ? `?t=${encodeURIComponent(inviteToken.trim())}` : '';
+  return apiRequest<OnlineLobbyPreview>(`/api/rooms/${code}/preview${query}`);
+}
+
+export function joinOnlineRoom(
+  roomCode: string,
+  inviteToken?: string,
+  preferredSeat?: number,
+): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/join`, {
+    method: 'POST',
+    body: {
+      ...(inviteToken ? { inviteToken: inviteToken.trim() } : {}),
+      ...(preferredSeat !== undefined ? { preferredSeat } : {}),
+    },
+  });
+}
+
+export function fetchOnlineRoomState(
+  roomCode: string,
+  sinceVersion?: number,
+): Promise<OnlineApiResponse<OnlineRoomView | OnlineRoomPollUnchanged>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  const query = sinceVersion !== undefined ? `?sinceVersion=${sinceVersion}` : '';
+  return apiRequest<OnlineRoomView | OnlineRoomPollUnchanged>(`/api/rooms/${code}${query}`);
+}
+
+export function startOnlineRoom(roomCode: string): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/start`, {
+    method: 'POST',
+    body: {},
+  });
+}
+
+export function submitOnlineAction(
+  roomCode: string,
+  action: ClientOnlineAction,
+  expectedVersion?: number,
+): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/action`, {
+    method: 'POST',
+    body: {
+      action,
+      ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+    },
+  });
+}
+
+export function toggleOnlineReady(
+  roomCode: string,
+  opts?: { ready?: boolean; forceDeal?: boolean },
+): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/ready`, {
+    method: 'POST',
+    body: opts ?? {},
+  });
+}
+
+export function sendOnlineReaction(
+  roomCode: string,
+  reactionId: OnlineReactionId,
+): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/react`, {
+    method: 'POST',
+    body: { reactionId },
+  });
+}
+
+export function rotateOnlineInvite(roomCode: string): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/rotate-invite`, {
+    method: 'POST',
+    body: {},
+  });
+}
+
+export function kickOnlineSeat(
+  roomCode: string,
+  seat: number,
+): Promise<OnlineApiResponse<OnlineRoomView>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<OnlineRoomView>(`/api/rooms/${code}/kick`, {
+    method: 'POST',
+    body: { seat },
+  });
+}
+
+export function leaveOnlineRoom(
+  roomCode: string,
+): Promise<OnlineApiResponse<{ ok: true; closed: boolean }>> {
+  const code = encodeURIComponent(normalizeRoomCode(roomCode));
+  return apiRequest<{ ok: true; closed: boolean }>(`/api/rooms/${code}/leave`, {
+    method: 'POST',
+    body: {},
+  });
+}

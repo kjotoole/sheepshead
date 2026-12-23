@@ -1,0 +1,591 @@
+import { MASTER_DECK } from './cards';
+import { getIllegalPlayReasons, getLegalPlays } from './rules';
+import { FORBIDDEN_KEYS, isPlainObject } from './settingsValidation';
+import {
+  CallOption,
+  Card,
+  CardId,
+  FailSuit,
+  GameState,
+  HouseRules,
+  PlayerConfig,
+  AvatarId,
+  ConnectionStatus,
+} from './types';
+
+export type OnlineRoomStatus = 'waiting' | 'playing' | 'closed';
+export type TurnTimerSeconds = 0 | 30 | 60 | 120;
+
+export const TURN_TIMER_OPTIONS: readonly TurnTimerSeconds[] = [0, 30, 60, 120];
+export const DEFAULT_TURN_TIMER_SECONDS: TurnTimerSeconds = 60;
+export const ONLINE_TRICK_PAUSE_MS = 1600;
+export const ONLINE_BOT_DELAY_MS = 680;
+export const ONLINE_ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+// Unambiguous Crockford-inspired uppercase alphabet (no 0/O/1/I/L)
+export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const ROOM_CODE_LENGTH = 10;
+
+const VALID_CARD_ID_SET = new Set<string>(MASTER_DECK.map((c) => c.id));
+const VALID_FAIL_SUITS = new Set<FailSuit>(['clubs', 'spades', 'hearts']);
+const VALID_ROOM_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/;
+const VALID_INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+export type OnlineReactionId =
+  | 'nice'
+  | 'schmear'
+  | 'trump'
+  | 'ouch'
+  | 'oops'
+  | 'cheers'
+  | 'hurry'
+  | 'gg';
+
+export interface OnlineReactionDef {
+  id: OnlineReactionId;
+  emoji: string;
+  label: string;
+}
+
+export const ONLINE_REACTIONS: readonly OnlineReactionDef[] = [
+  { id: 'nice', emoji: '👏', label: 'Nice!' },
+  { id: 'schmear', emoji: '🍯', label: 'Schmear!' },
+  { id: 'trump', emoji: '👑', label: 'Big trump!' },
+  { id: 'ouch', emoji: '😬', label: 'Ouch!' },
+  { id: 'oops', emoji: '😅', label: 'Oops' },
+  { id: 'cheers', emoji: '🍻', label: 'Cheers' },
+  { id: 'hurry', emoji: '⏳', label: 'Your turn' },
+  { id: 'gg', emoji: '🤝', label: 'Good hand' },
+];
+
+const VALID_REACTION_ID_SET = new Set<string>(ONLINE_REACTIONS.map((r) => r.id));
+
+export function isValidReactionId(raw: unknown): raw is OnlineReactionId {
+  return typeof raw === 'string' && VALID_REACTION_ID_SET.has(raw);
+}
+
+export function getReactionById(id: string): OnlineReactionDef | undefined {
+  return ONLINE_REACTIONS.find((r) => r.id === id);
+}
+
+export interface OnlineReactionEvent {
+  id: string;
+  seat: number;
+  reactionId: OnlineReactionId;
+  createdAt: number;
+}
+
+export interface OnlineSeatSummary {
+  seat: number;
+  occupied: boolean;
+  displayName: string;
+  avatarId: AvatarId;
+  avatarUrl?: string;
+  rating: number;
+  seatType: 'remote-human' | 'bot' | 'empty';
+  botId?: string;
+  isHost: boolean;
+  isReady: boolean;
+  isYou: boolean;
+  hasPlayBadge: boolean;
+  connectionStatus: ConnectionStatus;
+  readyForNextHand: boolean;
+}
+
+export interface OnlineLobbyPreview {
+  roomCode: string;
+  status: OnlineRoomStatus;
+  hostName: string;
+  rules: HouseRules;
+  turnTimerSeconds: TurnTimerSeconds;
+  seats: OnlineSeatSummary[];
+  openSeatCount: number;
+  occupiedCount: number;
+  humanCount: number;
+  canJoin: boolean;
+  isMember: boolean;
+  viewerSeat: number | null;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface OnlineMyRoomSummary {
+  roomCode: string;
+  status: OnlineRoomStatus;
+  hostName: string;
+  playerCount: number;
+  humanCount: number;
+  handNumber: number;
+  phase: GameState['phase'] | null;
+  isHost: boolean;
+  isYourTurn: boolean;
+  viewerSeat: number;
+  rules: HouseRules;
+  updatedAt: number;
+  expiresAt: number;
+}
+
+export interface OnlineViewerPrivate {
+  legalPlayIds: CardId[];
+  illegalPlayReasons: Partial<Record<CardId, string>>;
+  callableOptions: CallOption[];
+}
+
+export interface SanitizedOnlineGameState extends GameState {
+  handCounts: number[];
+  blindCount: number;
+  buriedCount: number;
+}
+
+export interface OnlineRoomView {
+  roomCode: string;
+  status: OnlineRoomStatus;
+  version: number;
+  hostSeat: number;
+  viewerSeat: number;
+  inviteToken?: string;
+  rules: HouseRules;
+  turnTimerSeconds: TurnTimerSeconds;
+  seats: OnlineSeatSummary[];
+  turnDeadlineAt: number | null;
+  trickAdvanceAt: number | null;
+  nextTickAt: number | null;
+  serverNow: number;
+  game: SanitizedOnlineGameState | null;
+  viewerPrivate: OnlineViewerPrivate | null;
+  lastReaction: OnlineReactionEvent | null;
+  readyNextHandCount: number;
+  humanCount: number;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number;
+}
+
+export interface OnlineRoomPollUnchanged {
+  ok: true;
+  unchanged: true;
+  version: number;
+  serverNow: number;
+  nextTickAt: number | null;
+  turnDeadlineAt: number | null;
+  trickAdvanceAt: number | null;
+  seats: OnlineSeatSummary[];
+  lastReaction: OnlineReactionEvent | null;
+}
+
+export type ClientOnlineAction =
+  | { type: 'pick'; pick: boolean }
+  | { type: 'bury'; cardIds: [CardId, CardId] }
+  | { type: 'call'; option: CallOption }
+  | { type: 'crack'; crack: boolean }
+  | { type: 'play-card'; cardId: CardId };
+
+export function normalizeRoomCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+}
+
+export function formatRoomCodeDisplay(code: string): string {
+  const clean = normalizeRoomCode(code);
+  if (clean.length !== ROOM_CODE_LENGTH) return clean;
+  return `${clean.slice(0, 5)}-${clean.slice(5)}`;
+}
+
+export function isValidRoomCode(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  return VALID_ROOM_CODE_RE.test(normalizeRoomCode(raw));
+}
+
+export function isValidInviteToken(raw: unknown): raw is string {
+  return typeof raw === 'string' && VALID_INVITE_TOKEN_RE.test(raw.trim());
+}
+
+export function isValidTurnTimer(raw: unknown): raw is TurnTimerSeconds {
+  return raw === 0 || raw === 30 || raw === 60 || raw === 120;
+}
+
+export function buildInviteUrl(origin: string, roomCode: string, inviteToken: string): string {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  const cleanCode = normalizeRoomCode(roomCode);
+  return `${cleanOrigin}/join?code=${encodeURIComponent(cleanCode)}&t=${encodeURIComponent(inviteToken.trim())}`;
+}
+
+export function extractInviteFromInput(rawInput: string): {
+  code: string;
+  inviteToken: string;
+} | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  // Try parsing as a full invite URL or query path
+  if (trimmed.includes('code=') || trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/join')) {
+    try {
+      const url = trimmed.startsWith('/')
+        ? new URL(trimmed, 'https://sheepshead.local')
+        : new URL(trimmed);
+      const code = normalizeRoomCode(url.searchParams.get('code') ?? '');
+      const token = (url.searchParams.get('t') ?? url.searchParams.get('token') ?? '').trim();
+      if (isValidRoomCode(code)) {
+        return { code, inviteToken: isValidInviteToken(token) ? token : '' };
+      }
+    } catch {
+      // Fall through to raw code check
+    }
+  }
+
+  const normalized = normalizeRoomCode(trimmed);
+  if (isValidRoomCode(normalized)) {
+    return { code: normalized, inviteToken: '' };
+  }
+  return null;
+}
+
+function hasForbiddenKeysDeep(value: unknown, depth = 0): boolean {
+  if (depth > 8) return true;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenKeysDeep(item, depth + 1));
+  }
+  if (isPlainObject(value)) {
+    for (const key of Object.keys(value)) {
+      if (FORBIDDEN_KEYS.has(key)) return true;
+      if (hasForbiddenKeysDeep(value[key], depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+export function isValidCardId(raw: unknown): raw is CardId {
+  return typeof raw === 'string' && VALID_CARD_ID_SET.has(raw);
+}
+
+/**
+ * Strictly validates an untrusted client multiplayer action payload.
+ * Rejects prototype-pollution keys, invalid card IDs, `advance-trick`, `start-next-hand`,
+ * and any spoofed `seat` field that does not match `actorSeat`.
+ */
+export function validateClientGameAction(
+  raw: unknown,
+  actorSeat?: number,
+): { ok: true; action: ClientOnlineAction } | { ok: false; error: string } {
+  if (!isPlainObject(raw) || hasForbiddenKeysDeep(raw)) {
+    return { ok: false, error: 'Invalid action payload' };
+  }
+
+  if (raw.seat !== undefined) {
+    if (actorSeat === undefined || typeof raw.seat !== 'number' || raw.seat !== actorSeat) {
+      return { ok: false, error: 'Action seat does not match your seat' };
+    }
+  }
+
+  const type = raw.type;
+  if (type === 'pick') {
+    if (typeof raw.pick !== 'boolean') {
+      return { ok: false, error: 'pick action requires boolean pick' };
+    }
+    return { ok: true, action: { type: 'pick', pick: raw.pick } };
+  }
+
+  if (type === 'crack') {
+    if (typeof raw.crack !== 'boolean') {
+      return { ok: false, error: 'crack action requires boolean crack' };
+    }
+    return { ok: true, action: { type: 'crack', crack: raw.crack } };
+  }
+
+  if (type === 'play-card') {
+    if (!isValidCardId(raw.cardId)) {
+      return { ok: false, error: 'Invalid cardId' };
+    }
+    return { ok: true, action: { type: 'play-card', cardId: raw.cardId } };
+  }
+
+  if (type === 'bury') {
+    if (!Array.isArray(raw.cardIds) || raw.cardIds.length !== 2) {
+      return { ok: false, error: 'bury action requires exactly 2 cardIds' };
+    }
+    const [a, b] = raw.cardIds;
+    if (!isValidCardId(a) || !isValidCardId(b) || a === b) {
+      return { ok: false, error: 'bury action requires 2 distinct valid cardIds' };
+    }
+    return { ok: true, action: { type: 'bury', cardIds: [a, b] } };
+  }
+
+  if (type === 'call') {
+    if (!isPlainObject(raw.option)) {
+      return { ok: false, error: 'call action requires an option object' };
+    }
+    const opt = raw.option;
+    if (opt.type === 'alone') {
+      return {
+        ok: true,
+        action: {
+          type: 'call',
+          option: {
+            type: 'alone',
+            label: 'Go Alone',
+            description: 'Play 1 vs. 4 for double stakes.',
+          },
+        },
+      };
+    }
+    if (opt.type === 'call-jack-hearts') {
+      return {
+        ok: true,
+        action: {
+          type: 'call',
+          option: {
+            type: 'call-jack-hearts',
+            cardId: 'J-hearts',
+            label: 'Call J♥',
+            description: 'Call the holder of the Jack of Hearts.',
+          },
+        },
+      };
+    }
+    if (opt.type === 'call') {
+      if (
+        typeof opt.suit !== 'string' ||
+        !VALID_FAIL_SUITS.has(opt.suit as FailSuit) ||
+        (opt.rank !== 'A' && opt.rank !== '10')
+      ) {
+        return { ok: false, error: 'Invalid called card suit or rank' };
+      }
+      const expectedCardId = `${opt.rank}-${opt.suit}` as CardId;
+      if (opt.cardId !== undefined && opt.cardId !== expectedCardId) {
+        return { ok: false, error: 'Called cardId does not match suit and rank' };
+      }
+      const isUnknown = opt.isUnknown === true;
+      let underCardId: CardId | undefined;
+      if (isUnknown) {
+        if (!isValidCardId(opt.underCardId)) {
+          return { ok: false, error: 'Unknown call requires a valid underCardId' };
+        }
+        underCardId = opt.underCardId;
+      }
+      return {
+        ok: true,
+        action: {
+          type: 'call',
+          option: {
+            type: 'call',
+            suit: opt.suit as FailSuit,
+            rank: opt.rank,
+            cardId: expectedCardId,
+            label: `Call ${opt.rank}`,
+            description: '',
+            ...(isUnknown ? { isUnknown: true, underCardId } : {}),
+          },
+        },
+      };
+    }
+    return { ok: false, error: 'Invalid call option type' };
+  }
+
+  return { ok: false, error: 'Unsupported online action type' };
+}
+
+function cloneCard(card: Card): Card {
+  return {
+    id: card.id,
+    suit: card.suit,
+    rank: card.rank,
+    isTrump: card.isTrump,
+    trumpOrder: card.trumpOrder,
+    failOrder: card.failOrder,
+    points: card.points,
+    effectiveSuit: card.effectiveSuit,
+  };
+}
+
+function sanitizePlayerConfigForPublic(p: PlayerConfig): PlayerConfig {
+  return {
+    seat: p.seat,
+    name: p.name,
+    isHuman: p.isHuman,
+    avatar: p.avatar,
+    personality: {
+      preset: p.personality.preset,
+      difficulty: p.personality.difficulty,
+      riskAppetite: 50,
+      goAloneTendency: 50,
+      schmearAggression: 50,
+      trumpAggression: 50,
+    },
+    ...(p.seatType ? { seatType: p.seatType } : {}),
+    ...(p.botId ? { botId: p.botId } : {}),
+    ...(p.avatarId ? { avatarId: p.avatarId } : {}),
+    ...(typeof p.rating === 'number' ? { rating: p.rating } : {}),
+    ...(p.connectionStatus ? { connectionStatus: p.connectionStatus } : {}),
+  };
+}
+
+function hasCardUnderBeenPlayed(state: GameState): boolean {
+  for (const trick of state.completedTricks) {
+    if (trick.plays.some((p) => p.isCardUnder)) return true;
+  }
+  return state.currentTrick.plays.some((p) => p.isCardUnder);
+}
+
+/**
+ * STRICT allowlist hidden-information sanitizer for online multiplayer.
+ *
+ * Guarantees ZERO information disclosure to bots or modified clients:
+ * - Other seats' hands are ALWAYS `[]` (only `handCounts` integers are sent).
+ * - `blind` is ALWAYS `[]` (only `blindCount` integer is sent).
+ * - `buried` is `[]` for everyone except the Picker (and revealed only at `hand-over`).
+ * - `partnerSeat` is `null` for everyone except the secret partner themselves until revealed or `hand-over`.
+ * - `calledCard.underCardId` is stripped for everyone except the Picker until played or `hand-over`.
+ * - `lastHandResult` is `null` until `hand-over`.
+ * - Never spreads raw `...state`, so future secret fields cannot leak accidentally.
+ */
+export function sanitizeOnlineGameState(
+  state: GameState,
+  viewerSeat: number,
+): SanitizedOnlineGameState {
+  const count = state.rules.playerCount;
+  const safeViewer =
+    Number.isInteger(viewerSeat) && viewerSeat >= 0 && viewerSeat < count
+      ? viewerSeat
+      : -1;
+
+  const canSeePartner =
+    state.goingAlone ||
+    state.partnerRevealed ||
+    state.phase === 'hand-over' ||
+    (safeViewer >= 0 && state.partnerSeat === safeViewer);
+
+  const canSeeBuried =
+    state.phase === 'hand-over' ||
+    (safeViewer >= 0 && state.pickerSeat === safeViewer);
+
+  const canSeeUnderCardId =
+    state.phase === 'hand-over' ||
+    (safeViewer >= 0 && state.pickerSeat === safeViewer) ||
+    hasCardUnderBeenPlayed(state);
+
+  const sanitizedHands: Card[][] = state.hands.map((hand, seatIdx) =>
+    seatIdx === safeViewer ? hand.map(cloneCard) : [],
+  );
+  const handCounts = state.hands.map((hand) => hand.length);
+
+  const sanitizedBuried = canSeeBuried ? state.buried.map(cloneCard) : [];
+
+  const sanitizedCalledCard = state.calledCard
+    ? {
+        suit: state.calledCard.suit,
+        rank: state.calledCard.rank,
+        cardId: state.calledCard.cardId,
+        ...(state.calledCard.isUnknown ? { isUnknown: true } : {}),
+        ...(state.calledCard.isUnknown && canSeeUnderCardId && state.calledCard.underCardId
+          ? { underCardId: state.calledCard.underCardId }
+          : {}),
+      }
+    : null;
+
+  return {
+    handNumber: state.handNumber,
+    dealerSeat: state.dealerSeat,
+    doublerMultiplier: state.doublerMultiplier,
+    rules: {
+      playerCount: state.rules.playerCount,
+      partnerRule: state.rules.partnerRule,
+      allPassRule: state.rules.allPassRule,
+      allowCracking: state.rules.allowCracking,
+      allowCallTen: state.rules.allowCallTen,
+      allowUnknown: state.rules.allowUnknown,
+      schneiderBonus: state.rules.schneiderBonus,
+      noTrickerBonus: state.rules.noTrickerBonus,
+      doubleOnTheBump: state.rules.doubleOnTheBump,
+    },
+    players: state.players.map(sanitizePlayerConfigForPublic),
+    hands: sanitizedHands,
+    handCounts,
+    blind: [],
+    blindCount: state.blind.length,
+    buried: sanitizedBuried,
+    buriedCount: state.buried.length,
+    phase: state.phase,
+    turnSeat: state.turnSeat,
+    passedSeats: [...state.passedSeats],
+    pickerSeat: state.pickerSeat,
+    partnerSeat: canSeePartner ? state.partnerSeat : null,
+    partnerRevealed: state.partnerRevealed,
+    goingAlone: state.goingAlone,
+    isLeaster: state.isLeaster,
+    calledCard: sanitizedCalledCard,
+    calledPartnerCardId: state.calledPartnerCardId,
+    calledSuitLed: state.calledSuitLed,
+    crackingQueue: [...state.crackingQueue],
+    crackedBySeat: state.crackedBySeat,
+    recracked: state.recracked,
+    currentTrick: {
+      number: state.currentTrick.number,
+      leadSeat: state.currentTrick.leadSeat,
+      leadEffectiveSuit: state.currentTrick.leadEffectiveSuit,
+      plays: state.currentTrick.plays.map((play) => ({
+        seat: play.seat,
+        card: cloneCard(play.card),
+        ...(play.isCardUnder ? { isCardUnder: true } : {}),
+      })),
+      winnerSeat: state.currentTrick.winnerSeat,
+      points: state.currentTrick.points,
+    },
+    completedTricks: state.completedTricks.map((trick) => ({
+      number: trick.number,
+      leadSeat: trick.leadSeat,
+      leadEffectiveSuit: trick.leadEffectiveSuit,
+      plays: trick.plays.map((play) => ({
+        seat: play.seat,
+        card: cloneCard(play.card),
+        ...(play.isCardUnder ? { isCardUnder: true } : {}),
+      })),
+      winnerSeat: trick.winnerSeat,
+      points: trick.points,
+    })),
+    trickPoints: [...state.trickPoints],
+    trickCounts: [...state.trickCounts],
+    scores: [...state.scores],
+    lastHandResult: state.phase === 'hand-over' && state.lastHandResult
+      ? {
+          isLeaster: state.lastHandResult.isLeaster,
+          isDoublerRedeal: state.lastHandResult.isDoublerRedeal,
+          pickerWon: state.lastHandResult.pickerWon,
+          pickerPoints: state.lastHandResult.pickerPoints,
+          defenderPoints: state.lastHandResult.defenderPoints,
+          buryPoints: state.lastHandResult.buryPoints,
+          pickerTricks: state.lastHandResult.pickerTricks,
+          defenderTricks: state.lastHandResult.defenderTricks,
+          multiplier: state.lastHandResult.multiplier,
+          reasons: [...state.lastHandResult.reasons],
+          seatDeltas: [...state.lastHandResult.seatDeltas],
+          leasterWinnerSeats: [...state.lastHandResult.leasterWinnerSeats],
+          leasterSeatPoints: [...state.lastHandResult.leasterSeatPoints],
+          leasterSeatTricks: [...state.lastHandResult.leasterSeatTricks],
+        }
+      : null,
+    actionLog: state.actionLog.slice(-40).map((entry) => ({
+      id: entry.id,
+      text: entry.text,
+      ...(entry.seat !== undefined ? { seat: entry.seat } : {}),
+      ...(entry.emphasis ? { emphasis: entry.emphasis } : {}),
+    })),
+  };
+}
+
+/**
+ * Computes ONLY the private legal moves / callable options for `viewerSeat` when it is their turn.
+ */
+export function buildOnlineViewerPrivate(
+  state: GameState,
+  viewerSeat: number,
+  callableOptionsForPicker?: CallOption[],
+): OnlineViewerPrivate {
+  const isPlayingTurn = state.phase === 'playing' && state.turnSeat === viewerSeat;
+  const isCallingTurn = state.phase === 'calling' && state.pickerSeat === viewerSeat && state.turnSeat === viewerSeat;
+
+  return {
+    legalPlayIds: isPlayingTurn ? getLegalPlays(state, viewerSeat).map((c) => c.id) : [],
+    illegalPlayReasons: isPlayingTurn ? getIllegalPlayReasons(state, viewerSeat) : {},
+    callableOptions: isCallingTurn && callableOptionsForPicker ? callableOptionsForPicker : [],
+  };
+}

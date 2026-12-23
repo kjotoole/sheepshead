@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import React, { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -16,10 +16,20 @@ import { ChessButton } from '../components/ui/ChessButton';
 import { getPlayerAvatarId, getPlayerRating, HUMAN_AVATAR_OPTIONS } from '../engine/bots';
 import { pluralize } from '../engine/grammar';
 import { describeActiveMatch } from '../engine/matchSession';
+import {
+  DEFAULT_TURN_TIMER_SECONDS,
+  extractInviteFromInput,
+  formatRoomCodeDisplay,
+  OnlineMyRoomSummary,
+  TURN_TIMER_OPTIONS,
+  TurnTimerSeconds,
+} from '../engine/online';
 import { useActiveMatch } from '../state/ActiveMatchContext';
+import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
+import { createOnlineRoom, fetchMyOnlineRooms } from '../utils/onlineApi';
 import { preloadCardSounds } from '../utils/sounds';
 
 export default function MultiplayerScreen() {
@@ -31,10 +41,64 @@ export default function MultiplayerScreen() {
     setPassAndPlayHumanAvatar,
   } = useGameSettings();
   const { activeMatch, clearActiveMatch } = useActiveMatch();
+  const { isAuthenticated, authBusy, signInWithGoogle } = useAuth();
   const { width } = useWindowDimensions();
   const isMobile = width < 480;
 
   const [confirmStartNew, setConfirmStartNew] = useState(false);
+  const [turnTimer, setTurnTimer] = useState<TurnTimerSeconds>(DEFAULT_TURN_TIMER_SECONDS);
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [joinInput, setJoinInput] = useState('');
+  const [myRooms, setMyRooms] = useState<OnlineMyRoomSummary[]>([]);
+
+  const loadMyRooms = useCallback(async () => {
+    if (!isAuthenticated) {
+      setMyRooms([]);
+      return;
+    }
+    const res = await fetchMyOnlineRooms();
+    if (res.ok) {
+      setMyRooms(res.data.rooms);
+    }
+  }, [isAuthenticated]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadMyRooms();
+    }, [loadMyRooms]),
+  );
+
+  const handleCreateOnlineRoom = async () => {
+    triggerLightHaptic();
+    setCreatingRoom(true);
+    setOnlineError(null);
+    const res = await createOnlineRoom({
+      rules: settings.rules,
+      turnTimerSeconds: turnTimer,
+    });
+    setCreatingRoom(false);
+    if (!res.ok) {
+      setOnlineError(res.error);
+      return;
+    }
+    router.push(`/room?code=${encodeURIComponent(res.data.roomCode)}`);
+  };
+
+  const handleJoinFromInput = () => {
+    triggerLightHaptic();
+    setOnlineError(null);
+    const parsed = extractInviteFromInput(joinInput);
+    if (!parsed) {
+      setOnlineError('Paste a valid table invite link or 10-character room code.');
+      return;
+    }
+    const qs = parsed.inviteToken
+      ? `/join?code=${encodeURIComponent(parsed.code)}&t=${encodeURIComponent(parsed.inviteToken)}`
+      : `/join?code=${encodeURIComponent(parsed.code)}`;
+    router.push(qs);
+  };
+
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
   const humanSet = new Set(settings.passAndPlayHumanSeats);
 
@@ -112,6 +176,159 @@ export default function MultiplayerScreen() {
               />
             </View>
           )}
+
+          {/* Online Invite-by-Link Table */}
+          <View style={[styles.card, styles.onlineHeroCard]}>
+            <View style={styles.onlineTitleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.kicker}>ONLINE MULTIPLAYER · INVITE BY LINK</Text>
+                <Text style={styles.cardTitle}>Private Online Table</Text>
+              </View>
+              <View style={styles.antiCheatBadge}>
+                <Text style={styles.antiCheatBadgeText}>Server-Verified</Text>
+              </View>
+            </View>
+            <Text style={styles.cardSub}>
+              Create a private table and text or share the invite link with friends. Empty seats can be filled with bots, and hands are strictly hidden on the server so no one can peek or cheat.
+            </Text>
+
+            {isAuthenticated ? (
+              <>
+                <Text style={styles.subLabel}>Table Size & Turn Timer</Text>
+                <View style={styles.chipRow}>
+                  {([5, 3] as const).map((cnt) => {
+                    const active = settings.rules.playerCount === cnt;
+                    return (
+                      <Pressable
+                        key={`online-${cnt}`}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          setPlayerCount(cnt);
+                        }}
+                        style={[styles.pillBtn, active && styles.pillBtnActive]}
+                      >
+                        <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                          {cnt}P
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  {TURN_TIMER_OPTIONS.map((sec) => {
+                    const active = turnTimer === sec;
+                    return (
+                      <Pressable
+                        key={`timer-${sec}`}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          setTurnTimer(sec);
+                        }}
+                        style={[styles.pillBtn, active && styles.pillBtnActive]}
+                      >
+                        <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                          {sec === 0 ? 'No Timer' : `${sec}s`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <ChessButton
+                  title={creatingRoom ? 'Creating Table…' : 'Create Table & Get Invite Link →'}
+                  subtitle={`${settings.rules.playerCount}-Player · ${
+                    settings.rules.playerCount === 5
+                      ? settings.rules.partnerRule === 'called-ace'
+                        ? 'Called Ace'
+                        : 'J♦'
+                      : '1 vs. 2'
+                  } · ${settings.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers'}${
+                    settings.rules.allowCracking ? ' · Cracking' : ''
+                  }`}
+                  variant="primary"
+                  size="lg"
+                  disabled={creatingRoom}
+                  onPress={handleCreateOnlineRoom}
+                  style={{ marginTop: 12 }}
+                />
+
+                {myRooms.length > 0 && (
+                  <View style={styles.myRoomsWrap}>
+                    <Text style={styles.subLabel}>Your Active Tables</Text>
+                    {myRooms.map((r) => (
+                      <Pressable
+                        key={r.roomCode}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          if (r.status === 'playing') {
+                            preloadCardSounds();
+                            router.push(`/play?mode=online-multiplayer&code=${encodeURIComponent(r.roomCode)}`);
+                          } else {
+                            router.push(`/room?code=${encodeURIComponent(r.roomCode)}`);
+                          }
+                        }}
+                        style={styles.myRoomRow}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.myRoomTitle}>
+                            Room {formatRoomCodeDisplay(r.roomCode)} · {r.playerCount}P
+                            {r.status === 'playing' ? ` · Hand #${r.handNumber}` : ' · Waiting'}
+                          </Text>
+                          <Text style={styles.myRoomMeta}>
+                            Host: {r.hostName} · {r.humanCount} human{r.humanCount === 1 ? '' : 's'}
+                          </Text>
+                        </View>
+                        <View style={[styles.myRoomBadge, r.isYourTurn && styles.myRoomBadgeTurn]}>
+                          <Text style={[styles.myRoomBadgeText, r.isYourTurn && styles.myRoomBadgeTextTurn]}>
+                            {r.isYourTurn ? 'YOUR TURN' : r.status === 'playing' ? 'REJOIN →' : 'OPEN →'}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </>
+            ) : (
+              <ChessButton
+                title={authBusy ? 'Signing in…' : 'Sign in with Google to Play Online'}
+                subtitle="Protects seats & keeps card hands private · Bot play stays free"
+                variant="primary"
+                size="lg"
+                disabled={authBusy}
+                onPress={() => {
+                  triggerLightHaptic();
+                  signInWithGoogle('/multiplayer');
+                }}
+                style={{ marginTop: 12 }}
+              />
+            )}
+
+            <View style={styles.joinRowWrap}>
+              <Text style={styles.subLabel}>Have an Invite Link?</Text>
+              <View style={styles.joinInputRow}>
+                <TextInput
+                  value={joinInput}
+                  onChangeText={setJoinInput}
+                  placeholder="Paste invite link or room code…"
+                  placeholderTextColor={THEME.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.joinInput}
+                  onSubmitEditing={handleJoinFromInput}
+                />
+                <ChessButton
+                  title="Join"
+                  variant="secondary"
+                  size="sm"
+                  onPress={handleJoinFromInput}
+                />
+              </View>
+            </View>
+
+            {onlineError && (
+              <View style={styles.onlineErrorBox}>
+                <Text style={styles.onlineErrorText}>{onlineError}</Text>
+              </View>
+            )}
+          </View>
 
           {/* Local Pass & Play */}
           <View style={styles.card}>
@@ -237,7 +454,7 @@ export default function MultiplayerScreen() {
 
           <View style={styles.onlineNote}>
             <Text style={styles.onlineNoteText}>
-              Online matchmaking and private friend invites are planned for a future update.
+              Tip: Share the invite link directly from the table lobby — no room list is public, so only your invited friends can join.
             </Text>
           </View>
         </View>
@@ -440,6 +657,105 @@ const styles = StyleSheet.create({
     color: THEME.textMuted,
     fontSize: 12.5,
     textAlign: 'center',
+  },
+  onlineHeroCard: {
+    borderColor: THEME.chessGreen,
+  },
+  onlineTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  antiCheatBadge: {
+    backgroundColor: 'rgba(129, 182, 76, 0.16)',
+    borderWidth: 1,
+    borderColor: THEME.chessGreen,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  antiCheatBadgeText: {
+    color: THEME.chessGreenLight,
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  myRoomsWrap: {
+    marginTop: 6,
+    gap: 6,
+  },
+  myRoomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: THEME.bgInset,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 10,
+    padding: 10,
+  },
+  myRoomTitle: {
+    color: THEME.textPrimary,
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  myRoomMeta: {
+    color: THEME.textMuted,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  myRoomBadge: {
+    backgroundColor: THEME.secondaryBtn,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  myRoomBadgeTurn: {
+    backgroundColor: 'rgba(247, 198, 49, 0.2)',
+    borderColor: THEME.gold,
+  },
+  myRoomBadgeText: {
+    color: THEME.textPrimary,
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  myRoomBadgeTextTurn: {
+    color: THEME.goldLight,
+  },
+  joinRowWrap: {
+    marginTop: 4,
+  },
+  joinInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  joinInput: {
+    flex: 1,
+    color: THEME.textPrimary,
+    fontSize: 13,
+    backgroundColor: THEME.bgInset,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  onlineErrorBox: {
+    marginTop: 10,
+    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+    borderWidth: 1,
+    borderColor: '#DC2626',
+    borderRadius: 9,
+    padding: 9,
+  },
+  onlineErrorText: {
+    color: '#FCA5A5',
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   resumeBanner: {
     flexDirection: 'row',

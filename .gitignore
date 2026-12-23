@@ -33,6 +33,7 @@ yarn-error.*
 # local env files
 .env*.local
 .test-dist/
+.server-dist/
 .auth-data/
 
 # typescript

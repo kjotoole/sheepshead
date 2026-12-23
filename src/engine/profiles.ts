@@ -52,7 +52,12 @@ const ALLOWED_INTERNAL_ROUTES = new Set<string>([
   '/play',
   '/multiplayer',
   '/training',
+  '/join',
+  '/room',
 ]);
+
+const SAFE_ROOM_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/;
+const SAFE_INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 // Strip ASCII C0/C1 control characters and Unicode bidi override / zero-width spoofing marks
 const UNSAFE_TEXT_CHARS =
@@ -770,8 +775,29 @@ export function getSafeReturnRoute(raw: unknown, fallback: string = '/profile'):
   if (trimmed.startsWith('//') || trimmed.includes('\\') || UNSAFE_TEXT_CHARS.test(trimmed)) {
     return fallback;
   }
-  const [pathname] = trimmed.split(/[?#]/);
+  const qIdx = trimmed.indexOf('?');
+  const hIdx = trimmed.indexOf('#');
+  const pathname = trimmed.split(/[?#]/)[0];
   if (!ALLOWED_INTERNAL_ROUTES.has(pathname)) return fallback;
+
+  // Preserve strictly validated room invite params across Google OAuth redirects
+  if (pathname === '/join' || pathname === '/room') {
+    if (qIdx < 0) return fallback;
+    const rawQuery = hIdx >= 0 ? trimmed.slice(qIdx + 1, hIdx) : trimmed.slice(qIdx + 1);
+    const params = new URLSearchParams(rawQuery);
+    const code = (params.get('code') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!SAFE_ROOM_CODE_RE.test(code)) return fallback;
+    if (pathname === '/join') {
+      const token = (params.get('t') ?? '').trim();
+      if (token) {
+        if (!SAFE_INVITE_TOKEN_RE.test(token)) return fallback;
+        return `/join?code=${code}&t=${token}`;
+      }
+      return `/join?code=${code}`;
+    }
+    return `/room?code=${code}`;
+  }
+
   return pathname;
 }
 

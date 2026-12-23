@@ -2,10 +2,10 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 
 ## Project Map
 
-- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`). Keep non-route code outside `src/app/`.
+- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`, `join.tsx`, `room.tsx`). Keep non-route code outside `src/app/`.
 - `src/engine/` — Pure TypeScript game engine (cards, rules, AI, advisor, coach review, bots, table roles, profiles/OAuth security, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
 - `src/state/` — Global persisted state (`AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
-- `server/` — Zero-dependency Node.js 22+ Auth & Profile Sync API (`authServer.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable profile persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
+- `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
 - `assets/sounds/`, `public/`, `deploy/` & `scripts/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), sound generator (`generate-card-sounds.mjs`), brand asset generator (`generate-brand-assets.mjs`), and headless simulator (`simulate-game.mjs`).
@@ -36,7 +36,8 @@ Use `bunx` instead of `npx` if `bun.lock` is present. On Windows PowerShell with
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
 npx expo start              # start the dev server (or npm run web)
 npm test                    # compile engine via tsconfig.test.json & run node --test
-npm run test:server         # run Auth API integration tests (RS256 JWKS, Play linking, CSRF, sync)
+npm run build:server        # compile pure TS engine via tsconfig.server.json to .server-dist/
+npm run test:server         # build server engine & run Auth + Multiplayer Room API integration tests
 npm run server              # start optional local Auth & Profile Sync API server (server/index.mjs)
 npm run typecheck           # tsc --noEmit
 npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)

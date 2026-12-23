@@ -23,9 +23,9 @@ ENV EXPO_PUBLIC_AUTH_API_URL=$EXPO_PUBLIC_AUTH_API_URL
 COPY package.json package-lock.json ./
 RUN npm ci
 
-# Copy application source and export static web bundle to dist/
+# Copy application source, compile pure TS engine for server, and export static web bundle to dist/
 COPY . .
-RUN npx expo export --platform web
+RUN npm run build:server && npx expo export --platform web
 
 # Lightweight nginx + Node.js runtime (scales cleanly to zero on Cloud Run free tier)
 # Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Auth API (127.0.0.1:8787)
@@ -44,9 +44,10 @@ COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY deploy/start.sh /app/start.sh
 RUN sed -i 's/\r$//' /app/start.sh && chmod 755 /app/start.sh
 
-# Copy zero-dependency Auth & Profile Sync API (read-only owned by root, run as nobody)
-COPY server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs /app/server/
-RUN chmod -R a+rX /app/server
+# Copy zero-dependency Auth & Multiplayer API + compiled pure TS engine (read-only owned by root, run as nobody)
+COPY server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/roomService.mjs /app/server/
+COPY --from=builder /app/.server-dist /app/.server-dist
+RUN chmod -R a+rX /app/server /app/.server-dist
 
 # Copy built Expo web bundle and drop hosting-specific metadata files
 COPY --from=builder /app/dist /usr/share/nginx/html

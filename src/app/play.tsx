@@ -26,6 +26,7 @@ import {
 import { HandResultModal } from '../components/game/HandResultModal';
 import { IllegalPlayTooltip } from '../components/game/IllegalPlayTooltip';
 import { LastTrickModal } from '../components/game/LastTrickModal';
+import { OnlineTableView } from '../components/game/OnlineTableView';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
 import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
 import { MobileTableMenuModal } from '../components/game/MobileTableMenuModal';
@@ -410,10 +411,16 @@ export default function PlayScreen() {
     resume?: string;
     fresh?: string;
     nonce?: string;
+    code?: string;
   }>();
 
   if (!settingsHydrated || !matchHydrated) {
     return <SafeAreaView style={styles.safe} edges={['top', 'bottom']} />;
+  }
+
+  if (params.mode === 'online-multiplayer') {
+    const safeCode = typeof params.code === 'string' ? params.code : '';
+    return <OnlineTableView roomCode={safeCode} />;
   }
 
   const safeNonce =

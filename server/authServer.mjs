@@ -7,6 +7,7 @@ import {
   sanitizePathForLog,
   validateClientLogBatch,
 } from './logger.mjs';
+import { createRoomService } from './roomService.mjs';
 
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -338,9 +339,14 @@ export function createAuthServer(config = {}) {
   const logRateLimitMax = config.logRateLimitMax ?? 20;
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
   const log = config.logger || createStructuredLogger({ component: 'auth-api' });
+  const roomService = createRoomService({ store, sessionSecret, nowFn, logger: log });
   const jwksCache = { keys: null, expiresAt: 0 };
   const rateBuckets = new Map();
   const logRateBuckets = new Map();
+  const roomPollRateBuckets = new Map();
+  const roomActionRateBuckets = new Map();
+  const roomPollRateLimitMax = config.roomPollRateLimitMax ?? 240;
+  const roomActionRateLimitMax = config.roomActionRateLimitMax ?? 90;
 
   function signSessionToken(sessionId) {
     const mac = crypto
@@ -429,6 +435,14 @@ export function createAuthServer(config = {}) {
 
   function checkLogRateLimit(req) {
     return checkBucket(logRateBuckets, req, logRateLimitMax);
+  }
+
+  function checkRoomPollRateLimit(req) {
+    return checkBucket(roomPollRateBuckets, req, roomPollRateLimitMax);
+  }
+
+  function checkRoomActionRateLimit(req) {
+    return checkBucket(roomActionRateBuckets, req, roomActionRateLimitMax);
   }
 
   function isCsrfSafeMutation(req) {
@@ -1238,6 +1252,145 @@ export function createAuthServer(config = {}) {
           { ...corsHeaders, 'Set-Cookie': createSessionCookie('', 0) },
         );
         return;
+      }
+
+      // 9. Online Multiplayer Room Endpoints (/api/rooms/*)
+      if (pathname === '/api/rooms' && method === 'POST') {
+        if (!checkRoomActionRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
+          return;
+        }
+        const auth = await authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Sign in with Google to create an online table' }, corsHeaders);
+          return;
+        }
+        const body = await readJsonBody(req, 8 * 1024);
+        const created = await roomService.createRoom(auth.userRecord, body);
+        if (!created.ok) {
+          sendJson(res, created.status, { error: created.error }, corsHeaders);
+          return;
+        }
+        sendJson(res, created.status, created.view, corsHeaders);
+        return;
+      }
+
+      if (pathname === '/api/rooms/mine' && method === 'GET') {
+        if (!checkRoomPollRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
+        const auth = await authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const rooms = await roomService.listMyRooms(auth.userRecord.profile.id);
+        sendJson(res, 200, { rooms }, corsHeaders);
+        return;
+      }
+
+      const roomMatch = /^\/api\/rooms\/([A-Za-z0-9-]+)(?:\/([a-z-]+))?$/.exec(pathname);
+      if (roomMatch) {
+        const roomCode = roomMatch[1];
+        const sub = roomMatch[2] || '';
+
+        if (!sub && method === 'GET') {
+          if (!checkRoomPollRateLimit(req)) {
+            sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+            return;
+          }
+          const auth = await authenticateRequest(req);
+          if (!auth) {
+            sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+            return;
+          }
+          const sinceParam = urlObj.searchParams.get('sinceVersion');
+          const sinceVersion =
+            sinceParam !== null && /^\d+$/.test(sinceParam) ? Number(sinceParam) : undefined;
+          const result = await roomService.getRoomState(
+            roomCode,
+            auth.userRecord.profile.id,
+            sinceVersion,
+          );
+          if (!result.ok) {
+            sendJson(res, result.status, { error: result.error }, corsHeaders);
+            return;
+          }
+          sendJson(res, result.status, result.payload, corsHeaders);
+          return;
+        }
+
+        if (sub === 'preview' && method === 'GET') {
+          if (!checkRateLimit(req)) {
+            sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+            return;
+          }
+          const auth = await authenticateRequest(req);
+          const token = urlObj.searchParams.get('t') || '';
+          const result = await roomService.previewRoom(
+            roomCode,
+            token,
+            auth?.userRecord?.profile?.id || null,
+          );
+          if (!result.ok) {
+            sendJson(res, result.status, { error: result.error }, corsHeaders);
+            return;
+          }
+          sendJson(res, 200, result.preview, corsHeaders);
+          return;
+        }
+
+        if (method === 'POST') {
+          if (!checkRoomActionRateLimit(req)) {
+            sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
+            return;
+          }
+          const auth = await authenticateRequest(req);
+          if (!auth) {
+            sendJson(res, 401, { error: 'Sign in with Google to join or play online' }, corsHeaders);
+            return;
+          }
+          const body = await readJsonBody(req, 8 * 1024);
+          const profileId = auth.userRecord.profile.id;
+
+          let result;
+          if (sub === 'join') {
+            result = await roomService.joinRoom(roomCode, auth.userRecord, body);
+          } else if (sub === 'start') {
+            result = await roomService.startRoom(roomCode, profileId);
+          } else if (sub === 'action') {
+            result = await roomService.submitAction(roomCode, profileId, body);
+          } else if (sub === 'ready') {
+            result = await roomService.toggleReady(roomCode, profileId, body);
+          } else if (sub === 'react') {
+            result = await roomService.sendReaction(roomCode, profileId, body);
+          } else if (sub === 'rotate-invite') {
+            result = await roomService.rotateInvite(roomCode, profileId);
+          } else if (sub === 'kick') {
+            result = await roomService.kickSeat(roomCode, profileId, body);
+          } else if (sub === 'leave') {
+            result = await roomService.leaveRoom(roomCode, profileId);
+          } else {
+            sendJson(res, 404, { error: 'Not found' }, corsHeaders);
+            return;
+          }
+
+          if (!result.ok) {
+            sendJson(
+              res,
+              result.status,
+              {
+                error: result.error,
+                ...(result.view ? { room: result.view } : {}),
+              },
+              corsHeaders,
+            );
+            return;
+          }
+          sendJson(res, result.status, result.view ?? { ok: true, closed: result.closed }, corsHeaders);
+          return;
+        }
       }
 
       sendJson(res, 404, { error: 'Not found' }, corsHeaders);

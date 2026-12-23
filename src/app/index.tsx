@@ -418,7 +418,7 @@ export default function HomeScreen() {
                 router.push('/multiplayer');
               }}
               accessibilityRole="button"
-              accessibilityLabel="Play Humans: Local Pass and Play"
+              accessibilityLabel="Play Humans: Online Invite Tables and Local Pass and Play"
               style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
@@ -427,12 +427,12 @@ export default function HomeScreen() {
                   <PlayerAvatar avatarId="human-cap" size={30} />
                 </View>
                 <View style={[styles.progressBadge, styles.badgeGreen]}>
-                  <Text style={styles.badgeGreenText}>Pass & Play</Text>
+                  <Text style={styles.badgeGreenText}>Online & Local</Text>
                 </View>
               </View>
               <Text style={styles.navTitle}>Play Humans</Text>
               <Text style={styles.navDesc}>
-                Share one device with friends using private turn handoffs, with bots filling empty seats.
+                Invite friends online by link with anti-cheat server deals, or share one device with Pass & Play.
               </Text>
             </Pressable>
 

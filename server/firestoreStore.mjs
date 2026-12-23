@@ -78,6 +78,35 @@ function encodeUserFields(record) {
   };
 }
 
+function decodeRoomDoc(doc) {
+  if (!doc || !doc.fields) return null;
+  const f = doc.fields;
+  const room = decodeJsonField(f.roomJson, null);
+  if (!room || typeof room !== 'object') return null;
+  return {
+    room,
+    updateTime: typeof doc.updateTime === 'string' ? doc.updateTime : null,
+  };
+}
+
+function encodeRoomFields(room) {
+  const memberProfileIds = Array.isArray(room.memberProfileIds)
+    ? room.memberProfileIds.filter((id) => typeof id === 'string' && id.length > 0)
+    : [];
+  return {
+    roomJson: encodeStringField(JSON.stringify(room)),
+    version: encodeIntField(room.version ?? 1),
+    status: encodeStringField(room.status || 'waiting'),
+    updatedAt: encodeIntField(room.updatedAt ?? Date.now()),
+    expiresAt: encodeIntField(room.expiresAt ?? Date.now()),
+    memberProfileIds: {
+      arrayValue: {
+        values: memberProfileIds.map((id) => encodeStringField(id)),
+      },
+    },
+  };
+}
+
 /**
  * In-memory async store (for fast unit tests).
  */
@@ -85,6 +114,7 @@ export function createMemoryStore() {
   const users = new Map();
   const sessions = new Map();
   const playIdIndex = new Map();
+  const rooms = new Map();
 
   return {
     backend: 'memory',
@@ -148,6 +178,43 @@ export function createMemoryStore() {
         playIdIndex.delete(key);
       }
     },
+    async getRoom(roomCode) {
+      const rec = rooms.get(roomCode);
+      return rec ? { room: structuredClone(rec), updateTime: String(rec.version ?? 1) } : null;
+    },
+    async putRoom(roomCode, room, opts = {}) {
+      const existing = rooms.get(roomCode);
+      if (opts.createOnly && existing) {
+        return { ok: false, conflict: true, current: structuredClone(existing) };
+      }
+      if (
+        opts.expectedVersion !== undefined &&
+        existing &&
+        existing.version !== opts.expectedVersion
+      ) {
+        return { ok: false, conflict: true, current: structuredClone(existing) };
+      }
+      const next = structuredClone(room);
+      rooms.set(roomCode, next);
+      return { ok: true, room: structuredClone(next), updateTime: String(next.version ?? 1) };
+    },
+    async deleteRoom(roomCode) {
+      rooms.delete(roomCode);
+    },
+    async listRoomsForProfile(profileId) {
+      const out = [];
+      for (const room of rooms.values()) {
+        if (
+          room &&
+          Array.isArray(room.memberProfileIds) &&
+          room.memberProfileIds.includes(profileId)
+        ) {
+          out.push(structuredClone(room));
+        }
+      }
+      out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      return out.slice(0, 20);
+    },
   };
 }
 
@@ -167,12 +234,13 @@ export function createFileStore(dataDir) {
           sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
           playIdIndex:
             parsed.playIdIndex && typeof parsed.playIdIndex === 'object' ? parsed.playIdIndex : {},
+          rooms: parsed.rooms && typeof parsed.rooms === 'object' ? parsed.rooms : {},
         };
       }
     } catch {
       // Fresh DB
     }
-    return { users: {}, sessions: {}, playIdIndex: {} };
+    return { users: {}, sessions: {}, playIdIndex: {}, rooms: {} };
   }
 
   function save(db) {
@@ -272,6 +340,51 @@ export function createFileStore(dataDir) {
         delete db.playIdIndex[playerId];
         save(db);
       }
+    },
+    async getRoom(roomCode) {
+      const db = load();
+      const room = db.rooms?.[roomCode] ?? null;
+      return room ? { room, updateTime: String(room.version ?? 1) } : null;
+    },
+    async putRoom(roomCode, room, opts = {}) {
+      const db = load();
+      if (!db.rooms || typeof db.rooms !== 'object') db.rooms = {};
+      const existing = db.rooms[roomCode];
+      if (opts.createOnly && existing) {
+        return { ok: false, conflict: true, current: existing };
+      }
+      if (
+        opts.expectedVersion !== undefined &&
+        existing &&
+        existing.version !== opts.expectedVersion
+      ) {
+        return { ok: false, conflict: true, current: existing };
+      }
+      db.rooms[roomCode] = room;
+      save(db);
+      return { ok: true, room, updateTime: String(room.version ?? 1) };
+    },
+    async deleteRoom(roomCode) {
+      const db = load();
+      if (db.rooms && db.rooms[roomCode]) {
+        delete db.rooms[roomCode];
+        save(db);
+      }
+    },
+    async listRoomsForProfile(profileId) {
+      const db = load();
+      const out = [];
+      for (const room of Object.values(db.rooms || {})) {
+        if (
+          room &&
+          Array.isArray(room.memberProfileIds) &&
+          room.memberProfileIds.includes(profileId)
+        ) {
+          out.push(room);
+        }
+      }
+      out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      return out.slice(0, 20);
     },
   };
 }
@@ -630,6 +743,92 @@ export function createFirestoreStore(options = {}) {
       if (owner === profileId) {
         await deleteDoc('playIdIndex', docId);
       }
+    },
+    async getRoom(roomCode) {
+      const doc = await getRawDoc('rooms', roomCode);
+      return decodeRoomDoc(doc);
+    },
+    async putRoom(roomCode, room, opts = {}) {
+      const fields = encodeRoomFields(room);
+      let precond = '';
+      if (opts.createOnly) {
+        precond = '?currentDocument.exists=false';
+      } else if (opts.updateTime) {
+        precond = `?currentDocument.updateTime=${encodeURIComponent(opts.updateTime)}`;
+      } else if (opts.expectedVersion !== undefined) {
+        const existing = decodeRoomDoc(await getRawDoc('rooms', roomCode));
+        if (existing && existing.room.version !== opts.expectedVersion) {
+          return { ok: false, conflict: true, current: existing.room };
+        }
+        precond = existing?.updateTime
+          ? `?currentDocument.updateTime=${encodeURIComponent(existing.updateTime)}`
+          : '?currentDocument.exists=false';
+      }
+
+      const resp = await patchDoc('rooms', roomCode, fields, precond);
+      if (resp.ok) {
+        const updatedDoc = await resp.json().catch(() => null);
+        return {
+          ok: true,
+          room,
+          updateTime: typeof updatedDoc?.updateTime === 'string' ? updatedDoc.updateTime : null,
+        };
+      }
+      if (resp.status === 400 || resp.status === 409) {
+        const errBody = await resp.json().catch(() => null);
+        const grpcStatus = errBody?.error?.status;
+        if (
+          resp.status === 409 ||
+          grpcStatus === 'FAILED_PRECONDITION' ||
+          grpcStatus === 'ALREADY_EXISTS' ||
+          grpcStatus === 'ABORTED'
+        ) {
+          const fresh = decodeRoomDoc(await getRawDoc('rooms', roomCode));
+          return {
+            ok: false,
+            conflict: true,
+            current: fresh?.room ?? null,
+            updateTime: fresh?.updateTime ?? null,
+          };
+        }
+      }
+      throw new Error(`Firestore PATCH rooms failed (status ${resp.status})`);
+    },
+    async deleteRoom(roomCode) {
+      await deleteDoc('rooms', roomCode);
+    },
+    async listRoomsForProfile(profileId) {
+      const headers = await getAuthHeaders();
+      const queryUrl = `${docsBaseUrl}:runQuery`;
+      const resp = await fetchImpl(queryUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'rooms' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'memberProfileIds' },
+                op: 'ARRAY_CONTAINS',
+                value: encodeStringField(profileId),
+              },
+            },
+            limit: 20,
+          },
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Firestore runQuery rooms failed (status ${resp.status})`);
+      }
+      const rows = await resp.json();
+      if (!Array.isArray(rows)) return [];
+      const out = [];
+      for (const row of rows) {
+        const decoded = decodeRoomDoc(row?.document);
+        if (decoded?.room) out.push(decoded.room);
+      }
+      out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      return out.slice(0, 20);
     },
   };
 }
