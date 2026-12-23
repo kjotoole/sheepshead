@@ -4,13 +4,14 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
-    "expo": "~58.1.2",
+    "expo": "~58.1.5",
+    "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
     "expo-haptics": "~58.0.8",
-    "expo-linking": "~58.0.17",
-    "expo-router": "~58.0.35",
+    "expo-linking": "~58.0.18",
+    "expo-router": "~58.1.2",
     "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",
     "expo-web-browser": "~58.1.0",
@@ -28,6 +29,7 @@
     "@types/react": "~19.3.0",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "lockfile-lint": "^5.1.1",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -49,7 +51,23 @@
     "test:e2e": "node scripts/run-e2e.mjs",
     "test:e2e:build": "npm run build:web && npm run build:server && node scripts/run-e2e.mjs",
     "test:e2e:smoke": "node scripts/run-e2e.mjs --grep @smoke",
-    "test:e2e:mutation": "node scripts/mutate-e2e.mjs"
+    "test:e2e:mutation": "node scripts/mutate-e2e.mjs",
+    "security:lockfile": "lockfile-lint --type npm --path package-lock.json --allowed-hosts npm --validate-https --validate-package-names --validate-integrity",
+    "security:check": "node scripts/security-check.mjs",
+    "security:check:offline": "node scripts/security-check.mjs --offline",
+    "test:security": "node --test scripts/__tests__/security-lib.test.mjs"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.22"
+    },
+    "@stryker-mutator/core": {
+      "minimatch": "^11.0.22"
+    },
+    "qs": "^6.17.2",
+    "react-native-svg": {
+      "css-select": "^7.0.0"
+    }
+  }
 }

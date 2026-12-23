@@ -1,0 +1,23 @@
+{
+  "auditLevel": "moderate",
+  "allowedRegistries": ["https://registry.npmjs.org/"],
+  "requireSha512Integrity": true,
+  "allowInstallScripts": [],
+  "allowedDeprecated": [
+    {
+      "name": "eslint",
+      "devOnly": true,
+      "expiresOn": "2027-06-30",
+      "reason": "eslint-config-expo@58.0.4 bundles eslint-plugin-react@7.37.5 and eslint-plugin-import@2.32.0 which declare peerDependencies up to eslint ^9."
+    }
+  ],
+  "disallowedLicenses": ["GPL", "AGPL", "SSPL", "LGPL"],
+  "allowedLicenseExceptions": [],
+  "eolDockerBasePatterns": [
+    "nginx:1.27-",
+    "nginx:1.26-",
+    "nginx:1.25-",
+    "node:18-",
+    "node:20-"
+  ]
+}

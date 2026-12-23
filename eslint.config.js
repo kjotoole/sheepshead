@@ -13,8 +13,10 @@ module.exports = defineConfig([
       globals: {
         Buffer: 'readonly',
         console: 'readonly',
+        fetch: 'readonly',
         performance: 'readonly',
         process: 'readonly',
+        URL: 'readonly',
       },
     },
   },

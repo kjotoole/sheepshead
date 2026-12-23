@@ -8,7 +8,7 @@ WORKDIR /app
 ENV CI=1 EXPO_NO_TELEMETRY=1
 
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 
 # 2. Pure TypeScript engine build for the Node.js server (isolated from UI, server/*.mjs, and deploy/* edits)
 FROM deps AS server-builder
@@ -43,7 +43,7 @@ RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json
 
 # 4. Lightweight nginx + Node.js runtime (scales cleanly to zero on Cloud Run free tier)
 # Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Auth API (127.0.0.1:8787)
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.30-alpine AS runtime
 
 RUN apk add --no-cache nodejs && rm -f /etc/nginx/conf.d/default.conf
 

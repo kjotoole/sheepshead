@@ -7,8 +7,18 @@
 # pushes directly from the docker-container BuildKit builder to Artifact Registry
 # without loading the image into the local Docker daemon.
 steps:
+  - name: 'ghcr.io/google/osv-scanner:latest'
+    id: 'osv-scan'
+    waitFor: ['-']
+    args:
+      - 'scan'
+      - 'source'
+      - '--lockfile=/workspace/package-lock.json'
+      - '--config=/workspace/osv-scanner.toml'
+
   - name: 'gcr.io/cloud-builders/docker'
     id: 'setup-buildx'
+    waitFor: ['-']
     args:
       - 'buildx'
       - 'create'
@@ -21,6 +31,7 @@ steps:
 
   - name: 'gcr.io/cloud-builders/docker'
     id: 'build-and-push'
+    waitFor: ['osv-scan', 'setup-buildx']
     args:
       - 'buildx'
       - 'build'

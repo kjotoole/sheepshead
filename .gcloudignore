@@ -1,5 +1,5 @@
 # Keep Cloud Build source upload minimal; mirrors .dockerignore
-# Required files NOT ignored: deploy/, Dockerfile, package.json, package-lock.json,
+# Required files NOT ignored: deploy/, Dockerfile, package.json, package-lock.json, osv-scanner.toml,
 # app.json, tsconfig.json, tsconfig.server.json, src/ (minus tests), assets/, public/, server/*.mjs
 
 # Dependencies and build artifacts
@@ -34,11 +34,13 @@ android
 *.mobileprovision
 
 # Docs, tests, tooling, and non-runtime files
+.github
 docs
 e2e
 scripts
 server/__tests__
 src/engine/__tests__
+security-policy.json
 README.md
 AGENTS.md
 LICENSE

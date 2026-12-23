@@ -1,0 +1,499 @@
+// Pure ESM supply-chain and dependency security policy engine (zero external dependencies).
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UNSAFE_SPECIFIER_PATTERNS = [
+  { label: 'wildcard (*)', test: (spec) => spec === '*' || spec === '' },
+  { label: 'floating tag (latest)', test: (spec) => /^latest$/i.test(spec) },
+  { label: 'insecure http:// URL', test: (spec) => /^http:\/\//i.test(spec) },
+  { label: 'git dependency', test: (spec) => /^(git(\+https?|\+ssh|\+file)?:|github:|gitlab:|bitbucket:)/i.test(spec) },
+  { label: 'local file:/link: path', test: (spec) => /^(file:|link:|portal:)/i.test(spec) },
+  { label: 'raw tarball URL', test: (spec) => /^https?:\/\/.+\.(tgz|tar\.gz)(\?.*)?$/i.test(spec) },
+];
+
+/**
+ * Validate YYYY-MM-DD and ensure it represents a real calendar date.
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !ISO_DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/**
+ * Returns true iff expiresOn is a valid YYYY-MM-DD date on or after todayIso.
+ * @param {unknown} expiresOn
+ * @param {string} todayIso
+ * @returns {boolean}
+ */
+export function isExceptionActive(expiresOn, todayIso) {
+  if (!isValidIsoDate(expiresOn) || !isValidIsoDate(todayIso)) return false;
+  return expiresOn >= todayIso;
+}
+
+/**
+ * Parse [[IgnoredVulns]] entries from osv-scanner.toml.
+ * Supports unquoted TOML local dates (2027-06-30) and quoted strings.
+ * @param {string} tomlText
+ * @returns {Array<{ id: string, ignoreUntil: string | null, reason: string }>}
+ */
+export function parseOsvToml(tomlText) {
+  if (!tomlText) return [];
+  const entries = [];
+  let current = null;
+
+  for (const rawLine of tomlText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+
+    if (line === '[[IgnoredVulns]]') {
+      if (current) entries.push(current);
+      current = { id: '', ignoreUntil: null, reason: '' };
+      continue;
+    }
+
+    if (line.startsWith('[')) {
+      if (current) entries.push(current);
+      current = null;
+      continue;
+    }
+
+    if (!current) continue;
+
+    const match = /^([A-Za-z0-9_]+)\s*=\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const [, key, rawValue] = match;
+    const stripped = stripTomlComment(rawValue).trim();
+    const unquoted = unquoteTomlString(stripped);
+
+    if (key === 'id') {
+      current.id = unquoted;
+    } else if (key === 'ignoreUntil') {
+      current.ignoreUntil = unquoted || null;
+    } else if (key === 'reason') {
+      current.reason = unquoted;
+    }
+  }
+
+  if (current) entries.push(current);
+  return entries.filter((e) => e.id);
+}
+
+function stripTomlComment(value) {
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\' && quote === '"') {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#') {
+      return value.slice(0, i);
+    }
+  }
+  return value;
+}
+
+function unquoteTomlString(value) {
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+/**
+ * Extract unique locked package records from an npm lockfile v2/v3 JSON object.
+ * @param {object} lockJson
+ * @returns {Array<{ name: string, version: string, dev: boolean, resolved: string, integrity: string, license: string, deprecated: string, hasInstallScript: boolean, lockPath: string, link: boolean }>}
+ */
+export function extractLockfilePackages(lockJson) {
+  const packages = lockJson && typeof lockJson.packages === 'object' ? lockJson.packages : {};
+  const result = [];
+  for (const [lockPath, meta] of Object.entries(packages)) {
+    if (!lockPath || !meta || typeof meta !== 'object') continue;
+    if (meta.link) continue;
+    const parts = lockPath.split('node_modules/');
+    const name = meta.name || parts[parts.length - 1];
+    result.push({
+      name,
+      version: meta.version || '',
+      dev: Boolean(meta.dev),
+      resolved: meta.resolved || '',
+      integrity: meta.integrity || '',
+      license: typeof meta.license === 'string' ? meta.license.trim() : '',
+      deprecated: typeof meta.deprecated === 'string' ? meta.deprecated : '',
+      hasInstallScript: Boolean(meta.hasInstallScript),
+      lockPath,
+      link: Boolean(meta.link),
+    });
+  }
+  return result;
+}
+
+/**
+ * Deduplicate packages by name@version for API batch queries (preferring prod over dev if both exist).
+ * @param {Array<{ name: string, version: string, dev: boolean }>} packages
+ */
+export function deduplicatePackages(packages) {
+  const map = new Map();
+  for (const pkg of packages) {
+    if (!pkg.name || !pkg.version) continue;
+    const key = `${pkg.name}@${pkg.version}`;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, { name: pkg.name, version: pkg.version, dev: pkg.dev });
+    } else if (existing.dev && !pkg.dev) {
+      existing.dev = false;
+    }
+  }
+  return [...map.values()];
+}
+
+/**
+ * Split a top-level SPDX expression on `OR` outside parentheses.
+ * @param {string} expr
+ * @returns {string[]}
+ */
+function splitTopLevelOr(expr) {
+  let trimmed = expr.trim();
+  while (trimmed.startsWith('(') && trimmed.endsWith(')') && isBalancedOuterParens(trimmed)) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  const branches = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && /^\s+OR\s+/i.test(trimmed.slice(i))) {
+      const m = /^\s+OR\s+/i.exec(trimmed.slice(i));
+      branches.push(trimmed.slice(start, i).trim());
+      i += m[0].length - 1;
+      start = i + 1;
+    }
+  }
+  branches.push(trimmed.slice(start).trim());
+  return branches.filter(Boolean);
+}
+
+function isBalancedOuterParens(str) {
+  let depth = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    if (str[i] === '(') depth += 1;
+    else if (str[i] === ')') depth -= 1;
+    if (depth === 0 && i < str.length - 1) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * Returns true if the given SPDX license expression is exclusively disallowed
+ * (every top-level OR branch references a disallowed license family prefix).
+ * @param {string} licenseExpr
+ * @param {string[]} disallowedPrefixes
+ * @returns {boolean}
+ */
+export function isLicenseDisallowed(licenseExpr, disallowedPrefixes) {
+  if (!licenseExpr || !Array.isArray(disallowedPrefixes) || disallowedPrefixes.length === 0) {
+    return false;
+  }
+  const branches = splitTopLevelOr(licenseExpr);
+  if (branches.length === 0) return false;
+
+  const branchDisallowed = (branch) => {
+    const tokens = branch.toUpperCase().replace(/[()]/g, ' ').split(/[\s+/]+/).filter(Boolean);
+    return disallowedPrefixes.some((prefix) => {
+      const upper = prefix.toUpperCase();
+      return tokens.some((tok) => tok === upper || tok.startsWith(`${upper}-`) || tok.startsWith(`${upper}V`));
+    });
+  };
+
+  return branches.every(branchDisallowed);
+}
+
+/**
+ * Evaluate package.json, package-lock.json, and optional installed lifecycle scripts
+ * against security-policy.json.
+ * @param {object} pkgJson
+ * @param {object} lockJson
+ * @param {object} policy
+ * @param {{ nodeModulesScripts?: Array<{ name: string, version: string, lockPath: string, dev: boolean, hooks: Record<string, string> }>, todayIso?: string }} [options]
+ */
+export function evaluateLockfilePolicy(pkgJson, lockJson, policy, options = {}) {
+  const todayIso = options.todayIso || new Date().toISOString().slice(0, 10);
+  const nodeModulesScripts = options.nodeModulesScripts || [];
+  const errors = [];
+  const warnings = [];
+  const allowedRegistries = Array.isArray(policy.allowedRegistries) ? policy.allowedRegistries : ['https://registry.npmjs.org/'];
+  const requireSha512 = policy.requireSha512Integrity !== false;
+  const allowInstallScripts = new Set(policy.allowInstallScripts || []);
+  const allowedDeprecated = Array.isArray(policy.allowedDeprecated) ? policy.allowedDeprecated : [];
+  const disallowedLicenses = Array.isArray(policy.disallowedLicenses) ? policy.disallowedLicenses : [];
+  const allowedLicenseExceptions = new Set(policy.allowedLicenseExceptions || []);
+
+  // 1. Direct dependency specifier hygiene in package.json
+  const sections = ['dependencies', 'devDependencies', 'optionalDependencies'];
+  let directCount = 0;
+  for (const section of sections) {
+    const deps = pkgJson?.[section];
+    if (!deps || typeof deps !== 'object') continue;
+    for (const [name, rawSpec] of Object.entries(deps)) {
+      directCount += 1;
+      const spec = String(rawSpec).trim();
+      for (const rule of UNSAFE_SPECIFIER_PATTERNS) {
+        if (rule.test(spec)) {
+          errors.push(`Direct dependency ${section}.${name} uses unsafe specifier "${spec}" (${rule.label}).`);
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Lockfile packages: registry, integrity, install scripts, deprecated, licenses
+  const locked = extractLockfilePackages(lockJson);
+  const seenInstallScriptKeys = new Set();
+  const seenDeprecatedKeys = new Set();
+  let deprecatedAllowedCount = 0;
+  let deprecatedBlockedCount = 0;
+  let licenseIssueCount = 0;
+  let registryIssueCount = 0;
+  let integrityIssueCount = 0;
+
+  for (const pkg of locked) {
+    // Registry allowlist
+    if (pkg.resolved && !allowedRegistries.some((prefix) => pkg.resolved.startsWith(prefix))) {
+      registryIssueCount += 1;
+      errors.push(`Disallowed registry URL for ${pkg.name}@${pkg.version}: ${pkg.resolved}`);
+    }
+
+    // Integrity check
+    if (requireSha512) {
+      if (!pkg.integrity || !pkg.integrity.startsWith('sha512-')) {
+        integrityIssueCount += 1;
+        errors.push(`Missing or non-sha512 integrity hash for ${pkg.name}@${pkg.version} (${pkg.lockPath}).`);
+      }
+    }
+
+    // Install lifecycle scripts from lockfile metadata
+    if (pkg.hasInstallScript && !allowInstallScripts.has(pkg.name)) {
+      const key = `${pkg.name}@${pkg.version}`;
+      if (!seenInstallScriptKeys.has(key)) {
+        seenInstallScriptKeys.add(key);
+        errors.push(`Unexpected install script in lockfile for ${key} (${pkg.dev ? 'dev' : 'prod'}).`);
+      }
+    }
+
+    // Deprecated / EOL package gate
+    if (pkg.deprecated) {
+      const key = `${pkg.name}@${pkg.version}`;
+      if (!seenDeprecatedKeys.has(key)) {
+        seenDeprecatedKeys.add(key);
+        const match = allowedDeprecated.find((ex) => ex && ex.name === pkg.name);
+        if (!match) {
+          deprecatedBlockedCount += 1;
+          errors.push(`Deprecated package ${key} (${pkg.dev ? 'dev' : 'prod'}): ${pkg.deprecated}`);
+        } else if (match.devOnly && !pkg.dev) {
+          deprecatedBlockedCount += 1;
+          errors.push(`Deprecated package ${key} is allowlisted as devOnly, but resolved as a production dependency.`);
+        } else if (!isExceptionActive(match.expiresOn, todayIso)) {
+          deprecatedBlockedCount += 1;
+          errors.push(`Deprecated package exception for ${key} expired on ${match.expiresOn || 'invalid date'} (today: ${todayIso}).`);
+        } else {
+          deprecatedAllowedCount += 1;
+          warnings.push(`Allowed deprecated ${pkg.dev ? 'dev' : 'prod'} dependency ${key} (expires ${match.expiresOn}): ${match.reason}`);
+        }
+      }
+    }
+
+    // License compliance
+    if (!allowedLicenseExceptions.has(pkg.name)) {
+      if (!pkg.license) {
+        licenseIssueCount += 1;
+        errors.push(`Missing SPDX license field for ${pkg.name}@${pkg.version} (${pkg.lockPath}).`);
+      } else if (isLicenseDisallowed(pkg.license, disallowedLicenses)) {
+        licenseIssueCount += 1;
+        errors.push(`Disallowed license "${pkg.license}" for ${pkg.name}@${pkg.version} (${pkg.lockPath}).`);
+      }
+    }
+  }
+
+  // 3. Installed node_modules lifecycle scripts (preinstall / install / postinstall)
+  for (const entry of nodeModulesScripts) {
+    if (allowInstallScripts.has(entry.name)) continue;
+    const hooks = Object.keys(entry.hooks || {});
+    if (hooks.length === 0) continue;
+    const key = `${entry.name}@${entry.version}`;
+    if (!seenInstallScriptKeys.has(key)) {
+      seenInstallScriptKeys.add(key);
+      errors.push(`Unexpected install lifecycle script (${hooks.join(', ')}) in node_modules for ${key} (${entry.dev ? 'dev' : 'prod'}).`);
+    }
+  }
+
+  return {
+    errors,
+    warnings,
+    stats: {
+      directDependencies: directCount,
+      lockedPackages: locked.length,
+      installScriptViolations: seenInstallScriptKeys.size,
+      deprecatedAllowed: deprecatedAllowedCount,
+      deprecatedBlocked: deprecatedBlockedCount,
+      licenseIssues: licenseIssueCount,
+      registryIssues: registryIssueCount,
+      integrityIssues: integrityIssueCount,
+    },
+  };
+}
+
+/**
+ * Evaluate Dockerfile for supply-chain hygiene (`npm ci --ignore-scripts` and non-EOL base images).
+ * @param {string} dockerfileText
+ * @param {object} policy
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function evaluateDockerfilePolicy(dockerfileText, policy = {}) {
+  const errors = [];
+  const warnings = [];
+  const eolPatterns = Array.isArray(policy.eolDockerBasePatterns) ? policy.eolDockerBasePatterns : [];
+
+  const lines = dockerfileText.split(/\r?\n/);
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const trimmed = lines[idx].trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (/^FROM\s+/i.test(trimmed)) {
+      const imageRef = trimmed.split(/\s+/)[1] || '';
+      for (const pattern of eolPatterns) {
+        if (imageRef.includes(pattern)) {
+          errors.push(`Dockerfile line ${idx + 1} uses EOL base image "${imageRef}" (matched "${pattern}").`);
+        }
+      }
+    }
+
+    if (/^RUN\b/i.test(trimmed) && /\bnpm\s+ci\b/i.test(trimmed) && !/--ignore-scripts\b/.test(trimmed)) {
+      errors.push(`Dockerfile line ${idx + 1} runs "npm ci" without "--ignore-scripts".`);
+    }
+  }
+
+  return { errors, warnings };
+}
+
+/**
+ * Evaluate OSV findings against osv-scanner.toml [[IgnoredVulns]] entries.
+ * OpenSSF Malicious Packages (`MAL-*`) advisories are NEVER ignorable.
+ * @param {Array<{ name: string, version: string, dev: boolean, vulnIds: string[] }>} osvItems
+ * @param {Array<{ id: string, ignoreUntil: string | null, reason: string }>} ignoredVulns
+ * @param {string} todayIso
+ */
+export function evaluateOsvFindings(osvItems, ignoredVulns = [], todayIso = new Date().toISOString().slice(0, 10)) {
+  const ignoreMap = new Map();
+  for (const entry of ignoredVulns) {
+    if (entry && entry.id) ignoreMap.set(entry.id, entry);
+  }
+
+  const active = [];
+  const malware = [];
+  const ignored = [];
+  const expiredIgnores = [];
+
+  for (const item of osvItems) {
+    for (const vulnId of item.vulnIds || []) {
+      const isMalware = vulnId.startsWith('MAL-');
+      if (isMalware) {
+        malware.push({ ...item, vulnId });
+        continue;
+      }
+      const rule = ignoreMap.get(vulnId);
+      if (!rule) {
+        active.push({ ...item, vulnId });
+      } else if (rule.ignoreUntil && !isExceptionActive(rule.ignoreUntil, todayIso)) {
+        expiredIgnores.push({ ...item, vulnId, ignoreUntil: rule.ignoreUntil, reason: rule.reason });
+      } else {
+        ignored.push({ ...item, vulnId, ignoreUntil: rule.ignoreUntil, reason: rule.reason });
+      }
+    }
+  }
+
+  return { active, malware, ignored, expiredIgnores };
+}
+
+/**
+ * Query https://api.osv.dev/v1/querybatch for locked npm packages, then fetch
+ * concise details for matched vulnerability / malware IDs.
+ * @param {Array<{ name: string, version: string, dev: boolean }>} packages
+ * @param {typeof fetch} [fetchImpl]
+ */
+export async function queryOsvBatch(packages, fetchImpl = fetch) {
+  const deduped = deduplicatePackages(packages);
+  const findings = [];
+  const chunkSize = 500;
+
+  for (let i = 0; i < deduped.length; i += chunkSize) {
+    const chunk = deduped.slice(i, i + chunkSize);
+    const res = await fetchImpl('https://api.osv.dev/v1/querybatch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        queries: chunk.map((pkg) => ({
+          version: pkg.version,
+          package: { name: pkg.name, ecosystem: 'npm' },
+        })),
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`OSV batch API returned HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    const results = Array.isArray(data?.results) ? data.results : [];
+    for (let j = 0; j < results.length; j += 1) {
+      const vulns = results[j]?.vulns;
+      if (Array.isArray(vulns) && vulns.length > 0) {
+        findings.push({
+          ...chunk[j],
+          vulnIds: vulns.map((v) => v.id).filter(Boolean),
+        });
+      }
+    }
+  }
+
+  const uniqueIds = [...new Set(findings.flatMap((f) => f.vulnIds))];
+  const details = {};
+  for (const id of uniqueIds) {
+    try {
+      const res = await fetchImpl(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`);
+      if (!res.ok) continue;
+      const vuln = await res.json();
+      const fixed = (vuln.affected || []).flatMap((a) =>
+        (a.ranges || []).flatMap((r) =>
+          (r.events || []).filter((e) => e.fixed).map((e) => `${a.package?.name}@${e.fixed}`)
+        )
+      );
+      details[id] = {
+        id,
+        severity: vuln.database_specific?.severity || 'UNKNOWN',
+        summary: vuln.summary || '',
+        fixed: [...new Set(fixed)],
+      };
+    } catch {
+      // Non-fatal metadata enrichment failure; ID itself is still reported.
+    }
+  }
+
+  return { checkedCount: deduped.length, findings, details };
+}

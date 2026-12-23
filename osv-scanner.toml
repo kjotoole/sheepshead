@@ -1,0 +1,13 @@
+# Google OSV-Scanner configuration (https://google.github.io/osv-scanner/configuration/)
+# Queries GHSA, NVD/CVE, npm advisories, and OpenSSF Malicious Packages (MAL-*).
+#
+# All known vulnerabilities are currently resolved via targeted `overrides` in
+# package.json, so no [[IgnoredVulns]] entries are active.
+#
+# To temporarily suppress an unpatchable non-malware advisory, add a time-boxed
+# entry below (note: MAL-* advisories are NEVER ignored by scripts/security-check.mjs):
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-06-30
+# reason = "Why the risk is temporarily accepted and when upstream fix is expected."

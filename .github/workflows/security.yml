@@ -1,0 +1,50 @@
+name: Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly Monday 13:00 UTC check catches newly disclosed CVEs & OpenSSF MAL-* advisories
+    - cron: '0 13 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run security policy unit tests
+        run: npm run test:security
+
+      - name: Run full dependency and supply-chain security checks
+        run: npm run security:check
+
+  osv-scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan lockfile with Google OSV-Scanner (CVEs + OpenSSF MAL-*)
+        run: >
+          docker run --rm
+          -v "${{ github.workspace }}:/workspace:ro"
+          ghcr.io/google/osv-scanner:latest
+          scan source
+          --lockfile=/workspace/package-lock.json
+          --config=/workspace/osv-scanner.toml

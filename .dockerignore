@@ -30,11 +30,14 @@ android
 *.mobileprovision
 
 # Docs, tests, tooling, and non-runtime files
+.github
 docs
 e2e
 scripts
 server/__tests__
 src/engine/__tests__
+osv-scanner.toml
+security-policy.json
 README.md
 AGENTS.md
 LICENSE
