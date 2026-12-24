@@ -202,3 +202,29 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
   ```bash
   gcloud run services delete the-sheepshead-fold --project=your-gcp-project-id --region us-central1
   ```
+
+## Publishing to Google Play Store (Android AAB via EAS)
+
+The backend (`server/`, Firestore persistence, OAuth secret exchange, and Secret Manager secrets) remains hosted on Cloud Run. The Android `.aab` produced by **EAS Build** bundles only the client-side React Native / Expo app and connects to the hosted Cloud Run API using public `EXPO_PUBLIC_*` values configured in `eas.json` (never secrets).
+
+- **Android package ID**: `dev.otoole.sheepshead` (configured in `app.json`)
+- **Digital Asset Links**: Served live at `/.well-known/assetlinks.json` (`public/.well-known/assetlinks.json`, allowed before the dotfile deny rule in `deploy/nginx.conf.template`)
+
+### Release Steps
+
+1. Sign in to Expo from your local terminal:
+   ```bash
+   npx eas-cli@latest login
+   ```
+2. Configure the Android upload keystore in EAS from your local signing archive (kept strictly outside the repository, e.g., `%USERPROFILE%\.sheepshead-signing\certificates.zip`):
+   ```bash
+   npx eas-cli@latest credentials --platform android
+   ```
+3. Build the signed production Android App Bundle (`.aab`):
+   ```bash
+   npx eas-cli@latest build --platform android --profile production
+   ```
+4. Upload the first `.aab` manually in **Google Play Console** (required by Google Play for new apps). For subsequent releases, submit automatically to the internal track:
+   ```bash
+   npx eas-cli@latest submit --platform android --profile production
+   ```
