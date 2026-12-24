@@ -246,7 +246,11 @@ export default function ProfileScreen() {
         />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.container}>
           {/* Status / Error Banners */}
           {authError ? (

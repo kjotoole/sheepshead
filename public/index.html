@@ -34,19 +34,27 @@
     <style id="expo-reset">
       html,
       body {
+        width: 100%;
         height: 100%;
         height: 100dvh;
+        overflow: hidden;
         background-color: #262421;
         color: #ffffff;
         overscroll-behavior: none;
         -webkit-tap-highlight-color: transparent;
       }
       body {
-        overflow: hidden;
+        position: fixed;
+        inset: 0;
         margin: 0;
         touch-action: manipulation;
         user-select: none;
         -webkit-user-select: none;
+      }
+      *,
+      *::before,
+      *::after {
+        overscroll-behavior: none;
       }
       input,
       textarea {
@@ -55,8 +63,10 @@
       }
       #root {
         display: flex;
+        width: 100%;
         height: 100%;
         flex: 1;
+        overflow: hidden;
       }
       [role='button'],
       [role='tab'],

@@ -904,6 +904,21 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const playerCount = gs?.rules.playerCount ?? 5;
   const handSlotCount = Math.max(handSlots.length, playerCount === 5 ? 6 : 10);
+  const hasReclaimBanner = Boolean(room?.seats[viewerSeat]?.canReclaim);
+  const hasDcBanner = Boolean(
+    room?.seats.some(
+      (s) =>
+        !s.isYou &&
+        s.seatType === 'remote-human' &&
+        s.connectionStatus === 'disconnected' &&
+        typeof s.disconnectDeadlineAt === 'number',
+    ),
+  );
+  const extraChromeHeight =
+    (reactOpen ? 38 : 0) +
+    (connStatus === 'reconnecting' ? 36 : 0) +
+    (hasReclaimBanner ? 36 : 0) +
+    (hasDcBanner ? 36 : 0);
   const layout = useMemo(
     () =>
       computeTableLayout({
@@ -915,8 +930,18 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         handSlotCount,
         opponentCount: opponentSeats.length,
         showCoachSlot: false,
+        extraChromeHeight,
       }),
-    [width, height, insets.top, insets.bottom, playerCount, handSlotCount, opponentSeats.length],
+    [
+      width,
+      height,
+      insets.top,
+      insets.bottom,
+      playerCount,
+      handSlotCount,
+      opponentSeats.length,
+      extraChromeHeight,
+    ],
   );
   const {
     isMobile,
@@ -1094,7 +1119,15 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   })();
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={[
+        styles.safe,
+        Platform.OS === 'web'
+          ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
+          : null,
+      ]}
+      edges={['top', 'bottom']}
+    >
       {/* Top Bar — mirrors Play vs. Bots */}
       <View testID="play-top-bar" style={[styles.topBar, isMobile && styles.topBarMobile]}>
         <View style={[styles.topLeft, isMobile && styles.topLeftMobile]}>
@@ -1256,7 +1289,18 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
       {reactOpen && (
         <View style={styles.reactBar}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.reactScroll}>
+          <ScrollView
+            horizontal
+            bounces={false}
+            overScrollMode="never"
+            showsHorizontalScrollIndicator={false}
+            style={
+              Platform.OS === 'web'
+                ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
+                : undefined
+            }
+            contentContainerStyle={styles.reactScroll}
+          >
             {ONLINE_REACTIONS.map((rx) => (
               <Pressable
                 key={rx.id}
@@ -1272,15 +1316,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       )}
 
       {/* Full Tournament Felt Arena — matches Play vs. Bots */}
-      <ScrollView
-        style={styles.arenaScrollView}
-        contentContainerStyle={[
+      <View
+        testID="play-arena"
+        style={[
           styles.arena,
           isShort && styles.arenaShort,
           isMobile && styles.arenaMobile,
         ]}
-        bounces={false}
-        showsVerticalScrollIndicator={false}
       >
         {/* Opponents Row */}
         <View style={[styles.opponentsRow, isMobile && styles.opponentsRowMobile]}>
@@ -1677,7 +1719,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             isWide={isWide}
           />
         )}
-      </ScrollView>
+      </View>
 
       {/* Hand-Over Result Modal (shared with Play vs. Bots; waits for final trick replay!) */}
       <HandResultModal
@@ -1926,17 +1968,17 @@ const styles = StyleSheet.create({
   },
   reactEmoji: { fontSize: 14 },
   reactLabel: { color: THEME.textPrimary, fontSize: 11.5, fontWeight: '700' },
-  arenaScrollView: {
-    flex: 1,
-    backgroundColor: THEME.bgFelt,
-  },
   arena: {
-    flexGrow: 1,
+    flex: 1,
     position: 'relative',
     backgroundColor: THEME.bgFelt,
     justifyContent: 'space-between',
     paddingTop: 8,
     paddingBottom: 8,
+    overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
+      : {}),
   },
   arenaShort: { paddingTop: 5, paddingBottom: 5 },
   arenaMobile: { paddingTop: 3, paddingBottom: 3 },

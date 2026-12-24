@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -261,8 +262,15 @@ export default function TrainingScreen() {
       {/* Lesson Stepper Pills */}
       <ScrollView
         horizontal
+        bounces={false}
+        overScrollMode="never"
         showsHorizontalScrollIndicator={false}
-        style={styles.stepperScroll}
+        style={[
+          styles.stepperScroll,
+          Platform.OS === 'web'
+            ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
+            : null,
+        ]}
         contentContainerStyle={styles.stepperRow}
       >
         {LESSONS.map((item, idx) => {
@@ -294,7 +302,11 @@ export default function TrainingScreen() {
         })}
       </ScrollView>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.container}>
           {/* Coach Intro Speech Bubble */}
           <View style={styles.coachIntroRow}>
@@ -353,7 +365,17 @@ export default function TrainingScreen() {
             {lesson.id === 'trump-order' && (
               <View style={styles.trumpStripWrap}>
                 <Text style={styles.stripLabel}>All 14 Trumps (Highest Left → Lowest Right):</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <ScrollView
+                  horizontal
+                  bounces={false}
+                  overScrollMode="never"
+                  showsHorizontalScrollIndicator={false}
+                  style={
+                    Platform.OS === 'web'
+                      ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
+                      : undefined
+                  }
+                >
                   <View style={styles.stripRow}>
                     {trumpStripCards.map((c) => (
                       <SvgCard

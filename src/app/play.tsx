@@ -5,7 +5,6 @@ import {
   LayoutChangeEvent,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -2042,7 +2041,15 @@ function PlayTable({
   }, [isLandscapeShort, activeBanterId, isBanterExpanded, isBanterBubbleHovered, activeBanter]);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+    <SafeAreaView
+      style={[
+        styles.safe,
+        Platform.OS === 'web'
+          ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
+          : null,
+      ]}
+      edges={['top', 'bottom']}
+    >
       {/* Top Navigation & Table HUD Bar */}
       <View
         testID="play-top-bar"
@@ -2252,15 +2259,13 @@ function PlayTable({
       )}
 
       {/* Main Tournament Green Felt Arena */}
-      <ScrollView
-        style={styles.arenaScrollView}
-        contentContainerStyle={[
+      <View
+        testID="play-arena"
+        style={[
           styles.arena,
           isShort && styles.arenaShort,
           isMobile && styles.arenaMobile,
         ]}
-        bounces={false}
-        showsVerticalScrollIndicator={false}
       >
         {/* Opponents Row (clockwise from viewerSeat) */}
         <View
@@ -2836,7 +2841,7 @@ function PlayTable({
             isWide={isWide}
           />
         )}
-      </ScrollView>
+      </View>
 
       {/* End-of-Hand Scoring + Coach Game Review Modal */}
       <HandResultModal
@@ -3131,17 +3136,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  arenaScrollView: {
-    flex: 1,
-    backgroundColor: THEME.bgFelt,
-  },
   arena: {
-    flexGrow: 1,
+    flex: 1,
     position: 'relative',
     backgroundColor: THEME.bgFelt,
     justifyContent: 'space-between',
     paddingTop: 8,
     paddingBottom: 8,
+    overflow: 'hidden',
+    ...(Platform.OS === 'web'
+      ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
+      : {}),
   },
   arenaShort: {
     paddingTop: 5,

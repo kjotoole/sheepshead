@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatCardShort, SUIT_NAMES } from '../../engine/cards';
 import {
   formatSubjectVerb,
@@ -295,7 +295,14 @@ export const TableActionDock = React.memo(function TableActionDock({
     return (
       <ScrollView
         horizontal
+        bounces={false}
+        overScrollMode="never"
         showsHorizontalScrollIndicator={false}
+        style={
+          Platform.OS === 'web'
+            ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
+            : undefined
+        }
         contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
       >
         {callOptions.map((opt) => (

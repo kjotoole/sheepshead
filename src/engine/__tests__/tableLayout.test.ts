@@ -230,3 +230,61 @@ test('shouldYieldTrailingReplayFrame yields immediately only on final frame at v
     true,
   );
 });
+
+test('computeTableLayout keeps feltOvalFixedHeight and nonTrickFeltMinHeight within mobileAvailableForFelt across phone sizes', () => {
+  const widths = [360, 384, 412];
+  const heights = [640, 670, 680, 700, 720, 735, 760, 780, 810, 846, 915];
+  const playerCounts: (3 | 5)[] = [5, 3];
+  const coachStates = [true, false];
+
+  for (const width of widths) {
+    for (const height of heights) {
+      for (const playerCount of playerCounts) {
+        for (const showCoachSlot of coachStates) {
+          const layout = computeTableLayout({
+            width,
+            height,
+            insetTop: 0,
+            insetBottom: 0,
+            playerCount,
+            handSlotCount: playerCount === 5 ? 6 : 10,
+            opponentCount: playerCount - 1,
+            showCoachSlot,
+          });
+          assert.ok(
+            layout.feltOvalFixedHeight <= layout.mobileAvailableForFelt,
+            `Overflow at ${width}x${height} ${playerCount}P coach=${showCoachSlot}: feltOvalFixedHeight=${layout.feltOvalFixedHeight} > mobileAvailableForFelt=${layout.mobileAvailableForFelt}`,
+          );
+          assert.ok(
+            layout.nonTrickFeltMinHeight <= layout.mobileAvailableForFelt,
+            `Non-trick overflow at ${width}x${height} ${playerCount}P coach=${showCoachSlot}: nonTrickFeltMinHeight=${layout.nonTrickFeltMinHeight} > mobileAvailableForFelt=${layout.mobileAvailableForFelt}`,
+          );
+        }
+      }
+    }
+  }
+
+  const base = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+  });
+  const withBanners = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+    extraChromeHeight: 74,
+  });
+  assert.equal(withBanners.mobileAvailableForFelt, base.mobileAvailableForFelt - 74);
+  assert.ok(withBanners.feltOvalFixedHeight <= withBanners.mobileAvailableForFelt);
+});

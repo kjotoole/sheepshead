@@ -263,4 +263,104 @@ test.describe('Visual & layout verification matrix', () => {
       await expect(modal).toHaveCount(0);
     }
   });
+
+  test('playing area is locked against vertical drag and overflow on S23 Ultra, small phones, and 1280x700 desktop', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const assertArenaLockedAndNoDragShift = async (label: string) => {
+      const arena = page.getByTestId('play-arena');
+      const felt = page.getByTestId('play-felt-oval');
+      const hand = page.getByTestId('play-hand-fan');
+      await expect(arena).toBeVisible();
+      await expect(felt).toBeVisible();
+      await expect(hand).toBeVisible();
+
+      const metrics = await arena.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          overflowY: cs.overflowY,
+          touchAction: cs.touchAction,
+          overscrollY: cs.overscrollBehaviorY,
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+          docScrollHeight: document.documentElement.scrollHeight,
+          innerHeight: window.innerHeight,
+        };
+      });
+      expect(metrics.overflowY, `${label}: arena overflowY`).toBe('hidden');
+      expect(metrics.touchAction, `${label}: arena touchAction`).toBe('none');
+      expect(metrics.overscrollY, `${label}: arena overscrollBehaviorY`).toBe('none');
+      expect(
+        metrics.scrollHeight,
+        `${label}: arena scrollHeight=${metrics.scrollHeight} > clientHeight=${metrics.clientHeight}`,
+      ).toBeLessThanOrEqual(metrics.clientHeight + 1);
+      expect(
+        metrics.docScrollHeight,
+        `${label}: doc scrollHeight=${metrics.docScrollHeight} > innerHeight=${metrics.innerHeight}`,
+      ).toBeLessThanOrEqual(metrics.innerHeight + 1);
+
+      const feltBefore = await felt.boundingBox();
+      const handBefore = await hand.boundingBox();
+      expect(feltBefore && handBefore).toBeTruthy();
+
+      const cx = feltBefore!.x + feltBefore!.width / 2;
+      const cy = feltBefore!.y + feltBefore!.height / 2;
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx, cy - 80, { steps: 6 });
+      await page.mouse.move(cx, cy + 80, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(80);
+
+      const feltAfter = await felt.boundingBox();
+      const handAfter = await hand.boundingBox();
+      expect(Math.abs(feltAfter!.y - feltBefore!.y), `${label}: felt shifted on drag`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(handAfter!.y - handBefore!.y), `${label}: hand shifted on drag`).toBeLessThanOrEqual(0.5);
+
+      await assertHandNotBottomClipped(page);
+    };
+
+    const matrix: { playerCount: 5 | 3; coachMode: 'coach' | 'challenge'; width: number; height: number }[] = [
+      { playerCount: 5, coachMode: 'coach', width: 384, height: 720 },
+      { playerCount: 5, coachMode: 'coach', width: 412, height: 720 },
+      { playerCount: 5, coachMode: 'coach', width: 384, height: 735 },
+      { playerCount: 5, coachMode: 'coach', width: 412, height: 735 },
+      { playerCount: 5, coachMode: 'coach', width: 360, height: 640 },
+      { playerCount: 5, coachMode: 'coach', width: 1280, height: 700 },
+      { playerCount: 5, coachMode: 'challenge', width: 384, height: 720 },
+      { playerCount: 3, coachMode: 'coach', width: 412, height: 735 },
+      { playerCount: 3, coachMode: 'challenge', width: 360, height: 640 },
+    ];
+
+    for (const cfg of matrix) {
+      await page.setViewportSize({ width: cfg.width, height: cfg.height });
+      await setQuickModeBeforePlay(page, {
+        playerCount: cfg.playerCount,
+        coachMode: cfg.coachMode,
+      });
+      await page.goto(
+        `/play?mode=solo-bots&fresh=1&nonce=lock-${cfg.playerCount}-${cfg.coachMode}-${cfg.width}x${cfg.height}`,
+      );
+      await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+      await assertArenaLockedAndNoDragShift(
+        `${cfg.playerCount}P ${cfg.coachMode} ${cfg.width}x${cfg.height} (initial)`,
+      );
+
+      if (cfg.width < 600) {
+        await startAutoSimMobile(page);
+      } else {
+        await startAutoSimDesktop(page);
+      }
+      await expect
+        .poll(
+          async () => ((await page.getByTestId('play-felt-oval').textContent()) || '').toUpperCase(),
+          { timeout: 20_000, intervals: [100] },
+        )
+        .toMatch(/TRICK\s+1\//);
+      await assertArenaLockedAndNoDragShift(
+        `${cfg.playerCount}P ${cfg.coachMode} ${cfg.width}x${cfg.height} (trick)`,
+      );
+    }
+  });
 });

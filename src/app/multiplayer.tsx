@@ -152,7 +152,11 @@ export default function MultiplayerScreen() {
         <View style={{ width: 64 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.container}>
           {activeMatch && activeSummary && (
             <View style={styles.resumeBanner}>

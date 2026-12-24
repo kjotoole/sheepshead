@@ -37,7 +37,11 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
             <Text style={styles.title}>Sheepshead Quick Reference</Text>
             <ChessButton title="Done" onPress={onClose} size="sm" variant="primary" />
           </View>
-          <ScrollView contentContainerStyle={styles.content}>
+          <ScrollView
+            bounces={false}
+            overScrollMode="never"
+            contentContainerStyle={styles.content}
+          >
             <Text style={styles.sectionTitle}>
               {colorMode === '2-color' ? '1. 2-Color Classic Suit Key' : '1. 4-Color Suit Key'}
             </Text>
@@ -62,7 +66,18 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
                 ? 'All Queens, all Jacks, and all Diamonds are ALWAYS trump — never fail!'
                 : 'All Queens, all Jacks, and all Diamonds (blue) are ALWAYS trump — never fail!'}
             </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.cardStrip}>
+            <ScrollView
+              horizontal
+              bounces={false}
+              overScrollMode="never"
+              showsHorizontalScrollIndicator={false}
+              style={[
+                styles.cardStrip,
+                Platform.OS === 'web'
+                  ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
+                  : null,
+              ]}
+            >
               <View style={styles.cardRow}>
                 {TRUMP_CARDS.map((card) => (
                   <SvgCard

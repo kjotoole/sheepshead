@@ -97,7 +97,11 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.heroWrap}>
           {/* Chess.com-style Top Header Bar */}
           <View style={styles.topBar}>

@@ -239,7 +239,11 @@ export default function OnlineRoomLobbyScreen() {
         <View style={{ width: 64 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.container}>
           {(!authHydrated || loading) && !derivedError ? (
             <View style={styles.card}>

@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -179,7 +180,11 @@ export default function SettingsScreen() {
         ))}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView
+        bounces={false}
+        overScrollMode="never"
+        contentContainerStyle={styles.scroll}
+      >
         <View style={styles.container}>
           {/* TAB 1: HERITAGE BOT ROSTER & HUMAN PROFILE */}
           {activeTab === 'cpu' && (
@@ -709,7 +714,14 @@ export default function SettingsScreen() {
 
                     <ScrollView
                       horizontal
+                      bounces={false}
+                      overScrollMode="never"
                       showsHorizontalScrollIndicator={false}
+                      style={
+                        Platform.OS === 'web'
+                          ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
+                          : undefined
+                      }
                       contentContainerStyle={styles.deckPreviewRow}
                     >
                       {PREVIEW_CARDS.map((card) => (
