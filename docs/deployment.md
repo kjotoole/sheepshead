@@ -189,6 +189,7 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
   - `GET /` → HTML with title `The Sheepshead Fold`, `Cache-Control: no-cache`, and CSP/HSTS/`X-Frame-Options: DENY`/`X-Content-Type-Options: nosniff` headers
   - `GET /play`, `/profile`, `/auth/callback`, `/multiplayer`, `/join`, `/room` → `200` HTML (SPA fallback check)
   - `GET /manifest.json` → `200` JSON containing `"The Sheepshead Fold"`
+  - `GET /.well-known/assetlinks.json` → `200` `application/json` containing `"dev.otoole.sheepshead"` and the Play signing SHA-256 fingerprint
   - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`
   - `GET /api/auth/config` → `200` `{"ok":true,"oauthConfigured":true,"storageBackend":"firestore"}`
   - `GET /api/auth/session` → `200` `{"authenticated":false}`

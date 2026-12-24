@@ -53,7 +53,7 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
      - Authorized JavaScript origins: `http://localhost:8081` (dev) and your Cloud Run/custom domain (prod).
      - Authorized redirect URIs: `http://localhost:8081/auth/callback` and `https://<your-domain>/auth/callback`.
    - **Android / iOS Client IDs** (for native EAS dev builds):
-     - Package name: `com.sheepsheadfold.app` (with upload & Play App Signing SHA-1 fingerprints).
+     - Package name: `dev.otoole.sheepshead` (with upload & Play App Signing SHA-1 fingerprints).
      - Bundle ID: `com.sheepsheadfold.app`.
 2. **Configure Google Play Games Services** (optional, for Play linking):
    - Enable **Google Play Game Services API** in your linked GCP project.

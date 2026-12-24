@@ -13,7 +13,22 @@
       "bundleIdentifier": "com.sheepsheadfold.app"
     },
     "android": {
-      "package": "com.sheepsheadfold.app",
+      "package": "dev.otoole.sheepshead",
+      "versionCode": 1,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "your-service.example.run.app",
+              "pathPrefix": "/"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#243B20",
         "foregroundImage": "./assets/android-icon-foreground.png",

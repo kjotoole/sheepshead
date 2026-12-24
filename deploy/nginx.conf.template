@@ -56,6 +56,14 @@ server {
     proxy_cache_bypass 1;
   }
 
+  # Digital Asset Links for Android App Links / Trusted Web Activity (must precede dotfile deny)
+  location = /.well-known/assetlinks.json {
+    include /etc/nginx/snippets/security-headers.conf;
+    default_type application/json;
+    add_header Cache-Control "public, max-age=3600" always;
+    try_files $uri =404;
+  }
+
   # Block hidden files (e.g. .env, .git)
   location ~ /\. {
     deny all;

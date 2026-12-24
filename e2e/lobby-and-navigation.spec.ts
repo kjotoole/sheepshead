@@ -107,5 +107,20 @@ test.describe('Lobby, navigation & API health', () => {
     });
     expect(authSession.status).toBe(200);
     expect(typeof authSession.body?.authenticated).toBe('boolean');
+
+    const assetLinks = await page.evaluate(async () => {
+      const r = await fetch('/.well-known/assetlinks.json');
+      return {
+        status: r.status,
+        contentType: r.headers.get('content-type') || '',
+        body: await r.json().catch(() => null),
+      };
+    });
+    expect(assetLinks.status).toBe(200);
+    expect(assetLinks.contentType).toContain('application/json');
+    expect(assetLinks.body?.[0]?.target?.package_name).toBe('dev.otoole.sheepshead');
+    expect(assetLinks.body?.[0]?.target?.sha256_cert_fingerprints).toContain(
+      '00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00',
+    );
   });
 });
