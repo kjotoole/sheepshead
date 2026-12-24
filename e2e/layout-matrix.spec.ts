@@ -192,4 +192,75 @@ test.describe('Visual & layout verification matrix', () => {
     await assertNoHorizontalOverflow(page);
     await assertHandNotBottomClipped(page);
   });
+
+  test('mobile 384x735 and 360x640: hand result modal fits on one screen without scrolling', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    for (const vp of [
+      { width: 384, height: 735 },
+      { width: 360, height: 640 },
+    ]) {
+      await page.setViewportSize(vp);
+      await setQuickModeBeforePlay(page, { playerCount: 5, coachMode: 'challenge' });
+      await page.goto(`/play?mode=solo-bots&fresh=1&nonce=modal-${vp.width}x${vp.height}`);
+      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+
+      const menuBtn = page.getByRole('button', { name: /Open table menu/i });
+      await expect(menuBtn).toBeVisible();
+      await menuBtn.click();
+      await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+
+      const fastBtn = page.getByRole('button', { name: /Fast/i });
+      if (await fastBtn.isVisible().catch(() => false)) {
+        await fastBtn.click();
+      }
+
+      const autoSimRow = page.getByRole('button', { name: /Live AI Auto-Sim/i });
+      await expect(autoSimRow).toBeVisible();
+      await autoSimRow.click();
+
+      const modal = page.getByTestId('hand-result-modal');
+      await expect(modal).toBeVisible({ timeout: 40_000 });
+
+      const modalBox = await modal.boundingBox();
+      expect(modalBox, 'hand-result-modal boundingBox should exist').not.toBeNull();
+      const innerHeight = await page.evaluate(() => window.innerHeight);
+      expect(modalBox!.y).toBeGreaterThanOrEqual(-1);
+      expect(
+        modalBox!.y + modalBox!.height,
+        `Modal bottom exceeds viewport at ${vp.width}x${vp.height}: ${Math.round(modalBox!.y + modalBox!.height)} > ${innerHeight}`,
+      ).toBeLessThanOrEqual(innerHeight + 2);
+
+      const footer = page.getByTestId('hand-result-footer');
+      await expect(footer).toBeVisible();
+      const footerBox = await footer.boundingBox();
+      expect(footerBox, 'hand-result-footer boundingBox should exist').not.toBeNull();
+      expect(footerBox!.y + footerBox!.height).toBeLessThanOrEqual(innerHeight + 2);
+
+      const nextHandBtn = footer.getByRole('button', { name: /Deal Next Hand|Deal Doubler Hand/i });
+      await expect(nextHandBtn).toBeVisible();
+      const nextHandBox = await nextHandBtn.boundingBox();
+      expect(nextHandBox).not.toBeNull();
+      expect(nextHandBox!.y + nextHandBox!.height).toBeLessThanOrEqual(innerHeight + 2);
+
+      const leaveBtn = footer.getByRole('button', { name: /Leave Table/i });
+      await expect(leaveBtn).toBeVisible();
+      const leaveBox = await leaveBtn.boundingBox();
+      expect(leaveBox).not.toBeNull();
+      expect(leaveBox!.y + leaveBox!.height).toBeLessThanOrEqual(innerHeight + 2);
+
+      const scrollMetrics = await page.getByTestId('hand-result-scroll').evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      }));
+      expect(
+        scrollMetrics.scrollHeight,
+        `hand-result-scroll required scrolling at ${vp.width}x${vp.height}: scrollHeight=${scrollMetrics.scrollHeight} > clientHeight=${scrollMetrics.clientHeight}`,
+      ).toBeLessThanOrEqual(scrollMetrics.clientHeight + 2);
+
+      await nextHandBtn.click();
+      await expect(modal).toHaveCount(0);
+    }
+  });
 });

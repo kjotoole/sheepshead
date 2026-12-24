@@ -34,7 +34,7 @@
   - `deckStyles.ts`: `DECK_STYLES` (`classic`, `heritage`, `modern`, `jumbo`).
 - **Game UI (`src/components/game/`)**:
   - `AdviceBanner.tsx` (exports `CoachPanel` and alias `AdviceBanner`; supports `hideAvatar` on mobile so full-width text wraps cleanly and allows 2-line post-move review comments inside the fixed `coachSlot`).
-  - `HandResultModal.tsx` (end-of-hand score breakdown + move-by-move Coach Review with clickable trick inspection, inline partner suspicion pills, + Leave Table action)
+  - `HandResultModal.tsx` (end-of-hand score breakdown + move-by-move Coach Review with clickable trick inspection, inline partner suspicion pills, pinned non-scrolling action footer with side-by-side secondary actions, and compact mobile summary sizing so single-screen advancement requires no scrolling on phones)
   - `ReviewTrickInspector.tsx` (inline Coach Review trick replay showing play order, prior-play table state, Reasonable Suspicion partner tells, decision-time hand/legal plays, and trick stepper)
   - `LastTrickModal.tsx` (previous completed trick inspector: lead/winner summary, ordered plays, card points, and safe role/suspect badges)
   - `LeaveMatchModal.tsx` (in-table exit modal: Keep Playing, Save & Go to Lobby, or two-step Abandon/End Match confirmation)

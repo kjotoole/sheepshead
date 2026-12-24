@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../../engine/bots';
 import { buildTrickReviewSnapshot } from '../../engine/coachReview';
 import { isSecondPerson, pluralize } from '../../engine/grammar';
@@ -61,6 +70,10 @@ export const HandResultModal = React.memo(function HandResultModal({
 }: HandResultModalProps) {
   const [tab, setTab] = useState<'summary' | 'review'>('summary');
   const [inspectedTrickNumber, setInspectedTrickNumber] = useState<number | null>(null);
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const isCompact = height < 820 || width < 600;
+  const isVeryCompact = height < 700;
   const result = state.lastHandResult;
 
   useEffect(() => {
@@ -93,6 +106,12 @@ export const HandResultModal = React.memo(function HandResultModal({
         ? THEME.crimson
         : THEME.gold;
 
+  const padTop = isCompact ? Math.max(8, insets.top + 4) : 14;
+  const padBottom = isCompact ? Math.max(8, insets.bottom + 4) : 14;
+  const padHorizontal = isCompact ? 10 : 14;
+  const maxCardHeight = isCompact ? Math.max(320, height - padTop - padBottom) : '92%';
+  const hasSecondaryActions = Boolean(secondaryFooterAction || onRequestLeave);
+
   return (
     <Modal
       visible={visible}
@@ -106,14 +125,47 @@ export const HandResultModal = React.memo(function HandResultModal({
         onRequestLeave?.();
       }}
     >
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            paddingTop: padTop,
+            paddingBottom: padBottom,
+            paddingHorizontal: padHorizontal,
+          },
+        ]}
+      >
+        <View
+          testID="hand-result-modal"
+          style={[styles.card, { maxHeight: maxCardHeight }]}
+        >
           {/* Top Banner */}
-          <View style={[styles.banner, { borderBottomColor: headerAccent }]}>
-            <Text style={styles.kicker}>
+          <View
+            style={[
+              styles.banner,
+              isCompact && styles.bannerCompact,
+              isVeryCompact && styles.bannerVeryCompact,
+              { borderBottomColor: headerAccent },
+            ]}
+          >
+            <Text
+              style={[
+                styles.kicker,
+                isCompact && styles.kickerCompact,
+                isVeryCompact && styles.kickerVeryCompact,
+              ]}
+            >
               HAND #{state.handNumber} COMPLETE{kickerSuffix ? ` · ${kickerSuffix}` : ''}
             </Text>
-            <Text style={styles.title}>{title}</Text>
+            <Text
+              style={[
+                styles.title,
+                isCompact && styles.titleCompact,
+                isVeryCompact && styles.titleVeryCompact,
+              ]}
+            >
+              {title}
+            </Text>
             {ratingChange && ratingChange.delta !== 0 && afterTier ? (
               <>
                 <View style={styles.ratingRow}>
@@ -168,31 +220,76 @@ export const HandResultModal = React.memo(function HandResultModal({
             )}
           </View>
 
-          <ScrollView contentContainerStyle={styles.scrollContent}>
+          <ScrollView
+            testID="hand-result-scroll"
+            style={styles.scroll}
+            contentContainerStyle={[
+              styles.scrollContent,
+              isCompact && styles.scrollContentCompact,
+              isVeryCompact && styles.scrollContentVeryCompact,
+            ]}
+          >
             {tab === 'summary' ? (
               <>
                 {!result.isDoublerRedeal && !result.isLeaster && (
-                  <View style={styles.scoreSplit}>
+                  <View
+                    style={[
+                      styles.scoreSplit,
+                      isCompact && styles.scoreSplitCompact,
+                      isVeryCompact && styles.scoreSplitVeryCompact,
+                    ]}
+                  >
                     <View style={styles.splitBox}>
-                      <Text style={styles.splitLabel}>Picker Side</Text>
-                      <Text style={styles.splitValue}>{result.pickerPoints} pts</Text>
-                      <Text style={styles.splitSub}>
+                      <Text style={[styles.splitLabel, isCompact && styles.splitLabelCompact]}>
+                        Picker Side
+                      </Text>
+                      <Text
+                        style={[
+                          styles.splitValue,
+                          isCompact && styles.splitValueCompact,
+                          isVeryCompact && styles.splitValueVeryCompact,
+                        ]}
+                      >
+                        {result.pickerPoints} pts
+                      </Text>
+                      <Text style={[styles.splitSub, isCompact && styles.splitSubCompact]}>
                         {pluralize(result.pickerTricks, 'trick')} (incl. {result.buryPoints} buried)
                       </Text>
                     </View>
-                    <View style={styles.splitDivider} />
+                    <View
+                      style={[
+                        styles.splitDivider,
+                        isCompact && styles.splitDividerCompact,
+                        isVeryCompact && styles.splitDividerVeryCompact,
+                      ]}
+                    />
                     <View style={styles.splitBox}>
-                      <Text style={styles.splitLabel}>Defenders</Text>
-                      <Text style={styles.splitValue}>{result.defenderPoints} pts</Text>
-                      <Text style={styles.splitSub}>{pluralize(result.defenderTricks, 'trick')}</Text>
+                      <Text style={[styles.splitLabel, isCompact && styles.splitLabelCompact]}>
+                        Defenders
+                      </Text>
+                      <Text
+                        style={[
+                          styles.splitValue,
+                          isCompact && styles.splitValueCompact,
+                          isVeryCompact && styles.splitValueVeryCompact,
+                        ]}
+                      >
+                        {result.defenderPoints} pts
+                      </Text>
+                      <Text style={[styles.splitSub, isCompact && styles.splitSubCompact]}>
+                        {pluralize(result.defenderTricks, 'trick')}
+                      </Text>
                     </View>
                   </View>
                 )}
 
                 {/* Chess.com Accuracy Preview Card */}
                 {reviewSummary && reviewSummary.entries.length > 0 && (
-                  <Pressable onPress={() => setTab('review')} style={styles.accuracyPreview}>
-                    <PlayerAvatar avatarId="coach" size={38} />
+                  <Pressable
+                    onPress={() => setTab('review')}
+                    style={[styles.accuracyPreview, isCompact && styles.accuracyPreviewCompact]}
+                  >
+                    <PlayerAvatar avatarId="coach" size={isCompact ? 32 : 38} />
                     <View style={styles.accuracyInfo}>
                       <View style={styles.accuracyTop}>
                         <Text style={styles.accuracyTitle}>Hand Accuracy</Text>
@@ -213,8 +310,20 @@ export const HandResultModal = React.memo(function HandResultModal({
 
                 {/* Revealed Bury / Blind */}
                 {(state.buried.length > 0 || (result.isLeaster && state.blind.length > 0)) && (
-                  <View style={styles.burySection}>
-                    <Text style={styles.sectionLabel}>
+                  <View
+                    style={[
+                      styles.burySection,
+                      isCompact && styles.burySectionCompact,
+                      isVeryCompact && styles.burySectionVeryCompact,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sectionLabel,
+                        isCompact && styles.sectionLabelCompact,
+                        isVeryCompact && styles.sectionLabelVeryCompact,
+                      ]}
+                    >
                       {result.isLeaster
                         ? `Blind Cards (${pluralize(result.buryPoints, 'pt')} to the last trick winner)`
                         : state.pickerSeat !== null && isSecondPerson(state.players[state.pickerSeat]?.name)
@@ -228,7 +337,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                           card={c}
                           deckStyle={deckStyle}
                           colorMode={colorMode}
-                          width={58}
+                          width={isVeryCompact ? 40 : isCompact ? 46 : 58}
                           showTrumpBadge
                           showPointBadge={showPointBadges}
                         />
@@ -237,20 +346,36 @@ export const HandResultModal = React.memo(function HandResultModal({
                   </View>
                 )}
 
-                <View style={styles.reasonsBox}>
+                <View
+                  style={[
+                    styles.reasonsBox,
+                    isCompact && styles.reasonsBoxCompact,
+                    isVeryCompact && styles.reasonsBoxVeryCompact,
+                  ]}
+                >
                   {result.reasons.map((r, i) => (
                     <SuitText
                       key={i}
                       text={`• ${r}`}
                       colorMode={colorMode}
-                      style={styles.reasonText}
+                      style={[
+                        styles.reasonText,
+                        isCompact && styles.reasonTextCompact,
+                        isVeryCompact && styles.reasonTextVeryCompact,
+                      ]}
                     />
                   ))}
                 </View>
 
                 {/* Scoreboard */}
                 <View style={styles.table}>
-                  <View style={styles.tableHeader}>
+                  <View
+                    style={[
+                      styles.tableHeader,
+                      isCompact && styles.tableHeaderCompact,
+                      isVeryCompact && styles.tableHeaderVeryCompact,
+                    ]}
+                  >
                     <Text style={[styles.th, { flex: 2.3 }]}>Player</Text>
                     <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>Role</Text>
                     <Text style={[styles.th, { flex: 0.8, textAlign: 'right' }]}>Hand</Text>
@@ -275,11 +400,16 @@ export const HandResultModal = React.memo(function HandResultModal({
                         key={p.seat}
                         style={[
                           styles.tableRow,
+                          isCompact && styles.tableRowCompact,
+                          isVeryCompact && styles.tableRowVeryCompact,
                           p.seat === viewerSeat && styles.tableRowHighlight,
                         ]}
                       >
                         <View style={[styles.playerCell, { flex: 2.3 }]}>
-                          <PlayerAvatar avatarId={getPlayerAvatarId(p)} size={24} />
+                          <PlayerAvatar
+                            avatarId={getPlayerAvatarId(p)}
+                            size={isVeryCompact ? 18 : isCompact ? 20 : 24}
+                          />
                           <Text
                             style={[styles.td, { fontWeight: p.isHuman ? '800' : '600' }]}
                             numberOfLines={1}
@@ -527,6 +657,16 @@ export const HandResultModal = React.memo(function HandResultModal({
                 })()
             )}
 
+          </ScrollView>
+
+          <View
+            testID="hand-result-footer"
+            style={[
+              styles.footer,
+              isCompact && styles.footerCompact,
+              isVeryCompact && styles.footerVeryCompact,
+            ]}
+          >
             <ChessButton
               title={
                 primaryActionTitle ??
@@ -535,29 +675,37 @@ export const HandResultModal = React.memo(function HandResultModal({
               onPress={onNextHand}
               variant={primaryActionVariant}
               disabled={primaryActionDisabled}
-              size="lg"
-              style={{ marginTop: 6 }}
+              size={isCompact ? 'md' : 'lg'}
             />
-            {secondaryFooterAction ? (
-              <ChessButton
-                title={secondaryFooterAction.title}
-                onPress={secondaryFooterAction.onPress}
-                disabled={secondaryFooterAction.disabled}
-                variant="secondary"
-                size="md"
-                style={{ marginTop: 8 }}
-              />
+            {hasSecondaryActions ? (
+              <View
+                style={[
+                  styles.footerSecondaryRow,
+                  isVeryCompact && styles.footerSecondaryRowVeryCompact,
+                ]}
+              >
+                {secondaryFooterAction ? (
+                  <ChessButton
+                    title={secondaryFooterAction.title}
+                    onPress={secondaryFooterAction.onPress}
+                    disabled={secondaryFooterAction.disabled}
+                    variant="secondary"
+                    size="sm"
+                    style={styles.footerSecondaryBtn}
+                  />
+                ) : null}
+                {onRequestLeave ? (
+                  <ChessButton
+                    title="Leave Table"
+                    onPress={onRequestLeave}
+                    variant="secondary"
+                    size="sm"
+                    style={styles.footerSecondaryBtn}
+                  />
+                ) : null}
+              </View>
             ) : null}
-            {onRequestLeave ? (
-              <ChessButton
-                title="Leave Table"
-                onPress={onRequestLeave}
-                variant="secondary"
-                size="md"
-                style={{ marginTop: 8 }}
-              />
-            ) : null}
-          </ScrollView>
+          </View>
         </View>
       </View>
     </Modal>
@@ -575,7 +723,7 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 560,
-    maxHeight: '90%',
+    maxHeight: '92%',
     backgroundColor: THEME.bgCard,
     borderRadius: 16,
     borderWidth: 1.5,
@@ -583,6 +731,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   banner: {
+    flexShrink: 0,
     backgroundColor: THEME.bgInset,
     paddingTop: 14,
     paddingHorizontal: 18,
@@ -590,11 +739,27 @@ const styles = StyleSheet.create({
     borderBottomWidth: 3,
     alignItems: 'center',
   },
+  bannerCompact: {
+    paddingTop: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+  },
+  bannerVeryCompact: {
+    paddingTop: 7,
+    paddingHorizontal: 12,
+    paddingBottom: 6,
+  },
   kicker: {
     color: THEME.textMuted,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 1.1,
+  },
+  kickerCompact: {
+    fontSize: 10,
+  },
+  kickerVeryCompact: {
+    fontSize: 9.5,
   },
   title: {
     color: THEME.textPrimary,
@@ -602,6 +767,12 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     textAlign: 'center',
     marginTop: 2,
+  },
+  titleCompact: {
+    fontSize: 19,
+  },
+  titleVeryCompact: {
+    fontSize: 17,
   },
   ratingRow: {
     flexDirection: 'row',
@@ -668,8 +839,46 @@ const styles = StyleSheet.create({
   tabTextActive: {
     color: '#FFFFFF',
   },
+  scroll: {
+    flexShrink: 1,
+  },
   scrollContent: {
     padding: 16,
+  },
+  scrollContentCompact: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  scrollContentVeryCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  footer: {
+    flexShrink: 0,
+    backgroundColor: THEME.bgInset,
+    borderTopWidth: 1,
+    borderTopColor: THEME.borderSubtle,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  footerCompact: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  footerVeryCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  footerSecondaryRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
+  footerSecondaryRowVeryCompact: {
+    marginTop: 5,
+  },
+  footerSecondaryBtn: {
+    flex: 1,
   },
   scoreSplit: {
     flexDirection: 'row',
@@ -681,6 +890,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.borderSubtle,
   },
+  scoreSplitCompact: {
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginBottom: 8,
+  },
+  scoreSplitVeryCompact: {
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    marginBottom: 6,
+  },
   splitBox: {
     flex: 1,
     alignItems: 'center',
@@ -690,10 +909,19 @@ const styles = StyleSheet.create({
     height: 44,
     backgroundColor: THEME.borderSubtle,
   },
+  splitDividerCompact: {
+    height: 34,
+  },
+  splitDividerVeryCompact: {
+    height: 30,
+  },
   splitLabel: {
     color: THEME.textSecondary,
     fontSize: 12,
     fontWeight: '700',
+  },
+  splitLabelCompact: {
+    fontSize: 11,
   },
   splitValue: {
     color: THEME.gold,
@@ -701,10 +929,19 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     marginTop: 2,
   },
+  splitValueCompact: {
+    fontSize: 19,
+  },
+  splitValueVeryCompact: {
+    fontSize: 17,
+  },
   splitSub: {
     color: THEME.textMuted,
     fontSize: 11,
     marginTop: 2,
+  },
+  splitSubCompact: {
+    fontSize: 10.5,
   },
   accuracyPreview: {
     flexDirection: 'row',
@@ -716,6 +953,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 10,
     marginBottom: 12,
+  },
+  accuracyPreviewCompact: {
+    padding: 8,
+    marginBottom: 8,
   },
   accuracyInfo: {
     flex: 1,
@@ -757,11 +998,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
+  burySectionCompact: {
+    marginBottom: 8,
+  },
+  burySectionVeryCompact: {
+    marginBottom: 6,
+  },
   sectionLabel: {
     color: THEME.textSecondary,
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 8,
+  },
+  sectionLabelCompact: {
+    fontSize: 11,
+    marginBottom: 5,
+  },
+  sectionLabelVeryCompact: {
+    marginBottom: 4,
   },
   buryCards: {
     flexDirection: 'row',
@@ -774,17 +1028,35 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     gap: 4,
   },
+  reasonsBoxCompact: {
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    marginBottom: 8,
+  },
+  reasonsBoxVeryCompact: {
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    marginBottom: 6,
+  },
   reasonText: {
     color: THEME.textSecondary,
     fontSize: 12,
     lineHeight: 17,
+  },
+  reasonTextCompact: {
+    fontSize: 11.5,
+    lineHeight: 15.5,
+  },
+  reasonTextVeryCompact: {
+    fontSize: 11,
+    lineHeight: 14.5,
   },
   table: {
     borderWidth: 1,
     borderColor: THEME.borderStrong,
     borderRadius: 10,
     overflow: 'hidden',
-    marginBottom: 14,
+    marginBottom: 0,
     backgroundColor: THEME.bgInset,
   },
   tableHeader: {
@@ -792,6 +1064,12 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.bgCardElevated,
     paddingHorizontal: 10,
     paddingVertical: 7,
+  },
+  tableHeaderCompact: {
+    paddingVertical: 5,
+  },
+  tableHeaderVeryCompact: {
+    paddingVertical: 4,
   },
   th: {
     color: THEME.textMuted,
@@ -806,6 +1084,12 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderTopWidth: 1,
     borderTopColor: THEME.borderSubtle,
+  },
+  tableRowCompact: {
+    paddingVertical: 5,
+  },
+  tableRowVeryCompact: {
+    paddingVertical: 3.5,
   },
   tableRowHighlight: {
     backgroundColor: 'rgba(129, 182, 76, 0.1)',
