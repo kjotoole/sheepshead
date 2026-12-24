@@ -663,6 +663,7 @@ export interface OnlineReplayFrame {
   winnerSeat: number | null;
   trickPoints: number;
   activeSeat: number | null;
+  partnerRevealed: boolean;
   logText?: string;
   logEmphasis?: 'normal' | 'highlight' | 'warn';
   durationMs: number;
@@ -674,6 +675,40 @@ export interface OnlineReplayBaseState {
   plays: PlayedCard[];
   phase: string;
   winnerSeat: number | null;
+  partnerRevealed?: boolean;
+}
+
+export function buildOnlineDisplayGameState(
+  state: SanitizedOnlineGameState,
+  replayFrame: OnlineReplayFrame | null,
+  viewerSeat: number,
+): SanitizedOnlineGameState {
+  if (!replayFrame) return state;
+  const isPreContract = replayFrame.phase === 'picking';
+  const isPreCall =
+    isPreContract || replayFrame.phase === 'burying' || replayFrame.phase === 'calling';
+  const partnerRevealed = isPreCall ? false : Boolean(replayFrame.partnerRevealed);
+  const canSeePartnerNow =
+    !isPreCall && (partnerRevealed || state.partnerSeat === viewerSeat);
+  const partnerSeat = canSeePartnerNow ? state.partnerSeat : null;
+  const completedTricks = state.completedTricks.filter(
+    (t) => t.number < replayFrame.trickNumber,
+  );
+  return {
+    ...state,
+    phase: replayFrame.phase,
+    turnSeat: replayFrame.activeSeat ?? state.turnSeat,
+    pickerSeat: isPreContract ? null : state.pickerSeat,
+    partnerSeat,
+    partnerRevealed,
+    goingAlone: isPreCall ? false : state.goingAlone,
+    isLeaster: isPreContract ? false : state.isLeaster,
+    calledCard: isPreCall ? null : state.calledCard,
+    calledPartnerCardId: isPreCall ? null : state.calledPartnerCardId,
+    crackedBySeat: isPreCall ? null : state.crackedBySeat,
+    recracked: isPreCall ? false : state.recracked,
+    completedTricks,
+  };
 }
 
 export function buildOnlineReplayFrames(
@@ -696,6 +731,7 @@ export function buildOnlineReplayFrames(
         : 'playing';
   let curWinner: number | null = base.winnerSeat;
   let curPoints = curPlays.reduce((sum, p) => sum + (p.card?.points ?? 0), 0);
+  let curPartnerRevealed = opts?.isFreshHandStart ? false : Boolean(base.partnerRevealed);
   let insertedPreBotBeat = false;
   let lastFrameWasTrickOver = curPhase === 'trick-over';
 
@@ -707,6 +743,7 @@ export function buildOnlineReplayFrames(
       winnerSeat: null,
       trickPoints: 0,
       activeSeat: null,
+      partnerRevealed: false,
       logText: 'Dealing new hand…',
       logEmphasis: 'normal',
       durationMs: 500,
@@ -740,9 +777,14 @@ export function buildOnlineReplayFrames(
           winnerSeat: null,
           trickPoints: curPoints,
           activeSeat: ev.seat,
+          partnerRevealed: curPartnerRevealed,
           durationMs: preDelay,
         });
         insertedPreBotBeat = true;
+      }
+
+      if (ev.partnerRevealed) {
+        curPartnerRevealed = true;
       }
 
       if (!curPlays.some((p) => p.seat === ev.seat && p.card.id === ev.card!.id)) {
@@ -773,6 +815,7 @@ export function buildOnlineReplayFrames(
           winnerSeat: curWinner,
           trickPoints: ev.trickPoints ?? curPoints,
           activeSeat: ev.seat,
+          partnerRevealed: curPartnerRevealed,
           logText: ev.logText,
           logEmphasis: ev.logEmphasis,
           durationMs: isTrickOver ? ONLINE_TRICK_PAUSE_MS : ONLINE_BOT_DELAY_MS,
@@ -793,11 +836,15 @@ export function buildOnlineReplayFrames(
           winnerSeat: curWinner,
           trickPoints: curPoints,
           activeSeat: null,
+          partnerRevealed: curPartnerRevealed,
           logText: ev.logText,
           logEmphasis: ev.logEmphasis,
           durationMs: lastFrameWasTrickOver ? 120 : ONLINE_TRICK_PAUSE_MS,
           sound: 'sweep',
         });
+      }
+      if (ev.partnerRevealed) {
+        curPartnerRevealed = true;
       }
       curTrickNum = (ev.trickNumber ?? curTrickNum) + 1;
       curPlays = [];
@@ -806,6 +853,10 @@ export function buildOnlineReplayFrames(
       curPoints = 0;
       lastFrameWasTrickOver = false;
       continue;
+    }
+
+    if (ev.partnerRevealed) {
+      curPartnerRevealed = true;
     }
 
     if (!isSelf && ev.delayMs > 0) {
@@ -823,6 +874,7 @@ export function buildOnlineReplayFrames(
         winnerSeat: curWinner,
         trickPoints: curPoints,
         activeSeat: ev.seat ?? null,
+        partnerRevealed: curPartnerRevealed,
         logText: ev.logText,
         logEmphasis: ev.logEmphasis,
         durationMs: ev.delayMs,

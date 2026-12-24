@@ -4,6 +4,7 @@ import { createDefaultPlayers } from '../ai';
 import { getCard } from '../cards';
 import {
   buildInviteUrl,
+  buildOnlineDisplayGameState,
   buildOnlineReplayFrames,
   buildOnlineViewerPrivate,
   extractInviteFromInput,
@@ -803,6 +804,7 @@ test('buildOnlineReplayFrames builds exact replay frames across fresh deals, pla
     winnerSeat: null,
     trickPoints: 0,
     activeSeat: null,
+    partnerRevealed: false,
     logText: 'Dealing new hand…',
     logEmphasis: 'normal',
     durationMs: 500,
@@ -1223,4 +1225,196 @@ test('buildOnlineReplayFrames builds exact replay frames across fresh deals, pla
   assert.equal(seatlessPlayFrames.length, 1);
   assert.equal(seatlessPlayFrames[0].sound, 'select');
   assert.equal(seatlessPlayFrames[0].activeSeat, null);
+});
+
+test('buildOnlineReplayFrames tracks partnerRevealed strictly per frame without premature leaks', () => {
+  const queenClubs = getCard('Q-clubs');
+  const aceClubs = getCard('A-clubs');
+  const sevenClubs = getCard('7-clubs');
+
+  // 1. Multi-trick bot chain: Trick 2 (unrevealed) -> advance-trick -> Trick 3 lead -> Trick 3 Ace play (revealed)
+  const chainEvents: OnlineActionEvent[] = [
+    { seq: 1, handNumber: 1, phase: 'trick-over', type: 'play-card', seat: 1, card: queenClubs, trickNumber: 2, winnerSeat: 1, delayMs: ONLINE_BOT_DELAY_MS },
+    { seq: 2, handNumber: 1, phase: 'playing', type: 'advance-trick', trickNumber: 2, delayMs: ONLINE_TRICK_PAUSE_MS },
+    { seq: 3, handNumber: 1, phase: 'playing', type: 'play-card', seat: 1, card: sevenClubs, trickNumber: 3, delayMs: ONLINE_BOT_DELAY_MS },
+    { seq: 4, handNumber: 1, phase: 'playing', type: 'play-card', seat: 2, card: aceClubs, trickNumber: 3, partnerRevealed: true, delayMs: ONLINE_BOT_DELAY_MS },
+    { seq: 5, handNumber: 1, phase: 'playing', type: 'play-card', seat: 3, card: getCard('10-clubs'), trickNumber: 3, delayMs: ONLINE_BOT_DELAY_MS },
+  ];
+  const frames = buildOnlineReplayFrames(
+    chainEvents,
+    { trickNumber: 2, plays: [], phase: 'playing', winnerSeat: null, partnerRevealed: false },
+    0,
+  );
+  // Frame 0: pre-bot beat before Trick 2 play -> false
+  assert.equal(frames[0].partnerRevealed, false);
+  // Frame 1: Trick 2 final play -> false
+  assert.equal(frames[1].partnerRevealed, false);
+  // Frame 2: advance-trick sweep of Trick 2 -> false
+  assert.equal(frames[2].partnerRevealed, false);
+  // Frame 3: Trick 3 lead (before Ace) -> false
+  assert.equal(frames[3].partnerRevealed, false);
+  // Frame 4: Trick 3 Ace play -> true!
+  assert.equal(frames[4].partnerRevealed, true);
+  // Frame 5: Trick 3 play after Ace -> true!
+  assert.equal(frames[5].partnerRevealed, true);
+
+  // 2. Pre-bot beat immediately before a bot's Ace play stays partnerRevealed: false
+  const preBeatFrames = buildOnlineReplayFrames(
+    [
+      { seq: 1, handNumber: 1, phase: 'playing', type: 'play-card', seat: 2, card: aceClubs, trickNumber: 3, partnerRevealed: true, delayMs: ONLINE_BOT_DELAY_MS },
+    ],
+    { trickNumber: 3, plays: [{ seat: 1, card: sevenClubs }], phase: 'playing', winnerSeat: null, partnerRevealed: false },
+    0,
+  );
+  assert.equal(preBeatFrames.length, 2);
+  assert.equal(preBeatFrames[0].partnerRevealed, false);
+  assert.equal(preBeatFrames[1].partnerRevealed, true);
+
+  // 3. base.partnerRevealed: true preserves true; isFreshHandStart resets to false
+  const alreadyRevealedFrames = buildOnlineReplayFrames(
+    [{ seq: 1, handNumber: 1, phase: 'playing', type: 'play-card', seat: 1, card: sevenClubs, trickNumber: 4, delayMs: ONLINE_BOT_DELAY_MS }],
+    { trickNumber: 4, plays: [], phase: 'playing', winnerSeat: null, partnerRevealed: true },
+    0,
+  );
+  assert.equal(alreadyRevealedFrames[0].partnerRevealed, true);
+  assert.equal(alreadyRevealedFrames[1].partnerRevealed, true);
+
+  const freshHandFrames = buildOnlineReplayFrames(
+    [{ seq: 1, handNumber: 2, phase: 'picking', type: 'pass', seat: 1, delayMs: 300 }],
+    { trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null, partnerRevealed: true },
+    0,
+    { isFreshHandStart: true },
+  );
+  assert.equal(freshHandFrames[0].partnerRevealed, false);
+  assert.equal(freshHandFrames[1].partnerRevealed, false);
+
+  // 4. advance-trick carrying partnerRevealed: true (final trick -> hand-over) keeps sweep frame false, updates after
+  const finalSweepFrames = buildOnlineReplayFrames(
+    [
+      { seq: 1, handNumber: 1, phase: 'playing', type: 'advance-trick', trickNumber: 6, partnerRevealed: true, delayMs: ONLINE_TRICK_PAUSE_MS },
+      { seq: 2, handNumber: 1, phase: 'playing', type: 'pass', seat: 1, delayMs: 200 },
+    ],
+    { trickNumber: 6, plays: [{ seat: 0, card: queenClubs }], phase: 'trick-over', winnerSeat: 0, partnerRevealed: false },
+    0,
+  );
+  assert.equal(finalSweepFrames[0].partnerRevealed, false);
+  assert.equal(finalSweepFrames[1].partnerRevealed, true);
+
+  // 5. Self/delayMs=0 Ace play still updates partnerRevealed for subsequent frames
+  const selfRevealFrames = buildOnlineReplayFrames(
+    [
+      { seq: 1, handNumber: 1, phase: 'playing', type: 'play-card', seat: 0, card: aceClubs, trickNumber: 3, partnerRevealed: true, delayMs: 0 },
+      { seq: 2, handNumber: 1, phase: 'playing', type: 'play-card', seat: 1, card: sevenClubs, trickNumber: 3, delayMs: ONLINE_BOT_DELAY_MS },
+    ],
+    { trickNumber: 3, plays: [], phase: 'playing', winnerSeat: null, partnerRevealed: false },
+    0,
+  );
+  assert.equal(selfRevealFrames[0].partnerRevealed, true);
+
+  // 6. Non-play event carrying partnerRevealed: true propagates partnerRevealed: true
+  const nonPlayRevealFrames = buildOnlineReplayFrames(
+    [{ seq: 1, handNumber: 1, phase: 'playing', type: 'pass', seat: 1, partnerRevealed: true, delayMs: 200 }],
+    { trickNumber: 1, plays: [], phase: 'playing', winnerSeat: null, partnerRevealed: false },
+    0,
+  );
+  assert.equal(nonPlayRevealFrames[0].partnerRevealed, true);
+});
+
+test('buildOnlineDisplayGameState masks future partner reveal, contract, and completedTricks during replay', () => {
+  const baseState = makeDeterministicState();
+  const sanitized = sanitizeOnlineGameState(
+    {
+      ...baseState,
+      phase: 'hand-over',
+      pickerSeat: 0,
+      partnerSeat: 2,
+      partnerRevealed: true,
+      goingAlone: false,
+      isLeaster: false,
+      calledCard: { suit: 'clubs', rank: 'A', cardId: 'A-clubs' },
+      calledPartnerCardId: 'A-clubs',
+      crackedBySeat: 1,
+      recracked: true,
+      completedTricks: [
+        { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs', plays: [], winnerSeat: 0, points: 10 },
+        { number: 2, leadSeat: 0, leadEffectiveSuit: 'clubs', plays: [], winnerSeat: 2, points: 20 },
+      ],
+    },
+    3,
+  );
+
+  // 1. Returns exact reference when replayFrame is null
+  assert.equal(buildOnlineDisplayGameState(sanitized, null, 3), sanitized);
+
+  // 2. Defender & Picker see partnerSeat: null & partnerRevealed: false when frame is unrevealed
+  const unrevealedPlaying = {
+    trickNumber: 2,
+    plays: [],
+    phase: 'playing' as const,
+    winnerSeat: null,
+    trickPoints: 0,
+    activeSeat: 1,
+    partnerRevealed: false,
+    durationMs: 640,
+  };
+  const defView = buildOnlineDisplayGameState(sanitized, unrevealedPlaying, 3);
+  assert.equal(defView.partnerSeat, null);
+  assert.equal(defView.partnerRevealed, false);
+  assert.equal(defView.phase, 'playing');
+  assert.equal(defView.turnSeat, 1);
+  assert.deepEqual(defView.completedTricks.map((t) => t.number), [1]);
+  assert.equal(defView.pickerSeat, 0);
+  assert.equal(defView.calledPartnerCardId, 'A-clubs');
+  assert.equal(defView.crackedBySeat, 1);
+  assert.equal(defView.recracked, true);
+
+  const pickerView = buildOnlineDisplayGameState(sanitized, unrevealedPlaying, 0);
+  assert.equal(pickerView.partnerSeat, null);
+  assert.equal(pickerView.partnerRevealed, false);
+
+  // 3. Secret partner viewer still sees own partnerSeat during playing (with partnerRevealed: false)
+  const partnerView = buildOnlineDisplayGameState(sanitized, unrevealedPlaying, 2);
+  assert.equal(partnerView.partnerSeat, 2);
+  assert.equal(partnerView.partnerRevealed, false);
+
+  // 4. Revealed playing frame exposes partnerSeat & partnerRevealed: true
+  const revealedView = buildOnlineDisplayGameState(
+    sanitized,
+    { ...unrevealedPlaying, partnerRevealed: true, activeSeat: null },
+    3,
+  );
+  assert.equal(revealedView.partnerSeat, 2);
+  assert.equal(revealedView.partnerRevealed, true);
+  assert.equal(revealedView.turnSeat, sanitized.turnSeat);
+
+  // 5. Picking frame masks pickerSeat, partnerSeat, goingAlone, isLeaster, call & crack fields
+  const pickingView = buildOnlineDisplayGameState(
+    sanitized,
+    { ...unrevealedPlaying, phase: 'picking', trickNumber: 1, partnerRevealed: true },
+    2,
+  );
+  assert.equal(pickingView.pickerSeat, null);
+  assert.equal(pickingView.partnerSeat, null);
+  assert.equal(pickingView.partnerRevealed, false);
+  assert.equal(pickingView.goingAlone, false);
+  assert.equal(pickingView.isLeaster, false);
+  assert.equal(pickingView.calledCard, null);
+  assert.equal(pickingView.calledPartnerCardId, null);
+  assert.equal(pickingView.crackedBySeat, null);
+  assert.equal(pickingView.recracked, false);
+  assert.deepEqual(pickingView.completedTricks, []);
+
+  // 6. Calling frame keeps pickerSeat but masks call/partner/crack fields
+  const callingView = buildOnlineDisplayGameState(
+    sanitized,
+    { ...unrevealedPlaying, phase: 'calling', trickNumber: 1, partnerRevealed: true },
+    2,
+  );
+  assert.equal(callingView.pickerSeat, 0);
+  assert.equal(callingView.partnerSeat, null);
+  assert.equal(callingView.partnerRevealed, false);
+  assert.equal(callingView.calledCard, null);
+  assert.equal(callingView.calledPartnerCardId, null);
+  assert.equal(callingView.crackedBySeat, null);
+  assert.equal(callingView.recracked, false);
 });

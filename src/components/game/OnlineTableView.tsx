@@ -19,6 +19,7 @@ import { countPoints, sortHand } from '../../engine/cards';
 import { objectName } from '../../engine/grammar';
 import {
   buildInviteUrl,
+  buildOnlineDisplayGameState,
   buildOnlineReplayFrames,
   ClientOnlineAction,
   formatRoomCodeDisplay,
@@ -160,7 +161,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     plays: PlayedCard[];
     phase: string;
     winnerSeat: number | null;
-  }>({ trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null });
+    partnerRevealed: boolean;
+  }>({ trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null, partnerRevealed: false });
   const replayQueueRef = useRef<OnlineReplayFrame[]>([]);
   const replayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionBusyRef = useRef(false);
@@ -357,6 +359,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           plays: [],
           phase: 'picking',
           winnerSeat: null,
+          partnerRevealed: false,
         };
         stopReplay();
       }
@@ -384,7 +387,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       if (shouldReplayFreshInitial) {
         const frames = buildOnlineReplayFrames(
           events,
-          { trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null },
+          { trickNumber: 1, plays: [], phase: 'picking', winnerSeat: null, partnerRevealed: false },
           next.viewerSeat,
           { isFreshHandStart: true },
         );
@@ -427,6 +430,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         plays: gs.currentTrick.plays,
         phase: gs.phase,
         winnerSeat: gs.currentTrick.winnerSeat,
+        partnerRevealed: gs.partnerRevealed,
       };
 
       const soundKey = `${gs.handNumber}-${gs.phase}-${gs.completedTricks.length}-${gs.currentTrick.plays.length}`;
@@ -1012,6 +1016,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const isReplaying = replayFrame !== null;
   const displayPhase = replayFrame ? replayFrame.phase : gs.phase;
+  const displayState = buildOnlineDisplayGameState(gs, replayFrame, viewerSeat);
   const activeOptimistic =
     !replayFrame &&
     optimisticPlay &&
@@ -1063,16 +1068,21 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       ? Math.max(0, Math.ceil((room.turnDeadlineAt - serverNowEst) / 1000))
       : null;
 
-  const contractStatus = formatContractStatus(gs, { maskPicking: displayPhase === 'picking' });
-  const compactContractStatus = formatCompactContractStatus(gs, {
+  const contractStatus = formatContractStatus(displayState, { maskPicking: displayPhase === 'picking' });
+  const compactContractStatus = formatCompactContractStatus(displayState, {
     maskPicking: displayPhase === 'picking',
   });
 
-  const lastLog = replayFrame?.logText
-    ? { text: replayFrame.logText, emphasis: replayFrame.logEmphasis }
+  const lastLog = replayFrame
+    ? replayFrame.logText
+      ? { text: replayFrame.logText, emphasis: replayFrame.logEmphasis }
+      : null
     : gs.actionLog[gs.actionLog.length - 1];
-  const lastTrick = gs.completedTricks.length > 0 ? gs.completedTricks[gs.completedTricks.length - 1] : null;
-  const canToggleSuspects = canUsePartnerSuspects(gs, viewerSeat);
+  const lastTrick =
+    displayState.completedTricks.length > 0
+      ? displayState.completedTricks[displayState.completedTricks.length - 1]
+      : null;
+  const canToggleSuspects = canUsePartnerSuspects(displayState, viewerSeat);
   const suspectSet = new Set(suspectSeats);
   const isHost = viewerSeat === room.hostSeat;
   const mySeatSummary = room.seats[viewerSeat];
@@ -1342,7 +1352,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               <PlayerSeatBadge
                 key={seat}
                 player={p}
-                state={gs}
+                state={displayState}
                 viewerSeat={viewerSeat}
                 ultraCompact={isMobile}
                 slim={isLandscapeShort}
@@ -1356,7 +1366,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 canToggleSuspect={canToggleSuspects && seat !== viewerSeat}
                 onToggleSuspect={(targetSeat) => {
                   triggerLightHaptic();
-                  setSuspectSeats((prev) => togglePartnerSuspect(prev, gs, viewerSeat, targetSeat));
+                  setSuspectSeats((prev) => togglePartnerSuspect(prev, displayState, viewerSeat, targetSeat));
                 }}
               />
             );
@@ -1396,7 +1406,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               {/* Phase: Picking / Burying / Calling / Cracking (shared with Play vs. Bots) */}
               <FeltPhasePrompt
                 phase={displayPhase}
-                state={gs}
+                state={displayState}
                 deckStyle={settings.deckStyle}
                 colorMode={settings.deckColorMode}
                 trickCardWidth={trickCardWidth}
@@ -1455,7 +1465,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                       phase={displayPhase}
                       winnerSeat={currentWinningPlay?.seat ?? null}
                       players={gs.players}
-                      state={gs}
+                      state={displayState}
                       viewerSeat={viewerSeat}
                       viewerSuspectSeats={suspectSet}
                       deckStyle={settings.deckStyle}
@@ -1472,7 +1482,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                       onToggleSuspect={(targetSeat) => {
                         triggerLightHaptic();
                         setSuspectSeats((prev) =>
-                          togglePartnerSuspect(prev, gs, viewerSeat, targetSeat),
+                          togglePartnerSuspect(prev, displayState, viewerSeat, targetSeat),
                         );
                       }}
                       reduceMotion={reduceMotion}
@@ -1608,7 +1618,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           <View style={[styles.humanHeaderRow, (isVeryShort || isMobile) && styles.humanHeaderRowTight]}>
             <PlayerSeatBadge
               player={gs.players[viewerSeat]}
-              state={gs}
+              state={displayState}
               viewerSeat={viewerSeat}
               compact
               slim={isMobile || isVeryShort}
@@ -1812,7 +1822,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       <LastTrickModal
         visible={lastTrickVisible}
         trick={lastTrick}
-        state={gs}
+        state={displayState}
         viewerSeat={viewerSeat}
         viewerSuspectSeats={suspectSet}
         deckStyle={settings.deckStyle}
@@ -1821,7 +1831,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         showPointBadges={settings.showPointBadges}
         canToggleSuspects={canToggleSuspects}
         onToggleSuspect={(targetSeat) =>
-          setSuspectSeats((prev) => togglePartnerSuspect(prev, gs, viewerSeat, targetSeat))
+          setSuspectSeats((prev) => togglePartnerSuspect(prev, displayState, viewerSeat, targetSeat))
         }
         onClose={() => setLastTrickVisible(false)}
       />
