@@ -4,6 +4,9 @@
     "slug": "the-sheepshead-fold",
     "scheme": "sheepshead",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",

@@ -31,6 +31,9 @@ android
 
 # Docs, tests, tooling, and non-runtime files
 .github
+.eas
+.maestro
+.android-export-check
 docs
 e2e
 perf

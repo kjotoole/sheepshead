@@ -11,6 +11,16 @@
     "preview": {
       "distribution": "internal"
     },
+    "e2e-test": {
+      "withoutCredentials": true,
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_AUTH_API_URL": "https://your-service.example.run.app",
+        "EXPO_PUBLIC_GOOGLE_CLIENT_ID": "YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com"
+      }
+    },
     "production": {
       "autoIncrement": true,
       "android": {

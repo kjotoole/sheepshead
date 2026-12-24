@@ -34,6 +34,7 @@ yarn-error.*
 .env*.local
 .test-dist/
 .server-dist/
+.android-export-check/
 .auth-data/
 .stryker-tmp/
 reports/

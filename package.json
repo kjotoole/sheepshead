@@ -64,7 +64,14 @@
     "perf:api": "npm run build:server && node perf/api-load.perf.mjs",
     "perf:web": "node scripts/run-perf.mjs --suite=web",
     "perf:live": "node scripts/run-perf.mjs --suite=live",
-    "test:perf": "node --test perf/__tests__/*.test.mjs"
+    "test:perf": "node --test perf/__tests__/*.test.mjs",
+    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs",
+    "validate:android": "node scripts/validate-android.mjs",
+    "validate:aab": "node scripts/validate-aab.mjs",
+    "verify": "node scripts/verify-local.mjs",
+    "verify:full": "node scripts/verify-local.mjs --full",
+    "verify:live": "node scripts/verify-live.mjs",
+    "build:android:bundle": "expo export --platform android --output-dir .android-export-check"
   },
   "private": true,
   "overrides": {

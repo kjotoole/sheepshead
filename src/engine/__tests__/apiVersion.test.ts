@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  canonicalizeApiPath,
+  compareSemver,
+  CURRENT_API_VERSION,
+  evaluateClientCompatibility,
+  parseSemver,
+} from '../apiVersion';
+
+test('parseSemver parses valid semver strings and rejects invalid ones', () => {
+  assert.deepEqual(parseSemver('1.0.0'), [1, 0, 0]);
+  assert.deepEqual(parseSemver('v2.14.3'), [2, 14, 3]);
+  assert.deepEqual(parseSemver('1.2.3-beta.1+build.42'), [1, 2, 3]);
+  assert.equal(parseSemver('1.0'), null);
+  assert.equal(parseSemver('invalid'), null);
+  assert.equal(parseSemver(null), null);
+  assert.equal(parseSemver(''), null);
+});
+
+test('compareSemver compares semver strings accurately', () => {
+  assert.equal(compareSemver('1.0.0', '1.0.0'), 0);
+  assert.equal(compareSemver('1.0.0', '1.0.1'), -1);
+  assert.equal(compareSemver('1.2.0', '1.1.9'), 1);
+  assert.equal(compareSemver('2.0.0', '1.99.99'), 1);
+  assert.equal(compareSemver('1.0.0', 'bad'), 0);
+});
+
+test('canonicalizeApiPath handles versioned, legacy, and unsupported API paths', () => {
+  assert.deepEqual(canonicalizeApiPath('/api/v1/health'), {
+    canonicalPath: '/api/health',
+    requestedApiVersion: 1,
+    isVersioned: true,
+    unsupportedVersion: false,
+  });
+  assert.deepEqual(canonicalizeApiPath('/api/v1'), {
+    canonicalPath: '/api',
+    requestedApiVersion: 1,
+    isVersioned: true,
+    unsupportedVersion: false,
+  });
+  assert.deepEqual(canonicalizeApiPath('/api/rooms/mine'), {
+    canonicalPath: '/api/rooms/mine',
+    requestedApiVersion: CURRENT_API_VERSION,
+    isVersioned: false,
+    unsupportedVersion: false,
+  });
+  assert.deepEqual(canonicalizeApiPath('/api/v2/health'), {
+    canonicalPath: '/api/v2/health',
+    requestedApiVersion: 2,
+    isVersioned: true,
+    unsupportedVersion: true,
+  });
+  assert.deepEqual(canonicalizeApiPath('/api/v0/profile'), {
+    canonicalPath: '/api/v0/profile',
+    requestedApiVersion: 0,
+    isVersioned: true,
+    unsupportedVersion: true,
+  });
+});
+
+test('evaluateClientCompatibility handles legacy clients, 426 thresholds, and recommendations', () => {
+  assert.deepEqual(
+    evaluateClientCompatibility({
+      minSupportedApiVersion: 1,
+      minSupportedAppVersion: '1.2.0',
+      latestAppVersion: '1.3.0',
+    }),
+    { compatible: true, updateRequired: false, updateRecommended: false },
+  );
+
+  const oldApi = evaluateClientCompatibility({
+    clientApiVersion: 1,
+    clientAppVersion: '1.0.0',
+    minSupportedApiVersion: 2,
+    minSupportedAppVersion: '1.0.0',
+  });
+  assert.equal(oldApi.compatible, false);
+  assert.equal(oldApi.updateRequired, true);
+
+  const oldApp = evaluateClientCompatibility({
+    clientApiVersion: 1,
+    clientAppVersion: '1.0.0',
+    minSupportedApiVersion: 1,
+    minSupportedAppVersion: '1.2.0',
+    latestAppVersion: '1.3.0',
+  });
+  assert.equal(oldApp.compatible, false);
+  assert.equal(oldApp.updateRequired, true);
+
+  const rec = evaluateClientCompatibility({
+    clientApiVersion: 1,
+    clientAppVersion: '1.2.0',
+    minSupportedApiVersion: 1,
+    minSupportedAppVersion: '1.0.0',
+    latestAppVersion: '1.3.0',
+  });
+  assert.deepEqual(rec, {
+    compatible: true,
+    updateRequired: false,
+    updateRecommended: true,
+  });
+});

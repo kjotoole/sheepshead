@@ -1,0 +1,136 @@
+const baseUrl = (
+  process.argv[2] ||
+  process.env.LIVE_BASE_URL ||
+  'https://your-service.example.run.app'
+).replace(/\/+$/, '');
+
+const failures = [];
+
+function assertCheck(name, condition, detail = '') {
+  if (condition) {
+    console.log(`  PASS  ${name}`);
+  } else {
+    console.error(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`);
+    failures.push(`${name}${detail ? ` (${detail})` : ''}`);
+  }
+}
+
+async function run() {
+  console.log(`[verify-live] Checking ${baseUrl}`);
+
+  // 1. Health check
+  const health = await fetch(`${baseUrl}/health`);
+  const healthText = (await health.text()).trim();
+  assertCheck('GET /health -> 200 ok', health.status === 200 && healthText === 'ok', `${health.status} "${healthText}"`);
+
+  // 2. SPA HTML + security headers
+  const home = await fetch(`${baseUrl}/`);
+  const homeHtml = await home.text();
+  assertCheck('GET / -> 200 HTML', home.status === 200 && homeHtml.includes('The Sheepshead Fold'), `status=${home.status}`);
+  assertCheck('Security header CSP', Boolean(home.headers.get('content-security-policy')));
+  assertCheck('Security header HSTS', Boolean(home.headers.get('strict-transport-security')));
+  assertCheck('Security header X-Frame-Options: DENY', home.headers.get('x-frame-options') === 'DENY');
+  assertCheck('Security header X-Content-Type-Options: nosniff', home.headers.get('x-content-type-options') === 'nosniff');
+
+  // 3. SPA route fallbacks
+  for (const route of ['/play', '/profile', '/auth/callback', '/multiplayer', '/join', '/room']) {
+    const r = await fetch(`${baseUrl}${route}`);
+    assertCheck(`GET ${route} -> 200`, r.status === 200, `status=${r.status}`);
+  }
+
+  // 4. Native OAuth callback relay
+  const relay = await fetch(
+    `${baseUrl}/auth/callback?code=smoke_code&state=native.0123456789abcdef`,
+    { redirect: 'manual' },
+  );
+  const loc = relay.headers.get('location') || '';
+  assertCheck(
+    'GET /auth/callback native relay -> 302 sheepshead://',
+    relay.status === 302 && loc.startsWith('sheepshead://auth/callback?code=smoke_code&state=native.0123456789abcdef'),
+    `status=${relay.status} location=${loc}`,
+  );
+
+  // 5. Digital Asset Links & Manifest
+  const assetLinks = await fetch(`${baseUrl}/.well-known/assetlinks.json`);
+  const assetText = await assetLinks.text();
+  assertCheck(
+    'GET /.well-known/assetlinks.json -> 200 dev.otoole.sheepshead',
+    assetLinks.status === 200 && assetText.includes('dev.otoole.sheepshead'),
+    `status=${assetLinks.status}`,
+  );
+
+  const manifest = await fetch(`${baseUrl}/manifest.json`);
+  const manifestText = await manifest.text();
+  assertCheck(
+    'GET /manifest.json -> 200',
+    manifest.status === 200 && manifestText.includes('The Sheepshead Fold'),
+    `status=${manifest.status}`,
+  );
+
+  // 6. API health, versioning & auth config (both legacy /api/* and canonical /api/v1/*)
+  const apiHealth = await fetch(`${baseUrl}/api/health`);
+  const apiHealthJson = await apiHealth.json().catch(() => null);
+  assertCheck(
+    'GET /api/health -> 200 + apiVersion header',
+    apiHealth.status === 200 && apiHealthJson?.ok === true && apiHealth.headers.get('x-sheepshead-api-version') === '1',
+    `status=${apiHealth.status}`,
+  );
+
+  const apiV1Health = await fetch(`${baseUrl}/api/v1/health`);
+  assertCheck('GET /api/v1/health -> 200', apiV1Health.status === 200, `status=${apiV1Health.status}`);
+
+  const versionV1 = await fetch(`${baseUrl}/api/v1/version`);
+  const versionV1Json = await versionV1.json().catch(() => null);
+  assertCheck(
+    'GET /api/v1/version -> 200 apiVersion=1',
+    versionV1.status === 200 && versionV1Json?.ok === true && versionV1Json?.apiVersion === 1,
+    `status=${versionV1.status} body=${JSON.stringify(versionV1Json)}`,
+  );
+
+  const versionLegacy = await fetch(`${baseUrl}/api/version`);
+  assertCheck('GET /api/version -> 200', versionLegacy.status === 200, `status=${versionLegacy.status}`);
+
+  const authCfg = await fetch(`${baseUrl}/api/auth/config`);
+  const authCfgJson = await authCfg.json().catch(() => null);
+  assertCheck(
+    'GET /api/auth/config -> 200 oauthConfigured=true',
+    authCfg.status === 200 && authCfgJson?.ok === true && authCfgJson?.oauthConfigured === true,
+    `status=${authCfg.status} body=${JSON.stringify(authCfgJson)}`,
+  );
+
+  const sess = await fetch(`${baseUrl}/api/auth/session`);
+  const sessJson = await sess.json().catch(() => null);
+  assertCheck(
+    'GET /api/auth/session -> 200 authenticated=false',
+    sess.status === 200 && sessJson?.authenticated === false,
+    `status=${sess.status}`,
+  );
+
+  // 7. Rooms CSRF + Auth + Preview guards
+  const roomNoCsrf = await fetch(`${baseUrl}/api/rooms`, { method: 'POST', body: '{}' });
+  assertCheck('POST /api/rooms (no CSRF) -> 403', roomNoCsrf.status === 403, `status=${roomNoCsrf.status}`);
+
+  const roomNoAuth = await fetch(`${baseUrl}/api/v1/rooms`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'SheepsheadFold', 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assertCheck('POST /api/v1/rooms (no auth) -> 401', roomNoAuth.status === 401, `status=${roomNoAuth.status}`);
+
+  const roomMine = await fetch(`${baseUrl}/api/rooms/mine`);
+  assertCheck('GET /api/rooms/mine (no auth) -> 401', roomMine.status === 401, `status=${roomMine.status}`);
+
+  const roomPreview = await fetch(`${baseUrl}/api/rooms/K7P4M9TX2R/preview`);
+  assertCheck('GET /api/rooms/K7P4M9TX2R/preview (no token) -> 404', roomPreview.status === 404, `status=${roomPreview.status}`);
+
+  if (failures.length > 0) {
+    console.error(`\n[verify-live] FAILED (${failures.length} check(s))`);
+    process.exit(1);
+  }
+  console.log('\n[verify-live] All live checks passed.');
+}
+
+run().catch((err) => {
+  console.error('[verify-live] Error:', err);
+  process.exit(1);
+});

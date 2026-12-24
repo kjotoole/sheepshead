@@ -1,0 +1,22 @@
+name: Android Maestro E2E
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build_e2e_apk:
+    name: Build Android E2E APK
+    type: build
+    params:
+      platform: android
+      profile: e2e-test
+
+  maestro_android_e2e:
+    name: Run Maestro Android E2E
+    needs: [build_e2e_apk]
+    type: maestro
+    params:
+      build_id: ${{ needs.build_e2e_apk.outputs.build_id }}
+      flow_path: .maestro/
+      retries: 1
+      retry_failed_only: true

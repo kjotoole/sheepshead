@@ -1,0 +1,180 @@
+export const CURRENT_API_VERSION = 1;
+export const SUPPORTED_API_VERSIONS = [1] as const;
+export const API_PREFIX = '/api/v1';
+export const LEGACY_API_PREFIX = '/api';
+export const DEFAULT_MIN_SUPPORTED_API_VERSION = 1;
+export const DEFAULT_MIN_SUPPORTED_APP_VERSION = '1.0.0';
+export const ONLINE_PROTOCOL_VERSION = 1;
+
+export const API_VERSION_HEADER = 'x-sheepshead-api-version';
+export const APP_VERSION_HEADER = 'x-sheepshead-app-version';
+export const CLIENT_PLATFORM_HEADER = 'x-sheepshead-platform';
+
+export const PLAY_STORE_URL =
+  'https://play.google.com/store/apps/details?id=dev.otoole.sheepshead';
+export const PLAY_STORE_MARKET_URL = 'market://details?id=dev.otoole.sheepshead';
+
+export type SemverTuple = [number, number, number];
+
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]+)?$/;
+const VERSIONED_API_PATH_RE = /^\/api\/v(\d+)(?:(\/.*)|$)/;
+
+/**
+ * Parses a SemVer string (MAJOR.MINOR.PATCH with optional pre-release/build suffix).
+ * Returns null if the input is not a valid SemVer string.
+ */
+export function parseSemver(raw: unknown): SemverTuple | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const match = SEMVER_RE.exec(trimmed);
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (
+    !Number.isSafeInteger(major) ||
+    !Number.isSafeInteger(minor) ||
+    !Number.isSafeInteger(patch)
+  ) {
+    return null;
+  }
+  return [major, minor, patch];
+}
+
+/**
+ * Compares two SemVer strings. Returns -1 if a < b, 1 if a > b, and 0 if equal or unparseable.
+ */
+export function compareSemver(a: string, b: string): -1 | 0 | 1 {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] < pb[i]) return -1;
+    if (pa[i] > pb[i]) return 1;
+  }
+  return 0;
+}
+
+export interface CanonicalizedApiPath {
+  canonicalPath: string;
+  requestedApiVersion: number;
+  isVersioned: boolean;
+  unsupportedVersion: boolean;
+}
+
+/**
+ * Normalizes `/api/v1/*` and unversioned legacy `/api/*` paths to the canonical
+ * internal `/api/*` route shape while detecting unsupported `/api/v<N>/*` versions.
+ */
+export function canonicalizeApiPath(pathname: string): CanonicalizedApiPath {
+  const match = VERSIONED_API_PATH_RE.exec(pathname);
+  if (match) {
+    const version = Number(match[1]);
+    const rest = match[2] || '';
+    if (version === CURRENT_API_VERSION) {
+      return {
+        canonicalPath: `/api${rest}`,
+        requestedApiVersion: version,
+        isVersioned: true,
+        unsupportedVersion: false,
+      };
+    }
+    return {
+      canonicalPath: pathname,
+      requestedApiVersion: version,
+      isVersioned: true,
+      unsupportedVersion: true,
+    };
+  }
+
+  return {
+    canonicalPath: pathname,
+    requestedApiVersion: CURRENT_API_VERSION,
+    isVersioned: false,
+    unsupportedVersion: false,
+  };
+}
+
+export interface ClientCompatibilityInput {
+  clientApiVersion?: number | null;
+  clientAppVersion?: string | null;
+  minSupportedApiVersion: number;
+  minSupportedAppVersion: string;
+  latestAppVersion?: string | null;
+  maxSupportedApiVersion?: number;
+}
+
+export interface ClientCompatibilityResult {
+  compatible: boolean;
+  updateRequired: boolean;
+  updateRecommended: boolean;
+  reason?: string;
+}
+
+/**
+ * Evaluates whether a client's API version and installed app version remain
+ * compatible with the deployed backend.
+ *
+ * - Missing `clientApiVersion` defaults to 1 (legacy v1 client).
+ * - Missing `clientAppVersion` does NOT fail the `minSupportedAppVersion` check
+ *   so already-shipped 1.0.0 builds without version headers keep working unless
+ *   `minSupportedApiVersion` is raised above 1.
+ */
+export function evaluateClientCompatibility(
+  params: ClientCompatibilityInput,
+): ClientCompatibilityResult {
+  const {
+    clientApiVersion,
+    clientAppVersion,
+    minSupportedApiVersion,
+    minSupportedAppVersion,
+    latestAppVersion,
+    maxSupportedApiVersion = CURRENT_API_VERSION,
+  } = params;
+
+  const effectiveApiVersion =
+    typeof clientApiVersion === 'number' && Number.isFinite(clientApiVersion)
+      ? Math.floor(clientApiVersion)
+      : CURRENT_API_VERSION;
+
+  if (effectiveApiVersion < minSupportedApiVersion) {
+    return {
+      compatible: false,
+      updateRequired: true,
+      updateRecommended: false,
+      reason: `API version ${effectiveApiVersion} is below minimum supported version ${minSupportedApiVersion}.`,
+    };
+  }
+
+  if (effectiveApiVersion > maxSupportedApiVersion) {
+    return {
+      compatible: false,
+      updateRequired: false,
+      updateRecommended: false,
+      reason: `API version ${effectiveApiVersion} is not yet supported by this server.`,
+    };
+  }
+
+  const parsedApp = parseSemver(clientAppVersion);
+  if (parsedApp && parseSemver(minSupportedAppVersion)) {
+    if (compareSemver(clientAppVersion as string, minSupportedAppVersion) < 0) {
+      return {
+        compatible: false,
+        updateRequired: true,
+        updateRecommended: false,
+        reason: `App version ${clientAppVersion} is below minimum supported version ${minSupportedAppVersion}.`,
+      };
+    }
+  }
+
+  let updateRecommended = false;
+  if (parsedApp && latestAppVersion && parseSemver(latestAppVersion)) {
+    updateRecommended = compareSemver(clientAppVersion as string, latestAppVersion) < 0;
+  }
+
+  return {
+    compatible: true,
+    updateRequired: false,
+    updateRecommended,
+  };
+}

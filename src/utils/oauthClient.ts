@@ -17,6 +17,11 @@ import {
 } from '../engine/profiles';
 import { getAuthRuntimeConfig } from './authConfig';
 import {
+  buildVersionedApiUrl,
+  getClientVersionHeaders,
+  notifyUpgradeRequired,
+} from './clientVersion';
+import {
   clearNativeSessionToken,
   consumeOAuthPendingRaw,
   loadNativeSessionToken,
@@ -86,6 +91,7 @@ function getRedirectUri(authApiUrl: string): string {
 async function buildApiHeaders(includeJson = true): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+    ...getClientVersionHeaders(),
   };
   if (includeJson) {
     headers['Content-Type'] = 'application/json';
@@ -305,8 +311,8 @@ async function runGoogleOAuthCallback(params: {
   const headers = await buildApiHeaders(true);
   const endpoint =
     pending.intent === 'link-google-play'
-      ? `${config.authApiUrl}/api/profile/link/google-play`
-      : `${config.authApiUrl}/api/auth/google/exchange`;
+      ? buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play')
+      : buildVersionedApiUrl(config.authApiUrl, '/auth/google/exchange');
 
   try {
     const resp = await fetch(endpoint, {
@@ -324,6 +330,9 @@ async function runGoogleOAuthCallback(params: {
     });
 
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (resp.status === 426) {
+      notifyUpgradeRequired(data);
+    }
     if (!resp.ok || !data) {
       const msg = typeof data?.error === 'string' ? data.error : 'Authentication verification failed.';
       return { ok: false, code: 'server', error: msg };
@@ -365,7 +374,7 @@ export async function fetchBackendSession(opts?: {
   try {
     const headers = await buildApiHeaders(false);
     const qs = opts?.includeState ? '?includeState=1' : '';
-    const resp = await fetch(`${config.authApiUrl}/api/auth/session${qs}`, {
+    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, `/auth/session${qs}`), {
       method: 'GET',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -405,12 +414,17 @@ export async function fetchBackendProfileWithStatus(): Promise<BackendProfileFet
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(`${config.authApiUrl}/api/profile`, {
+    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'GET',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
       headers,
     });
+    if (resp.status === 426) {
+      const data426 = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+      notifyUpgradeRequired(data426);
+      return { ok: false, status: 426, unauthorized: false };
+    }
     if (!resp.ok) {
       return { ok: false, status: resp.status, unauthorized: resp.status === 401 };
     }
@@ -461,7 +475,7 @@ export async function pushBackendProfile(payload: {
   }
   try {
     const headers = await buildApiHeaders(true);
-    const resp = await fetch(`${config.authApiUrl}/api/profile`, {
+    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'PUT',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -469,6 +483,9 @@ export async function pushBackendProfile(payload: {
       body: JSON.stringify(payload),
     });
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (resp.status === 426) {
+      notifyUpgradeRequired(data);
+    }
     if (resp.status === 409 && data) {
       const serverProfile = validateUserProfile(data.profile);
       return {
@@ -522,13 +539,16 @@ export async function unlinkGooglePlayOnBackend(): Promise<
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(`${config.authApiUrl}/api/profile/link/google-play`, {
+    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play'), {
       method: 'DELETE',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
       headers,
     });
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (resp.status === 426) {
+      notifyUpgradeRequired(data);
+    }
     if (!resp.ok || !data) {
       return { ok: false, error: typeof data?.error === 'string' ? data.error : 'Failed to unlink Google Play.' };
     }
@@ -551,7 +571,7 @@ export async function logoutFromBackend(): Promise<void> {
   try {
     if (config.isBackendConfigured) {
       const headers = await buildApiHeaders(false);
-      await fetch(`${config.authApiUrl}/api/auth/logout`, {
+      await fetch(buildVersionedApiUrl(config.authApiUrl, '/auth/logout'), {
         method: 'POST',
         credentials: getFetchCredentials(),
         referrerPolicy: 'no-referrer',
@@ -576,13 +596,16 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(`${config.authApiUrl}/api/auth/logout-others`, {
+    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/auth/logout-others'), {
       method: 'POST',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
       headers,
     });
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (resp.status === 426) {
+      notifyUpgradeRequired(data);
+    }
     if (!resp.ok || !data) {
       return {
         ok: false,
@@ -605,7 +628,7 @@ export async function deleteAccountOnBackend(): Promise<{ ok: boolean; error?: s
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(`${config.authApiUrl}/api/profile`, {
+    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'DELETE',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',

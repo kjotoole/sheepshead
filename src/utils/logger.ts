@@ -12,6 +12,7 @@ import {
   validateClientLogEntry,
 } from '../engine/logging';
 import { getAuthRuntimeConfig } from './authConfig';
+import { buildVersionedApiUrl, getClientVersionHeaders } from './clientVersion';
 
 const CSRF_HEADER_NAME = 'X-Requested-With';
 const CSRF_HEADER_VALUE = 'SheepsheadFold';
@@ -84,7 +85,7 @@ function sendEntriesToBackend(entries: ClientLogEntry[]): void {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) return;
 
-  const endpoint = `${config.authApiUrl}/api/logs`;
+  const endpoint = buildVersionedApiUrl(config.authApiUrl, '/logs');
   const batch = entries.slice(0, MAX_CLIENT_LOG_BATCH_SIZE);
 
   try {
@@ -96,6 +97,7 @@ function sendEntriesToBackend(entries: ClientLogEntry[]): void {
       headers: {
         'Content-Type': 'application/json',
         [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        ...getClientVersionHeaders(),
       },
       body: JSON.stringify({ entries: batch }),
     }).catch(() => {

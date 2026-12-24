@@ -1,0 +1,92 @@
+# CI/CD Pipeline & Versioning Guide
+
+This document describes the end-to-end automated pipeline for **The Sheepshead Fold** across local verification, GitHub Actions, Google Cloud Run, Expo EAS Workflows, Maestro Android E2E testing, and Google Play Store Internal Track submission.
+
+## Pipeline Architecture
+
+```mermaid
+flowchart LR
+  Local["1. Local Dev\nnpm run verify:full"] --> Push["2. Git Push\nmain / tag vX.Y.Z"]
+  Push --> CI["3. GitHub Actions\n(Parallel Gates)"]
+  subgraph CI["3. GitHub Actions Parallel Gates"]
+    Q["quality-and-tests\n(typecheck, lint, unit, server, sim)"]
+    A["android-preflight\n(validate:android, expo export)"]
+    W["web-build-and-e2e\n(build:web + Playwright E2E)"]
+    S["security.yml\n(lockfile, OSV, audit)"]
+    P["performance.yml\n(bundle, engine, API, web)"]
+  end
+  CI --> CR["4. deploy-cloud-run\n(Buildx + Cloud Run + verify-live\n+ auto-rollback)"]
+  CR --> Rel{"Release trigger?\n(tag v* / app.json bump\n/ manual dispatch)"}
+  Rel -- Yes --> EAS["5. EAS Workflow\nBuild e2e APK -> Maestro E2E\n-> Build signed AAB\n-> validate-aab (bundletool)"]
+  EAS --> Play["6. Google Play Store\nInternal Testing Track"]
+```
+
+## API Versioning & Play Store Backward Compatibility
+
+Because Google Cloud Run deploys immediately on green `main` pushes while Android builds on the Play Store update gradually, the backend and client enforce a strict compatibility contract:
+
+- **Canonical versioned routes**: All new client requests target `/api/v1/*` (`src/utils/clientVersion.ts`).
+- **Permanent legacy alias**: `server/authServer.mjs` canonicalizes both `/api/v1/*` and unversioned `/api/*` to the same internal route handlers so already-shipped `1.0.0` builds continue working seamlessly.
+- **Version headers**: Clients send:
+  - `X-Sheepshead-Api-Version: 1`
+  - `X-Sheepshead-App-Version: <expo.version>`
+  - `X-Sheepshead-Platform: android | ios | web`
+- **Version handshake**: `GET /api/v1/version` (and `/api/version`) returns:
+  - `apiVersion`, `supportedApiVersions`, `minSupportedApiVersion`, `minSupportedAppVersion`, `latestAppVersion`, `storeUrls.android`.
+- **Non-breaking policy & `426 Upgrade Required`**:
+  - Prefer additive changes on `/api/v1/*` (never remove/rename fields used by older builds).
+  - Firestore room docs are stamped with `protocolVersion: 1` and default safely when reading older docs.
+  - When a truly breaking change is unavoidable, deploy `/api/v2/*` alongside `/api/v1/*` (expand-and-contract), release the new Android app, and only raise Cloud Run env vars `MIN_SUPPORTED_API_VERSION` or `MIN_SUPPORTED_APP_VERSION` once users have had time to upgrade.
+  - Clients receiving `426 Upgrade Required` display `UpdatePromptModal` with **Update on Google Play** and **Play Offline vs. Bots** (offline play is never blocked).
+
+## One-Time Remote Setup Checklist
+
+Complete these three one-time setups to activate fully unattended deployments:
+
+### 1. Google Cloud Workload Identity Federation (Keyless OIDC)
+
+Create a dedicated least-privilege deployer service account (`ci-deployer`) and bind it to `kjotoole/sheepshead` via Workload Identity Federation (no long-lived JSON keys in GitHub).
+
+> [!NOTE]
+> Run `gcloud help <leaf_command>` before executing any unfamiliar `gcloud` command on your workstation.
+
+- Roles needed on `ci-deployer@your-gcp-project-id.iam.gserviceaccount.com`:
+  - `roles/cloudbuild.builds.editor`
+  - `roles/artifactregistry.writer`
+  - `roles/run.developer`
+  - `roles/iam.serviceAccountUser` (on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` only)
+  - `roles/storage.admin` (on the Cloud Build source bucket, or `roles/storage.objectAdmin` if scoped)
+
+### 2. GitHub Actions Secrets
+
+In **GitHub → Settings → Secrets and variables → Actions**, add:
+
+| Secret Name | Value |
+| --- | --- |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full WIF provider resource name (`projects/YOUR_PROJECT_NUMBER/locations/global/workloadIdentityPools/.../providers/...`) |
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | `ci-deployer@your-gcp-project-id.iam.gserviceaccount.com` |
+| `EXPO_TOKEN` | Expo robot/personal access token from [expo.dev/settings/access-tokens](https://expo.dev/settings/access-tokens) |
+
+### 3. Google Play Service Account (for Automated EAS Submit)
+
+1. Upload the **first** `.aab` manually in **Google Play Console** (Play requires a manual initial upload for new apps).
+2. Create a Google Play service account JSON key with release permissions for `dev.otoole.sheepshead`.
+3. Upload it to Expo/EAS Credentials (`npx eas-cli@latest credentials --platform android`) so `.eas/workflows/android-release.yml` can submit to the `internal` track unattended.
+
+## Day-to-Day Release Runbook
+
+1. Make changes locally and run full validation:
+   ```bash
+   npm run verify:full
+   ```
+2. **Routine web/API change**: Commit using Conventional Commits and push to `main`. GitHub Actions runs all checks and deploys to Cloud Run automatically (with live verification and automatic revision rollback on failure).
+3. **Android Play Store release**:
+   - Bump `version` identically in both `package.json` and `app.json` (e.g. `1.0.1`).
+   - Run `npm run verify:full` locally.
+   - Commit, tag `v1.0.1`, and push with tags:
+     ```bash
+     git commit -am "chore(release): bump version to 1.0.1"
+     git tag v1.0.1
+     git push origin main --tags
+     ```
+   - GitHub Actions verifies everything, deploys Cloud Run, and triggers `.eas/workflows/android-release.yml` (`EAS_NO_VCS=1`) to run Maestro Android E2E on an emulator APK, build the signed `.aab`, validate it with `scripts/validate-aab.mjs` + `bundletool`, and submit to the Google Play Internal Testing track.

@@ -1,6 +1,8 @@
 import { router, useFocusEffect } from 'expo-router';
 import React, { useState } from 'react';
 import {
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +22,7 @@ import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
 import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
+import { useAppCompatibility } from '../state/AppCompatibilityContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
@@ -45,6 +48,7 @@ export default function HomeScreen() {
   } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, clearActiveMatch } = useActiveMatch();
   const { activeProfile, isAuthenticated, isGuest, sessionExpired, refreshProfile } = useAuth();
+  const { updateRecommended, updateRequired, recommendedDismissed, latestAppVersion, storeUrl, dismissRecommended } = useAppCompatibility();
   const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
 
   useFocusEffect(
@@ -166,6 +170,31 @@ export default function HomeScreen() {
               )}
             </Pressable>
           </View>
+
+          {/* Optional non-blocking native update banner */}
+          {Platform.OS !== 'web' && updateRecommended && !updateRequired && !recommendedDismissed && (
+            <View style={[styles.resumeCard, { borderColor: THEME.gold }]}>
+              <View style={styles.resumeBodyRow}>
+                <Text style={styles.resumeScore}>
+                  Update available{latestAppVersion ? ` (v${latestAppVersion})` : ''} on Google Play
+                </Text>
+                <View style={styles.resumeActions}>
+                  <ChessButton
+                    title="Update"
+                    variant="secondary"
+                    size="sm"
+                    onPress={() => {
+                      triggerLightHaptic();
+                      Linking.openURL(storeUrl).catch(() => {});
+                    }}
+                  />
+                  <Pressable onPress={dismissRecommended} accessibilityRole="button" accessibilityLabel="Dismiss update notice">
+                    <Text style={styles.abandonBtnText}>Later</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          )}
 
           {/* Active Match Resume Card */}
           {matchHydrated && activeMatch && activeSummary && (

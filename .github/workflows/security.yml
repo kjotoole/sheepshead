@@ -1,9 +1,7 @@
 name: Security Scan
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
   schedule:
     # Weekly Monday 13:00 UTC check catches newly disclosed CVEs & OpenSSF MAL-* advisories
     - cron: '0 13 * * 1'

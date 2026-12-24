@@ -1071,6 +1071,7 @@ export function createRoomService({
         const roomCode = generateRoomCode(online.ROOM_CODE_ALPHABET, online.ROOM_CODE_LENGTH);
         const room = {
           roomCode,
+          protocolVersion: 1,
           status: 'waiting',
           version: 1,
           hostSeat: 0,

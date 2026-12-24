@@ -206,6 +206,8 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
 
 ## Publishing to Google Play Store (Android AAB via EAS)
 
+For the full automated GitHub Actions → Cloud Run → EAS Workflows → Maestro E2E → AAB validation → Play Internal Track pipeline and API versioning strategy, see [docs/ci-cd.md](ci-cd.md).
+
 The backend (`server/`, Firestore persistence, OAuth secret exchange, and Secret Manager secrets) remains hosted on Cloud Run. The Android `.aab` produced by **EAS Build** bundles only the client-side React Native / Expo app and connects to the hosted Cloud Run API using public `EXPO_PUBLIC_*` values configured in `eas.json` (never secrets).
 
 - **Android package ID**: `dev.otoole.sheepshead` (configured in `app.json`)

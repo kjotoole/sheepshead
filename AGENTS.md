@@ -8,7 +8,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/`, `deploy/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), generators/simulators/security/E2E/perf runners (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `security-lib.mjs`, `security-check.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`), GitHub Actions workflows (`.github/workflows/security.yml`, `.github/workflows/performance.yml`), policy configs (`osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
+- `assets/sounds/`, `public/`, `deploy/`, `.eas/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), EAS Workflows (`android-e2e.yml`, `android-release.yml`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `security-lib.mjs`, `security-check.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml`), policy configs (`osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
 
 ## Reference Docs (Read As Needed)
 
@@ -18,6 +18,7 @@ Keep this file lean; consult these focused docs when working in an area:
 - `docs/engine-and-rules.md` — `src/engine/` module guide, 32-card & Called-Ace/J♦ invariants, zero-sum scoring, and unit test setup.
 - `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, responsive breakpoints, and mobile-first table/zero-shift guidelines.
 - `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, troubleshooting, phone PWA testing).
+- `docs/ci-cd.md` — Full GitHub Actions + Cloud Run + Expo EAS Workflows + Maestro E2E + Play Store Internal Track CI/CD pipeline and `/api/v1/*` backward-compatibility versioning guide.
 - `docs/security.md` — Free dependency security & supply-chain scanning (`osv-scanner`, `lockfile-lint`, `npm audit signatures`, policy exceptions, CI/Cloud Build gates).
 - `docs/performance.md` — 4-pillar performance testing suite (`tinybench` engine microbenchmarks, Node.js API/long-poll load & RSS soak, Playwright CDP Web Vitals/FPS/heap leak check, gzip-6 bundle auditor, measured baselines, CI gate).
 - `docs/auth-and-profiles.md` — Persistable user profiles, Google OAuth 2.0 + PKCE setup, Google Play Games `games_lite` linking, Auth API endpoints, and security checklist.
@@ -63,6 +64,13 @@ npm run perf:api            # HTTP burst, 8x5P room/long-poll wakeup & RSS soak 
 npm run perf:web            # Playwright CDP Web Vitals, 4x CPU mobile FPS & heap leak check
 npm run perf:live           # polite read-only live Cloud Run check (requires PERF_BASE_URL)
 npm run test:perf           # unit tests for perf/perf-lib.mjs
+npm run test:ci-scripts     # unit tests for scripts/validate-android.mjs & validate-aab.mjs
+npm run validate:android    # validate package.json, app.json, eas.json & assetlinks.json consistency
+npm run validate:aab        # validate signed Android .aab structure, secrets & merged manifest
+npm run verify              # run standard local pre-push validation suite
+npm run verify:full         # run full local validation (adds E2E, perf:quick, Android JS bundle export)
+npm run verify:live         # verify live Cloud Run endpoints, headers, /api/v1/version & auth guards
+npm run build:android:bundle # export Android JS bundle check to .android-export-check/
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```

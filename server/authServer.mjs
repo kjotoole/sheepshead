@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { loadEngine } from './engineLoader.mjs';
 import { createFileStore, createMemoryStore } from './firestoreStore.mjs';
 import {
   createStructuredLogger,
@@ -339,6 +340,16 @@ export function createAuthServer(config = {}) {
   const logRateLimitMax = config.logRateLimitMax ?? 20;
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
   const log = config.logger || createStructuredLogger({ component: 'auth-api' });
+  const { apiVersion } = loadEngine();
+  const rawMinApi = Number(config.minSupportedApiVersion ?? process.env.MIN_SUPPORTED_API_VERSION ?? apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION);
+  const minSupportedApiVersion =
+    Number.isInteger(rawMinApi) && rawMinApi >= 1 ? rawMinApi : apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION;
+  const minSupportedAppVersion = String(
+    config.minSupportedAppVersion ?? process.env.MIN_SUPPORTED_APP_VERSION ?? apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION,
+  ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
+  const latestAppVersion = String(
+    config.latestAppVersion ?? process.env.LATEST_APP_VERSION ?? minSupportedAppVersion,
+  ).trim() || minSupportedAppVersion;
   const roomService = createRoomService({
     store,
     sessionSecret,
@@ -400,6 +411,9 @@ export function createAuthServer(config = {}) {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
+      'X-Sheepshead-Api-Version': String(apiVersion.CURRENT_API_VERSION),
+      'X-Sheepshead-Min-Api-Version': String(minSupportedApiVersion),
+      'X-Sheepshead-Min-App-Version': minSupportedAppVersion,
       ...extraHeaders,
     });
     res.end(body);
@@ -412,7 +426,8 @@ export function createAuthServer(config = {}) {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': `Content-Type, Authorization, ${CSRF_HEADER_NAME}`,
+      'Access-Control-Allow-Headers': `Content-Type, Authorization, ${CSRF_HEADER_NAME}, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform`,
+      'Access-Control-Expose-Headers': 'X-Sheepshead-Api-Version, X-Sheepshead-Min-Api-Version, X-Sheepshead-Min-App-Version',
       Vary: 'Origin',
     };
   }
@@ -566,7 +581,8 @@ export function createAuthServer(config = {}) {
     const traceMeta = extractCloudTrace(req, gcpProjectId);
     const corsHeaders = getCorsHeaders(req);
     const urlObj = new URL(req.url || '/', 'http://localhost');
-    const pathname = urlObj.pathname;
+    const apiPathInfo = apiVersion.canonicalizeApiPath(urlObj.pathname);
+    const pathname = apiPathInfo.canonicalPath;
     const safePath = sanitizePathForLog(pathname);
     const method = (req.method || 'GET').toUpperCase();
     res.setHeader('X-Request-Id', traceMeta.requestId);
@@ -608,8 +624,67 @@ export function createAuthServer(config = {}) {
       return;
     }
 
+    if (apiPathInfo.unsupportedVersion) {
+      if (apiPathInfo.requestedApiVersion < minSupportedApiVersion) {
+        sendJson(
+          res,
+          426,
+          {
+            error: 'A newer version of The Sheepshead Fold is required for online features.',
+            code: 'UPGRADE_REQUIRED',
+            apiVersion: apiVersion.CURRENT_API_VERSION,
+            minSupportedApiVersion,
+            minSupportedAppVersion,
+            latestAppVersion,
+            storeUrl: apiVersion.PLAY_STORE_URL,
+          },
+          corsHeaders,
+        );
+        return;
+      }
+      sendJson(
+        res,
+        404,
+        {
+          error: 'Unsupported API version',
+          supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
+        },
+        corsHeaders,
+      );
+      return;
+    }
+
     if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
-      sendJson(res, 200, { ok: true, service: 'sheepshead-auth-api' }, corsHeaders);
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          service: 'sheepshead-auth-api',
+          apiVersion: apiVersion.CURRENT_API_VERSION,
+        },
+        corsHeaders,
+      );
+      return;
+    }
+
+    if (pathname === '/api/version' && method === 'GET') {
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          apiVersion: apiVersion.CURRENT_API_VERSION,
+          supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
+          minSupportedApiVersion,
+          minSupportedAppVersion,
+          latestAppVersion,
+          storeUrls: {
+            android: apiVersion.PLAY_STORE_URL,
+          },
+        },
+        corsHeaders,
+      );
       return;
     }
 
@@ -621,6 +696,11 @@ export function createAuthServer(config = {}) {
           ok: true,
           oauthConfigured: authReady,
           storageBackend: store.backend || 'custom',
+          apiVersion: apiVersion.CURRENT_API_VERSION,
+          supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
+          minSupportedApiVersion,
+          minSupportedAppVersion,
+          latestAppVersion,
         },
         corsHeaders,
       );
@@ -661,6 +741,46 @@ export function createAuthServer(config = {}) {
       });
       res.end();
       return;
+    }
+
+    const isVersionExempt =
+      pathname === '/health' ||
+      pathname === '/api/health' ||
+      pathname === '/api/version' ||
+      pathname === '/api/auth/config' ||
+      pathname === '/api/auth/native-callback';
+    if (!isVersionExempt) {
+      const apiHeaderRaw = req.headers[apiVersion.API_VERSION_HEADER];
+      const parsedHeaderApi =
+        typeof apiHeaderRaw === 'string' && /^\d+$/.test(apiHeaderRaw.trim())
+          ? Number(apiHeaderRaw.trim())
+          : apiPathInfo.requestedApiVersion;
+      const appHeaderRaw = req.headers[apiVersion.APP_VERSION_HEADER];
+      const clientAppVersion = typeof appHeaderRaw === 'string' ? appHeaderRaw.trim() : null;
+      const compat = apiVersion.evaluateClientCompatibility({
+        clientApiVersion: parsedHeaderApi,
+        clientAppVersion,
+        minSupportedApiVersion,
+        minSupportedAppVersion,
+        latestAppVersion,
+      });
+      if (!compat.compatible) {
+        sendJson(
+          res,
+          426,
+          {
+            error: 'A newer version of The Sheepshead Fold is required for online features.',
+            code: 'UPGRADE_REQUIRED',
+            apiVersion: apiVersion.CURRENT_API_VERSION,
+            minSupportedApiVersion,
+            minSupportedAppVersion,
+            latestAppVersion,
+            storeUrl: apiVersion.PLAY_STORE_URL,
+          },
+          corsHeaders,
+        );
+        return;
+      }
     }
 
     if (method !== 'GET' && !isCsrfSafeMutation(req)) {

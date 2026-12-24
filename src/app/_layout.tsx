@@ -4,8 +4,10 @@ import React, { useEffect } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ChessButton } from '../components/ui/ChessButton';
+import { UpdatePromptModal } from '../components/ui/UpdatePromptModal';
 import { formatErrorForLog, isChunkLoadError } from '../engine/logging';
 import { ActiveMatchProvider } from '../state/ActiveMatchContext';
+import { AppCompatibilityProvider } from '../state/AppCompatibilityContext';
 import { AuthProvider } from '../state/AuthContext';
 import { GameSettingsProvider } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
@@ -90,22 +92,25 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <GameSettingsProvider>
-          <ActiveMatchProvider>
-            <StatusBar style="light" />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: THEME.bgDeep },
-                animation: 'fade',
-              }}
-            >
-              <Stack.Screen name="play" options={{ gestureEnabled: false }} />
-            </Stack>
-          </ActiveMatchProvider>
-        </GameSettingsProvider>
-      </AuthProvider>
+      <AppCompatibilityProvider>
+        <AuthProvider>
+          <GameSettingsProvider>
+            <ActiveMatchProvider>
+              <StatusBar style="light" />
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  contentStyle: { backgroundColor: THEME.bgDeep },
+                  animation: 'fade',
+                }}
+              >
+                <Stack.Screen name="play" options={{ gestureEnabled: false }} />
+              </Stack>
+              <UpdatePromptModal />
+            </ActiveMatchProvider>
+          </GameSettingsProvider>
+        </AuthProvider>
+      </AppCompatibilityProvider>
     </SafeAreaProvider>
   );
 }

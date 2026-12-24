@@ -99,6 +99,14 @@ test.describe('Lobby, navigation & API health', () => {
       return { status: r.status, body: await r.json().catch(() => null) };
     });
     expect(authConfig.status).toBe(200);
+
+    const versionRes = await page.evaluate(async () => {
+      const r = await fetch('/api/v1/version');
+      return { status: r.status, body: await r.json().catch(() => null) };
+    });
+    expect(versionRes.status).toBe(200);
+    expect(versionRes.body).toMatchObject({ ok: true, apiVersion: 1 });
+    expect(authConfig.status).toBe(200);
     expect(authConfig.body).toMatchObject({ ok: true });
 
     const authSession = await page.evaluate(async () => {

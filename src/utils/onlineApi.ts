@@ -11,6 +11,11 @@ import {
 } from '../engine/online';
 import { HouseRules } from '../engine/types';
 import { getAuthRuntimeConfig } from './authConfig';
+import {
+  buildVersionedApiUrl,
+  getClientVersionHeaders,
+  notifyUpgradeRequired,
+} from './clientVersion';
 import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from './oauthClient';
 import { loadNativeSessionToken } from './secureStorage';
 
@@ -50,6 +55,7 @@ export function getAppShareOrigin(): string {
 async function buildHeaders(includeJson = true): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+    ...getClientVersionHeaders(),
   };
   if (includeJson) {
     headers['Content-Type'] = 'application/json';
@@ -93,7 +99,9 @@ async function apiRequest<T>(
   const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const headers = await buildHeaders(options.body !== undefined);
-    const resp = await fetch(`${base}${path}`, {
+    const subPath = path.startsWith('/api/') ? path.slice(4) : path;
+    const url = buildVersionedApiUrl(base, subPath);
+    const resp = await fetch(url, {
       method,
       headers,
       credentials: getCredentials(),
@@ -101,6 +109,9 @@ async function apiRequest<T>(
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });
     const json = await resp.json().catch(() => null);
+    if (resp.status === 426) {
+      notifyUpgradeRequired(json);
+    }
     if (!resp.ok) {
       return {
         ok: false,

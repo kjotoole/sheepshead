@@ -1,0 +1,62 @@
+name: Android Validate, Build & Submit Internal
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build_e2e_apk:
+    name: Build Android E2E APK
+    type: build
+    params:
+      platform: android
+      profile: e2e-test
+
+  maestro_android_e2e:
+    name: Run Maestro Android E2E
+    needs: [build_e2e_apk]
+    type: maestro
+    params:
+      build_id: ${{ needs.build_e2e_apk.outputs.build_id }}
+      flow_path: .maestro/
+      retries: 1
+      retry_failed_only: true
+
+  build_production_aab:
+    name: Build Production Android AAB
+    needs: [maestro_android_e2e]
+    type: build
+    params:
+      platform: android
+      profile: production
+
+  validate_production_aab:
+    name: Validate Signed Production AAB
+    needs: [build_production_aab]
+    runs_on: linux-medium
+    steps:
+      - uses: eas/checkout
+      - uses: eas/download_build
+        id: download_aab
+        with:
+          build_id: ${{ needs.build_production_aab.outputs.build_id }}
+      - name: Fetch bundletool for manifest verification
+        run: |
+          if command -v java >/dev/null 2>&1; then
+            curl -fsSL -o /tmp/bundletool.jar \
+              https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          fi
+      - name: Validate AAB structure, signature, secrets, and merged manifest
+        run: |
+          if [ -f /tmp/bundletool.jar ]; then
+            node scripts/validate-aab.mjs "${{ steps.download_aab.outputs.artifact_path }}" --bundletool /tmp/bundletool.jar
+          else
+            node scripts/validate-aab.mjs "${{ steps.download_aab.outputs.artifact_path }}"
+          fi
+
+  submit_play_internal:
+    name: Submit AAB to Google Play Internal Track
+    needs: [build_production_aab, validate_production_aab]
+    type: submit
+    params:
+      build_id: ${{ needs.build_production_aab.outputs.build_id }}
+      profile: production

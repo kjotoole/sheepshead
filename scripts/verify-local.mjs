@@ -1,0 +1,63 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const isFull = process.argv.includes('--full');
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const isWin = process.platform === 'win32';
+const npmBin = isWin ? 'npm.cmd' : 'npm';
+const npxBin = isWin ? 'npx.cmd' : 'npx';
+const exportDir = path.join(rootDir, '.android-export-check');
+
+const env = {
+  ...process.env,
+  CI: '1',
+  EXPO_NO_TELEMETRY: '1',
+};
+
+function runStep(label, cmd, args) {
+  console.log(`\n==> ${label}`);
+  const res = spawnSync(cmd, args, {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env,
+    shell: isWin,
+  });
+  if (res.status !== 0) {
+    console.error(`\n[verify-local] FAILED at: ${label}`);
+    process.exit(res.status ?? 1);
+  }
+}
+
+try {
+  runStep('TypeScript typecheck', npmBin, ['run', 'typecheck']);
+  runStep('ESLint', npxBin, ['eslint', '.']);
+  runStep('Engine unit tests', npmBin, ['test']);
+  runStep('Server & API compatibility tests', npmBin, ['run', 'test:server']);
+  runStep('Security helper unit tests', npmBin, ['run', 'test:security']);
+  runStep('Perf helper unit tests', npmBin, ['run', 'test:perf']);
+  runStep('CI validator unit tests', npmBin, ['run', 'test:ci-scripts']);
+  runStep('Android project config validation', npmBin, ['run', 'validate:android']);
+  runStep('Offline supply-chain security check', npmBin, ['run', 'security:check:offline']);
+  runStep('Web SPA export', npmBin, ['run', 'build:web']);
+
+  if (isFull) {
+    runStep('Playwright E2E tests', npmBin, ['run', 'test:e2e']);
+    runStep('Quick performance suite', npmBin, ['run', 'perf:quick']);
+    runStep('Android JS bundle export check', npxBin, [
+      'expo',
+      'export',
+      '--platform',
+      'android',
+      '--output-dir',
+      '.android-export-check',
+    ]);
+  }
+
+  console.log(`\n[verify-local] All ${isFull ? 'full' : 'standard'} checks passed.`);
+} finally {
+  if (fs.existsSync(exportDir)) {
+    fs.rmSync(exportDir, { recursive: true, force: true });
+  }
+}

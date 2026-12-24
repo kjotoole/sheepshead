@@ -17,6 +17,7 @@ export function loadEngine() {
   const distRoot = path.resolve(__dirname, '../.server-dist/engine');
   cached = {
     ai: require(path.join(distRoot, 'ai.js')),
+    apiVersion: require(path.join(distRoot, 'apiVersion.js')),
     bots: require(path.join(distRoot, 'bots.js')),
     cards: require(path.join(distRoot, 'cards.js')),
     online: require(path.join(distRoot, 'online.js')),

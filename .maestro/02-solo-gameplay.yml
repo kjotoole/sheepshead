@@ -1,0 +1,13 @@
+appId: dev.otoole.sheepshead
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Play vs. Bots"
+    timeout: 20000
+- tapOn: "Play vs. Bots"
+- extendedWaitUntil:
+    visible: ".*Hand.*|.*Lobby.*|.*Pick.*"
+    timeout: 15000
+- assertNotVisible: "UNEXPECTED ERROR"
+- back
