@@ -220,9 +220,9 @@ The backend (`server/`, Firestore persistence, OAuth secret exchange, and Secret
    ```bash
    npx eas-cli@latest credentials --platform android
    ```
-3. Build the signed production Android App Bundle (`.aab`):
-   ```bash
-   npx eas-cli@latest build --platform android --profile production
+3. Build the signed production Android App Bundle (`.aab`). Because this repository uses SHA-256 Git commit hashes (64 chars), pass `EAS_NO_VCS=1` so `eas-cli` does not fail the 40-char commit hash validation check:
+   ```powershell
+   $env:EAS_NO_VCS='1'; npx eas-cli@latest build --platform android --profile production
    ```
 4. Upload the first `.aab` manually in **Google Play Console** (required by Google Play for new apps). For subsequent releases, submit automatically to the internal track:
    ```bash
