@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   base64UrlToBytes,
   buildGoogleAuthorizationUrl,
+  buildNativeOAuthCallbackUrl,
   bytesToBase64Url,
   canStartGuestPlay,
   computeCodeChallengeS256,
@@ -20,12 +21,14 @@ import {
   getSafeReturnRoute,
   GUEST_PROFILE_ID,
   hasMeaningfulGuestProgress,
+  isNativeOAuthState,
   isOAuthPendingRequestFresh,
   LEGACY_ACTIVE_MATCH_STORAGE_KEY,
   LEGACY_SETTINGS_STORAGE_KEY,
   linkGooglePlayAccount,
   maskEmailForDisplay,
   mergeGuestProfileIntoRegistered,
+  NATIVE_OAUTH_STATE_PREFIX,
   OAUTH_PENDING_TTL_MS,
   recordCareerHandResult,
   removeProfileFromStore,
@@ -332,4 +335,53 @@ test('profile lifecycle: Google creation, Play link/unlink, career stats, guest 
   const afterUserDelete = removeProfileFromStore(store, merged.id);
   assert.equal(afterUserDelete.activeProfileId, GUEST_PROFILE_ID);
   assert.equal(afterUserDelete.profiles.length, 1);
+});
+
+test('isNativeOAuthState and buildNativeOAuthCallbackUrl strictly validate native relay params', () => {
+  const validState = `${NATIVE_OAUTH_STATE_PREFIX}0123456789abcdef_XYZ`;
+  assert.equal(isNativeOAuthState(validState), true);
+  assert.equal(isNativeOAuthState('0123456789abcdef_XYZ'), false);
+  assert.equal(isNativeOAuthState('native.short'), false);
+  assert.equal(isNativeOAuthState(`${NATIVE_OAUTH_STATE_PREFIX}bad!chars\r\n12345678`), false);
+  assert.equal(isNativeOAuthState(undefined), false);
+
+  const codeUrl = buildNativeOAuthCallbackUrl({
+    code: '4/0Abc_123-xyz~.+',
+    state: validState,
+  });
+  assert.ok(codeUrl);
+  const parsedCode = new URL(codeUrl);
+  assert.equal(parsedCode.protocol, 'sheepshead:');
+  assert.equal(parsedCode.hostname, 'auth');
+  assert.equal(parsedCode.pathname, '/callback');
+  assert.equal(parsedCode.searchParams.get('code'), '4/0Abc_123-xyz~.+');
+  assert.equal(parsedCode.searchParams.get('state'), validState);
+
+  const errUrl = buildNativeOAuthCallbackUrl({
+    error: 'access_denied',
+    state: validState,
+  });
+  assert.equal(errUrl, `sheepshead://auth/callback?error=access_denied&state=${validState}`);
+
+  // Reject non-native state, short state, CRLF/injection, missing code+error
+  assert.equal(
+    buildNativeOAuthCallbackUrl({ code: 'abc123', state: '0123456789abcdef_XYZ' }),
+    null,
+  );
+  assert.equal(
+    buildNativeOAuthCallbackUrl({ code: 'abc123', state: 'native.too_short' }),
+    null,
+  );
+  assert.equal(
+    buildNativeOAuthCallbackUrl({ code: 'abc\r\nLocation:https://evil.com', state: validState }),
+    null,
+  );
+  assert.equal(
+    buildNativeOAuthCallbackUrl({ error: 'access_denied&foo=bar', state: validState }),
+    null,
+  );
+  assert.equal(
+    buildNativeOAuthCallbackUrl({ state: validState }),
+    null,
+  );
 });

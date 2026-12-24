@@ -1,6 +1,10 @@
 # User Profiles, Google OAuth & Google Play Linking
 
-The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2.0 + PKCE**, optional **Google Play Games linking** (`games_lite`), and **zero-friction Guest bot play**.
+The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2.0 + PKCE** as the unified cross-platform identity (Android, Web PWA, and iOS), optional **Google Play Games linking** (`games_lite`), and **zero-friction Guest bot play**.
+
+Why Google OIDC (`sub`) is primary instead of Play Games-only:
+- Google Play Games Services v2 is Android-only and would lock out Web PWA and iOS players from sharing their rating, career stats, bot memory, active matches, and online multiplayer rooms.
+- Deriving the canonical opaque profile ID from Google `sub` (`google_<sha256(sub)>`) keeps one shared account across every platform while Google Play Games attaches as an optional linked gamer-tag/player-ID provider.
 
 ## Architecture
 
@@ -30,6 +34,7 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
    - Endpoints:
      - `GET /health` / `GET /api/health`
      - `POST /api/logs` (CSRF-guarded, rate-limited, schema-validated client diagnostic logs emitted as structured Cloud Logging JSON)
+     - `GET /api/auth/native-callback` (strictly validated HTTPS-to-app `302` relay returning `sheepshead://auth/callback?...` with `Cache-Control: no-store` and `Referrer-Policy: no-referrer` so native clients comply with Google OAuth 2.0 HTTPS redirect URI policy)
      - `POST /api/auth/google/exchange`
      - `GET /api/auth/session` (supports `?includeState=1` to hydrate `settings`, `activeMatch`, and `updatedAt` in one round-trip)
      - `POST /api/auth/logout`
@@ -42,7 +47,7 @@ The Sheepshead Fold supports **persistable user profiles** with **Google OAuth 2
 3. **Client Auth & Storage Layer**:
    - `src/utils/secureStorage.ts` — `expo-secure-store` on native; tab-scoped `sessionStorage` only for ephemeral PKCE pending state on web (one-time-use consume-on-read).
    - `src/utils/authConfig.ts` — Reads `EXPO_PUBLIC_*` variables and enforces HTTPS outside `localhost`.
-   - `src/utils/oauthClient.ts` — Cross-platform OAuth 2.0 + PKCE launcher (`expo-web-browser` on native, top-level redirect + URL scrubbing on `/auth/callback` on web).
+   - `src/utils/oauthClient.ts` — Cross-platform OAuth 2.0 + PKCE launcher (`expo-web-browser` on native using the verified HTTPS callback relay with `state` prefixed `native.` and callback deduplication for Android App Links; top-level redirect + URL scrubbing on `/auth/callback` on web).
    - `src/state/AuthContext.tsx` — Manages active profile, profile switching, guest progress import (immediate sync + manual re-import option), career stats, full state hydration on startup/focus/resume, web `BroadcastChannel` cross-tab sync, 3-way conflict reconciliation with retry, and optional sign-out of other devices.
    - `src/app/profile.tsx` & `src/app/auth/callback.tsx` — Account management, Google sign-in, Play Games link/unlink, career stats, saved profile switcher, privacy/security summary, and two-step account deletion.
 

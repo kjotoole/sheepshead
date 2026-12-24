@@ -627,6 +627,42 @@ export function createAuthServer(config = {}) {
       return;
     }
 
+    // Native OAuth HTTPS-to-custom-scheme callback relay (Google OAuth 2.0 requires HTTPS redirect_uri on Web clients)
+    if (pathname === '/api/auth/native-callback' && method === 'GET') {
+      const state = urlObj.searchParams.get('state') || '';
+      const hasCode = urlObj.searchParams.has('code') && urlObj.searchParams.get('code') !== '';
+      const code = hasCode ? urlObj.searchParams.get('code') : '';
+      const hasError = urlObj.searchParams.has('error') && urlObj.searchParams.get('error') !== '';
+      const oauthError = hasError ? urlObj.searchParams.get('error') : '';
+
+      const validState = /^native\.[A-Za-z0-9_-]{16,128}$/.test(state);
+      const validCode = !hasCode || /^[A-Za-z0-9_./~+-]{1,2048}$/.test(code);
+      const validError = !hasError || /^[A-Za-z0-9_.-]{1,128}$/.test(oauthError);
+
+      if (!validState || !validCode || !validError || (!hasCode && !hasError)) {
+        sendJson(res, 400, { error: 'Invalid native OAuth callback parameters' }, corsHeaders);
+        return;
+      }
+
+      const qs = new URLSearchParams();
+      if (hasCode) {
+        qs.set('code', code);
+      } else {
+        qs.set('error', oauthError);
+      }
+      qs.set('state', state);
+
+      res.writeHead(302, {
+        Location: `sheepshead://auth/callback?${qs.toString()}`,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+      });
+      res.end();
+      return;
+    }
+
     if (method !== 'GET' && !isCsrfSafeMutation(req)) {
       log.warn('csrf_rejected', `CSRF check failed for ${method} ${safePath}`, {
         ...traceMeta,

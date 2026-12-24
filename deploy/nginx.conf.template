@@ -92,6 +92,16 @@ server {
     try_files $uri =404;
   }
 
+  # Native OAuth HTTPS-to-app callback relay (Google OAuth 2.0 policy requires HTTPS redirect_uri)
+  location = /auth/callback {
+    if ($arg_state ~ "^native\.") {
+      rewrite ^ /api/auth/native-callback last;
+    }
+    include /etc/nginx/snippets/security-headers.conf;
+    add_header Cache-Control "no-cache" always;
+    try_files /index.html =404;
+  }
+
   # SPA fallback for Expo Router client-side routes (/play, /profile, /auth/callback, /settings, /training, /multiplayer)
   location / {
     include /etc/nginx/snippets/security-headers.conf;

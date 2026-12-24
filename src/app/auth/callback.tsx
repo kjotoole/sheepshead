@@ -4,7 +4,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChessButton } from '../../components/ui/ChessButton';
-import { getSafeReturnRoute } from '../../engine/profiles';
+import {
+  buildNativeOAuthCallbackUrl,
+  getSafeReturnRoute,
+  isNativeOAuthState,
+} from '../../engine/profiles';
 import { useAuth } from '../../state/AuthContext';
 import { THEME } from '../../theme/colors';
 
@@ -18,20 +22,37 @@ export default function OAuthCallbackScreen() {
   }>();
   const { completeOAuthCallback } = useAuth();
   const handledRef = useRef(false);
-  const [phase, setPhase] = useState<'verifying' | 'error'>('verifying');
-  const [errorMessage, setErrorMessage] = useState<string>('');
+  const code = typeof params.code === 'string' ? params.code : undefined;
+  const state = typeof params.state === 'string' ? params.state : undefined;
+  const oauthError = typeof params.error === 'string' ? params.error : undefined;
+
+  const isWebNativeRelay = Platform.OS === 'web' && isNativeOAuthState(state);
+  const nativeRedirectUrl = isWebNativeRelay
+    ? buildNativeOAuthCallbackUrl({ code, state, error: oauthError })
+    : null;
+
+  const [phase, setPhase] = useState<'verifying' | 'returning' | 'error'>(() =>
+    isWebNativeRelay ? (nativeRedirectUrl ? 'returning' : 'error') : 'verifying',
+  );
+  const [errorMessage, setErrorMessage] = useState<string>(() =>
+    isWebNativeRelay && !nativeRedirectUrl ? 'Invalid native sign-in callback parameters.' : '',
+  );
 
   useEffect(() => {
     if (handledRef.current) return;
     handledRef.current = true;
 
-    const code = typeof params.code === 'string' ? params.code : undefined;
-    const state = typeof params.state === 'string' ? params.state : undefined;
-    const oauthError = typeof params.error === 'string' ? params.error : undefined;
-
     // Immediately scrub OAuth authorization codes and state from the browser address bar & history
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    // Web fallback relay when a native OAuth flow lands on the SPA route (e.g. local dev without nginx)
+    if (isWebNativeRelay) {
+      if (nativeRedirectUrl && typeof window !== 'undefined' && window.location?.replace) {
+        window.location.replace(nativeRedirectUrl);
+      }
+      return;
     }
 
     completeOAuthCallback({ code, state, error: oauthError })
@@ -47,7 +68,7 @@ export default function OAuthCallbackScreen() {
         setErrorMessage('Unexpected error while verifying your Google sign-in.');
         setPhase('error');
       });
-  }, [completeOAuthCallback, params.code, params.error, params.state]);
+  }, [code, completeOAuthCallback, isWebNativeRelay, nativeRedirectUrl, oauthError, state]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -59,6 +80,29 @@ export default function OAuthCallbackScreen() {
             <Text style={styles.body}>
               Completing PKCE security check and loading your saved profile.
             </Text>
+          </>
+        ) : phase === 'returning' ? (
+          <>
+            <ActivityIndicator size="large" color={THEME.chessGreenLight} />
+            <Text style={styles.title}>Returning to The Sheepshead Fold…</Text>
+            <Text style={styles.body}>
+              Handing your verified sign-in back to the app. If it does not open automatically, tap
+              below.
+            </Text>
+            {nativeRedirectUrl ? (
+              <View style={styles.actions}>
+                <ChessButton
+                  title="Open App"
+                  variant="primary"
+                  size="md"
+                  onPress={() => {
+                    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
+                      window.location.assign(nativeRedirectUrl);
+                    }
+                  }}
+                />
+              </View>
+            ) : null}
           </>
         ) : (
           <>

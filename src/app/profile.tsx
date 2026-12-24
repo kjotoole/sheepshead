@@ -585,9 +585,10 @@ export default function ProfileScreen() {
                   ) : null}
 
                   <Text style={styles.playNote}>
-                    Linking uses the least-privilege <Text style={styles.mono}>games_lite</Text> OAuth
-                    scope to verify your Play Games player ID and gamer tag. On Android native dev
-                    builds, Play Games Services v2 signs in silently via your device account.
+                    Your Google account is your unified cross-platform identity across Android, Web,
+                    and iOS. Linking Google Play Games optionally attaches your Play Games player ID
+                    and gamer tag using the least-privilege <Text style={styles.mono}>games_lite</Text>{' '}
+                    OAuth scope.
                   </Text>
                 </View>
               )}

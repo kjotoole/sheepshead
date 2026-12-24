@@ -188,6 +188,7 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
   - `GET /health` → `ok` (do not rely on `/healthz` externally; Google Front End reserves it)
   - `GET /` → HTML with title `The Sheepshead Fold`, `Cache-Control: no-cache`, and CSP/HSTS/`X-Frame-Options: DENY`/`X-Content-Type-Options: nosniff` headers
   - `GET /play`, `/profile`, `/auth/callback`, `/multiplayer`, `/join`, `/room` → `200` HTML (SPA fallback check)
+  - `GET /auth/callback?code=smoke_code&state=native.0123456789abcdef` (no redirect follow) → `302` with `Location: sheepshead://auth/callback?code=smoke_code&state=native.0123456789abcdef` and `Cache-Control: no-store`
   - `GET /manifest.json` → `200` JSON containing `"The Sheepshead Fold"`
   - `GET /.well-known/assetlinks.json` → `200` `application/json` containing `"dev.otoole.sheepshead"` and the Play signing SHA-256 fingerprint
   - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`

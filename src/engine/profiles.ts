@@ -1276,3 +1276,50 @@ export function removeProfileFromStore(
     profiles: nextProfiles.length > 0 ? nextProfiles : [createGuestProfile()],
   };
 }
+
+// ---------------------------------------------------------------------------
+// Native OAuth HTTPS Callback Relay Helpers
+// ---------------------------------------------------------------------------
+
+export const NATIVE_OAUTH_STATE_PREFIX = 'native.';
+
+const NATIVE_OAUTH_STATE_RE = /^native\.[A-Za-z0-9_-]{16,128}$/;
+const NATIVE_OAUTH_CODE_RE = /^[A-Za-z0-9_./~+-]{1,2048}$/;
+const NATIVE_OAUTH_ERROR_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+
+export function isNativeOAuthState(state: string | undefined): state is string {
+  return typeof state === 'string' && NATIVE_OAUTH_STATE_RE.test(state);
+}
+
+/**
+ * Builds the validated `sheepshead://auth/callback?...` relay URI for native OAuth flows
+ * returning via the verified HTTPS callback endpoint.
+ */
+export function buildNativeOAuthCallbackUrl(params: {
+  code?: string;
+  state?: string;
+  error?: string;
+}): string | null {
+  if (!isNativeOAuthState(params.state)) {
+    return null;
+  }
+  const hasCode = params.code !== undefined && params.code !== '';
+  const hasError = params.error !== undefined && params.error !== '';
+  if (!hasCode && !hasError) {
+    return null;
+  }
+  if (hasCode && !NATIVE_OAUTH_CODE_RE.test(params.code!)) {
+    return null;
+  }
+  if (hasError && !NATIVE_OAUTH_ERROR_RE.test(params.error!)) {
+    return null;
+  }
+  const qs = new URLSearchParams();
+  if (hasCode) {
+    qs.set('code', params.code!);
+  } else {
+    qs.set('error', params.error!);
+  }
+  qs.set('state', params.state);
+  return `sheepshead://auth/callback?${qs.toString()}`;
+}

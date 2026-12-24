@@ -7,6 +7,7 @@ import {
   generateOAuthRequestParams,
   getSafeReturnRoute,
   isOAuthPendingRequestFresh,
+  NATIVE_OAUTH_STATE_PREFIX,
   OAuthIntent,
   OAuthPendingRequest,
   PlayerCareerStats,
@@ -63,11 +64,23 @@ export interface BackendProfileSnapshot {
   syncVersion: number;
 }
 
-function getRedirectUri(): string {
+const OAUTH_DEDUP_TTL_MS = 60_000;
+let activeCallbackPromise: Promise<OAuthCallbackResult> | null = null;
+let lastCompletedOAuth: { state: string; result: OAuthCallbackResult; at: number } | null = null;
+
+function getNativeReturnUrl(): string {
+  return Linking.createURL('auth/callback', { scheme: 'sheepshead' });
+}
+
+function getRedirectUri(authApiUrl: string): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
     return `${window.location.origin}/auth/callback`;
   }
-  return Linking.createURL('auth/callback', { scheme: 'sheepshead' });
+  // Native uses the verified HTTPS callback relay so Web OAuth clients comply with Google policy
+  if (authApiUrl) {
+    return `${authApiUrl}/auth/callback`;
+  }
+  return getNativeReturnUrl();
 }
 
 async function buildApiHeaders(includeJson = true): Promise<Record<string, string>> {
@@ -115,13 +128,15 @@ export async function startGoogleOAuthFlow(options: {
   }
 
   const returnTo = getSafeReturnRoute(options.returnTo, '/profile');
-  const redirectUri = getRedirectUri();
+  const redirectUri = getRedirectUri(config.authApiUrl);
   const params = await generateOAuthRequestParams({
     getRandomBytes: (size) => Crypto.getRandomBytes(size),
   });
+  const state =
+    Platform.OS === 'web' ? params.state : `${NATIVE_OAUTH_STATE_PREFIX}${params.state}`;
 
   const pending: OAuthPendingRequest = {
-    state: params.state,
+    state,
     nonce: params.nonce,
     codeVerifier: params.codeVerifier,
     provider: options.intent === 'link-google-play' ? 'google-play' : 'google',
@@ -136,7 +151,7 @@ export async function startGoogleOAuthFlow(options: {
   const authUrl = buildGoogleAuthorizationUrl({
     clientId: config.activeGoogleClientId,
     redirectUri,
-    state: params.state,
+    state,
     nonce: params.nonce,
     codeChallenge: params.codeChallenge,
     intent: options.intent,
@@ -153,8 +168,20 @@ export async function startGoogleOAuthFlow(options: {
 
   // Native iOS/Android system auth session (never embeds a WebView)
   try {
-    const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+    const result = await WebBrowser.openAuthSessionAsync(authUrl, getNativeReturnUrl());
     if (result.type === 'cancel' || result.type === 'dismiss') {
+      // Allow a brief grace window in case Android App Links delivered the callback concurrently
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      if (activeCallbackPromise) {
+        return await activeCallbackPromise;
+      }
+      if (
+        lastCompletedOAuth &&
+        lastCompletedOAuth.state === state &&
+        Date.now() - lastCompletedOAuth.at < OAUTH_DEDUP_TTL_MS
+      ) {
+        return lastCompletedOAuth.result;
+      }
       await consumeOAuthPendingRaw();
       return { ok: false, code: 'cancelled', error: 'Sign-in was cancelled.' };
     }
@@ -164,10 +191,11 @@ export async function startGoogleOAuthFlow(options: {
     }
     const parsedUrl = Linking.parse(result.url);
     const code = typeof parsedUrl.queryParams?.code === 'string' ? parsedUrl.queryParams.code : undefined;
-    const state = typeof parsedUrl.queryParams?.state === 'string' ? parsedUrl.queryParams.state : undefined;
+    const callbackState =
+      typeof parsedUrl.queryParams?.state === 'string' ? parsedUrl.queryParams.state : undefined;
     const oauthError =
       typeof parsedUrl.queryParams?.error === 'string' ? parsedUrl.queryParams.error : undefined;
-    return completeGoogleOAuthCallback({ code, state, error: oauthError });
+    return completeGoogleOAuthCallback({ code, state: callbackState, error: oauthError });
   } catch {
     await consumeOAuthPendingRaw();
     return { ok: false, code: 'network', error: 'Could not open Google sign-in browser.' };
@@ -175,7 +203,7 @@ export async function startGoogleOAuthFlow(options: {
 }
 
 /**
- * Completes the OAuth 2.0 callback:
+ * Completes the OAuth 2.0 callback (deduplicated across App Links and Custom Tab return paths):
  * 1. Atomically consumes one-time pending PKCE/CSRF state.
  * 2. Verifies TTL freshness and constant-time `state` equality.
  * 3. Sends authorization `code` + `codeVerifier` + `nonce` to the backend Auth API,
@@ -183,6 +211,38 @@ export async function startGoogleOAuthFlow(options: {
  *    and creates a secure HttpOnly cookie (web) or Keychain-stored session token (native).
  */
 export async function completeGoogleOAuthCallback(params: {
+  code?: string;
+  state?: string;
+  error?: string;
+}): Promise<OAuthCallbackResult> {
+  if (
+    params.state &&
+    lastCompletedOAuth &&
+    lastCompletedOAuth.state === params.state &&
+    Date.now() - lastCompletedOAuth.at < OAUTH_DEDUP_TTL_MS
+  ) {
+    return lastCompletedOAuth.result;
+  }
+  if (activeCallbackPromise) {
+    return activeCallbackPromise;
+  }
+  const promise = runGoogleOAuthCallback(params)
+    .then((result) => {
+      if (params.state) {
+        lastCompletedOAuth = { state: params.state, result, at: Date.now() };
+      }
+      return result;
+    })
+    .finally(() => {
+      if (activeCallbackPromise === promise) {
+        activeCallbackPromise = null;
+      }
+    });
+  activeCallbackPromise = promise;
+  return promise;
+}
+
+async function runGoogleOAuthCallback(params: {
   code?: string;
   state?: string;
   error?: string;

@@ -471,3 +471,118 @@ test('rejects forged RSA ID token signature, nonce mismatch, and enforces rate l
     await srv.close();
   }
 });
+
+test('native OAuth callback relay validates params, redirects 302 to sheepshead://, and shares profile ID across web & native', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nonce = 'nonce_native_1234567890_abc';
+  const codeVerifier = 'n'.repeat(64);
+  const idToken = signTestJwt({
+    iss: 'https://accounts.google.com',
+    aud: TEST_CLIENT_ID,
+    sub: 'google-sub-shared-007',
+    exp: nowSec + 3600,
+    iat: nowSec - 5,
+    nonce,
+    email: 'shared@example.com',
+    email_verified: true,
+    name: 'SharedUser',
+  });
+
+  const srv = await startServer({
+    fetchImpl: makeMockFetch({ idToken }),
+  });
+
+  try {
+    const validState = 'native.0123456789abcdef';
+
+    // Valid authorization code redirect
+    const codeResp = await fetch(
+      `${srv.baseUrl}/api/auth/native-callback?code=${encodeURIComponent('4/0Abc_123-xyz')}&state=${encodeURIComponent(validState)}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(codeResp.status, 302);
+    assert.equal(
+      codeResp.headers.get('location'),
+      `sheepshead://auth/callback?code=${encodeURIComponent('4/0Abc_123-xyz')}&state=${validState}`,
+    );
+    assert.equal(codeResp.headers.get('cache-control'), 'no-store');
+    assert.equal(codeResp.headers.get('referrer-policy'), 'no-referrer');
+
+    // Valid OAuth error redirect
+    const errResp = await fetch(
+      `${srv.baseUrl}/api/auth/native-callback?error=access_denied&state=${validState}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(errResp.status, 302);
+    assert.equal(
+      errResp.headers.get('location'),
+      `sheepshead://auth/callback?error=access_denied&state=${validState}`,
+    );
+
+    // Invalid state (missing prefix, too short, bad chars)
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/auth/native-callback?code=abc&state=0123456789abcdef`, { redirect: 'manual' })).status,
+      400,
+    );
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/auth/native-callback?code=abc&state=native.short`, { redirect: 'manual' })).status,
+      400,
+    );
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/auth/native-callback?code=abc&state=native.bad!chars12345678`, { redirect: 'manual' })).status,
+      400,
+    );
+
+    // Invalid code (spaces/CRLF) & missing both code and error
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/auth/native-callback?code=${encodeURIComponent('bad code\r\n')}&state=${validState}`, { redirect: 'manual' })).status,
+      400,
+    );
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/auth/native-callback?state=${validState}`, { redirect: 'manual' })).status,
+      400,
+    );
+
+    // Web login and native login using HTTPS redirectUri produce the exact same profile.id
+    const webEx = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'web-code-shared',
+        codeVerifier,
+        redirectUri: TEST_REDIRECT,
+        nonce,
+        clientType: 'web',
+      }),
+    });
+    assert.equal(webEx.status, 200);
+    const webData = await webEx.json();
+    assert.equal(webData.sessionToken, undefined);
+
+    const nativeEx = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'native-code-shared',
+        codeVerifier,
+        redirectUri: TEST_REDIRECT,
+        nonce,
+        clientType: 'native',
+      }),
+    });
+    assert.equal(nativeEx.status, 200);
+    const nativeData = await nativeEx.json();
+    assert.equal(typeof nativeData.sessionToken, 'string');
+    assert.equal(nativeData.profile.id, webData.profile.id);
+  } finally {
+    await srv.close();
+  }
+});
