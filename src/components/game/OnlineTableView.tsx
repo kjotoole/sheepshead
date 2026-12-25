@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused, usePreventRemove } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -99,6 +99,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const { settings, toggleSound, setDeckStyle, recordHumanHandResult } = useGameSettings();
   const { isAuthenticated, recordProfileHandResult } = useAuth();
+  const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -137,6 +138,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [rulesVisible, setRulesVisible] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
+  const [isExiting, setIsExiting] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
   const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
   const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
@@ -151,6 +154,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const versionRef = useRef<number | undefined>(undefined);
   const phaseRef = useRef<string | null>(null);
+  const isExitingRef = useRef(false);
+  const isFocusedRef = useRef(isFocused);
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+  }, [isFocused]);
   const lastSeenReactionIdRef = useRef<string | null>(null);
   const lastSeenNoticeIdRef = useRef<string | null>(null);
   const pollAbortRef = useRef<AbortController | null>(null);
@@ -945,10 +953,111 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     [room?.game?.phase, pendingUnknownOption, selectedUnderCardId, selectedBuryIds],
   );
 
+  const handleOpenLeaveModal = useCallback(() => {
+    triggerLightHaptic();
+    setRulesVisible(false);
+    setLastTrickVisible(false);
+    setShowMobileMenu(false);
+    setLeaveConfirmVisible(true);
+  }, []);
+
+  const handlePreventRemove = useCallback(() => {
+    if (isExitingRef.current || leaveConfirmVisible) return;
+    if (showMobileMenu) {
+      setShowMobileMenu(false);
+      return;
+    }
+    if (rulesVisible) {
+      setRulesVisible(false);
+      return;
+    }
+    if (lastTrickVisible) {
+      setLastTrickVisible(false);
+      return;
+    }
+    triggerLightHaptic();
+    setLeaveConfirmVisible(true);
+  }, [leaveConfirmVisible, showMobileMenu, rulesVisible, lastTrickVisible]);
+
+  // Intercept native Android/iOS hardware back & swipe-back gestures.
+  const disablePrevention = usePreventRemove(
+    Platform.OS !== 'web' && !isExiting,
+    handlePreventRemove,
+  );
+
+  // Web back button (popstate) and Escape key trigger the same leave dialog.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused || isExiting) return;
+    const guardKey = `sheepshead-online-guard-${roomCode}`;
+    const currentState =
+      window.history.state && typeof window.history.state === 'object'
+        ? window.history.state
+        : {};
+    if (!currentState[guardKey]) {
+      window.history.pushState({ ...currentState, [guardKey]: true }, '', window.location.href);
+    }
+    const onPopState = () => {
+      if (isExitingRef.current || !isFocusedRef.current) return;
+      const st =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {};
+      if (!st[guardKey]) {
+        window.history.pushState({ ...st, [guardKey]: true }, '', window.location.href);
+      }
+      if (showMobileMenu) {
+        setShowMobileMenu(false);
+      } else if (rulesVisible) {
+        setRulesVisible(false);
+      } else if (lastTrickVisible) {
+        setLastTrickVisible(false);
+      } else if (leaveConfirmVisible) {
+        setLeaveConfirmVisible(false);
+      } else {
+        triggerLightHaptic();
+        setLeaveConfirmVisible(true);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (showMobileMenu) {
+        setShowMobileMenu(false);
+      } else if (rulesVisible) {
+        setRulesVisible(false);
+      } else if (lastTrickVisible) {
+        setLastTrickVisible(false);
+      } else if (leaveConfirmVisible) {
+        setLeaveConfirmVisible(false);
+      } else if (!isExitingRef.current) {
+        triggerLightHaptic();
+        setLeaveConfirmVisible(true);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFocused, isExiting, roomCode, showMobileMenu, rulesVisible, lastTrickVisible, leaveConfirmVisible]);
+
   const handleLeaveConfirm = async () => {
+    if (leaving) return;
+    isExitingRef.current = true;
+    setIsExiting(true);
+    setLeaving(true);
     setLeaveConfirmVisible(false);
-    await leaveOnlineRoom(roomCode);
-    router.replace('/multiplayer');
+    disablePrevention();
+    try {
+      await leaveOnlineRoom(roomCode);
+    } finally {
+      router.replace('/multiplayer');
+    }
   };
 
   const gs = room?.game ?? null;
@@ -1203,7 +1312,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       <View testID="play-top-bar" style={[styles.topBar, isMobile && styles.topBarMobile]}>
         <View style={[styles.topLeft, isMobile && styles.topLeftMobile]}>
           <Pressable
-            onPress={() => setLeaveConfirmVisible(true)}
+            onPress={handleOpenLeaveModal}
             style={[styles.topBtn, isMobile && styles.topBtnMobile]}
             accessibilityRole="button"
             accessibilityLabel="Leave table"
@@ -1775,7 +1884,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
       {/* Hand-Over Result Modal (shared with Play vs. Bots; waits for final trick replay!) */}
       <HandResultModal
-        visible={gs.phase === 'hand-over' && !isReplaying && Boolean(gs.lastHandResult)}
+        visible={
+          gs.phase === 'hand-over' &&
+          !isReplaying &&
+          Boolean(gs.lastHandResult) &&
+          !leaveConfirmVisible &&
+          !isExiting
+        }
         state={gs}
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}
@@ -1801,7 +1916,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               }
             : undefined
         }
-        onRequestLeave={() => setLeaveConfirmVisible(true)}
+        onRequestLeave={handleOpenLeaveModal}
       />
 
       {/* Mobile Overflow Table Options Sheet (shared with Play vs. Bots) */}
@@ -1841,7 +1956,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         onRequestClose={() => setLeaveConfirmVisible(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.confirmSheet}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setLeaveConfirmVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss and return to table"
+          />
+          <View testID="leave-online-modal" style={styles.confirmSheet}>
             <Text style={styles.resultTitle}>Leave Online Table?</Text>
             <Text style={styles.confirmBody}>
               A bot substitute will seamlessly take your seat so the other players can finish the game.
@@ -1852,6 +1973,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 variant="secondary"
                 size="sm"
                 onPress={() => setLeaveConfirmVisible(false)}
+                disabled={leaving}
                 style={{ flex: 1 }}
               />
               <ChessButton
@@ -1859,6 +1981,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 variant="primary"
                 size="sm"
                 onPress={handleLeaveConfirm}
+                disabled={leaving}
                 style={{ flex: 1 }}
               />
             </View>
