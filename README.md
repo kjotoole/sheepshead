@@ -2,6 +2,8 @@
 
 A cross-platform **Sheepshead** card game built with **React Native + Expo (SDK 58) & TypeScript**, optimized for **Web** and compiled to **native iOS & Android**.
 
+> **AI-Generated Project Disclosure:** This repository—including the game engine, AI logic, cross-platform UI, backend server, test suites, security/CI pipelines, and documentation—was entirely generated using AI coding assistants under human direction and review.
+
 ## Features
 
 - **Authentic Wisconsin Sheepshead Engine (`src/engine/`)**:
@@ -49,3 +51,7 @@ npx expo run:android
 npx eas-cli@latest build --platform android --profile preview
 npx eas-cli@latest build --platform ios --profile preview
 ```
+
+## License
+
+This project is dedicated to the public domain under [The Unlicense](UNLICENSE).

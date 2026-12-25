@@ -48,7 +48,7 @@ kics.config
 security-policy.json
 README.md
 AGENTS.md
-LICENSE
+UNLICENSE
 stryker.config.mjs
 playwright.config.ts
 playwright.perf.config.ts
