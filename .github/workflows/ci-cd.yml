@@ -254,7 +254,15 @@ jobs:
       - performance
       - detect-release
       - deploy-cloud-run
-    if: needs.detect-release.outputs.should_release_android == 'true'
+    if: >-
+      always() &&
+      needs.quality-and-tests.result == 'success' &&
+      needs.android-preflight.result == 'success' &&
+      needs.web-build-and-e2e.result == 'success' &&
+      needs.security.result == 'success' &&
+      needs.performance.result == 'success' &&
+      (needs.deploy-cloud-run.result == 'success' || needs.deploy-cloud-run.result == 'skipped') &&
+      needs.detect-release.outputs.should_release_android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

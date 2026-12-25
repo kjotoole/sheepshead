@@ -1,7 +1,7 @@
 name: Android Maestro E2E
 
 on:
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 jobs:
   build_e2e_apk:
@@ -17,6 +17,8 @@ jobs:
     type: maestro
     params:
       build_id: ${{ needs.build_e2e_apk.outputs.build_id }}
-      flow_path: .maestro/
+      flow_path:
+        - .maestro/01-lobby-and-navigation.yml
+        - .maestro/02-solo-gameplay.yml
       retries: 1
       retry_failed_only: true
