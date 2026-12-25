@@ -73,6 +73,7 @@
     "verify:full": "node scripts/verify-local.mjs --full",
     "verify:live": "node scripts/verify-live.mjs",
     "verify:live:all": "node scripts/verify-live.mjs --smoke",
+    "verify:gh": "node scripts/verify-gh.mjs",
     "deploy:cloudrun": "node scripts/deploy-cloudrun.mjs",
     "build:android:bundle": "expo export --platform android --output-dir .android-export-check"
   },

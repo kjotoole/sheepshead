@@ -74,7 +74,7 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 
 1. Upload the **first** `.aab` manually in **Google Play Console** (Play requires a manual initial upload for new apps).
 2. Create a Google Play service account JSON key with release permissions for `dev.otoole.sheepshead`.
-3. Upload it to Expo/EAS Credentials (`npx eas-cli@latest credentials --platform android`) so `.eas/workflows/android-release.yml` can submit to the `internal` track unattended.
+3. Upload it to Expo/EAS Credentials (`npx eas-cli@latest credentials --platform android`) so GitHub Actions' `eas submit` step can submit to the `internal` track unattended.
 
 ## Day-to-Day Release Runbook
 
@@ -93,4 +93,14 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
      git push origin main --tags
      ```
    - GitHub Actions verifies everything, deploys Cloud Run, builds the signed production `.aab` on EAS (1 build credit), downloads it, validates it with `scripts/validate-aab.mjs` + `bundletool`, runs Maestro E2E against a universal APK extracted from that **exact** `.aab` on a free KVM Android emulator, and runs `eas submit` to the Google Play Internal Testing track.
-   - *(Note: `.eas/workflows/android-release.yml` provides the Expo Free-plan build→validate→submit workflow without paid `type: maestro`; `.eas/workflows/android-e2e.yml` is kept as an optional workflow for paid Expo plans.)*
+   - *(Note: `.eas/workflows/` was removed because Expo's GitHub App attempts to create workflow runs on every push even for `workflow_dispatch: {}` files, and `type: maestro` requires a paid Expo plan. All Android release and Maestro E2E orchestration lives in `.github/workflows/ci-cd.yml`.)*
+
+## Post-Push Verification
+
+After pushing to `origin/main`, run:
+
+```bash
+npm run verify:gh
+```
+
+This polls both GitHub Actions **check-runs** and external **commit statuses** for `HEAD` (via the Antigravity GitHub plugin's `gh` launcher, falling back to `gh` on `PATH`) until every check completes, exiting non-zero if any check or status fails or errors. Pass `--no-wait` for an immediate snapshot, or `--sha=<commit>` to inspect a specific commit.

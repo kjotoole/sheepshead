@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { validateMergedAndroidManifest } from '../validate-aab.mjs';
 import { validateAndroidProjectConfig } from '../validate-android.mjs';
+import { evaluateCommitChecks, parseGitHubRepoFromRemote } from '../verify-gh.mjs';
 
 const validConfig = () => ({
   pkg: { version: '1.0.0' },
@@ -131,5 +132,60 @@ describe('validateMergedAndroidManifest', () => {
     });
     assert.equal(res.ok, false);
     assert.equal(res.errors.length >= 2, true);
+  });
+});
+
+describe('parseGitHubRepoFromRemote', () => {
+  it('parses HTTPS and SSH GitHub remote URLs', () => {
+    assert.equal(parseGitHubRepoFromRemote('https://github.com/kjotoole/sheepshead.git'), 'kjotoole/sheepshead');
+    assert.equal(parseGitHubRepoFromRemote('https://github.com/kjotoole/sheepshead'), 'kjotoole/sheepshead');
+    assert.equal(parseGitHubRepoFromRemote('git@github.com:kjotoole/sheepshead.git'), 'kjotoole/sheepshead');
+    assert.equal(parseGitHubRepoFromRemote('https://gitlab.com/foo/bar.git'), null);
+  });
+});
+
+describe('evaluateCommitChecks', () => {
+  it('passes when check-runs succeed/skip and statuses succeed', () => {
+    const res = evaluateCommitChecks({
+      checkRuns: [
+        { name: 'build', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+        { name: 'release', status: 'completed', conclusion: 'skipped', app: { slug: 'github-actions' } },
+      ],
+      commitStatuses: [
+        { context: 'external/check', state: 'success', description: 'ok' },
+      ],
+    });
+    assert.equal(res.done, true);
+    assert.equal(res.ok, true);
+    assert.equal(res.passed.length, 2);
+    assert.equal(res.skipped.length, 1);
+    assert.equal(res.failed.length, 0);
+  });
+
+  it('fails when an external commit status errors even if all check-runs pass', () => {
+    const res = evaluateCommitChecks({
+      checkRuns: [
+        { name: 'build', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
+      ],
+      commitStatuses: [
+        { context: 'android-e2e.yml (@your-expo-owner/the-sheepshead-fold)', state: 'error', description: 'Failed to create workflow run.' },
+      ],
+    });
+    assert.equal(res.done, true);
+    assert.equal(res.ok, false);
+    assert.equal(res.failed.length, 1);
+    assert.equal(res.failed[0].kind, 'status');
+  });
+
+  it('reports pending while any check-run or status is still running', () => {
+    const res = evaluateCommitChecks({
+      checkRuns: [
+        { name: 'deploy', status: 'in_progress', conclusion: null, app: { slug: 'github-actions' } },
+      ],
+      commitStatuses: [],
+    });
+    assert.equal(res.done, false);
+    assert.equal(res.ok, false);
+    assert.equal(res.pending.length, 1);
   });
 });

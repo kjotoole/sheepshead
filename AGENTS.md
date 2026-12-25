@@ -8,7 +8,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/`, `deploy/`, `.eas/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run declarative Knative service (`deploy/service.yaml`), Cloud Build (`deploy/cloudbuild.yaml`) & nginx/security config (`deploy/`), EAS Workflows (`android-e2e.yml`, `android-release.yml`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `simulate-online.mjs`, `security-lib.mjs`, `security-check.mjs`, `run-kics.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`, `deploy-cloudrun.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml` — all third-party actions SHA-pinned), standard security/policy configs (`kics.config`, `.lockfile-lintrc.json`, `osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
+- `assets/sounds/`, `public/`, `deploy/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run declarative Knative service (`deploy/service.yaml`), Cloud Build (`deploy/cloudbuild.yaml`) & nginx/security config (`deploy/`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `simulate-online.mjs`, `security-lib.mjs`, `security-check.mjs`, `run-kics.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`, `verify-gh.mjs`, `deploy-cloudrun.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml` — all third-party actions SHA-pinned), standard security/policy configs (`kics.config`, `.lockfile-lintrc.json`, `osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
 
 ## Reference Docs (Read As Needed)
 
@@ -72,13 +72,14 @@ npm run verify              # run standard local pre-push validation suite
 npm run verify:full         # run full local validation (adds E2E, perf:quick, Android JS bundle export)
 npm run verify:live         # verify live Cloud Run endpoints, headers, /api/v1/version & auth guards
 npm run verify:live:all     # verify live Cloud Run endpoints + live Playwright @smoke E2E
+npm run verify:gh           # wait for & verify all GitHub check-runs and commit statuses on HEAD
 npm run deploy:cloudrun     # build via deploy/cloudbuild.yaml, roll out Cloud Run & run verify:live:all
 npm run build:android:bundle # export Android JS bundle check to .android-export-check/
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run tests, lint, and typecheck before declaring any task done. After changes are ready, follow the full release workflow: **deploy to Cloud Run** (per `docs/deployment.md`), **test and validate live**, and **commit (using Conventional Commits) and push to `origin/main`** (unless the user explicitly asks not to).
+Run tests, lint, and typecheck before declaring any task done. After changes are ready, follow the full release workflow: **deploy to Cloud Run** (per `docs/deployment.md`), **test and validate live**, **commit (using Conventional Commits) and push to `origin/main`**, and **verify that all GitHub workflows and commit statuses succeed** via `npm run verify:gh` (unless the user explicitly asks not to).
 
 ## Navigation & Routing
 
@@ -98,7 +99,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
-- For Google Cloud Run redeploys, always follow `docs/deployment.md`: use `npm run deploy:cloudrun` (which builds via `deploy/cloudbuild.yaml`, validates/applies `deploy/service.yaml` via `gcloud run services replace`, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `npm.cmd run deploy:cloudrun`, `npm.cmd run verify:live:all`, `git add`, `git commit`, and `git push` as separate unchained commands so prefix approvals work cleanly.
+- For Google Cloud Run redeploys, always follow `docs/deployment.md`: use `npm run deploy:cloudrun` (which builds via `deploy/cloudbuild.yaml`, validates/applies `deploy/service.yaml` via `gcloud run services replace`, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `npm.cmd run deploy:cloudrun`, `npm.cmd run verify:live:all`, `npm.cmd run verify:gh`, `git add`, `git commit`, and `git push` as separate unchained commands so prefix approvals work cleanly.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
 
