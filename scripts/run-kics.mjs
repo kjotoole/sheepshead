@@ -73,6 +73,8 @@ function main() {
     : [
         'run',
         '--rm',
+        '-w',
+        '/workspace',
         '-v',
         `${ROOT_DIR}:/workspace:ro`,
         '-v',
