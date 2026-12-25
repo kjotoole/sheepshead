@@ -146,8 +146,8 @@ test.describe('Lobby, navigation & API health', () => {
     expect(assetLinks.status).toBe(200);
     expect(assetLinks.contentType).toContain('application/json');
     expect(assetLinks.body?.[0]?.target?.package_name).toBe('dev.otoole.sheepshead');
-    expect(assetLinks.body?.[0]?.target?.sha256_cert_fingerprints).toContain(
-      '00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00',
+    expect(assetLinks.body?.[0]?.target?.sha256_cert_fingerprints?.[0]).toMatch(
+      /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/,
     );
   });
 });

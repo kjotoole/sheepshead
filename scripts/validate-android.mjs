@@ -19,7 +19,7 @@ const REQUIRED_BLOCKED_PERMISSIONS = [
  * Pure validation helper for Android config consistency across
  * package.json, app.json, eas.json, and Digital Asset Links.
  */
-export function validateAndroidProjectConfig({ pkg, appJson, easJson, assetLinks }) {
+export function validateAndroidProjectConfig({ pkg, appJson, easJson, assetLinks, env = {} }) {
   const errors = [];
   const expo = appJson?.expo ?? {};
   const android = expo.android ?? {};
@@ -40,9 +40,9 @@ export function validateAndroidProjectConfig({ pkg, appJson, easJson, assetLinks
     errors.push(`app.json expo.android.package must be "${EXPECTED_PACKAGE}" (got "${android.package ?? ''}")`);
   }
 
-  const projectId = expo.extra?.eas?.projectId;
-  if (typeof projectId !== 'string' || !UUID_RE.test(projectId)) {
-    errors.push(`app.json expo.extra.eas.projectId must be a valid UUID (got "${projectId ?? ''}")`);
+  const projectId = expo.extra?.eas?.projectId ?? env.EAS_PROJECT_ID ?? '';
+  if (projectId && (typeof projectId !== 'string' || !UUID_RE.test(projectId))) {
+    errors.push(`EAS projectId must be a valid UUID (got "${projectId}")`);
   }
 
   const prodBuild = easJson?.build?.production;
@@ -95,17 +95,18 @@ export function validateAndroidProjectConfig({ pkg, appJson, easJson, assetLinks
     );
   }
 
-  const apiUrl = prodBuild?.env?.EXPO_PUBLIC_AUTH_API_URL;
+  const apiUrl = prodBuild?.env?.EXPO_PUBLIC_AUTH_API_URL || env.EXPO_PUBLIC_AUTH_API_URL || '';
   let apiHost = '';
-  try {
-    apiHost = apiUrl ? new URL(apiUrl).hostname : '';
-  } catch {
-    errors.push(`eas.json build.production.env.EXPO_PUBLIC_AUTH_API_URL is invalid ("${apiUrl}")`);
+  if (apiUrl) {
+    try {
+      apiHost = new URL(apiUrl).hostname;
+    } catch {
+      errors.push(`EXPO_PUBLIC_AUTH_API_URL is invalid ("${apiUrl}")`);
+    }
   }
 
-  if (apiHost) {
-    const intentFilters = Array.isArray(android.intentFilters) ? android.intentFilters : [];
-    const matchingFilter = intentFilters.some(
+  if (apiHost && Array.isArray(android.intentFilters) && android.intentFilters.length > 0) {
+    const matchingFilter = android.intentFilters.some(
       (f) =>
         f?.autoVerify === true &&
         Array.isArray(f?.data) &&
@@ -132,7 +133,13 @@ function main() {
   const easJson = readJson(path.join(rootDir, 'eas.json'));
   const assetLinks = readJson(path.join(rootDir, 'public', '.well-known', 'assetlinks.json'));
 
-  const result = validateAndroidProjectConfig({ pkg, appJson, easJson, assetLinks });
+  const result = validateAndroidProjectConfig({
+    pkg,
+    appJson,
+    easJson,
+    assetLinks,
+    env: process.env,
+  });
   if (!result.ok) {
     console.error('[validate-android] FAILED:');
     for (const err of result.errors) {
@@ -141,8 +148,9 @@ function main() {
     process.exit(1);
   }
 
+  const projectId = appJson.expo.extra?.eas?.projectId || process.env.EAS_PROJECT_ID || 'from-env';
   console.log(
-    `[validate-android] OK — package=${appJson.expo.android.package} version=${appJson.expo.version} projectId=${appJson.expo.extra.eas.projectId}`,
+    `[validate-android] OK — package=${appJson.expo.android.package} version=${appJson.expo.version} projectId=${projectId}`,
   );
 }
 

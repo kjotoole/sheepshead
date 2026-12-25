@@ -66,9 +66,21 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 
 | Secret Name | Value |
 | --- | --- |
-| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full WIF provider resource name (`projects/YOUR_PROJECT_NUMBER/locations/global/workloadIdentityPools/.../providers/...`) |
-| `GCP_DEPLOY_SERVICE_ACCOUNT` | `ci-deployer@your-gcp-project-id.iam.gserviceaccount.com` |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | Full WIF provider resource name (`projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/.../providers/...`) |
+| `GCP_DEPLOY_SERVICE_ACCOUNT` | `ci-deployer@<PROJECT_ID>.iam.gserviceaccount.com` |
+| `GCP_PROJECT_ID` | Target Google Cloud project ID |
+| `GCP_REGION` | Cloud Run & Artifact Registry region (e.g. `us-central1`) |
+| `CLOUD_RUN_SERVICE` | Cloud Run service name (e.g. `the-sheepshead-fold`) |
+| `CLOUD_RUN_URL` | Deployed Cloud Run HTTPS base URL |
+| `EXPO_PUBLIC_GOOGLE_CLIENT_ID` | Public Google OAuth 2.0 Web client ID |
+| `GCP_RUNTIME_SERVICE_ACCOUNT` | Least-privilege Cloud Run runtime service account email |
+| `GCP_ARTIFACT_REPO` | Artifact Registry image repository path |
+| `ANDROID_ASSETLINKS_SHA256` | Play App Signing SHA-256 certificate fingerprint injected at build time |
+| `EAS_PROJECT_ID` | Expo EAS project UUID (injected dynamically via `app.config.js`) |
+| `EXPO_OWNER` | Expo account/organization owner slug (injected dynamically via `app.config.js`) |
 | `EXPO_TOKEN` | Expo robot/personal access token from [expo.dev/settings/access-tokens](https://expo.dev/settings/access-tokens) |
+
+For local deploys and live verification (`npm run deploy:cloudrun`, `npm run verify:live`), place the same key/value pairs in a gitignored `.env.deploy.local` file at the repository root (ignored by `.gitignore`, `.dockerignore`, and `.gcloudignore`).
 
 ### 3. Google Play Service Account (for Automated EAS Submit)
 

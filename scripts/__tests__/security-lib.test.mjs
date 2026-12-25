@@ -262,18 +262,47 @@ spec:
   assert.ok(badRes.errors.some((e) => e.includes('GOOGLE_CLIENT_SECRET')));
 });
 
-test('renderCloudRunServiceYaml replaces exactly one container image line', () => {
+test('renderCloudRunServiceYaml replaces image and optional runtime config fields', () => {
   const src = `
 spec:
   template:
     spec:
+      serviceAccountName: old-sa@old-proj.iam.gserviceaccount.com
       containers:
         - name: app
           image: us-central1-docker.pkg.dev/p/r/app:old
+          env:
+            - name: ALLOWED_ORIGINS
+              value: https://old.example.run.app
+            - name: ALLOWED_REDIRECT_URIS
+              value: https://old.example.run.app/auth/callback,sheepshead://auth/callback
+            - name: GOOGLE_CLIENT_ID
+              # public id
+              # kics-scan ignore-line
+              value: old-client-id.apps.googleusercontent.com
+            - name: FIRESTORE_PROJECT_ID
+              value: old-proj
 `;
   const out = renderCloudRunServiceYaml(src, 'us-central1-docker.pkg.dev/p/r/app:new');
   assert.ok(out.includes('image: us-central1-docker.pkg.dev/p/r/app:new'));
   assert.ok(!out.includes(':old'));
+
+  const full = renderCloudRunServiceYaml(src, {
+    image: 'us-central1-docker.pkg.dev/p/r/app:v2',
+    serviceAccount: 'new-sa@new-proj.iam.gserviceaccount.com',
+    projectId: 'new-proj',
+    allowedOrigins: 'https://new.example.run.app',
+    allowedRedirectUris: 'https://new.example.run.app/auth/callback,sheepshead://auth/callback',
+    googleClientId: 'new-client.apps.googleusercontent.com',
+  });
+  assert.ok(full.includes('image: us-central1-docker.pkg.dev/p/r/app:v2'));
+  assert.ok(full.includes('serviceAccountName: new-sa@new-proj.iam.gserviceaccount.com'));
+  assert.ok(full.includes('value: https://new.example.run.app\n'));
+  assert.ok(full.includes('value: new-client.apps.googleusercontent.com'));
+  assert.ok(full.includes('value: new-proj'));
+  assert.ok(!full.includes('old-sa@'));
+  assert.ok(!full.includes('old-client-id'));
+
   assert.throws(() => renderCloudRunServiceYaml('no image here', 'repo/app:v1'));
   assert.throws(() => renderCloudRunServiceYaml(src, ''));
   assert.throws(() => renderCloudRunServiceYaml(src, 'repo/app:v1\ninjected: true'));

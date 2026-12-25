@@ -39,7 +39,7 @@ spec:
       serviceAccountName: runtime-sa@your-gcp-project-id.iam.gserviceaccount.com
       containers:
         - name: the-sheepshead-fold
-          image: us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:release-20261225-133409
+          image: us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:release-template
           ports:
             - name: http1
               containerPort: 8080

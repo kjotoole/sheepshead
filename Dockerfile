@@ -20,7 +20,7 @@ RUN npm run build:server
 # 3. Expo Web SPA export (isolated from server/*.mjs and deploy/* edits)
 FROM deps AS web-builder
 
-COPY app.json tsconfig.json ./
+COPY app.json app.config.js tsconfig.json ./
 COPY assets ./assets
 COPY public ./public
 COPY src ./src
@@ -33,6 +33,7 @@ ARG EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=""
 ARG EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID=""
 ARG EXPO_PUBLIC_AUTH_API_URL=""
 ARG EXPO_PUBLIC_APP_BUILD=""
+ARG ANDROID_ASSETLINKS_SHA256=""
 
 ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_CLIENT_ID \
     EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID \
@@ -41,7 +42,10 @@ ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_CLIENT_ID \
     EXPO_PUBLIC_AUTH_API_URL=$EXPO_PUBLIC_AUTH_API_URL \
     EXPO_PUBLIC_APP_BUILD=$EXPO_PUBLIC_APP_BUILD
 
-RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json
+RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json \
+    && if [ -n "$ANDROID_ASSETLINKS_SHA256" ] && [ -f dist/.well-known/assetlinks.json ]; then \
+         node -e 'const fs=require("fs");const p="dist/.well-known/assetlinks.json";const fp=process.env.ANDROID_ASSETLINKS_SHA256.trim();if(!/^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(fp)){throw new Error("Invalid ANDROID_ASSETLINKS_SHA256");}const d=JSON.parse(fs.readFileSync(p,"utf8"));d[0].target.sha256_cert_fingerprints=[fp.toUpperCase()];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n");'; \
+       fi
 
 # 4. Lightweight nginx + Node.js runtime (scales cleanly to zero on Cloud Run free tier)
 # Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Auth API (127.0.0.1:8787)

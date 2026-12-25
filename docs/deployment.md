@@ -135,7 +135,7 @@ The simplest pre-approvable way to build, roll out, and verify live is:
 npm run deploy:cloudrun
 ```
 
-It accepts optional `--dry-run`, `--tag=<tag>`, and `--skip-verify` flags, and finishes by running `npm run verify:live:all` (HTTP/header/version/auth checks + Playwright `@smoke` E2E against the live URL).
+It automatically loads deployment identifiers from a gitignored `.env.deploy.local` file (or shell environment variables matching the GitHub Actions secrets in [docs/ci-cd.md](ci-cd.md)), accepts optional `--dry-run`, `--tag=<tag>`, and `--skip-verify` flags, injects the runtime config into `deploy/service.yaml` and the Android Asset Links fingerprint into `dist/.well-known/assetlinks.json` at build time, and finishes by running `npm run verify:live:all` (HTTP/header/version/auth checks + Playwright `@smoke` E2E against the live URL).
 
 Or run the steps manually:
 

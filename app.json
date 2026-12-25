@@ -17,23 +17,6 @@
     },
     "android": {
       "package": "dev.otoole.sheepshead",
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [
-            {
-              "scheme": "https",
-              "host": "your-service.example.run.app",
-              "pathPrefix": "/"
-            }
-          ],
-          "category": [
-            "BROWSABLE",
-            "DEFAULT"
-          ]
-        }
-      ],
       "adaptiveIcon": {
         "backgroundColor": "#243B20",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -84,11 +67,7 @@
         "asyncRoutes": {
           "web": true
         }
-      },
-      "eas": {
-        "projectId": "00000000-0000-0000-0000-000000000000"
       }
-    },
-    "owner": "your-expo-owner"
+    }
   }
 }

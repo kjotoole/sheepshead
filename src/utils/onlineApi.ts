@@ -49,7 +49,7 @@ export function getAppShareOrigin(): string {
   }
   const cfg = getAuthRuntimeConfig();
   if (cfg.authApiUrl) return cfg.authApiUrl;
-  return 'https://your-service.example.run.app';
+  return '';
 }
 
 async function buildHeaders(includeJson = true): Promise<Record<string, string>> {

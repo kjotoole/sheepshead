@@ -28,16 +28,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  GCP_PROJECT_ID: your-gcp-project-id
-  GCP_REGION: us-central1
-  CLOUD_RUN_SERVICE: the-sheepshead-fold
-  CLOUD_RUN_URL: https://your-service.example.run.app
-  # Public OAuth 2.0 client identifier (not a secret; client secret is in Secret Manager)
-  # kics-scan ignore-line
-  EXPO_PUBLIC_GOOGLE_CLIENT_ID: YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com
-  ARTIFACT_REPO: us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold
-
 jobs:
   quality-and-tests:
     name: Typecheck, Lint & Tests
@@ -178,6 +168,15 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+      CLOUD_RUN_SERVICE: ${{ secrets.CLOUD_RUN_SERVICE }}
+      CLOUD_RUN_URL: ${{ secrets.CLOUD_RUN_URL }}
+      EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
+      GCP_RUNTIME_SERVICE_ACCOUNT: ${{ secrets.GCP_RUNTIME_SERVICE_ACCOUNT }}
+      ARTIFACT_REPO: ${{ secrets.GCP_ARTIFACT_REPO }}
+      ANDROID_ASSETLINKS_SHA256: ${{ secrets.ANDROID_ASSETLINKS_SHA256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: check-creds
@@ -187,14 +186,14 @@ jobs:
           REF_NAME: ${{ github.ref }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ -z "$WIF_PROVIDER" ] || [ -z "$DEPLOY_SA" ]; then
+          if [ -z "$WIF_PROVIDER" ] || [ -z "$DEPLOY_SA" ] || [ -z "$GCP_PROJECT_ID" ] || [ -z "$CLOUD_RUN_URL" ] || [ -z "$GCP_RUNTIME_SERVICE_ACCOUNT" ] || [ -z "$ARTIFACT_REPO" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             {
               echo "### Cloud Run Auto-Deploy Skipped"
-              echo "Add \`GCP_WORKLOAD_IDENTITY_PROVIDER\` and \`GCP_DEPLOY_SERVICE_ACCOUNT\` GitHub Actions secrets per \`docs/ci-cd.md\` to enable keyless Cloud Run deployments."
+              echo "Add the GCP deployment GitHub Actions secrets per \`docs/ci-cd.md\` to enable keyless Cloud Run deployments."
             } >> "$GITHUB_STEP_SUMMARY"
             if [[ "$REF_NAME" == refs/tags/v* || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-              echo "Missing GCP WIF secrets on explicit deploy/tag run."
+              echo "Missing GCP deployment secrets on explicit deploy/tag run."
               exit 1
             fi
           else
@@ -235,7 +234,7 @@ jobs:
             --config=deploy/cloudbuild.yaml \
             --gcs-source-staging-dir="gs://${GCP_PROJECT_ID}_cloudbuild/source" \
             --suppress-logs \
-            --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_APP_BUILD=${SHORT_SHA},_IMAGE=${IMAGE}" \
+            --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_ANDROID_ASSETLINKS_SHA256=${ANDROID_ASSETLINKS_SHA256},_APP_BUILD=${SHORT_SHA},_IMAGE=${IMAGE}" \
             --quiet
       - name: Setup Node.js 26 for rendering service YAML and live verification
         if: steps.check-creds.outputs.configured == 'true'
@@ -251,7 +250,18 @@ jobs:
             import fs from "node:fs";
             import { renderCloudRunServiceYaml } from "./scripts/security-lib.mjs";
             const src = fs.readFileSync("deploy/service.yaml", "utf8");
-            fs.writeFileSync("/tmp/service.rendered.yaml", renderCloudRunServiceYaml(src, process.env.BUILT_IMAGE));
+            const baseUrl = process.env.CLOUD_RUN_URL.replace(/\/+$/, "");
+            fs.writeFileSync(
+              "/tmp/service.rendered.yaml",
+              renderCloudRunServiceYaml(src, {
+                image: process.env.BUILT_IMAGE,
+                serviceAccount: process.env.GCP_RUNTIME_SERVICE_ACCOUNT,
+                projectId: process.env.GCP_PROJECT_ID,
+                allowedOrigins: baseUrl,
+                allowedRedirectUris: `${baseUrl}/auth/callback,sheepshead://auth/callback`,
+                googleClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID,
+              }),
+            );
           '
           gcloud run services replace /tmp/service.rendered.yaml \
             --project="$GCP_PROJECT_ID" \
@@ -323,6 +333,10 @@ jobs:
         id: eas_build
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID }}
+          EXPO_OWNER: ${{ secrets.EXPO_OWNER }}
+          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CLOUD_RUN_URL }}
+          EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
           EAS_NO_VCS: '1'
           EXISTING_BUILD_ID: ${{ inputs.eas_build_id }}
         run: |
@@ -330,6 +344,16 @@ jobs:
             echo "Reusing existing EAS build: $EXISTING_BUILD_ID"
             npx --yes eas-cli@latest build:view "$EXISTING_BUILD_ID" --json > /tmp/eas-build.json
           else
+            node -e '
+              const fs = require("fs");
+              const eas = JSON.parse(fs.readFileSync("eas.json", "utf8"));
+              eas.build.production.env = {
+                ...(eas.build.production.env || {}),
+                EXPO_PUBLIC_AUTH_API_URL: process.env.EXPO_PUBLIC_AUTH_API_URL || "",
+                EXPO_PUBLIC_GOOGLE_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || "",
+              };
+              fs.writeFileSync("eas.json", JSON.stringify(eas, null, 2) + "\n");
+            '
             npx --yes eas-cli@latest build --platform android --profile production --non-interactive --json --wait > /tmp/eas-build.json
           fi
           node -e '
@@ -354,6 +378,8 @@ jobs:
             https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           echo "675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c  /tmp/bundletool.jar" | sha256sum -c -
       - name: Validate AAB structure, signature, secrets & merged manifest
+        env:
+          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CLOUD_RUN_URL }}
         run: node scripts/validate-aab.mjs /tmp/release.aab --bundletool /tmp/bundletool.jar --require-bundletool
       - name: Extract signed universal APK from exact production AAB (for emulator test only)
         run: |

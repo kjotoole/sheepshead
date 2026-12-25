@@ -61,6 +61,8 @@ steps:
       - '--build-arg'
       - 'EXPO_PUBLIC_APP_BUILD=${_APP_BUILD}'
       - '--build-arg'
+      - 'ANDROID_ASSETLINKS_SHA256=${_ANDROID_ASSETLINKS_SHA256}'
+      - '--build-arg'
       - 'SERVER_BUILD=${_APP_BUILD}'
       - '--tag'
       - '${_IMAGE}'
@@ -70,7 +72,8 @@ steps:
 substitutions:
   _EXPO_PUBLIC_GOOGLE_CLIENT_ID: ''
   _EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID: ''
-  _EXPO_PUBLIC_AUTH_API_URL: 'https://your-service.example.run.app'
+  _EXPO_PUBLIC_AUTH_API_URL: ''
+  _ANDROID_ASSETLINKS_SHA256: ''
   _APP_BUILD: ''
   _IMAGE: 'us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/the-sheepshead-fold:$BUILD_ID'
   _CACHE_REPO: 'cloud-run-source-deploy/the-sheepshead-fold'

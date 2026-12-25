@@ -4,14 +4,45 @@ import os from 'node:os';
 import path from 'node:path';
 import { renderCloudRunServiceYaml } from './security-lib.mjs';
 
-const PROJECT_ID = 'your-gcp-project-id';
-const REGION = 'us-central1';
-const SERVICE_NAME = 'the-sheepshead-fold';
-const IMAGE_REPO = `us-central1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE_NAME}`;
-const PUBLIC_GOOGLE_CLIENT_ID =
-  'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
-const PUBLIC_AUTH_API_URL =
-  'https://your-service.example.run.app';
+function loadLocalDeployEnv() {
+  const envPath = path.join(process.cwd(), '.env.deploy.local');
+  if (!fs.existsSync(envPath)) return;
+  const text = fs.readFileSync(envPath, 'utf8');
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = line.slice(eqIdx + 1).trim();
+    if (key && !(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadLocalDeployEnv();
+
+function requireEnv(name) {
+  const val = (process.env[name] || '').trim();
+  if (!val) {
+    console.error(`[deploy-cloudrun] Missing required env var "${name}". Set it in your shell or gitignored .env.deploy.local.`);
+    process.exit(1);
+  }
+  return val;
+}
+
+const PROJECT_ID = requireEnv('GCP_PROJECT_ID');
+const REGION = (process.env.GCP_REGION || 'us-central1').trim();
+const SERVICE_NAME = (process.env.CLOUD_RUN_SERVICE || 'the-sheepshead-fold').trim();
+const IMAGE_REPO = (
+  process.env.GCP_ARTIFACT_REPO ||
+  `${REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE_NAME}`
+).trim();
+const RUNTIME_SERVICE_ACCOUNT = requireEnv('GCP_RUNTIME_SERVICE_ACCOUNT');
+const PUBLIC_GOOGLE_CLIENT_ID = requireEnv('EXPO_PUBLIC_GOOGLE_CLIENT_ID');
+const PUBLIC_AUTH_API_URL = requireEnv('CLOUD_RUN_URL').replace(/\/+$/, '');
+const ANDROID_ASSETLINKS_SHA256 = (process.env.ANDROID_ASSETLINKS_SHA256 || '').trim();
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -135,6 +166,7 @@ const prevRevision = dryRun
 const substitutions = [
   `_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${PUBLIC_GOOGLE_CLIENT_ID}`,
   `_EXPO_PUBLIC_AUTH_API_URL=${PUBLIC_AUTH_API_URL}`,
+  ...(ANDROID_ASSETLINKS_SHA256 ? [`_ANDROID_ASSETLINKS_SHA256=${ANDROID_ASSETLINKS_SHA256}`] : []),
   ...(appBuild ? [`_APP_BUILD=${appBuild}`] : []),
   `_IMAGE=${image}`,
 ].join(',');
@@ -165,7 +197,14 @@ runStep('1/3 Cloud Build (deploy/cloudbuild.yaml + OSV-Scanner + KICS)', gcloud,
 const serviceTemplatePath = path.join(process.cwd(), 'deploy', 'service.yaml');
 const renderedServiceYaml = renderCloudRunServiceYaml(
   fs.readFileSync(serviceTemplatePath, 'utf8'),
-  image,
+  {
+    image,
+    serviceAccount: RUNTIME_SERVICE_ACCOUNT,
+    projectId: PROJECT_ID,
+    allowedOrigins: PUBLIC_AUTH_API_URL,
+    allowedRedirectUris: `${PUBLIC_AUTH_API_URL}/auth/callback,sheepshead://auth/callback`,
+    googleClientId: PUBLIC_GOOGLE_CLIENT_ID,
+  },
 );
 const renderedServicePath = path.join(os.tmpdir(), `sheepshead-service-${Date.now()}.yaml`);
 fs.writeFileSync(renderedServicePath, renderedServiceYaml, 'utf8');

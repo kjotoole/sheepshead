@@ -1,4 +1,25 @@
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+function loadLocalDeployEnv() {
+  const envPath = path.join(process.cwd(), '.env.deploy.local');
+  if (!fs.existsSync(envPath)) return;
+  const text = fs.readFileSync(envPath, 'utf8');
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = line.slice(eqIdx + 1).trim();
+    if (key && !(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadLocalDeployEnv();
 
 const rawArgs = process.argv.slice(2);
 const runSmoke = rawArgs.includes('--smoke');
@@ -7,8 +28,14 @@ const positionalUrl = rawArgs.find((a) => !a.startsWith('--'));
 const baseUrl = (
   positionalUrl ||
   process.env.LIVE_BASE_URL ||
-  'https://your-service.example.run.app'
+  process.env.CLOUD_RUN_URL ||
+  ''
 ).replace(/\/+$/, '');
+
+if (!baseUrl) {
+  console.error('[verify-live] Missing target URL. Pass a URL argument, set LIVE_BASE_URL/CLOUD_RUN_URL, or create .env.deploy.local.');
+  process.exit(1);
+}
 
 const failures = [];
 

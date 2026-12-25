@@ -507,21 +507,39 @@ export async function queryOsvBatch(packages, fetchImpl = fetch) {
   return { checkedCount: deduped.length, findings, details };
 }
 
+function assertSingleLine(name, value) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) {
+    throw new Error(`renderCloudRunServiceYaml requires a non-empty ${name}.`);
+  }
+  if (/[\r\n]/.test(trimmed)) {
+    throw new Error(`renderCloudRunServiceYaml ${name} must be a single line.`);
+  }
+  return trimmed;
+}
+
+function replaceYamlEnvValue(yamlText, envName, newValue) {
+  const re = new RegExp(
+    `^([ \\t]*-[ \\t]+name:[ \\t]+${envName}\\r?\\n(?:[ \\t]*#.*\\r?\\n)*[ \\t]+value:[ \\t]+).+$`,
+    'm',
+  );
+  const matches = yamlText.match(new RegExp(re.source, 'gm')) || [];
+  if (matches.length !== 1) {
+    throw new Error(`Expected exactly 1 env entry for "${envName}" in deploy/service.yaml, found ${matches.length}.`);
+  }
+  return yamlText.replace(re, `$1${newValue}`);
+}
+
 /**
- * Render deploy/service.yaml with a concrete container image reference.
- * Throws unless exactly one container `image:` entry is replaced.
+ * Render deploy/service.yaml with a concrete container image reference and optional
+ * runtime config injected from CI secrets / local gitignored deploy env.
  * @param {string} serviceYamlText
- * @param {string} imageRef
+ * @param {string | { image: string, serviceAccount?: string, projectId?: string, allowedOrigins?: string, allowedRedirectUris?: string, googleClientId?: string }} imageOrConfig
  * @returns {string}
  */
-export function renderCloudRunServiceYaml(serviceYamlText, imageRef) {
-  const trimmedImage = String(imageRef || '').trim();
-  if (!trimmedImage) {
-    throw new Error('renderCloudRunServiceYaml requires a non-empty imageRef.');
-  }
-  if (/[\r\n]/.test(trimmedImage)) {
-    throw new Error('renderCloudRunServiceYaml imageRef must be a single line.');
-  }
+export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
+  const cfg = typeof imageOrConfig === 'string' ? { image: imageOrConfig } : imageOrConfig || {};
+  const trimmedImage = assertSingleLine('imageRef', cfg.image);
   const imageLineRe = /^([ \t]+image:[ \t]+).+$/gm;
   const matches = serviceYamlText.match(imageLineRe) || [];
   if (matches.length !== 1) {
@@ -529,7 +547,30 @@ export function renderCloudRunServiceYaml(serviceYamlText, imageRef) {
       `Expected exactly 1 container image line in deploy/service.yaml, found ${matches.length}.`,
     );
   }
-  return serviceYamlText.replace(imageLineRe, `$1${trimmedImage}`);
+  let out = serviceYamlText.replace(imageLineRe, `$1${trimmedImage}`);
+
+  if (cfg.serviceAccount !== undefined) {
+    const sa = assertSingleLine('serviceAccount', cfg.serviceAccount);
+    const saRe = /^([ \t]+serviceAccountName:[ \t]+).+$/gm;
+    const saMatches = out.match(saRe) || [];
+    if (saMatches.length !== 1) {
+      throw new Error(`Expected exactly 1 serviceAccountName line in deploy/service.yaml, found ${saMatches.length}.`);
+    }
+    out = out.replace(saRe, `$1${sa}`);
+  }
+  if (cfg.allowedOrigins !== undefined) {
+    out = replaceYamlEnvValue(out, 'ALLOWED_ORIGINS', assertSingleLine('allowedOrigins', cfg.allowedOrigins));
+  }
+  if (cfg.allowedRedirectUris !== undefined) {
+    out = replaceYamlEnvValue(out, 'ALLOWED_REDIRECT_URIS', assertSingleLine('allowedRedirectUris', cfg.allowedRedirectUris));
+  }
+  if (cfg.googleClientId !== undefined) {
+    out = replaceYamlEnvValue(out, 'GOOGLE_CLIENT_ID', assertSingleLine('googleClientId', cfg.googleClientId));
+  }
+  if (cfg.projectId !== undefined) {
+    out = replaceYamlEnvValue(out, 'FIRESTORE_PROJECT_ID', assertSingleLine('projectId', cfg.projectId));
+  }
+  return out;
 }
 
 /**

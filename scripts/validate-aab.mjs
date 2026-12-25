@@ -130,8 +130,15 @@ function main() {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const appJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'app.json'), 'utf8'));
   const easJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'eas.json'), 'utf8'));
-  const apiUrl = easJson?.build?.production?.env?.EXPO_PUBLIC_AUTH_API_URL || '';
-  const appLinksHost = apiUrl ? new URL(apiUrl).hostname : '';
+  const apiUrl = process.env.EXPO_PUBLIC_AUTH_API_URL || easJson?.build?.production?.env?.EXPO_PUBLIC_AUTH_API_URL || '';
+  let appLinksHost = '';
+  if (apiUrl) {
+    try {
+      appLinksHost = new URL(apiUrl).hostname;
+    } catch {
+      appLinksHost = '';
+    }
+  }
 
   const entries = listZipEntries(resolvedAab);
   const errors = [];

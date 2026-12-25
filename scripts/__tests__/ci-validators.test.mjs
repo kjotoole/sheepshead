@@ -25,14 +25,14 @@ const validConfig = () => ({
             data: [
               {
                 scheme: 'https',
-                host: 'your-service.example.run.app',
+                host: 'example.run.app',
               },
             ],
           },
         ],
       },
       extra: {
-        eas: { projectId: '00000000-0000-0000-0000-000000000000' },
+        eas: { projectId: '00000000-0000-4000-8000-000000000001' },
       },
     },
   },
@@ -42,7 +42,7 @@ const validConfig = () => ({
         autoIncrement: true,
         android: { buildType: 'app-bundle' },
         env: {
-          EXPO_PUBLIC_AUTH_API_URL: 'https://your-service.example.run.app',
+          EXPO_PUBLIC_AUTH_API_URL: 'https://example.run.app',
         },
       },
       'e2e-test': {
@@ -62,7 +62,7 @@ const validConfig = () => ({
         namespace: 'android_app',
         package_name: 'dev.otoole.sheepshead',
         sha256_cert_fingerprints: [
-          '00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00',
+          'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99',
         ],
       },
     },
@@ -95,7 +95,7 @@ describe('validateMergedAndroidManifest', () => {
       <application>
         <activity android:name=".MainActivity">
           <intent-filter android:autoVerify="true">
-            <data android:scheme="https" android:host="your-service.example.run.app" />
+            <data android:scheme="https" android:host="example.run.app" />
           </intent-filter>
           <intent-filter>
             <data android:scheme="sheepshead" />
@@ -110,7 +110,7 @@ describe('validateMergedAndroidManifest', () => {
       packageName: 'dev.otoole.sheepshead',
       versionName: '1.0.0',
       blockedPermissions: ['android.permission.RECORD_AUDIO'],
-      appLinksHost: 'your-service.example.run.app',
+      appLinksHost: 'example.run.app',
       customScheme: 'sheepshead',
     });
     assert.equal(res.ok, true);
@@ -127,7 +127,7 @@ describe('validateMergedAndroidManifest', () => {
       packageName: 'dev.otoole.sheepshead',
       versionName: '1.0.0',
       blockedPermissions: ['android.permission.RECORD_AUDIO'],
-      appLinksHost: 'your-service.example.run.app',
+      appLinksHost: 'example.run.app',
       customScheme: 'sheepshead',
     });
     assert.equal(res.ok, false);
@@ -168,7 +168,7 @@ describe('evaluateCommitChecks', () => {
         { name: 'build', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } },
       ],
       commitStatuses: [
-        { context: 'android-e2e.yml (@your-expo-owner/the-sheepshead-fold)', state: 'error', description: 'Failed to create workflow run.' },
+        { context: 'android-e2e.yml (@example-owner/the-sheepshead-fold)', state: 'error', description: 'Failed to create workflow run.' },
       ],
     });
     assert.equal(res.done, true);
