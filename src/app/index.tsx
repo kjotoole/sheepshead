@@ -17,6 +17,7 @@ import { SvgCard } from '../components/cards/SvgCard';
 import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
 import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
 import { ChessButton } from '../components/ui/ChessButton';
+import { VersionFooter } from '../components/ui/VersionInfoCard';
 import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
@@ -517,6 +518,8 @@ export default function HomeScreen() {
               </Text>
             </Pressable>
           </View>
+
+          <VersionFooter />
         </View>
       </ScrollView>
 

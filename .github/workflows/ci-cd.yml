@@ -220,7 +220,7 @@ jobs:
             --config=deploy/cloudbuild.yaml \
             --gcs-source-staging-dir="gs://${GCP_PROJECT_ID}_cloudbuild/source" \
             --suppress-logs \
-            --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_IMAGE=${IMAGE}" \
+            --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_APP_BUILD=${SHORT_SHA},_IMAGE=${IMAGE}" \
             --quiet
       - name: Roll out new Cloud Run revision
         if: steps.check-creds.outputs.configured == 'true'

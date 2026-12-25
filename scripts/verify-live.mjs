@@ -82,10 +82,18 @@ async function run() {
   const versionV1 = await fetch(`${baseUrl}/api/v1/version`);
   const versionV1Json = await versionV1.json().catch(() => null);
   assertCheck(
-    'GET /api/v1/version -> 200 apiVersion=1',
-    versionV1.status === 200 && versionV1Json?.ok === true && versionV1Json?.apiVersion === 1,
+    'GET /api/v1/version -> 200 apiVersion=1 + serverVersion',
+    versionV1.status === 200 &&
+      versionV1Json?.ok === true &&
+      versionV1Json?.apiVersion === 1 &&
+      typeof versionV1Json?.serverVersion === 'string' &&
+      versionV1Json.serverVersion.length > 0,
     `status=${versionV1.status} body=${JSON.stringify(versionV1Json)}`,
   );
+  if (versionV1Json?.serverVersion) {
+    const buildLabel = versionV1Json.serverBuild ? ` (${versionV1Json.serverBuild})` : '';
+    console.log(`        Live server version: v${versionV1Json.serverVersion}${buildLabel}`);
+  }
 
   const versionLegacy = await fetch(`${baseUrl}/api/version`);
   assertCheck('GET /api/version -> 200', versionLegacy.status === 200, `status=${versionLegacy.status}`);

@@ -32,12 +32,14 @@ ARG EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=""
 ARG EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=""
 ARG EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID=""
 ARG EXPO_PUBLIC_AUTH_API_URL=""
+ARG EXPO_PUBLIC_APP_BUILD=""
 
 ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_CLIENT_ID \
     EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID \
     EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID \
     EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID=$EXPO_PUBLIC_GOOGLE_PLAY_GAMES_APP_ID \
-    EXPO_PUBLIC_AUTH_API_URL=$EXPO_PUBLIC_AUTH_API_URL
+    EXPO_PUBLIC_AUTH_API_URL=$EXPO_PUBLIC_AUTH_API_URL \
+    EXPO_PUBLIC_APP_BUILD=$EXPO_PUBLIC_APP_BUILD
 
 RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json
 
@@ -58,12 +60,16 @@ COPY deploy/start.sh /app/start.sh
 RUN sed -i 's/\r$//' /app/start.sh && chmod 755 /app/start.sh
 
 # Copy zero-dependency Auth & Multiplayer API + compiled pure TS engine (read-only owned by root, run as nobody)
+COPY package.json /app/package.json
 COPY server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/roomService.mjs /app/server/
 COPY --from=server-builder /app/.server-dist /app/.server-dist
-RUN chmod -R a+rX /app/server /app/.server-dist
+RUN chmod -R a+rX /app/package.json /app/server /app/.server-dist
 
 # Copy built Expo web bundle
 COPY --from=web-builder /app/dist /usr/share/nginx/html
+
+ARG SERVER_BUILD=""
+ENV SERVER_BUILD=$SERVER_BUILD
 
 EXPOSE 8080
 

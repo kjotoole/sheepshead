@@ -17,6 +17,7 @@ import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
 import { ChessButton } from '../components/ui/ChessButton';
 import { TraitSlider } from '../components/ui/TraitSlider';
+import { VersionInfoCard } from '../components/ui/VersionInfoCard';
 import { PERSONALITY_PRESETS } from '../engine/ai';
 import {
   BOT_CATALOG,
@@ -1084,6 +1085,8 @@ export default function SettingsScreen() {
               </Pressable>
             </View>
           )}
+
+          <VersionInfoCard />
         </View>
       </ScrollView>
     </SafeAreaView>

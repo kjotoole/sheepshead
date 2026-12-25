@@ -5,7 +5,9 @@ import {
   compareSemver,
   CURRENT_API_VERSION,
   evaluateClientCompatibility,
+  formatVersionLabel,
   parseSemver,
+  sanitizeBuildId,
 } from '../apiVersion';
 
 test('parseSemver parses valid semver strings and rejects invalid ones', () => {
@@ -100,4 +102,57 @@ test('evaluateClientCompatibility handles legacy clients, 426 thresholds, and re
     updateRequired: false,
     updateRecommended: true,
   });
+});
+
+test('sanitizeBuildId accepts safe identifiers and rejects unsafe or empty values', () => {
+  assert.equal(sanitizeBuildId('abc12345'), 'abc12345');
+  assert.equal(sanitizeBuildId('  the-sheepshead-fold-00042-xyz  '), 'the-sheepshead-fold-00042-xyz');
+  assert.equal(sanitizeBuildId('1.0.0_build.12'), '1.0.0_build.12');
+  assert.equal(sanitizeBuildId(''), null);
+  assert.equal(sanitizeBuildId('   '), null);
+  assert.equal(sanitizeBuildId('bad build id'), null);
+  assert.equal(sanitizeBuildId('bad\nid'), null);
+  assert.equal(sanitizeBuildId('a'.repeat(49)), null);
+  assert.equal(sanitizeBuildId(null), null);
+  assert.equal(sanitizeBuildId(123), null);
+});
+
+test('formatVersionLabel formats version, build, platform, and apiVersion cleanly', () => {
+  assert.equal(formatVersionLabel({ version: null }), 'Unknown');
+  assert.equal(formatVersionLabel({ version: '' }), 'Unknown');
+  assert.equal(formatVersionLabel({ version: '1.0.0' }), 'v1.0.0');
+  assert.equal(formatVersionLabel({ version: 'V1.2.3' }), 'v1.2.3');
+  assert.equal(
+    formatVersionLabel({
+      version: '1.0.0',
+      build: 'abc12345',
+      platform: 'web',
+      apiVersion: 1,
+    }),
+    'v1.0.0 (abc12345) · Web · API v1',
+  );
+  assert.equal(
+    formatVersionLabel({
+      version: '1.2.0',
+      build: '42',
+      platform: 'ios',
+    }),
+    'v1.2.0 (42) · iOS',
+  );
+  assert.equal(
+    formatVersionLabel({
+      version: '1.2.0',
+      platform: 'android',
+      apiVersion: 2,
+    }),
+    'v1.2.0 · Android · API v2',
+  );
+  assert.equal(
+    formatVersionLabel({
+      version: '1.0.0',
+      build: 'invalid build',
+      apiVersion: 0,
+    }),
+    'v1.0.0',
+  );
 });

@@ -43,6 +43,8 @@ describe('API versioning & backward compatibility contract', () => {
       minSupportedApiVersion: 1,
       minSupportedAppVersion: '1.2.0',
       latestAppVersion: '1.3.0',
+      serverVersion: '1.3.0',
+      serverBuild: 'abc12345',
     });
     strictServer = s2.server;
     strictBaseUrl = s2.baseUrl;
@@ -91,7 +93,14 @@ describe('API versioning & backward compatibility contract', () => {
     assert.deepEqual(verJson.supportedApiVersions, [1]);
     assert.equal(verJson.minSupportedApiVersion, 1);
     assert.equal(verJson.minSupportedAppVersion, '1.0.0');
+    assert.equal(verJson.serverVersion, '1.0.0');
     assert.match(verJson.storeUrls.android, /dev\.otoole\.sheepshead/);
+
+    const strictVer = await fetch(`${strictBaseUrl}/api/v1/version`);
+    assert.equal(strictVer.status, 200);
+    const strictVerJson = await strictVer.json();
+    assert.equal(strictVerJson.serverVersion, '1.3.0');
+    assert.equal(strictVerJson.serverBuild, 'abc12345');
 
     const healthV1 = await fetch(`${baseUrl}/api/v1/health`);
     assert.equal(healthV1.status, 200);

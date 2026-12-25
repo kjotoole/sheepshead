@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import { loadEngine } from './engineLoader.mjs';
 import { createFileStore, createMemoryStore } from './firestoreStore.mjs';
@@ -30,6 +31,17 @@ const ALLOWED_AVATAR_HOSTS = new Set([
 const SAFE_ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const SAFE_EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,190}\.[^\s@<>()[\]\\,;:"]{2,24}$/;
 const UNSAFE_TEXT_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+let packageJsonVersion = null;
+try {
+  const pkgRaw = fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+  const pkg = JSON.parse(pkgRaw);
+  if (typeof pkg?.version === 'string' && pkg.version.trim()) {
+    packageJsonVersion = pkg.version.trim();
+  }
+} catch {
+  packageJsonVersion = null;
+}
 
 function hasForbiddenKeysDeep(value, depth = 0) {
   if (depth > 16) return true;
@@ -350,6 +362,12 @@ export function createAuthServer(config = {}) {
   const latestAppVersion = String(
     config.latestAppVersion ?? process.env.LATEST_APP_VERSION ?? minSupportedAppVersion,
   ).trim() || minSupportedAppVersion;
+  const serverVersion = String(
+    config.serverVersion ?? process.env.SERVER_VERSION ?? packageJsonVersion ?? apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION,
+  ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
+  const serverBuild = apiVersion.sanitizeBuildId(
+    config.serverBuild ?? process.env.SERVER_BUILD ?? process.env.K_REVISION ?? null,
+  );
   const roomService = createRoomService({
     store,
     sessionSecret,
@@ -662,6 +680,7 @@ export function createAuthServer(config = {}) {
           ok: true,
           service: 'sheepshead-auth-api',
           apiVersion: apiVersion.CURRENT_API_VERSION,
+          serverVersion,
         },
         corsHeaders,
       );
@@ -679,6 +698,8 @@ export function createAuthServer(config = {}) {
           minSupportedApiVersion,
           minSupportedAppVersion,
           latestAppVersion,
+          serverVersion,
+          serverBuild,
           storeUrls: {
             android: apiVersion.PLAY_STORE_URL,
           },
@@ -701,6 +722,7 @@ export function createAuthServer(config = {}) {
           minSupportedApiVersion,
           minSupportedAppVersion,
           latestAppVersion,
+          serverVersion,
         },
         corsHeaders,
       );

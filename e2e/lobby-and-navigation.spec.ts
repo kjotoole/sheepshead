@@ -8,6 +8,10 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByRole('button', { name: /Table size:/i })).toBeVisible();
     await expect(page.getByRole('switch', { name: /Sound/i })).toBeVisible();
     await expect(page.getByRole('switch', { name: /Table talk/i })).toBeVisible();
+    const versionFooter = page.getByTestId('lobby-version-footer');
+    await expect(versionFooter).toBeVisible();
+    await expect(versionFooter).toContainText('Client v1.0.0');
+    await expect(versionFooter).toContainText('Server v1.0.0');
   });
 
   test('quick toggle pills update state and persist across reload', async ({ page }) => {
@@ -63,6 +67,10 @@ test.describe('Lobby, navigation & API health', () => {
     await tabs.getByRole('tab').nth(2).click();
     await expect(page.getByText(/Auto-Advance|Leasters|Doublers/i).first()).toBeVisible();
 
+    await expect(page.getByTestId('version-info-card')).toBeVisible();
+    await expect(page.getByTestId('client-version-value')).toContainText('v1.0.0');
+    await expect(page.getByTestId('server-version-value')).toContainText('v1.0.0');
+
     await page.goto('/training');
     await expect(page.getByText(/Academy|Lesson/i).first()).toBeVisible();
 
@@ -105,7 +113,7 @@ test.describe('Lobby, navigation & API health', () => {
       return { status: r.status, body: await r.json().catch(() => null) };
     });
     expect(versionRes.status).toBe(200);
-    expect(versionRes.body).toMatchObject({ ok: true, apiVersion: 1 });
+    expect(versionRes.body).toMatchObject({ ok: true, apiVersion: 1, serverVersion: '1.0.0' });
     expect(authConfig.status).toBe(200);
     expect(authConfig.body).toMatchObject({ ok: true });
 

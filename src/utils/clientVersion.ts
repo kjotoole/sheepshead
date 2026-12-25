@@ -4,6 +4,7 @@ import {
   API_PREFIX,
   CURRENT_API_VERSION,
   PLAY_STORE_URL,
+  sanitizeBuildId,
 } from '../engine/apiVersion';
 
 export interface UpgradeRequiredEvent {
@@ -20,6 +21,15 @@ const upgradeListeners = new Set<UpgradeListener>();
 export function getInstalledAppVersion(): string {
   const raw = Constants.expoConfig?.version;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : '1.0.0';
+}
+
+export function getClientBuildId(): string | null {
+  const envBuild = sanitizeBuildId(process.env.EXPO_PUBLIC_APP_BUILD);
+  if (envBuild) return envBuild;
+  if (Platform.OS !== 'web') {
+    return sanitizeBuildId(Constants.nativeBuildVersion);
+  }
+  return null;
 }
 
 export function getClientVersionHeaders(): Record<string, string> {

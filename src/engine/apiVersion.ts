@@ -178,3 +178,59 @@ export function evaluateClientCompatibility(
     updateRecommended,
   };
 }
+
+const SAFE_BUILD_ID_RE = /^[A-Za-z0-9._-]{1,48}$/;
+
+/**
+ * Sanitizes a build identifier (short git SHA, Cloud Run revision, native build number).
+ * Returns null if empty or containing disallowed characters.
+ */
+export function sanitizeBuildId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !SAFE_BUILD_ID_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function formatPlatformLabel(platform?: string | null): string | null {
+  if (!platform || typeof platform !== 'string') return null;
+  const lower = platform.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower === 'ios') return 'iOS';
+  if (lower === 'android') return 'Android';
+  if (lower === 'web') return 'Web';
+  return platform.trim();
+}
+
+export interface FormatVersionLabelParams {
+  version?: string | null;
+  build?: string | null;
+  apiVersion?: number | null;
+  platform?: string | null;
+}
+
+/**
+ * Formats a human-readable version label such as `v1.0.0 (abc12345) · Web · API v1`.
+ */
+export function formatVersionLabel(params: FormatVersionLabelParams): string {
+  const rawVersion = typeof params.version === 'string' ? params.version.trim() : '';
+  if (!rawVersion) return 'Unknown';
+
+  const prefixed = /^v/i.test(rawVersion) ? `v${rawVersion.slice(1)}` : `v${rawVersion}`;
+  const build = sanitizeBuildId(params.build);
+  const head = build ? `${prefixed} (${build})` : prefixed;
+
+  const parts = [head];
+  const platformLabel = formatPlatformLabel(params.platform);
+  if (platformLabel) parts.push(platformLabel);
+
+  if (
+    typeof params.apiVersion === 'number' &&
+    Number.isInteger(params.apiVersion) &&
+    params.apiVersion >= 1
+  ) {
+    parts.push(`API v${params.apiVersion}`);
+  }
+
+  return parts.join(' · ');
+}
