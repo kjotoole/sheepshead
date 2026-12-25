@@ -17,8 +17,9 @@ flowchart LR
   end
   CI --> CR["4. deploy-cloud-run\n(Buildx + Cloud Run + verify-live\n+ auto-rollback)"]
   CR --> Rel{"Release trigger?\n(tag v* / app.json bump\n/ manual dispatch)"}
-  Rel -- Yes --> EAS["5. EAS Workflow\nBuild e2e APK -> Maestro E2E\n-> Build signed AAB\n-> validate-aab (bundletool)"]
-  EAS --> Play["6. Google Play Store\nInternal Testing Track"]
+  Rel -- Yes --> EAS["5. EAS Build (1 credit)\nSigned Production AAB"]
+  EAS --> Val["6. GitHub Actions (Free)\nvalidate-aab + bundletool\nuniversal APK -> KVM Emulator\nMaestro E2E"]
+  Val --> Play["7. eas submit\nGoogle Play Internal Track"]
 ```
 
 ## API Versioning & Play Store Backward Compatibility
@@ -91,4 +92,5 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
      git tag v1.0.1
      git push origin main --tags
      ```
-   - GitHub Actions verifies everything, deploys Cloud Run, and triggers `.eas/workflows/android-release.yml` (`EAS_NO_VCS=1`) to run Maestro Android E2E on an emulator APK, build the signed `.aab`, validate it with `scripts/validate-aab.mjs` + `bundletool`, and submit to the Google Play Internal Testing track.
+   - GitHub Actions verifies everything, deploys Cloud Run, builds the signed production `.aab` on EAS (1 build credit), downloads it, validates it with `scripts/validate-aab.mjs` + `bundletool`, runs Maestro E2E against a universal APK extracted from that **exact** `.aab` on a free KVM Android emulator, and runs `eas submit` to the Google Play Internal Testing track.
+   - *(Note: `.eas/workflows/android-release.yml` provides the Expo Free-plan build→validate→submit workflow without paid `type: maestro`; `.eas/workflows/android-e2e.yml` is kept as an optional workflow for paid Expo plans.)*

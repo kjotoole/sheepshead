@@ -245,7 +245,7 @@ jobs:
             --quiet
 
   release-android-eas:
-    name: Trigger EAS Android Release Pipeline
+    name: EAS Build, Validate, Maestro E2E & Play Submit
     needs:
       - quality-and-tests
       - android-preflight
@@ -276,13 +276,74 @@ jobs:
           if [ -z "$EXPO_TOKEN" ]; then
             {
               echo "### EAS Android Release Not Triggered"
-              echo "Add the \`EXPO_TOKEN\` GitHub Actions secret per \`docs/ci-cd.md\` to trigger \`.eas/workflows/android-release.yml\` remotely."
+              echo "Add the \`EXPO_TOKEN\` GitHub Actions secret per \`docs/ci-cd.md\` to run the Android build, Maestro E2E, and Play Internal submission."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-      - name: Run remote EAS workflow (Maestro E2E -> AAB -> Validate -> Play Internal)
+      - name: Build signed production AAB on EAS (1 build credit)
+        id: eas_build
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_NO_VCS: '1'
         run: |
-          npx --yes eas-cli@latest workflow:run .eas/workflows/android-release.yml --non-interactive --wait
+          npx --yes eas-cli@latest build --platform android --profile production --non-interactive --json --wait > /tmp/eas-build.json
+          node -e '
+            const fs = require("fs");
+            const raw = JSON.parse(fs.readFileSync("/tmp/eas-build.json", "utf8"));
+            const build = Array.isArray(raw) ? raw[0] : raw;
+            const id = build?.id || "";
+            const url = build?.artifacts?.buildUrl || build?.artifacts?.applicationArchiveUrl || "";
+            if (!id || !url) {
+              console.error("Failed to extract build id/url from EAS JSON output:", JSON.stringify(build));
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `build_id=${id}\nbuild_url=${url}\n`);
+            console.log(`EAS Build ready: id=${id}`);
+          '
+      - name: Download signed AAB and pinned bundletool
+        run: |
+          curl -fsSL -o /tmp/release.aab "${{ steps.eas_build.outputs.build_url }}"
+          curl -fsSL -o /tmp/bundletool.jar \
+            https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+      - name: Validate AAB structure, signature, secrets & merged manifest
+        run: node scripts/validate-aab.mjs /tmp/release.aab --bundletool /tmp/bundletool.jar
+      - name: Extract universal APK from exact signed AAB
+        run: |
+          java -jar /tmp/bundletool.jar build-apks \
+            --bundle=/tmp/release.aab \
+            --output=/tmp/universal.apks \
+            --mode=universal
+          unzip -p /tmp/universal.apks universal.apk > /tmp/universal.apk
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Maestro E2E on free KVM Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            curl -Ls "https://get.maestro.mobile.dev" | bash
+            export PATH="$PATH:$HOME/.maestro/bin"
+            adb install -r /tmp/universal.apk
+            maestro test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml
+      - name: Submit validated build to Google Play Internal Track
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_NO_VCS: '1'
+        run: |
+          npx --yes eas-cli@latest submit --platform android --profile production --id "${{ steps.eas_build.outputs.build_id }}" --non-interactive --wait
+      - name: Publish Android release summary
+        if: always()
+        run: |
+          {
+            echo "### Android Release Summary"
+            echo "- **EAS Build ID**: \`${{ steps.eas_build.outputs.build_id }}\`"
+            echo "- **Artifact URL**: ${{ steps.eas_build.outputs.build_url }}"
+          } >> "$GITHUB_STEP_SUMMARY"

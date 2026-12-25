@@ -3,8 +3,12 @@ appId: dev.otoole.sheepshead
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: "Play vs. Bots"
+    visible: "The Sheepshead Fold"
     timeout: 20000
+- scrollUntilVisible:
+    element: "Play vs. Bots"
+    direction: DOWN
+    timeout: 15000
 - tapOn: "Play vs. Bots"
 - extendedWaitUntil:
     visible: ".*Hand.*|.*Lobby.*|.*Pick.*"

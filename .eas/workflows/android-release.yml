@@ -1,31 +1,11 @@
-name: Android Validate, Build & Submit Internal
+name: Android Build, Validate & Submit Internal
 
 on:
   workflow_dispatch: {}
 
 jobs:
-  build_e2e_apk:
-    name: Build Android E2E APK
-    type: build
-    params:
-      platform: android
-      profile: e2e-test
-
-  maestro_android_e2e:
-    name: Run Maestro Android E2E
-    needs: [build_e2e_apk]
-    type: maestro
-    params:
-      build_id: ${{ needs.build_e2e_apk.outputs.build_id }}
-      flow_path:
-        - .maestro/01-lobby-and-navigation.yml
-        - .maestro/02-solo-gameplay.yml
-      retries: 1
-      retry_failed_only: true
-
   build_production_aab:
     name: Build Production Android AAB
-    needs: [maestro_android_e2e]
     type: build
     params:
       platform: android

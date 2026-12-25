@@ -5,28 +5,46 @@ appId: dev.otoole.sheepshead
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 20000
-- assertVisible: "Play vs. Bots"
-- assertVisible: "Play Humans"
-- assertVisible: "Coach Academy"
-- assertVisible: "Bot Roster & Rules"
 - assertNotVisible: "UNEXPECTED ERROR"
 
-- tapOn: "Coach Academy"
-- extendedWaitUntil:
-    visible: ".*Academy.*|.*Lesson.*"
-    timeout: 10000
-- back
+- scrollUntilVisible:
+    element: "Play vs. Bots"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Play vs. Bots"
 
-- tapOn: "Bot Roster & Rules"
-- extendedWaitUntil:
-    visible: ".*Bot Roster.*|.*Rules.*"
-    timeout: 10000
-- back
-
+- scrollUntilVisible:
+    element: "Play Humans"
+    direction: DOWN
+    timeout: 15000
 - tapOn: "Play Humans"
 - extendedWaitUntil:
     visible: ".*Pass & Play.*"
-    timeout: 10000
+    timeout: 15000
 - back
 
+- scrollUntilVisible:
+    element: "Coach Academy"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Coach Academy"
+- extendedWaitUntil:
+    visible: ".*Academy.*|.*Lesson.*"
+    timeout: 15000
+- back
+
+- scrollUntilVisible:
+    element: "Bot Roster & Rules"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Bot Roster & Rules"
+- extendedWaitUntil:
+    visible: ".*Bot Roster.*|.*Rules.*"
+    timeout: 15000
+- back
+
+- scrollUntilVisible:
+    element: "The Sheepshead Fold"
+    direction: UP
+    timeout: 15000
 - assertVisible: "The Sheepshead Fold"
