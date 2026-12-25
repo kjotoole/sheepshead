@@ -829,6 +829,16 @@ export function evaluateSarifReport(sarifJson, options = {}) {
   };
 }
 
+function stripHtmlTags(raw) {
+  let text = String(raw || '');
+  let prev;
+  do {
+    prev = text;
+    text = text.replace(/<[^>]*>/g, '');
+  } while (text !== prev);
+  return text.replace(/[<>]/g, '').trim();
+}
+
 /**
  * Evaluate an OWASP ZAP `traditional-json-plus` report against `security-policy.json`'s `dast` block.
  * High-risk alerts (riskcode >= 3) can NEVER be suppressed via `allowedAlerts`.
@@ -876,7 +886,7 @@ export function evaluateZapReport(reportJson, dastPolicy = {}, options = {}) {
         count,
         sampleUri,
         cweId: String(alert?.cweid ?? ''),
-        solution: String(alert?.solution || '').replace(/<[^>]+>/g, '').trim(),
+        solution: stripHtmlTags(alert?.solution),
       };
 
       if (safeRisk < failOnRisk) {
@@ -948,6 +958,9 @@ export function evaluateSastDastConfigPolicy(configs = {}) {
       if (!new RegExp(`type:\\s*["']?${requiredJob}["']?\\b`).test(zapPlanText)) {
         errors.push(`security/zap-plan.yaml must include a "${requiredJob}" job.`);
       }
+    }
+    if (/^\s*user:\s*["']?["']?\s*$/m.test(zapPlanText)) {
+      errors.push('security/zap-plan.yaml must omit empty "user:" parameters.');
     }
     if (!/template:\s*["']?sarif-json["']?/.test(zapPlanText)) {
       errors.push('security/zap-plan.yaml must emit a "sarif-json" report.');

@@ -160,12 +160,12 @@ async function run() {
   const roomNoCsrf = await fetch(`${baseUrl}/api/rooms`, { method: 'POST', body: '{}' });
   assertCheck('POST /api/rooms (no CSRF) -> 403', roomNoCsrf.status === 403, `status=${roomNoCsrf.status}`);
 
-  const roomNoAuth = await fetch(`${baseUrl}/api/v1/rooms`, {
+  const roomUnauthProbe = await fetch(`${baseUrl}/api/v1/rooms`, {
     method: 'POST',
     headers: { 'X-Requested-With': 'SheepsheadFold', 'Content-Type': 'application/json' },
     body: '{}',
   });
-  assertCheck('POST /api/v1/rooms (no auth) -> 401', roomNoAuth.status === 401, `status=${roomNoAuth.status}`);
+  assertCheck('POST /api/v1/rooms (no auth) -> 401', roomUnauthProbe.status === 401, `status=${roomUnauthProbe.status}`);
 
   const roomMine = await fetch(`${baseUrl}/api/rooms/mine`);
   assertCheck('GET /api/rooms/mine (no auth) -> 401', roomMine.status === 401, `status=${roomMine.status}`);

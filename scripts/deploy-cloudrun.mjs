@@ -210,8 +210,9 @@ const renderedServiceYaml = renderCloudRunServiceYaml(
     googleClientSecretName: GOOGLE_CLIENT_SECRET_NAME,
   },
 );
-const renderedServicePath = path.join(os.tmpdir(), `sheepshead-service-${Date.now()}.yaml`);
-fs.writeFileSync(renderedServicePath, renderedServiceYaml, 'utf8');
+const renderedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheepshead-service-'));
+const renderedServicePath = path.join(renderedTmpDir, 'service.yaml');
+fs.writeFileSync(renderedServicePath, renderedServiceYaml, { encoding: 'utf8', mode: 0o600 });
 
 try {
   runStep('2a/3 Validate Cloud Run service YAML (deploy/service.yaml)', gcloud, [
@@ -235,8 +236,8 @@ try {
     '--quiet',
   ]);
 } finally {
-  if (fs.existsSync(renderedServicePath)) {
-    fs.rmSync(renderedServicePath, { force: true });
+  if (fs.existsSync(renderedTmpDir)) {
+    fs.rmSync(renderedTmpDir, { recursive: true, force: true });
   }
 }
 

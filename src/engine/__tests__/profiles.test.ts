@@ -124,7 +124,7 @@ test('buildGoogleAuthorizationUrl uses S256 PKCE, select_account, and games_lite
       intent: 'link-google-play',
     }),
   );
-  assert.ok(playUrl.searchParams.get('scope')?.includes('https://www.googleapis.com/auth/games_lite'));
+  assert.ok(new Set((playUrl.searchParams.get('scope') ?? '').split(/\s+/)).has('https://www.googleapis.com/auth/games_lite'));
 });
 
 test('decodeAndValidateIdTokenClaims validates iss, aud, exp, nonce, alg, and email_verified', () => {

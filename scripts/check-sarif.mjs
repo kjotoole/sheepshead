@@ -36,6 +36,13 @@ function collectSarifFiles(targetPath) {
   return files.sort();
 }
 
+function escapeMdCell(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ');
+}
+
 function buildMarkdownSummary(toolLabel, files, merged) {
   const lines = [
     `### ${toolLabel}`,
@@ -47,7 +54,7 @@ function buildMarkdownSummary(toolLabel, files, merged) {
     lines.push('', '| Level | Rule | Location | Message |', '| --- | --- | --- | --- |');
     for (const f of merged.findings.slice(0, 50)) {
       const loc = f.uri ? `${f.uri}${f.line ? `:${f.line}` : ''}` : '-';
-      const msg = f.message.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').slice(0, 180);
+      const msg = escapeMdCell(f.message).slice(0, 180);
       lines.push(`| ${f.level} | \`${f.ruleId}\` | \`${loc}\` | ${msg} |`);
     }
     if (merged.findings.length > 50) {

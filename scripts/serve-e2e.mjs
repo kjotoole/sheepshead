@@ -37,6 +37,7 @@ if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
   console.error(`[serve-e2e] Missing ${path.join(DIST_DIR, 'index.html')}. Run "npm run build:web" first.`);
   process.exit(1);
 }
+const DIST_REAL = fs.realpathSync(DIST_DIR);
 
 const silentLogger = {
   emit() {},
@@ -67,11 +68,17 @@ function resolveSafeStaticPath(urlPath) {
   const normalized = path.posix.normalize(decoded);
   if (normalized.includes('\0') || normalized.startsWith('..')) return null;
   const rel = normalized.replace(/^\/+/, '');
-  const fullPath = path.resolve(DIST_DIR, rel);
-  if (fullPath !== DIST_DIR && !fullPath.startsWith(DIST_DIR + path.sep)) {
+  const fullPath = path.resolve(DIST_REAL, rel);
+  if (fullPath !== DIST_REAL && !fullPath.startsWith(DIST_REAL + path.sep)) {
     return null;
   }
-  return fullPath;
+  if (!fs.existsSync(fullPath)) return { path: fullPath, exists: false };
+  const realPath = fs.realpathSync(fullPath);
+  if (realPath !== DIST_REAL && !realPath.startsWith(DIST_REAL + path.sep)) {
+    return null;
+  }
+  const stat = fs.statSync(realPath);
+  return { path: realPath, exists: stat.isFile() };
 }
 
 const STATIC_SECURITY_HEADERS = {
@@ -86,13 +93,19 @@ const STATIC_SECURITY_HEADERS = {
 };
 
 function sendFile(req, res, filePath, isHtmlFallback = false) {
-  const ext = path.extname(filePath).toLowerCase();
+  const safeFile = fs.realpathSync(filePath);
+  if (safeFile !== DIST_REAL && !safeFile.startsWith(DIST_REAL + path.sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden\n');
+    return;
+  }
+  const ext = path.extname(safeFile).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
   const cacheControl =
     isHtmlFallback || ext === '.html'
       ? 'no-cache'
-      : filePath.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
-          filePath.includes(`${path.sep}assets${path.sep}`)
+      : safeFile.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
+          safeFile.includes(`${path.sep}assets${path.sep}`)
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=3600';
 
@@ -105,7 +118,7 @@ function sendFile(req, res, filePath, isHtmlFallback = false) {
     res.end();
     return;
   }
-  const stream = fs.createReadStream(filePath);
+  const stream = fs.createReadStream(safeFile);
   stream.on('error', () => {
     if (!res.headersSent) {
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -149,8 +162,8 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    sendFile(req, res, candidate, false);
+  if (candidate.exists) {
+    sendFile(req, res, candidate.path, false);
     return;
   }
 

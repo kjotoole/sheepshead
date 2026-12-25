@@ -1404,11 +1404,11 @@ export function createRoomService({
         } else {
           targetIdx = room.seats.findIndex((s) => s.seatType === 'empty');
         }
-        if (targetIdx < 0) {
+        if (!Number.isInteger(targetIdx) || targetIdx < 0 || targetIdx >= room.seats.length) {
           return { status: 409, error: 'This table is full' };
         }
 
-        room.seats[targetIdx] = {
+        room.seats.splice(targetIdx, 1, {
           seat: targetIdx,
           seatType: 'remote-human',
           profileId: identity.profileId,
@@ -1420,7 +1420,7 @@ export function createRoomService({
           isReady: false,
           readyForNextHand: false,
           lastSeenAt: now,
-        };
+        });
         return { extra: { seat: targetIdx } };
       });
 
@@ -1930,7 +1930,7 @@ export function createRoomService({
         if (room.status !== 'waiting') {
           return { status: 409, error: 'Cannot remove players after the game starts' };
         }
-        if (targetSeat === viewerSeat || targetSeat < 0 || targetSeat >= room.seats.length) {
+        if (!Number.isInteger(targetSeat) || targetSeat === viewerSeat || targetSeat < 0 || targetSeat >= room.seats.length) {
           return { status: 400, error: 'Invalid target seat' };
         }
         const kickedProfileId = room.seats[targetSeat]?.profileId;
@@ -1940,7 +1940,7 @@ export function createRoomService({
             room.kickedProfileIds.push(kickedProfileId);
           }
         }
-        room.seats[targetSeat] = {
+        room.seats.splice(targetSeat, 1, {
           seat: targetSeat,
           seatType: 'empty',
           displayName: 'Open Seat',
@@ -1950,7 +1950,7 @@ export function createRoomService({
           isReady: false,
           readyForNextHand: false,
           lastSeenAt: 0,
-        };
+        });
         room.seats[viewerSeat].lastSeenAt = now;
         return { extra: { viewerSeat } };
       });

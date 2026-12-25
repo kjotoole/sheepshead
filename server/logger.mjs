@@ -41,13 +41,13 @@ export function sanitizePathForLog(raw) {
 
 export function sanitizeContext(raw, maxKeys = 16, maxValueLen = 200) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const out = {};
+  const out = Object.create(null);
   let count = 0;
   for (const key of Object.keys(raw)) {
     if (count >= maxKeys) break;
     if (FORBIDDEN_KEYS.has(key)) continue;
     const cleanKey = key.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 48);
-    if (!cleanKey) continue;
+    if (!cleanKey || FORBIDDEN_KEYS.has(cleanKey)) continue;
     if (SENSITIVE_KEY_RE.test(cleanKey)) {
       out[cleanKey] = '[REDACTED]';
       count++;

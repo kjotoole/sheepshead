@@ -115,15 +115,15 @@ function base64UrlDecode(str) {
 }
 
 function parseCookies(cookieHeader) {
-  const out = Object.create(null);
+  const out = new Map();
   if (!cookieHeader || typeof cookieHeader !== 'string') return out;
   for (const part of cookieHeader.split(';')) {
     const eqIdx = part.indexOf('=');
     if (eqIdx <= 0) continue;
     const name = part.slice(0, eqIdx).trim();
     const val = part.slice(eqIdx + 1).trim();
-    if (!FORBIDDEN_KEYS.has(name)) {
-      out[name] = val;
+    if (name && !FORBIDDEN_KEYS.has(name)) {
+      out.set(name, val);
     }
   }
   return out;
@@ -599,7 +599,7 @@ export function createAuthServer(config = {}) {
       rawToken = authHeader.slice(7).trim();
     } else {
       const cookies = parseCookies(req.headers.cookie);
-      rawToken = cookies[SESSION_COOKIE_NAME] || null;
+      rawToken = cookies.get(SESSION_COOKIE_NAME) || null;
     }
     if (!rawToken) return null;
     const sessionId = verifySessionToken(rawToken);
@@ -1059,7 +1059,7 @@ export function createAuthServer(config = {}) {
 
         // Revoke any prior session cookie presented on the exchange request to prevent lingering sessions.
         const priorCookies = parseCookies(req.headers.cookie);
-        const priorSessionId = verifySessionToken(priorCookies[SESSION_COOKIE_NAME]);
+        const priorSessionId = verifySessionToken(priorCookies.get(SESSION_COOKIE_NAME));
         if (priorSessionId) {
           await store.deleteSession(priorSessionId).catch(() => {});
         }
@@ -1415,9 +1415,10 @@ export function createAuthServer(config = {}) {
 
         const scopeStr = typeof exchange.tokens.scope === 'string' ? exchange.tokens.scope : '';
         const scopes = scopeStr.split(/\s+/).filter(Boolean);
+        const scopeSet = new Set(scopes);
         const hasPlayScope =
-          scopes.includes('https://www.googleapis.com/auth/games_lite') ||
-          scopes.includes('https://www.googleapis.com/auth/games');
+          scopeSet.has('https://www.googleapis.com/auth/games_lite') ||
+          scopeSet.has('https://www.googleapis.com/auth/games');
         if (!hasPlayScope) {
           sendJson(res, 403, { error: 'Google Play Games scope (games_lite) was not granted' }, corsHeaders);
           return;

@@ -53,6 +53,13 @@ function printMissingInstructions() {
   }
 }
 
+function escapeMdCell(value) {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ');
+}
+
 function buildStepSummary(evalResult, targetUrl) {
   const lines = [
     `### OWASP ZAP DAST (\`${PASSIVE_ONLY ? 'passive-only' : 'full active + OpenAPI'}\`)`,
@@ -70,8 +77,8 @@ function buildStepSummary(evalResult, targetUrl) {
   if (allAlerts.length > 0) {
     lines.push('', '| Status | Risk | Plugin ID | Alert | Count | Sample URI |', '| --- | --- | --- | --- | ---: | --- |');
     for (const a of allAlerts.slice(0, 50)) {
-      const name = a.name.replace(/\|/g, '\\|');
-      const uri = a.sampleUri.replace(/\|/g, '\\|').slice(0, 90);
+      const name = escapeMdCell(a.name);
+      const uri = escapeMdCell(a.sampleUri).slice(0, 90);
       lines.push(`| ${a.status} | ${a.riskLabel} | \`${a.pluginId}\` | ${name} | ${a.count} | \`${uri}\` |`);
     }
   }

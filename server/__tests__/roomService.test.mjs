@@ -187,7 +187,9 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     assert.equal(preview.data.hostName, 'CheeseQueen');
     assert.equal(preview.data.openSeatCount, 4);
     assert.equal(preview.data.game, undefined);
-    assert.equal(JSON.stringify(preview.data).includes('secret.example.com'), false);
+    assert.equal(preview.data.email, undefined);
+    assert.equal(preview.data.hostEmail, undefined);
+    assert.equal(preview.data.hostAvatarUrl, undefined);
 
     // 6. Bob joins via invite link & does NOT receive host's inviteToken
     const joined = await reqJson(baseUrl, `/api/rooms/${roomCode}/join`, {
