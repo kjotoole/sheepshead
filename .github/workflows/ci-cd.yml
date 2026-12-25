@@ -214,6 +214,7 @@ jobs:
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
             --config=deploy/cloudbuild.yaml \
+            --gcs-source-staging-dir="gs://${GCP_PROJECT_ID}_cloudbuild/source" \
             --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_IMAGE=${IMAGE}" \
             --quiet
       - name: Roll out new Cloud Run revision
@@ -233,7 +234,7 @@ jobs:
         if: steps.check-creds.outputs.configured == 'true'
         run: node scripts/verify-live.mjs "$CLOUD_RUN_URL"
       - name: Roll back traffic to previous healthy revision on failure
-        if: failure() && steps.check-creds.outputs.configured == 'true' && steps.prev.outputs.revision != ''
+        if: failure() && steps.check-creds.outputs.configured == 'true' && steps.build.outcome == 'success' && steps.prev.outputs.revision != ''
         run: |
           echo "Rolling back $CLOUD_RUN_SERVICE to ${{ steps.prev.outputs.revision }}"
           gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
