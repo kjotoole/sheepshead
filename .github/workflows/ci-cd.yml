@@ -16,6 +16,10 @@ on:
         description: Trigger EAS Android build, Maestro E2E, AAB validation & Play Internal submit
         type: boolean
         default: false
+      eas_build_id:
+        description: Optional existing EAS build ID to validate, Maestro-test, and submit without rebuilding
+        type: string
+        default: ''
 
 concurrency:
   group: ci-cd-${{ github.ref }}
@@ -283,13 +287,19 @@ jobs:
           fi
       - name: Install dependencies (needed by EAS CLI to resolve app.json plugins)
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build signed production AAB on EAS (1 build credit)
+      - name: Build or load signed production AAB on EAS
         id: eas_build
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_NO_VCS: '1'
+          EXISTING_BUILD_ID: ${{ inputs.eas_build_id }}
         run: |
-          npx --yes eas-cli@latest build --platform android --profile production --non-interactive --json --wait > /tmp/eas-build.json
+          if [ -n "$EXISTING_BUILD_ID" ]; then
+            echo "Reusing existing EAS build: $EXISTING_BUILD_ID"
+            npx --yes eas-cli@latest build:view "$EXISTING_BUILD_ID" --json > /tmp/eas-build.json
+          else
+            npx --yes eas-cli@latest build --platform android --profile production --non-interactive --json --wait > /tmp/eas-build.json
+          fi
           node -e '
             const fs = require("fs");
             const raw = JSON.parse(fs.readFileSync("/tmp/eas-build.json", "utf8"));
@@ -317,6 +327,10 @@ jobs:
             --output=/tmp/universal.apks \
             --mode=universal
           unzip -p /tmp/universal.apks universal.apk > /tmp/universal.apk
+      - name: Free runner disk space for Android Emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /home/runner
       - name: Enable KVM for Android Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -329,7 +343,9 @@ jobs:
           arch: x86_64
           target: google_apis
           profile: pixel_6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disk-size: 4000M
+          emulator-boot-timeout: 300
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
           disable-animations: true
           script: |
             curl -Ls "https://get.maestro.mobile.dev" | bash
