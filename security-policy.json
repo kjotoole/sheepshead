@@ -14,10 +14,15 @@
   "disallowedLicenses": ["GPL", "AGPL", "SSPL", "LGPL"],
   "allowedLicenseExceptions": [],
   "eolDockerBasePatterns": [
+    "nginx:1.29-",
+    "nginx:1.28-",
     "nginx:1.27-",
     "nginx:1.26-",
     "nginx:1.25-",
     "node:18-",
-    "node:20-"
+    "node:19-",
+    "node:20-",
+    "node:21-",
+    "node:23-"
   ]
 }

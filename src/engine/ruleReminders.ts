@@ -151,6 +151,7 @@ export function resolveActiveRuleReminder({
     if (
       state.crackedBySeat === null &&
       state.pickerSeat !== viewerSeat &&
+      (state.goingAlone || state.partnerSeat !== viewerSeat) &&
       isAvailable('crack')
     ) {
       return 'crack';
@@ -209,6 +210,7 @@ export function resolveActiveRuleReminder({
 export function getRuleReminderContent(
   id: RuleReminderId,
   state: GameState,
+  viewerSeat?: number,
 ): RuleReminderContent {
   const count = state.rules.playerCount;
   const totalTricks = count === 5 ? 6 : 10;
@@ -221,7 +223,8 @@ export function getRuleReminderContent(
     state.crackedBySeat !== null
       ? (state.players[state.crackedBySeat]?.name ?? 'A Defender')
       : 'A Defender';
-  const pickerIsYou = isSecondPerson(pickerName);
+  const pickerIsYou =
+    typeof viewerSeat === 'number' ? state.pickerSeat === viewerSeat : isSecondPerson(pickerName);
 
   switch (id) {
     case 'leaster': {

@@ -32,8 +32,10 @@ export function TraitSlider({
             <Pressable
               key={step}
               onPress={() => onChange(step)}
+              hitSlop={{ top: 13, bottom: 13, left: 2, right: 2 }}
               style={[styles.segment, active ? styles.segmentActive : styles.segmentInactive]}
               accessibilityRole="button"
+              accessibilityState={{ selected: active }}
               accessibilityLabel={`${label} ${step} percent`}
             />
           );

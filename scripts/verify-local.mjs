@@ -38,6 +38,8 @@ try {
   runStep('Security helper unit tests', npmBin, ['run', 'test:security']);
   runStep('Perf helper unit tests', npmBin, ['run', 'test:perf']);
   runStep('CI validator unit tests', npmBin, ['run', 'test:ci-scripts']);
+  runStep('Headless game simulation', npmBin, ['run', 'simulate']);
+  runStep('Online multiplayer latency & disconnect simulation', npmBin, ['run', 'simulate:online']);
   runStep('Android project config validation', npmBin, ['run', 'validate:android']);
   runStep('Offline supply-chain security check', npmBin, ['run', 'security:check:offline']);
   runStep('Web SPA export', npmBin, ['run', 'build:web']);

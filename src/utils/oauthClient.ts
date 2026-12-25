@@ -248,6 +248,25 @@ export async function completeGoogleOAuthCallback(params: {
   return promise;
 }
 
+const DEFAULT_AUTH_FETCH_TIMEOUT_MS = 15_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = DEFAULT_AUTH_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ac.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function runGoogleOAuthCallback(params: {
   code?: string;
   state?: string;
@@ -315,7 +334,7 @@ async function runGoogleOAuthCallback(params: {
       : buildVersionedApiUrl(config.authApiUrl, '/auth/google/exchange');
 
   try {
-    const resp = await fetch(endpoint, {
+    const resp = await fetchWithTimeout(endpoint, {
       method: 'POST',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -374,7 +393,7 @@ export async function fetchBackendSession(opts?: {
   try {
     const headers = await buildApiHeaders(false);
     const qs = opts?.includeState ? '?includeState=1' : '';
-    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, `/auth/session${qs}`), {
+    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, `/auth/session${qs}`), {
       method: 'GET',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -414,7 +433,7 @@ export async function fetchBackendProfileWithStatus(): Promise<BackendProfileFet
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
+    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'GET',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -475,7 +494,7 @@ export async function pushBackendProfile(payload: {
   }
   try {
     const headers = await buildApiHeaders(true);
-    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
+    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'PUT',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -539,7 +558,7 @@ export async function unlinkGooglePlayOnBackend(): Promise<
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play'), {
+    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play'), {
       method: 'DELETE',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -571,7 +590,7 @@ export async function logoutFromBackend(): Promise<void> {
   try {
     if (config.isBackendConfigured) {
       const headers = await buildApiHeaders(false);
-      await fetch(buildVersionedApiUrl(config.authApiUrl, '/auth/logout'), {
+      await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/auth/logout'), {
         method: 'POST',
         credentials: getFetchCredentials(),
         referrerPolicy: 'no-referrer',
@@ -596,7 +615,7 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/auth/logout-others'), {
+    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/auth/logout-others'), {
       method: 'POST',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',
@@ -628,7 +647,7 @@ export async function deleteAccountOnBackend(): Promise<{ ok: boolean; error?: s
   }
   try {
     const headers = await buildApiHeaders(false);
-    const resp = await fetch(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
+    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'DELETE',
       credentials: getFetchCredentials(),
       referrerPolicy: 'no-referrer',

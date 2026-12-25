@@ -156,9 +156,17 @@ test('rules.ts produces grammatically correct logs and score reasons for You and
   state = applyCallDecision(state, 0, callHearts);
   assert.equal(state.actionLog[state.actionLog.length - 1].text, 'You call A♥ (Hearts).');
 
-  // Fritz (seat 1) cracks, seat 0 ("You") recracks
-  state = applyCrackDecision(state, 1, true);
-  assert.equal(state.actionLog[state.actionLog.length - 1].text, 'Fritz CRACKS! Stakes doubled!');
+  // Fritz (seat 1, secret partner) cannot crack; seat 2 (defender) cracks, seat 0 ("You") recracks
+  let partnerCrackThrew = false;
+  try {
+    applyCrackDecision(state, 1, true);
+  } catch (err) {
+    partnerCrackThrew = /Secret partner cannot crack/.test(String(err));
+  }
+  assert.equal(partnerCrackThrew, true);
+  state = applyCrackDecision(state, 1, false);
+  state = applyCrackDecision(state, 2, true);
+  assert.equal(state.actionLog[state.actionLog.length - 1].text, `${state.players[2].name} CRACKS! Stakes doubled!`);
   state = applyCrackDecision(state, 0, true);
   assert.equal(state.actionLog[state.actionLog.length - 1].text, 'You RECRACK! Stakes are 4x!');
 
@@ -192,7 +200,7 @@ test('rules.ts produces grammatically correct logs and score reasons for You and
     }
   }
   assert.ok(state.lastHandResult);
-  assert.ok(state.lastHandResult.reasons.includes('Cracked by Fritz (2x)'));
+  assert.ok(state.lastHandResult.reasons.includes(`Cracked by ${state.players[2].name} (2x)`));
   assert.ok(state.lastHandResult.reasons.includes('Recracked by you (2x)'));
 });
 

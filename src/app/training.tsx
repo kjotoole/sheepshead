@@ -199,21 +199,19 @@ export default function TrainingScreen() {
         return;
       }
 
-      setSelectedIds((prev) => {
-        const next = prev.includes(cardId)
-          ? prev.filter((id) => id !== cardId)
-          : prev.length >= 2
-            ? [prev[1], cardId]
-            : [...prev, cardId];
-        if (next.length === 2) {
-          evaluateChoice(next);
-        } else {
-          setFeedback(null);
-        }
-        return next;
-      });
+      const next = selectedIds.includes(cardId)
+        ? selectedIds.filter((id) => id !== cardId)
+        : selectedIds.length >= 2
+          ? [selectedIds[1], cardId]
+          : [...selectedIds, cardId];
+      setSelectedIds(next);
+      if (next.length === 2) {
+        evaluateChoice(next);
+      } else {
+        setFeedback(null);
+      }
     },
-    [lesson.selectCount, evaluateChoice],
+    [lesson.selectCount, selectedIds, evaluateChoice],
   );
 
   const trumpStripCards = useMemo(() => TRUMP_RANKING.map(getCard), []);
@@ -224,7 +222,7 @@ export default function TrainingScreen() {
       {/* Top Bar */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Lobby"

@@ -758,6 +758,10 @@ test('Equivalence respects hidden partner reveal cards and point differences', (
   });
   jdState = applyPickDecision(jdState, 1, true);
   jdState = applyBury(jdState, 1, ['8-spades', '7-spades']);
+  if (jdState.phase === 'calling') {
+    const jdOpts = getCallableOptions(jdState.hands[1], jdState.rules, jdState.buried);
+    jdState = applyCallDecision(jdState, 1, jdOpts.find((o) => o.type !== 'alone') ?? jdOpts[0]);
+  }
   // Seat 1 leads Q♣; J♠ is in Seat 1's hand? Move J♠ to completedTricks so J♥ and J♦ are touching
   jdState = {
     ...jdState,

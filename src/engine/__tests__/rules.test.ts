@@ -1337,3 +1337,135 @@ test('analyzePrePickGoAloneWarning checks 6-card hand before picking up blind', 
     false,
   );
 });
+
+test('Unknown / Card Under: partner leading called Ace before Picker acts still enforces Card Under and cannot win', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', 'A-spades', 'K-spades'], // Picker (seat 0): void in hearts
+    ['A-hearts', '9-hearts', 'Q-hearts', 'J-spades', '10-spades', '9-clubs'], // Partner (seat 1) leads A♥
+    ['7-hearts', 'K-clubs', '8-clubs', '7-clubs', '9-diamonds', '8-diamonds'],
+    ['8-hearts', 'A-clubs', 'Q-diamonds', 'J-hearts', '9-spades', '7-spades'],
+    ['K-hearts', '10-clubs', 'J-diamonds', '10-diamonds', 'K-diamonds', '8-spades'],
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-hearts'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 0, // Seat 1 leads Trick 1 (Partner acts BEFORE Picker!)
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, false);
+  state = applyPickDecision(state, 2, false);
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, false);
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-hearts']);
+
+  const callUnknownHearts = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts' && o.isUnknown,
+  );
+  assert.ok(callUnknownHearts && callUnknownHearts.type === 'call');
+  // Calling without matching isUnknown flag is rejected by applyCallDecision
+  let spoofThrew = false;
+  try {
+    applyCallDecision(state, 0, { ...callUnknownHearts, isUnknown: false });
+  } catch {
+    spoofThrew = true;
+  }
+  assert.equal(spoofThrew, true);
+
+  state = applyCallDecision(state, 0, { ...callUnknownHearts, underCardId: 'Q-clubs' });
+  // Partner (seat 1) leads A♥ BEFORE Picker acts in Trick 1
+  state = applyPlayCard(state, 1, 'A-hearts');
+  state = applyPlayCard(state, 2, '7-hearts');
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, 'K-hearts');
+
+  // Picker MUST still play Q-clubs (Card Under) and it MUST be marked isCardUnder so A♥ wins!
+  assert.deepEqual(
+    getLegalPlays(state, 0).map((c) => c.id),
+    ['Q-clubs'],
+  );
+  state = applyPlayCard(state, 0, 'Q-clubs');
+  assert.equal(state.currentTrick.plays.find((p) => p.seat === 0)?.isCardUnder, true);
+  assert.equal(state.currentTrick.winnerSeat, 1);
+  state = advanceAfterTrick(state);
+  assert.equal(state.calledSuitLed, true);
+});
+
+test('Unknown / Card Under: singleton fail Card Under is NOT forced out when its printed suit is led first', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'K-spades'], // Picker: K♠ singleton, void in ♥/♣
+    ['A-hearts', '9-hearts', 'Q-hearts', 'J-spades', '10-spades', '9-clubs'],
+    ['7-spades', 'K-clubs', '8-clubs', '7-clubs', '9-diamonds', '8-diamonds'], // Seat 2 leads 7♠
+    ['8-hearts', 'A-clubs', 'Q-diamonds', 'J-hearts', '9-spades', '10-hearts'],
+    ['K-hearts', '10-clubs', 'J-diamonds', '7-hearts', 'K-diamonds', '8-spades'],
+  ];
+  // Blind contains A♠ so Picker buries A♠ -> spades is non-callable, clubs & hearts are void -> Unknown A♥ is offered!
+  const blind: CardId[] = ['7-diamonds', 'A-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 1,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 2, false);
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, false);
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', 'A-spades']);
+  const callUnknownHearts = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts' && o.isUnknown,
+  );
+  assert.ok(callUnknownHearts && callUnknownHearts.type === 'call');
+  state = applyCallDecision(state, 0, { ...callUnknownHearts, underCardId: 'K-spades' });
+
+  // Seat 2 leads Spades (the printed suit of Picker's reserved K♠ Card Under!)
+  state = applyPlayCard(state, 2, '7-spades');
+  state = applyPlayCard(state, 3, '9-spades');
+  state = applyPlayCard(state, 4, '8-spades');
+  const legal = getLegalPlays(state, 0).map((c) => c.id);
+  assert.ok(!legal.includes('K-spades'), 'Reserved singleton fail Card Under must not be forced out');
+  assert.equal(legal.length, 5);
+});
+
+test('5P Jack of Diamonds allows Going It Alone even when Picker does not hold J♦', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades'], // Picker monster without J♦
+    ['J-diamonds', 'A-hearts', '9-hearts', '10-spades', '9-clubs', '8-clubs'],
+    ['A-spades', 'K-clubs', '7-clubs', '9-diamonds', '8-diamonds', '7-hearts'],
+    ['8-hearts', 'A-clubs', 'J-hearts', '9-spades', '7-spades', 'K-spades'],
+    ['K-hearts', '10-clubs', '10-diamonds', 'K-diamonds', '8-spades', 'A-diamonds'],
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-hearts'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-hearts']);
+  assert.equal(state.phase, 'calling');
+  const opts = getCallableOptions(state.hands[0], state.rules, state.buried);
+  assert.ok(opts.some((o) => o.type === 'call-jack-diamonds'));
+  const aloneOpt = opts.find((o) => o.type === 'alone');
+  assert.ok(aloneOpt);
+  state = applyCallDecision(state, 0, aloneOpt!);
+  assert.equal(state.goingAlone, true);
+  assert.equal(state.partnerSeat, null);
+});

@@ -484,7 +484,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const scheduleNextPoll = useCallback(
     (_nextTickAt: number | null, _serverNow: number, _phase: string | null) => {
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || !isAppVisible()) return;
 
       const delayMs =
         failCountRef.current > 0
@@ -492,12 +492,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           : 150;
 
       pollTimerRef.current = setTimeout(() => {
-        if (!mountedRef.current) return;
-        if (isAppVisible()) {
-          pollOnceRef.current();
-        } else {
-          scheduleNextPollRef.current(null, Date.now(), _phase);
-        }
+        if (!mountedRef.current || !isAppVisible()) return;
+        pollOnceRef.current();
       }, delayMs);
     },
     [],
@@ -591,12 +587,24 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         document.removeEventListener('visibilitychange', onVisibility);
       }
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      pollAbortRef.current?.abort();
     };
   }, [validCode, isAuthenticated, roomCode]);
 
+  const errorBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (errorBannerTimerRef.current) clearTimeout(errorBannerTimerRef.current);
+      if (copiedFlashTimerRef.current) clearTimeout(copiedFlashTimerRef.current);
+    };
+  }, []);
+
   const flashError = useCallback((msg: string) => {
     setErrorBanner(msg);
-    setTimeout(() => {
+    if (errorBannerTimerRef.current) clearTimeout(errorBannerTimerRef.current);
+    errorBannerTimerRef.current = setTimeout(() => {
       if (mountedRef.current) setErrorBanner((prev) => (prev === msg ? null : prev));
     }, 3600);
   }, []);
@@ -731,7 +739,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     triggerMediumHaptic();
     setReclaiming(true);
     setErrorBanner(null);
+    pollAbortRef.current?.abort();
     const res = await reclaimOnlineSeat(room.roomCode);
+    if (!mountedRef.current) return;
     setReclaiming(false);
     if (res.ok) {
       applyRoomUpdate(res.data);
@@ -831,11 +841,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     actionBusyRef.current = true;
     triggerLightHaptic();
     setActionBusy(true);
+    pollAbortRef.current?.abort();
     try {
       const res = await toggleOnlineReady(
         room.roomCode,
         forceDeal ? { forceDeal: true } : undefined,
       );
+      if (!mountedRef.current) return;
       if (res.ok) {
         applyRoomUpdate(res.data);
         scheduleNextPoll(res.data.nextTickAt, res.data.serverNow, res.data.game?.phase ?? null);
@@ -868,19 +880,70 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     triggerLightHaptic();
     setReactOpen(false);
     const res = await sendOnlineReaction(room.roomCode, reactionId);
-    if (res.ok) applyRoomUpdate(res.data);
+    if (mountedRef.current && res.ok) applyRoomUpdate(res.data);
   };
 
   const handleCopyInvite = async () => {
     if (!room?.inviteToken) return;
     const url = buildInviteUrl(getAppShareOrigin(), room.roomCode, room.inviteToken);
     const ok = await copyTextToClipboard(url);
-    if (ok) {
+    if (ok && mountedRef.current) {
       triggerSuccessHaptic();
       setCopiedFlash(true);
-      setTimeout(() => setCopiedFlash(false), 2000);
+      if (copiedFlashTimerRef.current) clearTimeout(copiedFlashTimerRef.current);
+      copiedFlashTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedFlash(false);
+      }, 2000);
     }
   };
+
+  const handleHandFanLayout = useCallback(
+    (layout: { x: number; y: number; width: number; height: number }) =>
+      setHandFanLayout((prev) =>
+        prev &&
+        prev.x === layout.x &&
+        prev.y === layout.y &&
+        prev.width === layout.width &&
+        prev.height === layout.height
+          ? prev
+          : layout,
+      ),
+    [],
+  );
+
+  const handleCardSlotLayout = useCallback(
+    (cardId: CardId, layout: { x: number; y: number; width: number; height: number }) =>
+      setHandSlotLayouts((prev) => {
+        const cur = prev[cardId];
+        if (
+          cur &&
+          cur.x === layout.x &&
+          cur.y === layout.y &&
+          cur.width === layout.width &&
+          cur.height === layout.height
+        ) {
+          return prev;
+        }
+        return { ...prev, [cardId]: layout };
+      }),
+    [],
+  );
+
+  const legalPlayIdsArray = room?.viewerPrivate?.legalPlayIds;
+  const legalPlaySet = useMemo(
+    () => new Set(legalPlayIdsArray ?? []),
+    [legalPlayIdsArray],
+  );
+  const suspectSet = useMemo(() => new Set(suspectSeats), [suspectSeats]);
+  const selectedOnlineCardIds = useMemo(
+    () =>
+      room?.game?.phase === 'calling' && pendingUnknownOption?.type === 'call'
+        ? selectedUnderCardId
+          ? [selectedUnderCardId]
+          : []
+        : selectedBuryIds,
+    [room?.game?.phase, pendingUnknownOption, selectedUnderCardId, selectedBuryIds],
+  );
 
   const handleLeaveConfirm = async () => {
     setLeaveConfirmVisible(false);
@@ -1031,7 +1094,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     gs.turnSeat === viewerSeat &&
     gs.phase !== 'trick-over' &&
     gs.phase !== 'hand-over';
-  const legalPlaySet = new Set(room.viewerPrivate?.legalPlayIds ?? []);
   const callOptions = room.viewerPrivate?.callableOptions ?? [];
   const totalTricks = gs.rules.playerCount === 5 ? 6 : 10;
   const currentTrickNum = replayFrame
@@ -1083,7 +1145,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       ? displayState.completedTricks[displayState.completedTricks.length - 1]
       : null;
   const canToggleSuspects = canUsePartnerSuspects(displayState, viewerSeat);
-  const suspectSet = new Set(suspectSeats);
   const isHost = viewerSeat === room.hostSeat;
   const mySeatSummary = room.seats[viewerSeat];
   const reactionDef = activeReaction ? getReactionById(activeReaction.reactionId) : undefined;
@@ -1181,7 +1242,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
         <View style={[styles.topRight, isMobile && styles.topRightMobile]}>
           {isHost && room.inviteToken && !isMobile && (
-            <Pressable onPress={handleCopyInvite} style={styles.topBtn}>
+            <Pressable
+              onPress={handleCopyInvite}
+              style={styles.topBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Copy invite link"
+            >
               <Text style={styles.topBtnText}>{copiedFlash ? 'Copied!' : '🔗 Invite'}</Text>
             </Pressable>
           )}
@@ -1200,6 +1266,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             }}
             style={[styles.topBtn, settings.soundEnabled && styles.topBtnActive, isMobile && styles.topBtnMobile]}
             accessibilityRole="switch"
+            accessibilityLabel="Card sound effects"
             accessibilityState={{ checked: settings.soundEnabled }}
           >
             <Text style={styles.topBtnText}>{settings.soundEnabled ? '🔊' : '🔇'}</Text>
@@ -1258,6 +1325,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             pollOnce();
           }}
           style={styles.reconnBanner}
+          accessibilityRole="button"
+          accessibilityLabel="Reconnect to table now"
         >
           <Text style={styles.reconnText}>Reconnecting to table… Tap to retry now</Text>
         </Pressable>
@@ -1316,6 +1385,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 key={rx.id}
                 onPress={() => handleSendReaction(rx.id)}
                 style={styles.reactChip}
+                accessibilityRole="button"
+                accessibilityLabel={`Send reaction ${rx.label}`}
               >
                 <Text style={styles.reactEmoji}>{rx.emoji}</Text>
                 <Text style={styles.reactLabel}>{rx.label}</Text>
@@ -1576,6 +1647,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           phase={gs.phase}
           isMyTurn={isMyTurn}
           isPickerCracking={gs.turnSeat === gs.pickerSeat}
+          canCrack={room.viewerPrivate?.canCrack ?? true}
           isShort={isShort}
           isCompactSize={isVeryShort || isLandscapeShort}
           disabled={actionBusy}
@@ -1676,43 +1748,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                   (gs.phase === 'calling' && activePendingUnknown !== null)),
             )}
             onCardPress={handleCardPress}
-            selectedCardIds={
-              activePendingUnknown !== null
-                ? selectedUnderCardId
-                  ? [selectedUnderCardId]
-                  : []
-                : selectedBuryIds
-            }
+            selectedCardIds={selectedOnlineCardIds}
             legalPlayIds={legalPlaySet}
             illegalPlayReasons={illegalPlayReasons}
             isPlayDisabledActive={gs.phase === 'playing' && isMyTurn}
             optimisticallyPlayedCardId={activeOptimistic?.cardId ?? null}
-            onHandFanLayout={(layout) =>
-              setHandFanLayout((prev) =>
-                prev &&
-                prev.x === layout.x &&
-                prev.y === layout.y &&
-                prev.width === layout.width &&
-                prev.height === layout.height
-                  ? prev
-                  : layout,
-              )
-            }
-            onCardSlotLayout={(cardId, layout) =>
-              setHandSlotLayouts((prev) => {
-                const cur = prev[cardId];
-                if (
-                  cur &&
-                  cur.x === layout.x &&
-                  cur.y === layout.y &&
-                  cur.width === layout.width &&
-                  cur.height === layout.height
-                ) {
-                  return prev;
-                }
-                return { ...prev, [cardId]: layout };
-              })
-            }
+            onHandFanLayout={handleHandFanLayout}
+            onCardSlotLayout={handleCardSlotLayout}
             onCardPointerEnter={handleCardPointerEnter}
             onCardPointerLeave={handleCardPointerLeave}
           />
@@ -1792,7 +1834,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       />
 
       {/* Leave Confirmation Modal */}
-      <Modal visible={leaveConfirmVisible} transparent animationType="fade">
+      <Modal
+        visible={leaveConfirmVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLeaveConfirmVisible(false)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.confirmSheet}>
             <Text style={styles.resultTitle}>Leave Online Table?</Text>

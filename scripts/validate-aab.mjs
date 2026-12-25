@@ -77,10 +77,19 @@ function dumpBundleForSecrets(aabPath, entryName) {
   try {
     return execFileSync('unzip', ['-p', aabPath, entryName], {
       encoding: 'latin1',
-      maxBuffer: 40 * 1024 * 1024,
+      maxBuffer: 80 * 1024 * 1024,
     });
   } catch {
-    return null;
+    try {
+      const py =
+        'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); sys.stdout.buffer.write(z.read(sys.argv[2]))';
+      return execFileSync('python3', ['-c', py, aabPath, entryName], {
+        encoding: 'latin1',
+        maxBuffer: 80 * 1024 * 1024,
+      });
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -88,10 +97,14 @@ function main() {
   const args = process.argv.slice(2);
   let aabPath = '';
   let bundletoolJar = process.env.BUNDLETOOL_JAR || '';
+  let requireBundletool = false;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--bundletool' && args[i + 1]) {
       bundletoolJar = args[++i];
+      requireBundletool = true;
+    } else if (args[i] === '--require-bundletool') {
+      requireBundletool = true;
     } else if (!aabPath) {
       aabPath = args[i];
     }
@@ -138,7 +151,9 @@ function main() {
   if (hasJsBundle) {
     const bundleEntry = entries.find((e) => e.startsWith('base/assets/') && e.includes('index.android.bundle'));
     const bundleBytes = dumpBundleForSecrets(resolvedAab, bundleEntry);
-    if (bundleBytes) {
+    if (bundleBytes === null) {
+      errors.push(`Failed to extract ${bundleEntry} from AAB for secret scanning`);
+    } else {
       for (const pattern of SECRET_PATTERNS) {
         if (pattern.test(bundleBytes)) {
           errors.push(`Potential secret matched pattern ${pattern} inside ${bundleEntry}`);
@@ -147,22 +162,28 @@ function main() {
     }
   }
 
-  if (bundletoolJar && fs.existsSync(bundletoolJar)) {
-    const xml = execFileSync(
-      'java',
-      ['-jar', bundletoolJar, 'dump', 'manifest', `--bundle=${resolvedAab}`],
-      { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
-    );
-    const manifestRes = validateMergedAndroidManifest(xml, {
-      packageName: appJson.expo.android.package,
-      versionName: appJson.expo.version,
-      blockedPermissions: appJson.expo.android.blockedPermissions || [],
-      appLinksHost,
-      customScheme: appJson.expo.scheme,
-    });
-    if (!manifestRes.ok) {
-      errors.push(...manifestRes.errors);
+  if (bundletoolJar) {
+    if (!fs.existsSync(bundletoolJar)) {
+      errors.push(`Specified bundletool jar not found: ${bundletoolJar}`);
+    } else {
+      const xml = execFileSync(
+        'java',
+        ['-jar', bundletoolJar, 'dump', 'manifest', `--bundle=${resolvedAab}`],
+        { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+      );
+      const manifestRes = validateMergedAndroidManifest(xml, {
+        packageName: appJson.expo.android.package,
+        versionName: appJson.expo.version,
+        blockedPermissions: appJson.expo.android.blockedPermissions || [],
+        appLinksHost,
+        customScheme: appJson.expo.scheme,
+      });
+      if (!manifestRes.ok) {
+        errors.push(...manifestRes.errors);
+      }
     }
+  } else if (requireBundletool) {
+    errors.push('bundletool jar is required (--require-bundletool) but was not provided');
   } else {
     console.warn('[validate-aab] bundletool jar not provided; skipping merged manifest dump check.');
   }

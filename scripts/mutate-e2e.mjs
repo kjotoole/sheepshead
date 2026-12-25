@@ -116,6 +116,17 @@ async function waitForHealth(url, timeoutMs = 15_000) {
 async function main() {
   const skipBuild = process.argv.includes('--skip-build');
   const distIndex = path.join(ROOT_DIR, 'dist', 'index.html');
+  const serverEngineEntry = path.join(ROOT_DIR, '.server-dist', 'engine', 'online.js');
+
+  if (!skipBuild || !fs.existsSync(serverEngineEntry)) {
+    console.log('[mutate-e2e] Building server engine (.server-dist/)...');
+    const tscCli = path.join(ROOT_DIR, 'node_modules', 'typescript', 'bin', 'tsc');
+    const srvBuild = await runCommand(process.execPath, [tscCli, '-p', 'tsconfig.server.json']);
+    if (srvBuild.code !== 0) {
+      console.error('[mutate-e2e] build:server failed.');
+      process.exit(1);
+    }
+  }
 
   if (!skipBuild || !fs.existsSync(distIndex)) {
     console.log('[mutate-e2e] Building web bundle (dist/)...');

@@ -24,7 +24,8 @@ test-results
 # Native generated folders and secrets
 ios
 android
-.env*.local
+.env
+.env.*
 .env.example
 *.jks
 *.p8

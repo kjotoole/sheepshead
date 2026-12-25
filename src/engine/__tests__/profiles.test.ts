@@ -385,3 +385,15 @@ test('isNativeOAuthState and buildNativeOAuthCallbackUrl strictly validate nativ
     null,
   );
 });
+
+test('sanitizeGoogleAvatarUrl and getSafeReturnRoute reject consecutive unsafe bidi/control strings (no /g lastIndex bug)', () => {
+  const evilAvatar = 'https://lh3.googleusercontent.com/a/\u202Eevil';
+  assert.equal(sanitizeGoogleAvatarUrl(evilAvatar), undefined);
+  assert.equal(sanitizeGoogleAvatarUrl(evilAvatar), undefined);
+  assert.equal(sanitizeGoogleAvatarUrl(evilAvatar), undefined);
+
+  const evilRoute = '/profile\u202E';
+  assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
+  assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
+  assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
+});

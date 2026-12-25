@@ -372,7 +372,8 @@ export function formatContractStatus(
   }
   if (state.crackedBySeat !== null) {
     parts.push(state.recracked ? 'Recracked 4x' : 'Cracked 2x');
-  } else if (state.doublerMultiplier > 1) {
+  }
+  if (state.doublerMultiplier > 1) {
     parts.push(`${state.doublerMultiplier}x Doubler`);
   }
   if (state.rules.doubleOnTheBump) {
@@ -426,7 +427,8 @@ export function formatCompactContractStatus(
   }
   if (state.crackedBySeat !== null) {
     parts.push(state.recracked ? '4x' : '2x');
-  } else if (state.doublerMultiplier > 1) {
+  }
+  if (state.doublerMultiplier > 1) {
     parts.push(`${state.doublerMultiplier}x`);
   }
   if (state.rules.doubleOnTheBump) {

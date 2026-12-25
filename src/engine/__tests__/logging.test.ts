@@ -109,4 +109,7 @@ test('validateClientLogEntry and validateClientLogBatch enforce schema and bound
     null,
   );
   assert.equal(formatErrorForLog(new Error('boom')).errorName, 'Error');
+  const redactedInvite = sanitizeLogString('Opened /join?code=ABCDEFGHJK&t=SecretInviteToken12345', 200);
+  assert.ok(!redactedInvite.includes('SecretInviteToken12345'));
+  assert.ok(!redactedInvite.includes('ABCDEFGHJK'));
 });

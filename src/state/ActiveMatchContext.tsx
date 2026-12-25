@@ -8,6 +8,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState, Platform } from 'react-native';
 import {
   ActiveMatchSnapshot,
   isValidActiveMatchSnapshot,
@@ -97,20 +98,70 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
     });
   }, [registerMatchSync]);
 
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPersistRef = useRef<{ key: string; snapshot: ActiveMatchSnapshot } | null>(null);
+
+  const flushPendingPersist = useCallback(() => {
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    const pending = pendingPersistRef.current;
+    if (!pending) return;
+    pendingPersistRef.current = null;
+    AsyncStorage.setItem(pending.key, JSON.stringify(pending.snapshot)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active') flushPendingPersist();
+    });
+    const onPageHide = () => flushPendingPersist();
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.addEventListener('pagehide', onPageHide);
+    }
+    return () => {
+      appSub.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', onPageHide);
+      }
+      flushPendingPersist();
+    };
+  }, [flushPendingPersist]);
+
   const saveActiveMatch = useCallback(
     (snapshot: ActiveMatchSnapshot) => {
       localRevisionRef.current += 1;
       activeMatchRef.current = snapshot;
       setActiveMatch(snapshot);
-      AsyncStorage.setItem(storageKeyRef.current, JSON.stringify(snapshot)).catch(() => {});
+      const key = storageKeyRef.current;
+      if (snapshot.state.phase === 'hand-over') {
+        if (persistTimerRef.current) {
+          clearTimeout(persistTimerRef.current);
+          persistTimerRef.current = null;
+        }
+        pendingPersistRef.current = null;
+        AsyncStorage.setItem(key, JSON.stringify(snapshot)).catch(() => {});
+      } else {
+        pendingPersistRef.current = { key, snapshot };
+        if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+        persistTimerRef.current = setTimeout(() => {
+          flushPendingPersist();
+        }, 600);
+      }
       // Debounce mid-hand match snapshots so every card play doesn't hammer Firestore
       // while hand completions and clears still flush immediately.
       scheduleCloudSync({ debounceMs: 3500 });
     },
-    [scheduleCloudSync],
+    [flushPendingPersist, scheduleCloudSync],
   );
 
   const clearActiveMatch = useCallback(() => {
+    if (persistTimerRef.current) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    pendingPersistRef.current = null;
     localRevisionRef.current += 1;
     activeMatchRef.current = null;
     setActiveMatch(null);

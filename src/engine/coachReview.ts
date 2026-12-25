@@ -3,7 +3,7 @@ import {
   getInterveningAccountedCards,
   getStrategicAdvice,
 } from './advisor';
-import { evaluateHandStrength } from './ai';
+import { evaluateHandStrength, getPickThreshold } from './ai';
 import { formatCardShort, formatSuitWithSymbol, getCard } from './cards';
 import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
 import { GameAction } from './protocol';
@@ -521,6 +521,12 @@ function buildCrackComparisonComment(
   actionCrack: boolean,
   bestActionLabel: string,
 ): string {
+  const isSecretPartner = !stateBefore.goingAlone && seat === stateBefore.partnerSeat;
+  if (isSecretPartner) {
+    return actionCrack
+      ? 'You are the Picker\'s secret partner—never crack your own side!'
+      : 'Good pass—as the secret partner, you never crack your own Picker.';
+  }
   const hand = stateBefore.hands[seat] ?? [];
   const evalRes = evaluateHandStrength(hand, stateBefore.rules.playerCount);
   const isRecrack = seat === stateBefore.pickerSeat;
@@ -840,7 +846,10 @@ function buildPlayContext(
     legalPlayIds: legal.map((c) => c.id),
     partnerRevealedBefore: stateBefore.partnerRevealed,
     pickerSeat: stateBefore.pickerSeat,
-    partnerSeat: stateBefore.partnerSeat,
+    partnerSeat:
+      stateBefore.partnerRevealed || stateBefore.goingAlone || seat === stateBefore.partnerSeat
+        ? stateBefore.partnerSeat
+        : null,
     goingAlone: stateBefore.goingAlone,
     isLeaster: stateBefore.isLeaster,
     tacticTag,
@@ -884,7 +893,16 @@ export function evaluateHumanDecision(
         coachComment: buildPickComparisonComment(stateBefore, seat, action.pick, evalRes, 'best'),
       };
     }
-    const diff = Math.abs(evalRes.score - 53);
+    const threshold = getPickThreshold(stateBefore, {
+      difficulty: 'hard',
+      preset: 'balanced',
+      riskAppetite: 50,
+      goAloneTendency: 45,
+      schmearAggression: 65,
+      trumpAggression: 60,
+    });
+    const effectiveScore = evalRes.score + stateBefore.passedSeats.length * 2.2;
+    const diff = Math.abs(effectiveScore - threshold);
     const classification: MoveClassification =
       diff <= 7 ? 'good' : diff <= 15 ? 'mistake' : 'blunder';
     return {
@@ -994,6 +1012,49 @@ export function evaluateHumanDecision(
     if (rec?.type === 'call' && rec.option.label === action.option.label) {
       const hand = stateBefore.hands[seat] ?? [];
       const evalRes = evaluateHandStrength(hand, stateBefore.rules.playerCount);
+      if (action.option.type === 'call' && action.option.isUnknown && action.option.underCardId) {
+        const chosenUnder = getCard(action.option.underCardId);
+        const recUnderId = rec.option.type === 'call' ? rec.option.underCardId : undefined;
+        const recUnder = recUnderId ? getCard(recUnderId) : null;
+        if (chosenUnder.isTrump && chosenUnder.trumpOrder >= 7) {
+          const isQueen = chosenUnder.trumpOrder >= 11;
+          return {
+            id,
+            seat,
+            phase: stateBefore.phase,
+            trickNumber,
+            playerActionLabel,
+            bestActionLabel,
+            classification: isQueen ? 'blunder' : 'mistake',
+            accuracyScore: isQueen ? 18 : 48,
+            coachComment: `Right suit (${action.option.label}), but putting ${formatCardShort(chosenUnder)} face-down as Card Under wastes a high trump that can never win that trick.${recUnder ? ` Tucking ${formatCardShort(recUnder)} preserves your trump control.` : ''}`,
+          };
+        }
+        if (!chosenUnder.isTrump && chosenUnder.rank === 'A' && recUnder && recUnder.points < 10) {
+          return {
+            id,
+            seat,
+            phase: stateBefore.phase,
+            trickNumber,
+            playerActionLabel,
+            bestActionLabel,
+            classification: 'mistake',
+            accuracyScore: 52,
+            coachComment: `Right suit (${action.option.label}), but placing fail Ace ${formatCardShort(chosenUnder)} face-down as Card Under risks giving up an 11-pt winner. ${formatCardShort(recUnder)} was a safer Card Under.`,
+          };
+        }
+        return {
+          id,
+          seat,
+          phase: stateBefore.phase,
+          trickNumber,
+          playerActionLabel,
+          bestActionLabel,
+          classification: 'best',
+          accuracyScore: 100,
+          coachComment: `Smart Unknown call—${action.option.label} with ${formatCardShort(chosenUnder)} face-down as your Card Under gets you a partner cleanly while protecting your trumps.`,
+        };
+      }
       return {
         id,
         seat,
@@ -1008,7 +1069,7 @@ export function evaluateHumanDecision(
             ? `Bold solo call—${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')} justify playing 1 vs. 4 for the full payout!`
             : action.option.type === 'call'
               ? `Great call—${action.option.label} pairs cleanly with your ${getSuitLabel(action.option.suit)} hold card.`
-              : `Great call—${action.option.label} pairs you with a strong high-trump partner.`,
+              : `Great call—${action.option.label} pairs you with a strong partner.`,
       };
     }
     const isAloneMismatch =
@@ -1184,12 +1245,20 @@ export function evaluateHumanDecision(
       !stateBefore.partnerRevealed &&
       currentBest.seat !== stateBefore.pickerSeat &&
       currentBest.seat !== stateBefore.crackedBySeat;
-    const bestIsPickerSide =
+    const bestIsKnownPickerSide =
       currentBest.seat === stateBefore.pickerSeat ||
       (!stateBefore.goingAlone &&
-        stateBefore.partnerRevealed &&
+        (stateBefore.partnerRevealed || seat === stateBefore.partnerSeat) &&
         currentBest.seat === stateBefore.partnerSeat);
-    const enemyWinning = isPickerSide ? !bestIsPickerSide : bestIsPickerSide;
+    const bestIsKnownDefender =
+      currentBest.seat !== stateBefore.pickerSeat &&
+      (stateBefore.goingAlone ||
+        stateBefore.partnerRevealed ||
+        currentBest.seat === stateBefore.crackedBySeat ||
+        (!stateBefore.goingAlone && seat === stateBefore.partnerSeat && currentBest.seat !== stateBefore.partnerSeat));
+    const confirmedEnemyWinning = isPickerSide ? bestIsKnownDefender : bestIsKnownPickerSide;
+    const confirmedAllyWinning = isPickerSide ? bestIsKnownPickerSide : bestIsKnownDefender;
+    const enemyWinning = confirmedEnemyWinning;
 
     // Check A0: Feeding a 10 or Ace onto a seat that is already highly/moderately suspicious
     // of being the secret partner (even before reveal)
@@ -1387,7 +1456,7 @@ export function evaluateHumanDecision(
       playedCard.isTrump &&
       playedCard.trumpOrder >= 11 &&
       !recBeats &&
-      !enemyWinning
+      confirmedAllyWinning
     ) {
       const winnerName = subjectName(
         stateBefore.players[currentBest.seat]?.name,
@@ -1611,7 +1680,13 @@ export function buildTrickReviewSnapshot(
   const resolveRole = (seat: number): 'picker' | 'partner' | 'defender' | null => {
     if (state.isLeaster || state.pickerSeat === null) return null;
     if (seat === state.pickerSeat) return 'picker';
-    if (!state.goingAlone && seat === state.partnerSeat) return 'partner';
+    if (
+      !state.goingAlone &&
+      seat === state.partnerSeat &&
+      (state.partnerRevealed || state.phase === 'hand-over' || seat === viewerSeat)
+    ) {
+      return 'partner';
+    }
     return 'defender';
   };
 
@@ -1632,7 +1707,9 @@ export function buildTrickReviewSnapshot(
         play.card.id === state.calledCard?.cardId);
 
     const wasPartnerHiddenAtDecision =
-      role === 'partner' &&
+      !state.goingAlone &&
+      !state.isLeaster &&
+      play.seat === state.partnerSeat &&
       partnerRevealedBefore === false &&
       play.seat !== actorSeat;
 

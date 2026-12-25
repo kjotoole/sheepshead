@@ -74,7 +74,16 @@ function resolveSafeStaticPath(urlPath) {
   return fullPath;
 }
 
-function sendFile(res, filePath, isHtmlFallback = false) {
+const STATIC_SECURITY_HEADERS = {
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+};
+
+function sendFile(req, res, filePath, isHtmlFallback = false) {
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
   const cacheControl =
@@ -86,11 +95,22 @@ function sendFile(res, filePath, isHtmlFallback = false) {
         : 'public, max-age=3600';
 
   res.writeHead(200, {
+    ...STATIC_SECURITY_HEADERS,
     'Content-Type': mime,
     'Cache-Control': cacheControl,
-    'X-Content-Type-Options': 'nosniff',
   });
-  fs.createReadStream(filePath).pipe(res);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    res.end();
+  });
+  stream.pipe(res);
 }
 
 const server = http.createServer((req, res) => {
@@ -99,8 +119,8 @@ const server = http.createServer((req, res) => {
   const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
 
   if (pathname === '/health' || pathname === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('ok\n');
+    req.url = '/api/health';
+    authServer.emit('request', req, res);
     return;
   }
 
@@ -116,7 +136,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/' || pathname === '') {
-    sendFile(res, path.join(DIST_DIR, 'index.html'), true);
+    sendFile(req, res, path.join(DIST_DIR, 'index.html'), true);
     return;
   }
 
@@ -128,7 +148,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    sendFile(res, candidate, false);
+    sendFile(req, res, candidate, false);
     return;
   }
 
@@ -141,7 +161,7 @@ const server = http.createServer((req, res) => {
   }
 
   // SPA fallback matching deploy/nginx.conf.template
-  sendFile(res, path.join(DIST_DIR, 'index.html'), true);
+  sendFile(req, res, path.join(DIST_DIR, 'index.html'), true);
 });
 
 server.listen(PORT, HOST, () => {

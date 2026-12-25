@@ -33,6 +33,7 @@ export interface DispatchActionOptions {
   players?: PlayerConfig[];
   rules?: HouseRules;
   rng?: () => number;
+  force?: boolean;
 }
 
 /**
@@ -57,6 +58,9 @@ export function dispatchGameAction(
     case 'advance-trick':
       return advanceAfterTrick(state);
     case 'start-next-hand': {
+      if (state.phase !== 'hand-over' && !opts?.force) {
+        throw new Error(`Cannot start next hand during phase ${state.phase}`);
+      }
       const players = opts?.players ?? state.players;
       const rules = opts?.rules ?? state.rules;
       return startNewHand({

@@ -5,6 +5,7 @@ import {
   CURRENT_API_VERSION,
   PLAY_STORE_URL,
   sanitizeBuildId,
+  sanitizeStoreUrl,
 } from '../engine/apiVersion';
 
 export interface UpgradeRequiredEvent {
@@ -70,10 +71,7 @@ export function notifyUpgradeRequired(payload?: Record<string, unknown> | null):
       typeof payload?.latestAppVersion === 'string'
         ? payload.latestAppVersion
         : undefined,
-    storeUrl:
-      typeof payload?.storeUrl === 'string' && payload.storeUrl.trim()
-        ? payload.storeUrl.trim()
-        : PLAY_STORE_URL,
+    storeUrl: sanitizeStoreUrl(payload?.storeUrl, PLAY_STORE_URL),
     message:
       typeof payload?.error === 'string' && payload.error.trim()
         ? payload.error.trim()

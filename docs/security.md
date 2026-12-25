@@ -36,8 +36,8 @@ On Windows PowerShell with restricted script execution, invoke `npm.cmd` instead
 
 ## Automated Gates
 
-- **Google Cloud Build (`deploy/cloudbuild.yaml`)**: Runs `osv-scan` (`ghcr.io/google/osv-scanner:latest`) in parallel with `setup-buildx`, and gates `build-and-push` on both completing successfully. If a vulnerable or malicious dependency is detected, no image is built or pushed. `osv-scanner.toml` is intentionally kept unignored in `.gcloudignore`.
-- **GitHub Actions (`.github/workflows/security.yml`)**: Runs on pushes to `main`, all pull requests, a weekly schedule (`cron: '0 13 * * 1'`), and manual dispatch with `permissions: contents: read`. Executes `npm ci --ignore-scripts`, `npm run test:security`, `npm run security:check`, and Google OSV-Scanner via Docker.
+- **Google Cloud Build (`deploy/cloudbuild.yaml`)**: Runs `osv-scan` (`ghcr.io/google/osv-scanner:v2.8.0`) in parallel with `setup-buildx`, and gates `build-and-push` on both completing successfully. If a vulnerable or malicious dependency is detected, no image is built or pushed. `osv-scanner.toml` is intentionally kept unignored in `.gcloudignore`.
+- **GitHub Actions (`.github/workflows/security.yml`)**: Reusable `workflow_call` workflow invoked by `.github/workflows/ci-cd.yml` on pushes to `main` and pull requests, plus a weekly schedule (`cron: '0 13 * * 1'`) and manual dispatch with `permissions: contents: read`. Executes `npm ci --ignore-scripts`, `npm run test:security`, `npm run security:check`, and Google OSV-Scanner (`v2.8.0`) via Docker.
 
 ## Initial Audit Findings & Resolutions (December 2026)
 

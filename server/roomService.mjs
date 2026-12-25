@@ -73,7 +73,14 @@ function computeConnectionStatus(seatRec, now, isWaiting, reconnectingMs, discon
   return 'disconnected';
 }
 
-function buildPublicSeatIdentity(userRecord) {
+const FALLBACK_HUMAN_AVATAR_IDS = new Set([
+  'human-classic',
+  'human-cap',
+  'human-glasses',
+  'human-crown',
+]);
+
+function buildPublicSeatIdentity(userRecord, validHumanAvatarIds = FALLBACK_HUMAN_AVATAR_IDS) {
   const profile = userRecord.profile;
   const playLink = Array.isArray(profile.linkedAccounts)
     ? profile.linkedAccounts.find((a) => a.provider === 'google-play' && a.verified)
@@ -84,10 +91,11 @@ function buildPublicSeatIdentity(userRecord) {
     Number.isFinite(userRecord.settings.humanRating)
       ? Math.max(400, Math.min(2600, Math.round(userRecord.settings.humanRating)))
       : 1200;
-  const settingsAvatarId =
+  const rawAvatarId =
     userRecord.settings && typeof userRecord.settings.humanAvatarId === 'string'
-      ? userRecord.settings.humanAvatarId
-      : 'human-classic';
+      ? userRecord.settings.humanAvatarId.trim()
+      : '';
+  const settingsAvatarId = validHumanAvatarIds.has(rawAvatarId) ? rawAvatarId : 'human-classic';
 
   return {
     profileId: profile.id,
@@ -197,6 +205,10 @@ function toPublicSeats(room, viewerProfileId, now, reconnectingMs, disconnectMs)
 }
 
 function recomputeMemberProfileIds(room) {
+  if (room.status === 'closed') {
+    room.memberProfileIds = [];
+    return;
+  }
   const ids = [];
   for (const s of room.seats) {
     if (s.seatType === 'remote-human' && typeof s.profileId === 'string' && s.profileId) {
@@ -576,7 +588,12 @@ export function createRoomService({
         return {
           ...p,
           name: seatRec.displayName || p.name,
+          isHuman: seatRec.seatType !== 'bot',
           avatarId: seatRec.avatarId || p.avatarId,
+          botId: seatRec.seatType === 'bot' ? seatRec.botId : undefined,
+          rating: typeof seatRec.rating === 'number' ? seatRec.rating : p.rating,
+          personality:
+            seatRec.seatType === 'bot' && seatRec.personality ? seatRec.personality : p.personality,
           seatType: seatRec.seatType === 'bot' ? 'bot' : 'remote-human',
           connectionStatus: computeConnectionStatus(
             seatRec,
@@ -652,9 +669,10 @@ export function createRoomService({
   }
 
   function reconcileDisconnectsInPlace(room, now) {
-    if (room.status !== 'playing' || !room.gameState || room.gameState.phase === 'hand-over') {
+    if (room.status !== 'playing' || !room.gameState) {
       return false;
     }
+    const isHandOver = room.gameState.phase === 'hand-over';
     let changed = false;
 
     for (const s of room.seats) {
@@ -671,6 +689,7 @@ export function createRoomService({
             Math.max((s.lastSeenAt || 0) + effectiveDisconnectMs, room.handStartedAt || 0),
           );
           if (
+            !isHandOver &&
             room.gameState.turnSeat === s.seat &&
             room.gameState.phase !== 'trick-over' &&
             room.turnTimerSeconds > 0
@@ -690,7 +709,9 @@ export function createRoomService({
           if (s.disconnectBankRemainingMs <= 0) {
             replaceSeatWithBotForDisconnect(room, s, now);
           } else {
-            const msg = `${s.displayName} disconnected — turn paused`;
+            const msg = isHandOver
+              ? `${s.displayName} disconnected between hands`
+              : `${s.displayName} disconnected — turn paused`;
             appendTableNotice(room, 'player-disconnected', s.seat, s.displayName, msg, now);
           }
         }
@@ -891,7 +912,7 @@ export function createRoomService({
       }
 
       const result = mutator(room, now);
-      if (result && result.error) {
+      if (result && result.error && !result.persistOnError) {
         return { ok: false, status: result.status || 400, error: result.error, room, now };
       }
       if (result && result.noWrite) {
@@ -906,12 +927,21 @@ export function createRoomService({
       recomputeMemberProfileIds(room);
 
       const saved = await store.putRoom(roomCode, room, {
-        expectedVersion: result?.noVersionBump ? undefined : prevVersion,
+        expectedVersion: prevVersion,
         updateTime: updateTime || undefined,
       });
       if (saved && saved.ok !== false) {
         if (!result?.noVersionBump) {
           notifyRoom(roomCode);
+        }
+        if (result && result.error) {
+          return {
+            ok: false,
+            status: result.status || 409,
+            error: result.error,
+            room: saved.room || room,
+            now,
+          };
         }
         return { ok: true, room: saved.room || room, now, extra: result?.extra };
       }
@@ -922,47 +952,52 @@ export function createRoomService({
   function applySafeFallbackAction(room, seat, phase) {
     try {
       if (phase === 'picking') {
-        room.gameState = protocol.dispatchGameAction(room.gameState, { type: 'pick', seat, pick: false });
-        return true;
+        const action = { type: 'pick', seat, pick: false };
+        room.gameState = protocol.dispatchGameAction(room.gameState, action);
+        return action;
       }
       if (phase === 'burying') {
         const hand = room.gameState.hands[seat] || [];
         if (hand.length >= 2) {
-          room.gameState = protocol.dispatchGameAction(room.gameState, {
+          const action = {
             type: 'bury',
             seat,
             cardIds: [hand[0].id, hand[1].id],
-          });
-          return true;
+          };
+          room.gameState = protocol.dispatchGameAction(room.gameState, action);
+          return action;
         }
       }
       if (phase === 'calling') {
-        room.gameState = protocol.dispatchGameAction(room.gameState, {
+        const action = {
           type: 'call',
           seat,
           option: { type: 'alone', label: 'Go Alone', description: '' },
-        });
-        return true;
+        };
+        room.gameState = protocol.dispatchGameAction(room.gameState, action);
+        return action;
       }
       if (phase === 'cracking') {
-        room.gameState = protocol.dispatchGameAction(room.gameState, { type: 'crack', seat, crack: false });
-        return true;
+        const action = { type: 'crack', seat, crack: false };
+        room.gameState = protocol.dispatchGameAction(room.gameState, action);
+        return action;
       }
       if (phase === 'playing') {
         const legal = rulesMod.getLegalPlays(room.gameState, seat);
         if (legal.length > 0) {
-          room.gameState = protocol.dispatchGameAction(room.gameState, {
+          const action = {
             type: 'play-card',
             seat,
             cardId: legal[0].id,
-          });
-          return true;
+          };
+          room.gameState = protocol.dispatchGameAction(room.gameState, action);
+          return action;
         }
       }
     } catch {
-      return false;
+      return null;
     }
-    return false;
+    return null;
   }
 
   function appendPublicEvent(room, prevState, nextState, action, delayMs) {
@@ -1069,6 +1104,7 @@ export function createRoomService({
       const autoAction = chooseAutomatedAction(room, gs, turnSeatIdx);
       if (!autoAction) break;
       const prev = gs;
+      let executedAction = autoAction;
       try {
         room.gameState = protocol.dispatchGameAction(gs, autoAction);
       } catch (err) {
@@ -1077,12 +1113,13 @@ export function createRoomService({
             context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
           });
         }
-        if (!applySafeFallbackAction(room, turnSeatIdx, phase)) {
+        executedAction = applySafeFallbackAction(room, turnSeatIdx, phase);
+        if (!executedAction) {
           break;
         }
       }
       const delayMs = phase === 'playing' ? online.ONLINE_BOT_DELAY_MS : 480;
-      appendPublicEvent(room, prev, room.gameState, autoAction, delayMs);
+      appendPublicEvent(room, prev, room.gameState, executedAction, delayMs);
       totalAnimMs += delayMs;
     }
 
@@ -1134,6 +1171,7 @@ export function createRoomService({
         const autoAction = chooseAutomatedAction(room, room.gameState, turnSeatIdx);
         if (autoAction) {
           const prev = room.gameState;
+          let executedAction = autoAction;
           try {
             room.gameState = protocol.dispatchGameAction(room.gameState, autoAction);
           } catch (err) {
@@ -1142,11 +1180,12 @@ export function createRoomService({
                 context: { roomCode: room.roomCode, phase, seat: turnSeatIdx },
               });
             }
-            if (!applySafeFallbackAction(room, turnSeatIdx, phase)) {
+            executedAction = applySafeFallbackAction(room, turnSeatIdx, phase);
+            if (!executedAction) {
               return false;
             }
           }
-          appendPublicEvent(room, prev, room.gameState, autoAction, 350);
+          appendPublicEvent(room, prev, room.gameState, executedAction, 350);
           runBotChainInPlace(room, now);
           if (logger) {
             logger.info('room_turn_timeout_autoplay', 'Turn timer expired; server auto-played legal move', {
@@ -1169,7 +1208,7 @@ export function createRoomService({
         ? body.turnTimerSeconds
         : online.DEFAULT_TURN_TIMER_SECONDS;
 
-      const hostIdentity = buildPublicSeatIdentity(userRecord);
+      const hostIdentity = buildPublicSeatIdentity(userRecord, settingsValidation.VALID_HUMAN_AVATAR_IDS);
       const now = nowFn();
       const inviteToken = generateInviteToken();
       const inviteTokenHash = sha256Hex(inviteToken);
@@ -1254,7 +1293,13 @@ export function createRoomService({
       const rawRooms = await store.listRoomsForProfile(profileId);
       const summaries = [];
       for (const room of rawRooms) {
-        if (!room || room.status === 'closed' || (room.expiresAt && room.expiresAt <= now)) {
+        if (!room || room.status === 'closed') {
+          continue;
+        }
+        if (room.expiresAt && room.expiresAt <= now) {
+          if (typeof store.deleteRoom === 'function') {
+            store.deleteRoom(room.roomCode).catch(() => {});
+          }
           continue;
         }
         const viewerSeat = findSeatByProfileId(room, profileId, { includeReplaced: true });
@@ -1307,6 +1352,13 @@ export function createRoomService({
       }
       const room = loaded.room;
       const isMember = findSeatByProfileId(room, viewerProfileId, { includeReplaced: true }) >= 0;
+      const isKicked =
+        Boolean(viewerProfileId) &&
+        Array.isArray(room.kickedProfileIds) &&
+        room.kickedProfileIds.includes(viewerProfileId);
+      if (isKicked) {
+        return { ok: false, status: 403, error: 'You were removed from this table by the host' };
+      }
       if (!isMember && !isValidInviteForRoom(room, inviteToken)) {
         return { ok: false, status: 404, error: 'Invite link is invalid or expired' };
       }
@@ -1323,9 +1375,12 @@ export function createRoomService({
         typeof body?.preferredSeat === 'number' && Number.isInteger(body.preferredSeat)
           ? body.preferredSeat
           : null;
-      const identity = buildPublicSeatIdentity(userRecord);
+      const identity = buildPublicSeatIdentity(userRecord, settingsValidation.VALID_HUMAN_AVATAR_IDS);
 
       const res = await mutateRoomAtomic(roomCode, (room, now) => {
+        if (Array.isArray(room.kickedProfileIds) && room.kickedProfileIds.includes(identity.profileId)) {
+          return { status: 403, error: 'You were removed from this table by the host' };
+        }
         const existingSeat = findSeatByProfileId(room, identity.profileId);
         if (existingSeat >= 0) {
           room.seats[existingSeat].lastSeenAt = now;
@@ -1612,17 +1667,19 @@ export function createRoomService({
           }
         }
 
-        // Reconnect active actor & reconcile any other disconnects before checking turn
-        markSeatConnected(room, viewerSeat, now);
-        reconcileDisconnectsInPlace(room, now);
-
-        // First apply any overdue trick-advance / bot step so stale clients stay smooth
-        applyDueTickInPlace(room, now);
-
+        // Validate action shape BEFORE mutating room state
         const validated = online.validateClientGameAction(body?.action, viewerSeat);
         if (!validated.ok) {
           return { status: 400, error: validated.error };
         }
+
+        // Reconnect active actor & reconcile any other disconnects before checking turn
+        const reconnected = markSeatConnected(room, viewerSeat, now);
+        const dcChanged = reconcileDisconnectsInPlace(room, now);
+
+        // First apply any overdue trick-advance / bot step so stale clients stay smooth
+        const ticked = applyDueTickInPlace(room, now);
+        const reconciledStateChanged = reconnected || dcChanged || ticked;
 
         // Validate against actual authoritative turn/phase instead of rejecting heartbeat/reaction version bumps!
         const act = validated.action;
@@ -1639,10 +1696,24 @@ export function createRoomService({
                   : 'playing';
 
         if (gs.phase !== expectedPhase) {
-          return { status: 409, error: `Cannot perform ${act.type} during ${gs.phase}` };
+          if (reconciledStateChanged) {
+            syncPlayerStatusesIntoGameState(room, now);
+          }
+          return {
+            status: 409,
+            error: `Cannot perform ${act.type} during ${gs.phase}`,
+            persistOnError: reconciledStateChanged,
+          };
         }
         if (gs.turnSeat !== viewerSeat) {
-          return { status: 403, error: 'It is not your turn' };
+          if (reconciledStateChanged) {
+            syncPlayerStatusesIntoGameState(room, now);
+          }
+          return {
+            status: 403,
+            error: 'It is not your turn',
+            persistOnError: reconciledStateChanged,
+          };
         }
 
         let dispatchable;
@@ -1662,7 +1733,13 @@ export function createRoomService({
           );
           const matched = allowedOptions.find((opt) => {
             if (opt.type !== act.option.type) return false;
-            if (opt.type === 'alone' || opt.type === 'call-jack-hearts') return true;
+            if (
+              opt.type === 'alone' ||
+              opt.type === 'call-jack-hearts' ||
+              opt.type === 'call-jack-diamonds'
+            ) {
+              return true;
+            }
             return (
               opt.suit === act.option.suit &&
               opt.rank === act.option.rank &&
@@ -1856,6 +1933,13 @@ export function createRoomService({
         if (targetSeat === viewerSeat || targetSeat < 0 || targetSeat >= room.seats.length) {
           return { status: 400, error: 'Invalid target seat' };
         }
+        const kickedProfileId = room.seats[targetSeat]?.profileId;
+        if (typeof kickedProfileId === 'string' && kickedProfileId) {
+          if (!Array.isArray(room.kickedProfileIds)) room.kickedProfileIds = [];
+          if (!room.kickedProfileIds.includes(kickedProfileId)) {
+            room.kickedProfileIds.push(kickedProfileId);
+          }
+        }
         room.seats[targetSeat] = {
           seat: targetSeat,
           seatType: 'empty',
@@ -2046,6 +2130,88 @@ export function createRoomService({
         await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
       }
       return { ok: true, status: 200, closed: Boolean(res.extra?.closed) };
+    },
+
+    async scrubProfileFromRooms(profileId) {
+      if (typeof profileId !== 'string' || !profileId) return;
+      const rooms = await store.listRoomsForProfile(profileId);
+      for (const summaryRoom of rooms) {
+        if (!summaryRoom?.roomCode) continue;
+        await mutateRoomAtomic(summaryRoom.roomCode, (room, now) => {
+          let touched = false;
+          for (const s of room.seats) {
+            if (s.seatType === 'remote-human' && s.profileId === profileId) {
+              touched = true;
+              if (room.status === 'waiting') {
+                room.seats[s.seat] = {
+                  seat: s.seat,
+                  seatType: 'empty',
+                  displayName: 'Open Seat',
+                  avatarId: 'human-classic',
+                  rating: 1200,
+                  hasPlayBadge: false,
+                  isReady: false,
+                  readyForNextHand: false,
+                  lastSeenAt: 0,
+                };
+              } else {
+                const usedBotIds = new Set(room.seats.filter((x) => x.botId).map((x) => x.botId));
+                const usedNames = new Set(
+                  room.seats.filter((x) => x.seat !== s.seat).map((x) => x.displayName.toLowerCase()),
+                );
+                const bot = pickUniqueExpertBotForSeat(bots, s.seat, usedBotIds, usedNames, room.roomCode);
+                const botCfg = bots.createOnlineExpertPlayer(s.seat, bot, room.roomCode);
+                room.seats[s.seat] = {
+                  seat: s.seat,
+                  seatType: 'bot',
+                  botId: bot.id,
+                  displayName: `${bot.name} (Bot)`.slice(0, 16),
+                  avatarId: bot.avatarId,
+                  rating: botCfg.rating,
+                  personality: botCfg.personality,
+                  hasPlayBadge: false,
+                  isReady: true,
+                  readyForNextHand: true,
+                  lastSeenAt: now,
+                  disconnectBankRemainingMs: 0,
+                  disconnectedSince: null,
+                  turnPausedRemainingMs: null,
+                  botReplacedHuman: false,
+                  replacedHuman: null,
+                };
+              }
+            } else if (s.replacedHuman?.profileId === profileId) {
+              s.replacedHuman = null;
+              s.botReplacedHuman = false;
+              touched = true;
+            }
+          }
+          if (room.playerMemories && typeof room.playerMemories === 'object' && room.playerMemories[profileId]) {
+            delete room.playerMemories[profileId];
+            touched = true;
+          }
+          if (Array.isArray(room.kickedProfileIds) && room.kickedProfileIds.includes(profileId)) {
+            room.kickedProfileIds = room.kickedProfileIds.filter((id) => id !== profileId);
+            touched = true;
+          }
+          if (!touched) return { noWrite: true };
+          const remainingHumans = room.seats.filter((x) => x.seatType === 'remote-human');
+          if (remainingHumans.length === 0) {
+            room.status = 'closed';
+            room.trickAdvanceAt = null;
+            room.botActionAt = null;
+            room.turnDeadlineAt = null;
+          } else {
+            if (!room.seats[room.hostSeat] || room.seats[room.hostSeat].seatType !== 'remote-human') {
+              room.hostSeat = remainingHumans[0].seat;
+            }
+            if (room.gameState) {
+              syncPlayerStatusesIntoGameState(room, now);
+            }
+          }
+          return {};
+        }).catch(() => {});
+      }
     },
   };
 }

@@ -55,8 +55,10 @@ export default function OAuthCallbackScreen() {
       return;
     }
 
+    let active = true;
     completeOAuthCallback({ code, state, error: oauthError })
       .then((res) => {
+        if (!active) return;
         if (res.ok) {
           router.replace(getSafeReturnRoute(res.returnTo, '/profile') as never);
           return;
@@ -65,9 +67,13 @@ export default function OAuthCallbackScreen() {
         setPhase('error');
       })
       .catch(() => {
+        if (!active) return;
         setErrorMessage('Unexpected error while verifying your Google sign-in.');
         setPhase('error');
       });
+    return () => {
+      active = false;
+    };
   }, [code, completeOAuthCallback, isWebNativeRelay, nativeRedirectUrl, oauthError, state]);
 
   return (

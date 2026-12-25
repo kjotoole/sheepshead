@@ -176,6 +176,28 @@ test('isValidActiveMatchSnapshot rejects tampered cards, seats, multipliers, and
   const dirtySnap = { ...valid, state: { ...valid.state, players: dirtyPlayers } };
   assert.equal(isValidActiveMatchSnapshot(dirtySnap), true);
   assert.equal(dirtySnap.state.players[0].name, 'Bob');
+
+  // Forged card attributes (points/trumpOrder mismatch vs canonical card)
+  const forgedHands = valid.state.hands.map((h, i) =>
+    i === 0 ? [{ ...h[0], points: 500 }, ...h.slice(1)] : h,
+  );
+  assert.equal(
+    isValidActiveMatchSnapshot({ ...valid, state: { ...valid.state, hands: forgedHands } }),
+    false,
+  );
+
+  // Duplicate card across hands/blind
+  const dupBlind = [valid.state.hands[0][0], valid.state.blind[1]];
+  assert.equal(
+    isValidActiveMatchSnapshot({ ...valid, state: { ...valid.state, blind: dupBlind } }),
+    false,
+  );
+
+  // Malformed lastMoveReview
+  assert.equal(
+    isValidActiveMatchSnapshot({ ...valid, lastMoveReview: { id: 123 } as never }),
+    false,
+  );
 });
 
 test('createSecureRng, secureRandomInt, and shuffleDeck preserve all 32 cards in bounds', () => {

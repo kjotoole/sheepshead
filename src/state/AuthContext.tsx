@@ -261,6 +261,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncInFlightRef = useRef(false);
   const syncQueuedRef = useRef(false);
+  const queuedOverridesRef = useRef<SyncOverrides | undefined>(undefined);
   const backendSessionActiveRef = useRef(false);
   const baselineByProfileRef = useRef<Map<string, ProfileSyncBaseline>>(new Map());
   const lastPullAtRef = useRef(0);
@@ -443,6 +444,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (syncInFlightRef.current) {
         syncQueuedRef.current = true;
+        if (overrides) {
+          queuedOverridesRef.current = {
+            ...queuedOverridesRef.current,
+            ...overrides,
+          };
+        }
         return;
       }
 
@@ -628,11 +635,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         syncInFlightRef.current = false;
         if (syncQueuedRef.current) {
           syncQueuedRef.current = false;
+          const queuedOverrides = queuedOverridesRef.current;
+          queuedOverridesRef.current = undefined;
           if (
             backendSessionActiveRef.current &&
             storeRef.current.activeProfileId !== GUEST_PROFILE_ID
           ) {
-            performSyncRef.current?.().catch(() => {});
+            performSyncRef.current?.(queuedOverrides).catch(() => {});
           }
         }
       }
@@ -1226,16 +1235,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const continueAsGuest = useCallback(() => {
     cancelPendingSync();
     backendSessionActiveRef.current = false;
+    setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
     setAuthError(null);
     setPendingGuestImport(null);
     setCanImportGuest(false);
     setHasUnsyncedChanges(false);
     persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
-  }, [cancelPendingSync, persistStore]);
+  }, [authConfig.isBackendConfigured, cancelPendingSync, persistStore]);
 
   const switchToProfile = useCallback(
     (profileId: string) => {
       cancelPendingSync();
+      // Never carry an active backend session across a profile switch until the server confirms identity.
+      backendSessionActiveRef.current = false;
+      setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
       setAuthError(null);
       const exists = storeRef.current.profiles.some((p) => p.id === profileId);
       if (!exists) return;
@@ -1251,22 +1264,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (authConfig.isBackendConfigured && profileId !== GUEST_PROFILE_ID) {
         fetchBackendProfileWithStatus()
           .then((res) => {
+            if (storeRef.current.activeProfileId !== profileId) return;
             if (!res.ok) {
-              if (res.unauthorized && storeRef.current.activeProfileId === profileId) {
+              if (res.unauthorized) {
                 backendSessionActiveRef.current = false;
                 setSyncStatus('session-expired');
               }
               return;
             }
             const snap = res.snapshot;
-            if (
-              snap.profile.id === profileId &&
-              storeRef.current.activeProfileId === profileId
-            ) {
+            if (snap.profile.id === profileId) {
               reconcileOrApplyServerSnapshot(snap, {
                 switchActiveProfile: false,
                 applyToMountedContext: true,
               }).catch(() => {});
+            } else {
+              // Active backend session belongs to a different Google account; prevent cross-account overwrite.
+              backendSessionActiveRef.current = false;
+              setSyncStatus('session-expired');
             }
           })
           .catch(() => {});
@@ -1366,6 +1381,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
 
         markLocalDirty(pending.targetProfileId);
+        // Prevent double-counting guest career stats if the user clicks Import again
+        setCanImportGuest(false);
 
         if (
           authConfig.isBackendConfigured &&
@@ -1417,6 +1434,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         AsyncStorage.removeItem(keys.syncMetaKey).catch(() => {}),
       ]);
       baselineByProfileRef.current.delete(targetId);
+      backendSessionActiveRef.current = false;
       setHasUnsyncedChanges(false);
       setCanImportGuest(false);
       persistStore((prev) => removeProfileFromStore(prev, targetId));

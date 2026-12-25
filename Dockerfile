@@ -47,7 +47,11 @@ RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json
 # Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Auth API (127.0.0.1:8787)
 FROM nginx:1.30-alpine AS runtime
 
-RUN apk add --no-cache nodejs && rm -f /etc/nginx/conf.d/default.conf
+RUN apk add --no-cache nodejs \
+    && rm -f /etc/nginx/conf.d/default.conf \
+    && sed -i -e '/^user /d' -e 's|^pid .*;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && mkdir -p /var/cache/nginx /etc/nginx/conf.d /var/log/nginx /tmp/sheepshead-auth \
+    && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d /var/log/nginx /tmp/sheepshead-auth
 
 ENV PORT=8080 \
     NODE_ENV=production \
@@ -70,6 +74,11 @@ COPY --from=web-builder /app/dist /usr/share/nginx/html
 
 ARG SERVER_BUILD=""
 ENV SERVER_BUILD=$SERVER_BUILD
+
+USER nginx
+
+# Validate rendered nginx config at build time as the unprivileged runtime user
+RUN envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && nginx -t
 
 EXPOSE 8080
 

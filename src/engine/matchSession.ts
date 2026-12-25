@@ -1,4 +1,4 @@
-import { MASTER_DECK } from './cards';
+import { getCard, MASTER_DECK } from './cards';
 import { FORBIDDEN_KEYS, isPlainObject, sanitizePlayerName } from './settingsValidation';
 import {
   CardId,
@@ -56,21 +56,34 @@ const VALID_GAME_PHASES = new Set<GamePhase>([
 const VALID_CARD_IDS = new Set<string>(MASTER_DECK.map((c) => c.id));
 const SAFE_MATCH_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 
+const VALID_FAIL_SUITS = new Set(['clubs', 'spades', 'hearts']);
+
 function isValidCardObj(val: unknown): boolean {
   if (!isPlainObject(val)) return false;
   if (typeof val.id !== 'string' || !VALID_CARD_IDS.has(val.id)) return false;
+  const canonical = getCard(val.id as CardId);
   return (
-    typeof val.isTrump === 'boolean' &&
-    typeof val.trumpOrder === 'number' &&
-    Number.isFinite(val.trumpOrder) &&
-    typeof val.failOrder === 'number' &&
-    Number.isFinite(val.failOrder) &&
-    typeof val.points === 'number' &&
-    Number.isFinite(val.points) &&
-    (val.effectiveSuit === 'trump' ||
-      val.effectiveSuit === 'clubs' ||
-      val.effectiveSuit === 'spades' ||
-      val.effectiveSuit === 'hearts')
+    val.suit === canonical.suit &&
+    val.rank === canonical.rank &&
+    val.isTrump === canonical.isTrump &&
+    val.trumpOrder === canonical.trumpOrder &&
+    val.failOrder === canonical.failOrder &&
+    val.points === canonical.points &&
+    val.effectiveSuit === canonical.effectiveSuit
+  );
+}
+
+function isValidReviewEntryObj(entry: unknown): boolean {
+  return (
+    isPlainObject(entry) &&
+    typeof entry.id === 'string' &&
+    typeof entry.playerActionLabel === 'string' &&
+    typeof entry.bestActionLabel === 'string' &&
+    typeof entry.coachComment === 'string' &&
+    (entry.classification === 'best' ||
+      entry.classification === 'good' ||
+      entry.classification === 'mistake' ||
+      entry.classification === 'blunder')
   );
 }
 
@@ -175,6 +188,22 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
       return false;
     }
     if (!isPlainObject(p.personality)) return false;
+    const pers = p.personality as Record<string, unknown>;
+    for (const numKey of [
+      'aggression',
+      'riskAppetite',
+      'goAloneTendency',
+      'schmearTendency',
+      'trumpLeadTendency',
+      'buryPointsBias',
+    ]) {
+      if (
+        pers[numKey] !== undefined &&
+        (typeof pers[numKey] !== 'number' || !Number.isFinite(pers[numKey]))
+      ) {
+        return false;
+      }
+    }
   }
 
   if (!Array.isArray(state.hands) || state.hands.length !== playerCount) return false;
@@ -247,6 +276,10 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
       !isPlainObject(state.calledCard) ||
       typeof state.calledCard.cardId !== 'string' ||
       !VALID_CARD_IDS.has(state.calledCard.cardId) ||
+      typeof state.calledCard.suit !== 'string' ||
+      !VALID_FAIL_SUITS.has(state.calledCard.suit) ||
+      (state.calledCard.rank !== 'A' && state.calledCard.rank !== '10') ||
+      state.calledCard.cardId !== `${state.calledCard.rank}-${state.calledCard.suit}` ||
       (state.calledCard.isUnknown !== undefined &&
         typeof state.calledCard.isUnknown !== 'boolean') ||
       (state.calledCard.underCardId !== undefined &&
@@ -255,6 +288,38 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     ) {
       return false;
     }
+  }
+
+  // Enforce card uniqueness across live zones (hands, buried, completedTricks, currentTrick,
+  // plus blind only when no one has picked it up yet; after picking, `state.blind` retains the historical deal).
+  const seenCardIds = new Set<string>();
+  const recordUnique = (c: { id: string }): boolean => {
+    if (seenCardIds.has(c.id)) return false;
+    seenCardIds.add(c.id);
+    return true;
+  };
+  for (const h of state.hands as { id: string }[][]) {
+    for (const c of h) if (!recordUnique(c)) return false;
+  }
+  if (state.pickerSeat === null) {
+    for (const c of state.blind as { id: string }[]) {
+      if (!recordUnique(c)) return false;
+    }
+  } else {
+    const blindIds = new Set<string>();
+    for (const c of state.blind as { id: string }[]) {
+      if (blindIds.has(c.id)) return false;
+      blindIds.add(c.id);
+    }
+  }
+  for (const c of state.buried as { id: string }[]) {
+    if (!recordUnique(c)) return false;
+  }
+  for (const t of state.completedTricks as { plays: { card: { id: string } }[] }[]) {
+    for (const p of t.plays) if (!recordUnique(p.card)) return false;
+  }
+  for (const p of (state.currentTrick as { plays: { card: { id: string } }[] }).plays) {
+    if (!recordUnique(p.card)) return false;
   }
 
   if (!Array.isArray(state.actionLog) || state.actionLog.length > 50) return false;
@@ -310,21 +375,12 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   if (!isValidSeatIndex(raw.viewerSeat, playerCount)) return false;
   if (raw.confirmedSeat !== undefined && raw.confirmedSeat !== null && !isValidSeatIndex(raw.confirmedSeat, playerCount)) return false;
 
+  if (raw.lastMoveReview !== undefined && raw.lastMoveReview !== null) {
+    if (!isValidReviewEntryObj(raw.lastMoveReview)) return false;
+  }
+
   if (!Array.isArray(raw.handReviewEntries) || raw.handReviewEntries.length > 50) return false;
-  if (
-    !raw.handReviewEntries.every(
-      (entry) =>
-        isPlainObject(entry) &&
-        typeof entry.id === 'string' &&
-        typeof entry.playerActionLabel === 'string' &&
-        typeof entry.bestActionLabel === 'string' &&
-        typeof entry.coachComment === 'string' &&
-        (entry.classification === 'best' ||
-          entry.classification === 'good' ||
-          entry.classification === 'mistake' ||
-          entry.classification === 'blunder'),
-    )
-  ) {
+  if (!raw.handReviewEntries.every(isValidReviewEntryObj)) {
     return false;
   }
 
@@ -349,13 +405,34 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   state.rules.allowUnknown = state.rules.allowUnknown === true;
   state.rules.doubleOnTheBump = state.rules.doubleOnTheBump === true;
 
-  // Normalize player display names in-place only via safe bounds check (reject control chars in saved names)
+  // Normalize player display names via safe bounds check (strip control/bidi chars in saved names)
   for (const p of state.players) {
     const clean = sanitizePlayerName((p as PlayerConfig).name, 'Player');
     (p as PlayerConfig).name = clean;
   }
 
   return true;
+}
+
+/**
+ * Pure normalization helper for a validated ActiveMatchSnapshot (no in-place mutation inside the type guard).
+ */
+export function normalizeActiveMatchSnapshot(snapshot: ActiveMatchSnapshot): ActiveMatchSnapshot {
+  return {
+    ...snapshot,
+    state: {
+      ...snapshot.state,
+      rules: {
+        ...snapshot.state.rules,
+        allowUnknown: snapshot.state.rules.allowUnknown === true,
+        doubleOnTheBump: snapshot.state.rules.doubleOnTheBump === true,
+      },
+      players: snapshot.state.players.map((p) => ({
+        ...p,
+        name: sanitizePlayerName(p.name, 'Player'),
+      })),
+    },
+  };
 }
 
 export type { CardId };

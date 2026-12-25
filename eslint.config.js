@@ -5,7 +5,16 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*', '.test-dist/*', '.server-dist/*', 'playwright-report/*', 'test-results/*', 'reports/*'],
+    ignores: [
+      'dist/*',
+      '.test-dist/*',
+      '.server-dist/*',
+      '.android-export-check/*',
+      '.stryker-tmp/*',
+      'playwright-report/*',
+      'test-results/*',
+      'reports/*',
+    ],
   },
   {
     files: ['scripts/**/*.mjs', 'server/**/*.mjs'],

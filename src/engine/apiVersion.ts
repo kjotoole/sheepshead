@@ -14,6 +14,27 @@ export const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=dev.otoole.sheepshead';
 export const PLAY_STORE_MARKET_URL = 'market://details?id=dev.otoole.sheepshead';
 
+const ALLOWED_STORE_HOSTS = new Set(['play.google.com', 'apps.apple.com']);
+
+/**
+ * Validates a server-supplied app store URL before passing it to Linking.openURL().
+ * Requires https: protocol and an allowlisted store hostname; falls back to PLAY_STORE_URL.
+ */
+export function sanitizeStoreUrl(raw: unknown, fallback: string = PLAY_STORE_URL): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return fallback;
+    if (parsed.username || parsed.password) return fallback;
+    if (!ALLOWED_STORE_HOSTS.has(parsed.hostname.toLowerCase())) return fallback;
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 export type SemverTuple = [number, number, number];
 
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]+)?$/;

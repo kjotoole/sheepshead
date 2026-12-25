@@ -125,6 +125,13 @@ async function apiRequest<T>(
     }
     return { ok: true, status: resp.status, data: json as T };
   } catch {
+    if (externalSignal?.aborted) {
+      return {
+        ok: false,
+        status: 0,
+        error: 'Request cancelled.',
+      };
+    }
     return {
       ok: false,
       status: 0,

@@ -39,10 +39,12 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Scan lockfile with Google OSV-Scanner (CVEs + OpenSSF MAL-*)
+        env:
+          WORKSPACE_DIR: ${{ github.workspace }}
         run: >
           docker run --rm
-          -v "${{ github.workspace }}:/workspace:ro"
-          ghcr.io/google/osv-scanner:latest
+          -v "${WORKSPACE_DIR}:/workspace:ro"
+          ghcr.io/google/osv-scanner:v2.8.0
           scan source
           --lockfile=/workspace/package-lock.json
           --config=/workspace/osv-scanner.toml

@@ -1,7 +1,6 @@
 import {
   ACE_CARD_IDS,
   countPoints,
-  createSecureRng,
   FAIL_SUITS,
   formatCardShort,
   formatSuitWithSymbol,
@@ -149,7 +148,7 @@ export function startNewHand(params: {
     hands = customDeal.hands.map((h) => sortHand(h));
     blind = [...customDeal.blind];
   } else {
-    const deck = shuffleDeck(MASTER_DECK, rng ?? createSecureRng());
+    const deck = shuffleDeck(MASTER_DECK, rng);
     const cardsPerPlayer = count === 5 ? 6 : 10;
     hands = [];
     let cursor = 0;
@@ -228,7 +227,14 @@ export function getCallableOptions(
       hand.some((c) => c.id === 'J-diamonds') || buried.some((c) => c.id === 'J-diamonds');
     const hasJackHearts =
       hand.some((c) => c.id === 'J-hearts') || buried.some((c) => c.id === 'J-hearts');
-    if (hasJackDiamonds && !hasJackHearts) {
+    if (!hasJackDiamonds) {
+      options.push({
+        type: 'call-jack-diamonds',
+        cardId: 'J-diamonds',
+        label: 'Partner: J♦',
+        description: 'Holder of the Jack of Diamonds becomes your secret partner.',
+      });
+    } else if (!hasJackHearts) {
       options.push({
         type: 'call-jack-hearts',
         cardId: 'J-hearts',
@@ -758,38 +764,17 @@ export function applyBury(
     );
   }
 
-  // 5-player Jack of Diamonds mode
+  // 5-player Jack of Diamonds mode: always enter calling phase so Picker can either
+  // play with J♦ (or call up J♥ when holding J♦) OR choose to Go It Alone.
   if (state.rules.partnerRule === 'jack-of-diamonds') {
-    const pickerHasJD = remaining.some((c) => c.id === 'J-diamonds') || buried.some((c) => c.id === 'J-diamonds');
-    if (pickerHasJD) {
-      // Picker holds J♦: let picker choose Call Up (J♥) or Go Alone
-      return {
-        ...state,
-        hands: newHands,
-        buried,
-        phase: 'calling',
-        turnSeat: seat,
-        actionLog: log,
-      };
-    }
-    const partnerSeat = newHands.findIndex((h) => h.some((c) => c.id === 'J-diamonds'));
-    const nextLog = appendLog(
-      log,
-      makeLog('The secret partner is the holder of J♦.', undefined, 'highlight'),
-    );
-    return beginPostCallPhase(
-      {
-        ...state,
-        hands: newHands,
-        buried,
-        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
-        partnerRevealed: false,
-        calledPartnerCardId: 'J-diamonds',
-        goingAlone: partnerSeat < 0,
-        actionLog: nextLog,
-      },
-      leadSeat,
-    );
+    return {
+      ...state,
+      hands: newHands,
+      buried,
+      phase: 'calling',
+      turnSeat: seat,
+      actionLog: log,
+    };
   }
 
   // 5-player Called Ace mode
@@ -812,19 +797,28 @@ export function applyCallDecision(
     throw new Error(`Invalid call decision by seat ${seat}`);
   }
   const legalOptions = getCallableOptions(state.hands[seat], state.rules, state.buried);
-  const valid = legalOptions.some((opt) => {
+  const matched = legalOptions.find((opt) => {
     if (opt.type !== option.type) return false;
     if (opt.type === 'alone') return true;
-    return opt.cardId === (option as { cardId: CardId }).cardId;
+    if (opt.type === 'call-jack-hearts' || opt.type === 'call-jack-diamonds') {
+      return opt.cardId === (option as { cardId: CardId }).cardId;
+    }
+    if (option.type !== 'call') return false;
+    return (
+      opt.cardId === option.cardId &&
+      opt.suit === option.suit &&
+      opt.rank === option.rank &&
+      Boolean(opt.isUnknown) === Boolean(option.isUnknown)
+    );
   });
-  if (!valid) {
+  if (!matched) {
     throw new Error(`Illegal call option: ${option.label}`);
   }
 
   const player = state.players[seat];
   const leadSeat = nextSeat(state.dealerSeat, state.rules.playerCount);
 
-  if (option.type === 'alone') {
+  if (matched.type === 'alone') {
     return beginPostCallPhase(
       {
         ...state,
@@ -842,7 +836,28 @@ export function applyCallDecision(
     );
   }
 
-  if (option.type === 'call-jack-hearts') {
+  if (matched.type === 'call-jack-diamonds') {
+    const partnerSeat = state.hands.findIndex(
+      (h, idx) => idx !== seat && h.some((c) => c.id === 'J-diamonds'),
+    );
+    return beginPostCallPhase(
+      {
+        ...state,
+        goingAlone: partnerSeat < 0,
+        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
+        partnerRevealed: false,
+        calledCard: null,
+        calledPartnerCardId: 'J-diamonds',
+        actionLog: appendLog(
+          state.actionLog,
+          makeLog('The secret partner is the holder of J♦.', undefined, 'highlight'),
+        ),
+      },
+      leadSeat,
+    );
+  }
+
+  if (matched.type === 'call-jack-hearts') {
     const partnerSeat = state.hands.findIndex(
       (h, idx) => idx !== seat && h.some((c) => c.id === 'J-hearts'),
     );
@@ -863,22 +878,23 @@ export function applyCallDecision(
     );
   }
 
-  // Standard Called Ace (or Called 10 / Unknown)
-  if (option.isUnknown) {
-    if (!option.underCardId || !state.hands[seat].some((c) => c.id === option.underCardId)) {
-      throw new Error(`Unknown call ${option.label} requires a valid Card Under from hand`);
+  // Standard Called Ace (or Called 10 / Unknown) — construct calledCard from canonical `matched`
+  const underCardId = option.type === 'call' ? option.underCardId : undefined;
+  if (matched.isUnknown) {
+    if (!underCardId || !state.hands[seat].some((c) => c.id === underCardId)) {
+      throw new Error(`Unknown call ${matched.label} requires a valid Card Under from hand`);
     }
   }
 
   const partnerSeat = state.hands.findIndex(
-    (h, idx) => idx !== seat && h.some((c) => c.id === option.cardId),
+    (h, idx) => idx !== seat && h.some((c) => c.id === matched.cardId),
   );
   const calledCard = {
-    suit: option.suit,
-    rank: option.rank,
-    cardId: option.cardId,
-    ...(option.isUnknown
-      ? { isUnknown: true, underCardId: option.underCardId }
+    suit: matched.suit,
+    rank: matched.rank,
+    cardId: matched.cardId,
+    ...(matched.isUnknown
+      ? { isUnknown: true, underCardId }
       : {}),
   };
 
@@ -889,13 +905,13 @@ export function applyCallDecision(
       partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
       partnerRevealed: false,
       calledCard,
-      calledPartnerCardId: option.cardId,
+      calledPartnerCardId: matched.cardId,
       actionLog: appendLog(
         state.actionLog,
         makeLog(
-          option.isUnknown
-            ? `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(option.cardId)} (${SUIT_NAMES[option.suit]}) — Unknown (card under).`
-            : `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(option.cardId)} (${SUIT_NAMES[option.suit]}).`,
+          matched.isUnknown
+            ? `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(matched.cardId)} (${SUIT_NAMES[matched.suit]}) — Unknown (card under).`
+            : `${formatSubjectVerb(player.name, 'call', 'calls')} ${formatCardShort(matched.cardId)} (${SUIT_NAMES[matched.suit]}).`,
           seat,
           'highlight',
         ),
@@ -961,7 +977,10 @@ export function applyCrackDecision(
     };
   }
 
-  // Defender cracking
+  // Defender cracking (secret partner is never permitted to crack their own Picker)
+  if (crack && !state.goingAlone && seat === state.partnerSeat) {
+    throw new Error('Secret partner cannot crack the Picker');
+  }
   if (crack && state.pickerSeat !== null) {
     return {
       ...state,
@@ -1031,20 +1050,42 @@ function evaluateLegalPlays(
     return `Must follow suit — ${formatSuitWithSymbol(leadSuit)} was led.`;
   };
 
+  // When Picker has an active face-down Card Under and another suit is led,
+  // treat the reserved Card Under as removed from follow-suit matching until
+  // the called suit is led (or it is the Picker's last remaining card).
+  const reservedUnderCardId =
+    isPickerWithCalled &&
+    called?.isUnknown &&
+    called.underCardId &&
+    hand.length > 1 &&
+    !isLeading &&
+    leadSuit !== called.suit
+      ? called.underCardId
+      : null;
+
   // Step 1: Must follow effective suit if not leading
   let candidates: Card[];
   if (!isLeading && leadSuit) {
-    const matching = hand.filter((c) => c.effectiveSuit === leadSuit);
-    candidates = matching.length > 0 ? matching : hand;
-    if (collectReasons && matching.length > 0) {
-      for (const card of hand) {
-        if (card.effectiveSuit !== leadSuit) {
-          reasons[card.id] =
-            isPartnerHoldingCalled && called && leadSuit === called.suit
-              ? card.isTrump && card.suit === called.suit
-                ? `${formatCardShort(card)} is Trump, not ${SUIT_NAMES[called.suit]} — must play called ${calledShort}.`
-                : `Must play called ${calledShort} when ${calledSuitLabel} is led.`
-              : explainLeadMismatch(card);
+    const followPool = reservedUnderCardId
+      ? hand.filter((c) => c.id !== reservedUnderCardId)
+      : hand;
+    const matching = followPool.filter((c) => c.effectiveSuit === leadSuit);
+    candidates = matching.length > 0 ? matching : followPool;
+    if (collectReasons) {
+      if (reservedUnderCardId && hand.some((c) => c.id === reservedUnderCardId)) {
+        reasons[reservedUnderCardId] =
+          `Reserved face-down as your Card Under for called ${calledShort}.`;
+      }
+      if (matching.length > 0) {
+        for (const card of followPool) {
+          if (card.effectiveSuit !== leadSuit) {
+            reasons[card.id] =
+              isPartnerHoldingCalled && called && leadSuit === called.suit
+                ? card.isTrump && card.suit === called.suit
+                  ? `${formatCardShort(card)} is Trump, not ${SUIT_NAMES[called.suit]} — must play called ${calledShort}.`
+                  : `Must play called ${calledShort} when ${calledSuitLabel} is led.`
+                : explainLeadMismatch(card);
+          }
         }
       }
     }
@@ -1219,12 +1260,8 @@ export function applyPlayCard(
   };
 
   let partnerRevealed = state.partnerRevealed;
-  let calledSuitLed = state.calledSuitLed;
+  const calledSuitLed = state.calledSuitLed;
   let log = state.actionLog;
-
-  if (state.calledCard && card.id === state.calledCard.cardId) {
-    calledSuitLed = true;
-  }
 
   if (
     !partnerRevealed &&
@@ -1307,7 +1344,8 @@ export function advanceAfterTrick(state: GameState): GameState {
   const nextCalledSuitLed =
     state.calledSuitLed ||
     (state.calledCard !== null &&
-      state.currentTrick.leadEffectiveSuit === state.calledCard.suit);
+      (state.currentTrick.leadEffectiveSuit === state.calledCard.suit ||
+        state.currentTrick.plays.some((p) => p.card.id === state.calledCard!.cardId)));
 
   if (completedTricks.length < totalTricks) {
     return {

@@ -122,7 +122,11 @@ async function loadWebBuffer(wa: WebAudioState, id: SoundEffectId): Promise<Audi
   const promise = prefetchWebBytes(id)
     .then((arr) => (arr ? wa.ctx.decodeAudioData(arr.slice(0)) : null))
     .then((decoded) => {
-      if (decoded) wa.buffers.set(id, decoded);
+      if (decoded) {
+        wa.buffers.set(id, decoded);
+        // Release raw WAV bytes once decoded into AudioBuffer to avoid double memory retention
+        webRawBytes.delete(id);
+      }
       wa.loading.delete(id);
       return decoded;
     })
@@ -187,6 +191,20 @@ export function getSoundConfig(): { enabled: boolean; volume: number } {
   return { enabled: soundEnabled, volume: masterVolume };
 }
 
+export function releaseCardSounds() {
+  cancelSoundSequences();
+  for (const pool of nativePools.values()) {
+    for (const player of pool.players) {
+      try {
+        player.release?.();
+      } catch {
+        // ignore already-released native players
+      }
+    }
+  }
+  nativePools.clear();
+}
+
 /** Preloads card audio buffers so the very first shuffle/deal has zero lag */
 export function preloadCardSounds() {
   if (!soundEnabled) return;
@@ -205,7 +223,8 @@ export function preloadCardSounds() {
 
   if (Platform.OS === 'web') {
     // Defer raw WAV fetch without instantiating AudioContext before user interaction
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      activeTimers.delete(timer);
       if (!soundEnabled) return;
       for (const id of ids) {
         if (webAudio) {
@@ -215,6 +234,7 @@ export function preloadCardSounds() {
         }
       }
     }, 50);
+    activeTimers.add(timer);
     return;
   }
 
@@ -245,23 +265,28 @@ export function playSound(
 
     const trigger = (buffer: AudioBuffer | null) => {
       if (!buffer || !soundEnabled) return;
-      try {
-        if (wa.ctx.state === 'suspended') {
-          wa.ctx.resume().catch(() => {});
+      const startSource = () => {
+        if (!soundEnabled) return;
+        try {
+          const source = wa.ctx.createBufferSource();
+          source.buffer = buffer;
+          const jitter = options?.pitchJitter ?? 0;
+          if (jitter > 0) {
+            source.playbackRate.value = 1 + (Math.random() * 2 - 1) * jitter;
+          }
+          const gain = wa.ctx.createGain();
+          gain.gain.value = vol;
+          source.connect(gain);
+          gain.connect(wa.ctx.destination);
+          source.start(0);
+        } catch {
+          // Ignore browser autoplay restrictions before first interaction
         }
-        const source = wa.ctx.createBufferSource();
-        source.buffer = buffer;
-        const jitter = options?.pitchJitter ?? 0;
-        if (jitter > 0) {
-          source.playbackRate.value = 1 + (Math.random() * 2 - 1) * jitter;
-        }
-        const gain = wa.ctx.createGain();
-        gain.gain.value = vol;
-        source.connect(gain);
-        gain.connect(wa.ctx.destination);
-        source.start(0);
-      } catch {
-        // Ignore browser autoplay restrictions before first interaction
+      };
+      if (wa.ctx.state === 'suspended') {
+        wa.ctx.resume().then(startSource).catch(() => {});
+      } else {
+        startSource();
       }
     };
 

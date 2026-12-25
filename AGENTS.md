@@ -4,11 +4,11 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 
 - `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`, `join.tsx`, `room.tsx`). Keep non-route code outside `src/app/`.
 - `src/engine/` — Pure TypeScript game engine (cards, rules, AI, advisor, coach review, bots, table roles, profiles/OAuth security, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
-- `src/state/` — Global persisted state (`AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
+- `src/state/` — Global persisted state (`AppCompatibilityContext.tsx`, `AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/`, `deploy/`, `.eas/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), EAS Workflows (`android-e2e.yml`, `android-release.yml`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `security-lib.mjs`, `security-check.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml`), policy configs (`osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
+- `assets/sounds/`, `public/`, `deploy/`, `.eas/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), EAS Workflows (`android-e2e.yml`, `android-release.yml`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `simulate-online.mjs`, `security-lib.mjs`, `security-check.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`, `deploy-cloudrun.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml`), policy configs (`osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
 
 ## Reference Docs (Read As Needed)
 
@@ -82,7 +82,7 @@ Run tests, lint, and typecheck before declaring any task done. After changes are
 ## Navigation & Routing
 
 - Use **Expo Router** for all navigation (`Link`, `router`, `useLocalSearchParams` from `expo-router`).
-- Routes live in `src/app/`; `_layout.tsx` wraps the `Stack` in `SafeAreaProvider` and `GameSettingsProvider`.
+- Routes live in `src/app/`; `_layout.tsx` wraps the `Stack` in `SafeAreaProvider`, `AppCompatibilityProvider`, `AuthProvider`, `GameSettingsProvider`, and `ActiveMatchProvider`.
 - Docs: https://docs.expo.dev/router/introduction.md
 
 ## Building with EAS

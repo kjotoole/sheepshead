@@ -7,7 +7,9 @@ import {
   evaluateClientCompatibility,
   formatVersionLabel,
   parseSemver,
+  PLAY_STORE_URL,
   sanitizeBuildId,
+  sanitizeStoreUrl,
 } from '../apiVersion';
 
 test('parseSemver parses valid semver strings and rejects invalid ones', () => {
@@ -155,4 +157,19 @@ test('formatVersionLabel formats version, build, platform, and apiVersion cleanl
     }),
     'v1.0.0',
   );
+});
+
+test('sanitizeStoreUrl allows trusted HTTPS app store URLs and rejects unsafe schemes/hosts', () => {
+  assert.equal(
+    sanitizeStoreUrl('https://play.google.com/store/apps/details?id=dev.otoole.sheepshead'),
+    'https://play.google.com/store/apps/details?id=dev.otoole.sheepshead',
+  );
+  assert.equal(
+    sanitizeStoreUrl('https://apps.apple.com/us/app/sheepshead/id123456'),
+    'https://apps.apple.com/us/app/sheepshead/id123456',
+  );
+  assert.equal(sanitizeStoreUrl('intent://evil/#Intent;end'), PLAY_STORE_URL);
+  assert.equal(sanitizeStoreUrl('javascript:alert(1)'), PLAY_STORE_URL);
+  assert.equal(sanitizeStoreUrl('https://evil.example.com/store'), PLAY_STORE_URL);
+  assert.equal(sanitizeStoreUrl('http://play.google.com/store/apps/details?id=x'), PLAY_STORE_URL);
 });

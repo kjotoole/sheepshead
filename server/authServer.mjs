@@ -222,7 +222,9 @@ export async function verifyGoogleIdToken(idToken, opts) {
   const nowMs = nowSeconds * 1000;
   let keys = jwksCache?.keys;
   if (!keys || (jwksCache.expiresAt ?? 0) <= nowMs || !keys.some((k) => k.kid === header.kid)) {
-    const resp = await fetchImpl(GOOGLE_JWKS_ENDPOINT);
+    const resp = await fetchImpl(GOOGLE_JWKS_ENDPOINT, {
+      signal: AbortSignal.timeout(10_000),
+    });
     if (!resp.ok) {
       return { ok: false, error: 'Failed to load Google public keys' };
     }
@@ -352,7 +354,7 @@ export function createAuthServer(config = {}) {
   const logRateLimitMax = config.logRateLimitMax ?? 20;
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
   const log = config.logger || createStructuredLogger({ component: 'auth-api' });
-  const { apiVersion } = loadEngine();
+  const { apiVersion, settingsValidation } = loadEngine();
   const rawMinApi = Number(config.minSupportedApiVersion ?? process.env.MIN_SUPPORTED_API_VERSION ?? apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION);
   const minSupportedApiVersion =
     Number.isInteger(rawMinApi) && rawMinApi >= 1 ? rawMinApi : apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION;
@@ -380,11 +382,33 @@ export function createAuthServer(config = {}) {
   });
   const jwksCache = { keys: null, expiresAt: 0 };
   const rateBuckets = new Map();
+  const profileRateBuckets = new Map();
   const logRateBuckets = new Map();
   const roomPollRateBuckets = new Map();
   const roomActionRateBuckets = new Map();
+  const allRateBuckets = [
+    rateBuckets,
+    profileRateBuckets,
+    logRateBuckets,
+    roomPollRateBuckets,
+    roomActionRateBuckets,
+  ];
+  const profileRateLimitMax = config.profileRateLimitMax ?? Math.max(rateLimitMax, 120);
   const roomPollRateLimitMax = config.roomPollRateLimitMax ?? 240;
   const roomActionRateLimitMax = config.roomActionRateLimitMax ?? 90;
+  const maxRateBuckets = Math.max(100, Number(config.maxRateBuckets ?? 10_000));
+  const rawTrustHops = config.trustedProxyHops ?? Number(process.env.TRUST_PROXY_HOPS ?? 0);
+  const trustedProxyHops = Number.isInteger(rawTrustHops) && rawTrustHops > 0 ? rawTrustHops : 0;
+
+  const ratePruneTimer = setInterval(() => {
+    const now = nowFn();
+    for (const map of allRateBuckets) {
+      for (const [k, v] of map.entries()) {
+        if (v.resetAt <= now) map.delete(k);
+      }
+    }
+  }, Math.max(10_000, rateLimitWindowMs));
+  ratePruneTimer.unref?.();
 
   function signSessionToken(sessionId) {
     const mac = crypto
@@ -450,29 +474,42 @@ export function createAuthServer(config = {}) {
     };
   }
 
-  function checkBucket(buckets, req, maxCount) {
-    const ip =
-      (req.headers['x-forwarded-for'] && String(req.headers['x-forwarded-for']).split(',')[0].trim()) ||
-      req.socket?.remoteAddress ||
-      'unknown';
-    const now = nowFn();
-    let bucket = buckets.get(ip);
-    if (!bucket || bucket.resetAt <= now) {
-      bucket = { count: 0, resetAt: now + rateLimitWindowMs };
-      buckets.set(ip, bucket);
-    }
-    bucket.count += 1;
-    // Periodically prune expired buckets
-    if (buckets.size > 1000) {
-      for (const [k, v] of buckets.entries()) {
-        if (v.resetAt <= now) buckets.delete(k);
+  function resolveClientIp(req) {
+    if (trustedProxyHops > 0 && req.headers['x-forwarded-for']) {
+      const parts = String(req.headers['x-forwarded-for'])
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) {
+        return parts[Math.max(0, parts.length - trustedProxyHops)];
       }
     }
+    return req.socket?.remoteAddress || 'unknown';
+  }
+
+  function checkBucket(buckets, req, maxCount, keySuffix = '') {
+    const ip = resolveClientIp(req);
+    const key = keySuffix ? `${ip}|${keySuffix}` : ip;
+    const now = nowFn();
+    let bucket = buckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      if (!bucket && buckets.size >= maxRateBuckets) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) buckets.delete(oldestKey);
+      }
+      bucket = { count: 0, resetAt: now + rateLimitWindowMs };
+      buckets.set(key, bucket);
+    }
+    bucket.count += 1;
     return bucket.count <= maxCount;
   }
 
   function checkRateLimit(req) {
     return checkBucket(rateBuckets, req, rateLimitMax);
+  }
+
+  function checkProfileRateLimit(req, profileId = '') {
+    return checkBucket(profileRateBuckets, req, profileRateLimitMax, profileId);
   }
 
   function checkLogRateLimit(req) {
@@ -504,33 +541,51 @@ export function createAuthServer(config = {}) {
   function readJsonBody(req, maxBytes) {
     return new Promise((resolve, reject) => {
       let total = 0;
+      let settled = false;
       const chunks = [];
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
       req.on('data', (chunk) => {
+        if (settled) return;
         total += chunk.length;
         if (total > maxBytes) {
-          reject(Object.assign(new Error('Payload too large'), { status: 413 }));
-          req.destroy();
+          req.pause();
+          finishReject(Object.assign(new Error('Payload too large'), { status: 413 }));
           return;
         }
         chunks.push(chunk);
       });
       req.on('end', () => {
+        if (settled) return;
         if (total === 0) {
-          resolve({});
+          finishResolve({});
           return;
         }
         try {
           const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || hasForbiddenKeysDeep(parsed)) {
-            reject(Object.assign(new Error('Invalid JSON payload'), { status: 400 }));
+            finishReject(Object.assign(new Error('Invalid JSON payload'), { status: 400 }));
             return;
           }
-          resolve(parsed);
+          finishResolve(parsed);
         } catch {
-          reject(Object.assign(new Error('Malformed JSON'), { status: 400 }));
+          finishReject(Object.assign(new Error('Malformed JSON'), { status: 400 }));
         }
       });
-      req.on('error', () => reject(Object.assign(new Error('Request read error'), { status: 400 })));
+      req.on('close', () => {
+        if (!settled && !req.complete) {
+          finishReject(Object.assign(new Error('Request aborted'), { status: 400 }));
+        }
+      });
+      req.on('error', () => finishReject(Object.assign(new Error('Request read error'), { status: 400 })));
     });
   }
 
@@ -575,6 +630,7 @@ export function createAuthServer(config = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(10_000),
     });
     if (!resp.ok) {
       return { ok: false, status: 401, error: 'Google authorization code exchange failed' };
@@ -598,12 +654,21 @@ export function createAuthServer(config = {}) {
     const startMs = nowFn();
     const traceMeta = extractCloudTrace(req, gcpProjectId);
     const corsHeaders = getCorsHeaders(req);
-    const urlObj = new URL(req.url || '/', 'http://localhost');
-    const apiPathInfo = apiVersion.canonicalizeApiPath(urlObj.pathname);
-    const pathname = apiPathInfo.canonicalPath;
-    const safePath = sanitizePathForLog(pathname);
     const method = (req.method || 'GET').toUpperCase();
+    let safePath = '/';
     res.setHeader('X-Request-Id', traceMeta.requestId);
+
+    try {
+      let urlObj;
+      try {
+        urlObj = new URL(req.url || '/', 'http://localhost');
+      } catch {
+        sendJson(res, 400, { error: 'Malformed request URL' }, corsHeaders);
+        return;
+      }
+      const apiPathInfo = apiVersion.canonicalizeApiPath(urlObj.pathname);
+      const pathname = apiPathInfo.canonicalPath;
+      safePath = sanitizePathForLog(pathname);
 
     res.on('finish', () => {
       if ((safePath === '/health' || safePath === '/api/health') && res.statusCode < 400) {
@@ -814,8 +879,7 @@ export function createAuthServer(config = {}) {
       return;
     }
 
-    try {
-      // 0. POST /api/logs (structured client diagnostics -> Cloud Logging)
+    // 0. POST /api/logs (structured client diagnostics -> Cloud Logging)
       if (pathname === '/api/logs' && method === 'POST') {
         if (!checkLogRateLimit(req)) {
           sendJson(res, 429, { error: 'Too many log requests' }, corsHeaders);
@@ -861,7 +925,10 @@ export function createAuthServer(config = {}) {
         const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
         const redirectUri = typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
         const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
-        const clientType = body.clientType === 'native' ? 'native' : 'web';
+        const isBrowserFetch =
+          Boolean(req.headers['sec-fetch-site']) ||
+          String(req.headers['x-sheepshead-platform'] || '').trim().toLowerCase() === 'web';
+        const clientType = body.clientType === 'native' && !isBrowserFetch ? 'native' : 'web';
 
         if (!code || code.length > 2048) {
           sendJson(res, 400, { error: 'Invalid authorization code' }, corsHeaders);
@@ -963,7 +1030,7 @@ export function createAuthServer(config = {}) {
           const putRes = await store.putUser(
             profileId,
             candidate,
-            existing ? { expectedSyncVersion: existing.profile.syncVersion } : undefined,
+            existing ? { expectedSyncVersion: existing.profile.syncVersion } : { createOnly: true },
           );
           if (!putRes || putRes.ok !== false) {
             savedRecord = putRes?.record ?? candidate;
@@ -974,14 +1041,28 @@ export function createAuthServer(config = {}) {
         if (!savedRecord) {
           savedRecord = existing ?? (await store.getUser(profileId));
         }
+        if (!savedRecord || !savedRecord.profile) {
+          sendJson(res, 503, { error: 'Account update conflict; please try signing in again.' }, corsHeaders);
+          return;
+        }
         const profile = savedRecord.profile;
+
+        // Revoke any prior session cookie presented on the exchange request to prevent lingering sessions.
+        const priorCookies = parseCookies(req.headers.cookie);
+        const priorSessionId = verifySessionToken(priorCookies[SESSION_COOKIE_NAME]);
+        if (priorSessionId) {
+          await store.deleteSession(priorSessionId).catch(() => {});
+        }
 
         const sessionId = crypto.randomBytes(32).toString('base64url');
         const expiresAt = now + sessionTtlMs;
         await store.putSession(sessionId, { profileId, createdAt: now, expiresAt });
 
         const signedToken = signSessionToken(sessionId);
-        const setCookie = createSessionCookie(signedToken, sessionTtlMs / 1000);
+        const responseHeaders =
+          clientType === 'native'
+            ? corsHeaders
+            : { ...corsHeaders, 'Set-Cookie': createSessionCookie(signedToken, sessionTtlMs / 1000) };
         const payload = {
           authenticated: true,
           profile,
@@ -991,12 +1072,16 @@ export function createAuthServer(config = {}) {
           sessionExpiresAt: expiresAt,
           ...(clientType === 'native' ? { sessionToken: signedToken } : {}),
         };
-        sendJson(res, 200, payload, { ...corsHeaders, 'Set-Cookie': setCookie });
+        sendJson(res, 200, payload, responseHeaders);
         return;
       }
 
       // 2. GET /api/auth/session
       if (pathname === '/api/auth/session' && method === 'GET') {
+        if (!checkProfileRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 200, { authenticated: false }, corsHeaders);
@@ -1036,6 +1121,10 @@ export function createAuthServer(config = {}) {
 
       // 3. POST /api/auth/logout
       if (pathname === '/api/auth/logout' && method === 'POST') {
+        if (!checkProfileRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (auth) {
           await store.deleteSession(auth.sessionId);
@@ -1051,6 +1140,10 @@ export function createAuthServer(config = {}) {
 
       // 3b. POST /api/auth/logout-others (revoke all other active sessions for this profile)
       if (pathname === '/api/auth/logout-others' && method === 'POST') {
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
@@ -1066,6 +1159,10 @@ export function createAuthServer(config = {}) {
 
       // 4. GET /api/profile
       if (pathname === '/api/profile' && method === 'GET') {
+        if (!checkProfileRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
@@ -1088,6 +1185,10 @@ export function createAuthServer(config = {}) {
 
       // 5. PUT /api/profile (optimistic concurrency control via expectedSyncVersion)
       if (pathname === '/api/profile' && method === 'PUT') {
+        if (!checkProfileRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (!auth) {
           log.warn('profile_sync_unauthorized', 'PUT /api/profile rejected without valid session', {
@@ -1099,6 +1200,10 @@ export function createAuthServer(config = {}) {
             },
           });
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        if (!checkProfileRateLimit(req, auth.userRecord.profile.id)) {
+          sendJson(res, 429, { error: 'Too many profile updates' }, corsHeaders);
           return;
         }
         const body = await readJsonBody(req, 256 * 1024);
@@ -1178,7 +1283,11 @@ export function createAuthServer(config = {}) {
         }
 
         const nextSettings =
-          body.settings === undefined ? auth.userRecord.settings : body.settings;
+          body.settings === undefined
+            ? auth.userRecord.settings
+            : body.settings === null
+              ? null
+              : settingsValidation.validatePersistedSettings(body.settings);
         const nextActiveMatch =
           body.activeMatch === undefined ? auth.userRecord.activeMatch : body.activeMatch;
 
@@ -1307,6 +1416,7 @@ export function createAuthServer(config = {}) {
         const playerResp = await fetchImpl(GOOGLE_PLAY_PLAYER_ME_ENDPOINT, {
           method: 'GET',
           headers: { Authorization: `Bearer ${exchange.tokens.access_token}` },
+          signal: AbortSignal.timeout(10_000),
         });
         if (!playerResp.ok) {
           sendJson(res, 502, { error: 'Failed to retrieve Google Play player profile' }, corsHeaders);
@@ -1340,14 +1450,6 @@ export function createAuthServer(config = {}) {
         );
         const avatarUrl = sanitizeGoogleAvatarUrl(playerData.avatarImageUrl);
 
-        // Clean up previous play ID mapping if user re-linked a different Play account
-        const oldPlay = auth.userRecord.profile.linkedAccounts.find(
-          (a) => a.provider === 'google-play',
-        );
-        if (oldPlay && oldPlay.providerAccountId !== playerId) {
-          await store.releasePlayId(oldPlay.providerAccountId, auth.userRecord.profile.id);
-        }
-
         const playLink = {
           provider: 'google-play',
           providerAccountId: playerId,
@@ -1359,26 +1461,62 @@ export function createAuthServer(config = {}) {
           scopes: scopes.slice(0, 12),
         };
 
-        const nextProfile = {
-          ...auth.userRecord.profile,
-          lastActiveAt: now,
-          linkedAccounts: [
-            ...auth.userRecord.profile.linkedAccounts.filter((a) => a.provider !== 'google-play'),
-            playLink,
-          ],
-          syncVersion: auth.userRecord.profile.syncVersion + 1,
-        };
+        let savedProfile = null;
+        let oldPlayToRelease = null;
+        let currentRecord = auth.userRecord;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const oldPlay = currentRecord.profile.linkedAccounts.find(
+            (a) => a.provider === 'google-play',
+          );
+          oldPlayToRelease =
+            oldPlay && oldPlay.providerAccountId !== playerId ? oldPlay.providerAccountId : null;
+          const nextProfile = {
+            ...currentRecord.profile,
+            lastActiveAt: now,
+            linkedAccounts: [
+              ...currentRecord.profile.linkedAccounts.filter((a) => a.provider !== 'google-play'),
+              playLink,
+            ],
+            syncVersion: currentRecord.profile.syncVersion + 1,
+          };
+          const putRes = await store.putUser(
+            nextProfile.id,
+            {
+              ...currentRecord,
+              profile: nextProfile,
+              updatedAt: now,
+            },
+            { expectedSyncVersion: currentRecord.profile.syncVersion },
+          );
+          if (!putRes || putRes.ok !== false) {
+            savedProfile = putRes?.record?.profile ?? nextProfile;
+            break;
+          }
+          currentRecord = putRes.current ?? (await store.getUser(currentRecord.profile.id));
+          if (!currentRecord) break;
+        }
 
-        await store.putUser(nextProfile.id, {
-          ...auth.userRecord,
-          profile: nextProfile,
-          updatedAt: now,
-        });
+        if (!savedProfile) {
+          // Roll back newly claimed Play ID if profile update failed
+          const prevPlay = auth.userRecord.profile.linkedAccounts.find(
+            (a) => a.provider === 'google-play',
+          );
+          if (!prevPlay || prevPlay.providerAccountId !== playerId) {
+            await store.releasePlayId(playerId, auth.userRecord.profile.id).catch(() => {});
+          }
+          sendJson(res, 409, { error: 'Profile updated concurrently; please try linking again.' }, corsHeaders);
+          return;
+        }
+
+        // Only release the previous Play ID after the profile save succeeds
+        if (oldPlayToRelease) {
+          await store.releasePlayId(oldPlayToRelease, savedProfile.id).catch(() => {});
+        }
 
         sendJson(
           res,
           200,
-          { profile: nextProfile, syncVersion: nextProfile.syncVersion },
+          { profile: savedProfile, syncVersion: savedProfile.syncVersion },
           corsHeaders,
         );
         return;
@@ -1386,32 +1524,56 @@ export function createAuthServer(config = {}) {
 
       // 7. DELETE /api/profile/link/google-play
       if (pathname === '/api/profile/link/google-play' && method === 'DELETE') {
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
         }
-        const current = auth.userRecord.profile;
-        const oldPlay = current.linkedAccounts.find((a) => a.provider === 'google-play');
-        if (oldPlay) {
-          await store.releasePlayId(oldPlay.providerAccountId, current.id);
-        }
         const now = nowFn();
-        const nextProfile = {
-          ...current,
-          lastActiveAt: now,
-          linkedAccounts: current.linkedAccounts.filter((a) => a.provider !== 'google-play'),
-          syncVersion: current.syncVersion + 1,
-        };
-        await store.putUser(current.id, {
-          ...auth.userRecord,
-          profile: nextProfile,
-          updatedAt: now,
-        });
+        let savedProfile = null;
+        let releasedPlayId = null;
+        let currentRecord = auth.userRecord;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const current = currentRecord.profile;
+          const oldPlay = current.linkedAccounts.find((a) => a.provider === 'google-play');
+          releasedPlayId = oldPlay?.providerAccountId ?? null;
+          const nextProfile = {
+            ...current,
+            lastActiveAt: now,
+            linkedAccounts: current.linkedAccounts.filter((a) => a.provider !== 'google-play'),
+            syncVersion: current.syncVersion + 1,
+          };
+          const putRes = await store.putUser(
+            current.id,
+            {
+              ...currentRecord,
+              profile: nextProfile,
+              updatedAt: now,
+            },
+            { expectedSyncVersion: current.syncVersion },
+          );
+          if (!putRes || putRes.ok !== false) {
+            savedProfile = putRes?.record?.profile ?? nextProfile;
+            break;
+          }
+          currentRecord = putRes.current ?? (await store.getUser(current.id));
+          if (!currentRecord) break;
+        }
+        if (!savedProfile) {
+          sendJson(res, 409, { error: 'Profile updated concurrently; please try again.' }, corsHeaders);
+          return;
+        }
+        if (releasedPlayId) {
+          await store.releasePlayId(releasedPlayId, savedProfile.id).catch(() => {});
+        }
         sendJson(
           res,
           200,
-          { profile: nextProfile, syncVersion: nextProfile.syncVersion },
+          { profile: savedProfile, syncVersion: savedProfile.syncVersion },
           corsHeaders,
         );
         return;
@@ -1419,6 +1581,10 @@ export function createAuthServer(config = {}) {
 
       // 8. DELETE /api/profile (right-to-erasure)
       if (pathname === '/api/profile' && method === 'DELETE') {
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
@@ -1429,6 +1595,9 @@ export function createAuthServer(config = {}) {
           if (link.provider === 'google-play') {
             await store.releasePlayId(link.providerAccountId, profileId);
           }
+        }
+        if (typeof roomService.scrubProfileFromRooms === 'function') {
+          await roomService.scrubProfileFromRooms(profileId).catch(() => {});
         }
         await store.deleteSessionsForProfile(profileId);
         if (typeof store.deletePlayerBehavior === 'function') {
@@ -1513,7 +1682,7 @@ export function createAuthServer(config = {}) {
               sinceVersion,
               { waitMs, signal: abortController.signal },
             );
-            if (abortController.signal.aborted && res.writableEnded) return;
+            if (abortController.signal.aborted || res.writableEnded || res.destroyed) return;
             if (!result.ok) {
               sendJson(res, result.status, { error: result.error }, corsHeaders);
               return;
@@ -1610,8 +1779,18 @@ export function createAuthServer(config = {}) {
         stack: status >= 500 ? err?.stack : undefined,
         context: { status, method },
       });
-      sendJson(res, status, { error: message }, corsHeaders);
+      if (!res.headersSent && !res.writableEnded) {
+        const extra = status === 413 ? { ...corsHeaders, Connection: 'close' } : corsHeaders;
+        sendJson(res, status, { error: message }, extra);
+      }
+      if (status === 413) {
+        res.once('finish', () => req.destroy());
+      }
     }
+  });
+
+  server.on('close', () => {
+    clearInterval(ratePruneTimer);
   });
 
   return server;

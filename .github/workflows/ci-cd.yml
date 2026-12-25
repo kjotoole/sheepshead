@@ -130,19 +130,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RELEASE_ANDROID: ${{ inputs.release_android }}
+          REF_NAME: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           APP_VER=$(node -p "require('./app.json').expo.version")
           echo "app_version=$APP_VER" >> "$GITHUB_OUTPUT"
           RELEASE="false"
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.release_android }}" == "true" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$INPUT_RELEASE_ANDROID" == "true" ]]; then
             RELEASE="true"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          elif [[ "$REF_NAME" == refs/tags/v* ]]; then
             RELEASE="true"
-          elif [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
-            if git rev-parse HEAD~1 >/dev/null 2>&1; then
-              PREV_VER=$(git show HEAD~1:app.json 2>/dev/null | node -e "const fs=require('fs'); try { console.log(JSON.parse(fs.readFileSync(0,'utf8')).expo.version); } catch { console.log(''); }")
+          elif [[ "$EVENT_NAME" == "push" && "$REF_NAME" == "refs/heads/main" ]]; then
+            BASE_REF="HEAD~1"
+            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              BASE_REF="$BEFORE_SHA"
+            fi
+            if git rev-parse "$BASE_REF" >/dev/null 2>&1; then
+              PREV_VER=$(git show "${BASE_REF}:app.json" 2>/dev/null | node -e "const fs=require('fs'); try { console.log(JSON.parse(fs.readFileSync(0,'utf8')).expo.version); } catch { console.log(''); }")
               if [ -n "$PREV_VER" ] && [ "$PREV_VER" != "$APP_VER" ]; then
                 echo "Detected app.json version bump: $PREV_VER -> $APP_VER"
                 RELEASE="true"
@@ -173,6 +182,8 @@ jobs:
         env:
           WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           DEPLOY_SA: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          REF_NAME: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -z "$WIF_PROVIDER" ] || [ -z "$DEPLOY_SA" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -180,7 +191,7 @@ jobs:
               echo "### Cloud Run Auto-Deploy Skipped"
               echo "Add \`GCP_WORKLOAD_IDENTITY_PROVIDER\` and \`GCP_DEPLOY_SERVICE_ACCOUNT\` GitHub Actions secrets per \`docs/ci-cd.md\` to enable keyless Cloud Run deployments."
             } >> "$GITHUB_STEP_SUMMARY"
-            if [[ "${{ github.ref }}" == refs/tags/v* || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ "$REF_NAME" == refs/tags/v* || "$EVENT_NAME" == "workflow_dispatch" ]]; then
               echo "Missing GCP WIF secrets on explicit deploy/tag run."
               exit 1
             fi
@@ -209,9 +220,11 @@ jobs:
       - name: Build container image via Cloud Build
         if: steps.check-creds.outputs.configured == 'true'
         id: build
+        env:
+          APP_VERSION: ${{ needs.detect-release.outputs.app_version }}
         run: |
           SHORT_SHA="${GITHUB_SHA::8}"
-          IMAGE_TAG="v${{ needs.detect-release.outputs.app_version }}-${SHORT_SHA}"
+          IMAGE_TAG="v${APP_VERSION}-${SHORT_SHA}"
           IMAGE="${ARTIFACT_REPO}:${IMAGE_TAG}"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           gcloud builds submit . \
@@ -224,11 +237,18 @@ jobs:
             --quiet
       - name: Roll out new Cloud Run revision
         if: steps.check-creds.outputs.configured == 'true'
+        env:
+          BUILT_IMAGE: ${{ steps.build.outputs.image }}
         run: |
           gcloud run services update "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
-            --image="${{ steps.build.outputs.image }}" \
+            --image="$BUILT_IMAGE" \
+            --quiet
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --to-latest \
             --quiet
       - name: Setup Node.js 26 for live verification
         if: steps.check-creds.outputs.configured == 'true'
@@ -240,16 +260,18 @@ jobs:
         run: node scripts/verify-live.mjs "$CLOUD_RUN_URL"
       - name: Roll back traffic to previous healthy revision on failure
         if: failure() && steps.check-creds.outputs.configured == 'true' && steps.build.outcome == 'success' && steps.prev.outputs.revision != ''
+        env:
+          PREV_REVISION: ${{ steps.prev.outputs.revision }}
         run: |
-          echo "Rolling back $CLOUD_RUN_SERVICE to ${{ steps.prev.outputs.revision }}"
+          echo "Rolling back $CLOUD_RUN_SERVICE to $PREV_REVISION"
           gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
-            --to-revisions="${{ steps.prev.outputs.revision }}=100" \
+            --to-revisions="${PREV_REVISION}=100" \
             --quiet
 
-  release-android-eas:
-    name: EAS Build, Validate, Maestro E2E & Play Submit
+  build-and-validate-android:
+    name: EAS Build & Validate Production AAB
     needs:
       - quality-and-tests
       - android-preflight
@@ -267,6 +289,8 @@ jobs:
       needs.performance.result == 'success' &&
       (needs.deploy-cloud-run.result == 'success' || needs.deploy-cloud-run.result == 'skipped') &&
       needs.detect-release.outputs.should_release_android == 'true'
+    outputs:
+      build_id: ${{ steps.eas_build.outputs.build_id }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -313,13 +337,16 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `build_id=${id}\nbuild_url=${url}\n`);
             console.log(`EAS Build ready: id=${id}`);
           '
-      - name: Download signed AAB and pinned bundletool
+      - name: Download signed AAB and verify pinned bundletool SHA-256
+        env:
+          BUILD_URL: ${{ steps.eas_build.outputs.build_url }}
         run: |
-          curl -fsSL -o /tmp/release.aab "${{ steps.eas_build.outputs.build_url }}"
+          curl -fsSL -o /tmp/release.aab "$BUILD_URL"
           curl -fsSL -o /tmp/bundletool.jar \
             https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          echo "675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c  /tmp/bundletool.jar" | sha256sum -c -
       - name: Validate AAB structure, signature, secrets & merged manifest
-        run: node scripts/validate-aab.mjs /tmp/release.aab --bundletool /tmp/bundletool.jar
+        run: node scripts/validate-aab.mjs /tmp/release.aab --bundletool /tmp/bundletool.jar --require-bundletool
       - name: Extract signed universal APK from exact production AAB (for emulator test only)
         run: |
           keytool -genkeypair -v -keystore /tmp/ci-test.keystore -storepass android -keypass android \
@@ -334,6 +361,24 @@ jobs:
             --ks-key-alias=androiddebugkey \
             --key-pass=pass:android
           unzip -p /tmp/universal.apks universal.apk > /tmp/universal.apk
+      - name: Upload extracted universal test APK for isolated emulator E2E
+        uses: actions/upload-artifact@v7
+        with:
+          name: universal-test-apk
+          path: /tmp/universal.apk
+          retention-days: 1
+
+  maestro-android-e2e:
+    name: Maestro E2E on KVM Android Emulator (Isolated, No Secrets)
+    needs: [build-and-validate-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download extracted universal test APK
+        uses: actions/download-artifact@v7
+        with:
+          name: universal-test-apk
+          path: /tmp
       - name: Free runner disk space for Android Emulator
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
@@ -343,6 +388,12 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Install pinned Maestro CLI release archive
+        run: |
+          curl -fsSL -o /tmp/maestro.zip \
+            "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip"
+          unzip -q /tmp/maestro.zip -d /tmp/maestro-dist
+          chmod +x /tmp/maestro-dist/maestro/bin/maestro
       - name: Run Maestro E2E on free KVM Android Emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -355,20 +406,33 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
           disable-animations: true
           script: |
-            curl -Ls "https://get.maestro.mobile.dev" | bash
             adb install -r /tmp/universal.apk
-            "$HOME/.maestro/bin/maestro" test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml
+            /tmp/maestro-dist/maestro/bin/maestro test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml
+
+  release-android-eas:
+    name: Submit Validated AAB to Google Play Internal Track
+    needs: [build-and-validate-android, maestro-android-e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: 'npm'
       - name: Submit validated build to Google Play Internal Track
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_NO_VCS: '1'
+          EAS_BUILD_ID: ${{ needs.build-and-validate-android.outputs.build_id }}
         run: |
-          npx --yes eas-cli@latest submit --platform android --profile production --id "${{ steps.eas_build.outputs.build_id }}" --non-interactive --wait
+          npx --yes eas-cli@latest submit --platform android --profile production --id "$EAS_BUILD_ID" --non-interactive --wait
       - name: Publish Android release summary
         if: always()
+        env:
+          EAS_BUILD_ID: ${{ needs.build-and-validate-android.outputs.build_id }}
         run: |
           {
             echo "### Android Release Summary"
-            echo "- **EAS Build ID**: \`${{ steps.eas_build.outputs.build_id }}\`"
-            echo "- **Artifact URL**: ${{ steps.eas_build.outputs.build_url }}"
+            echo "- **EAS Build ID**: \`${EAS_BUILD_ID}\`"
+            echo "- **Expo Build Dashboard**: https://expo.dev/builds/${EAS_BUILD_ID}"
           } >> "$GITHUB_STEP_SUMMARY"

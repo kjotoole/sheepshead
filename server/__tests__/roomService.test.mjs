@@ -626,20 +626,23 @@ test('createRoomService unit coverage: lobby, errors, retries, crypto, and ident
   rawRoom.inviteTokenEnc = savedEnc;
   await store.putRoom(code, rawRoom);
 
+  // Kicked player (p3) cannot rejoin with old invite token -> 403
+  assert.equal((await svc.joinRoom(code, p3, { inviteToken: tok })).status, 403);
+
   // Non-host leaves waiting room -> emptied, room stays open; then host leaves with no other humans -> closes
   const lWaitP2 = await svc.leaveRoom(code, 'u-p2');
   assert.equal(lWaitP2.closed, false);
-  const j3Wait = await svc.joinRoom(code, p3, { inviteToken: tok });
-  assert.equal(j3Wait.ok, true);
-  // Host leaves waiting room -> host transfers to p3
+  const j4Wait = await svc.joinRoom(code, p4, { inviteToken: tok });
+  assert.equal(j4Wait.ok, true);
+  // Host leaves waiting room -> host transfers to p4
   const lWaitHost = await svc.leaveRoom(code, 'u-host');
   assert.equal(lWaitHost.closed, false);
-  const afterTransfer = await svc.getRoomState(code, 'u-p3');
-  assert.equal(afterTransfer.payload.hostSeat, j3Wait.view.viewerSeat);
+  const afterTransfer = await svc.getRoomState(code, 'u-p4');
+  assert.equal(afterTransfer.payload.hostSeat, j4Wait.view.viewerSeat);
   // Last human leaves waiting room -> closed
-  const lWaitLast = await svc.leaveRoom(code, 'u-p3');
+  const lWaitLast = await svc.leaveRoom(code, 'u-p4');
   assert.equal(lWaitLast.closed, true);
-  assert.deepEqual(await svc.listMyRooms('u-p3'), []);
+  assert.deepEqual(await svc.listMyRooms('u-p4'), []);
 
   // Room expired -> preview/mutate return 404, listMyRooms excludes it
   const expCreated = await svc.createRoom(host, { rules: { playerCount: 3 } });
@@ -672,7 +675,7 @@ test('createRoomService unit coverage: lobby, errors, retries, crypto, and ident
   assert.equal(colRes.status, 503);
 
   // Optimistic concurrency retries exhausted -> 409
-  const liveRoom = (await store.getRoom(expCode)).room;
+  const liveRoom = structuredClone(expStored);
   liveRoom.expiresAt = fakeNow + 100_000;
   liveRoom.status = 'waiting';
   const raceStore = {

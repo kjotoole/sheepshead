@@ -384,6 +384,19 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
   }
 
   if (state.phase === 'cracking') {
+    const isSecretPartner = !state.goingAlone && seat === state.partnerSeat;
+    if (isSecretPartner) {
+      return {
+        headline: 'Recommended: No Crack (Secret Partner)',
+        detail:
+          'You are the Picker\'s secret partner—never crack your own side! Pass quietly so you don\'t reveal your identity.',
+        recommendedAction: { type: 'no-crack' },
+        highlightedCardIds: [],
+        confidence: 'strong',
+        tacticTag: 'Secret Partner',
+        coachMood: 'neutral',
+      };
+    }
     const shouldCrack = decideCrack(state, seat, COACH_PERSONALITY);
     const isRecrack = seat === state.pickerSeat;
     return {

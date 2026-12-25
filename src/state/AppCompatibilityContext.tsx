@@ -1,10 +1,19 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Platform } from 'react-native';
 import {
   CURRENT_API_VERSION,
   evaluateClientCompatibility,
   PLAY_STORE_URL,
   sanitizeBuildId,
+  sanitizeStoreUrl,
 } from '../engine/apiVersion';
 import { getAuthRuntimeConfig } from '../utils/authConfig';
 import {
@@ -83,6 +92,16 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
   const [serverStatus, setServerStatus] = useState<ServerVersionStatus>('checking');
   const [isCheckingVersion, setIsCheckingVersion] = useState(false);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const recheckVersion = useCallback(async () => {
     const config = getAuthRuntimeConfig();
@@ -93,23 +112,33 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
         : null;
 
     if (!endpointUrl) {
-      setServerStatus('unconfigured');
+      if (mountedRef.current) setServerStatus('unconfigured');
       return;
     }
 
-    setIsCheckingVersion(true);
-    setServerStatus((prev) => (prev === 'online' ? prev : 'checking'));
+    abortRef.current?.abort();
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    abortRef.current = ac;
+    const timeoutId = ac ? setTimeout(() => ac.abort(), 10_000) : null;
+
+    if (mountedRef.current) {
+      setIsCheckingVersion(true);
+      setServerStatus((prev) => (prev === 'online' ? prev : 'checking'));
+    }
 
     try {
       const resp = await fetch(endpointUrl, {
         method: 'GET',
         headers: getClientVersionHeaders(),
+        signal: ac?.signal,
       });
+      if (!mountedRef.current) return;
       if (!resp.ok) {
         setServerStatus('offline');
         return;
       }
       const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!mountedRef.current) return;
       if (!data) {
         setServerStatus('offline');
         return;
@@ -131,10 +160,7 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
           ? data.apiVersion
           : null;
       const urls = data.storeUrls as Record<string, unknown> | undefined;
-      const androidStoreUrl =
-        typeof urls?.android === 'string' && urls.android.trim()
-          ? urls.android.trim()
-          : PLAY_STORE_URL;
+      const androidStoreUrl = sanitizeStoreUrl(urls?.android, PLAY_STORE_URL);
 
       const compat = evaluateClientCompatibility({
         clientApiVersion: CURRENT_API_VERSION,
@@ -161,9 +187,10 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
       }
     } catch {
       // Fail open when offline so Solo vs. Bots is never blocked
-      setServerStatus('offline');
+      if (mountedRef.current) setServerStatus('offline');
     } finally {
-      setIsCheckingVersion(false);
+      if (timeoutId) clearTimeout(timeoutId);
+      if (mountedRef.current) setIsCheckingVersion(false);
     }
   }, []);
 
@@ -178,7 +205,7 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
     return subscribeUpgradeRequired((event) => {
       if (event.minSupportedAppVersion) setMinSupportedAppVersion(event.minSupportedAppVersion);
       if (event.latestAppVersion) setLatestAppVersion(event.latestAppVersion);
-      if (event.storeUrl) setStoreUrl(event.storeUrl);
+      if (event.storeUrl) setStoreUrl(sanitizeStoreUrl(event.storeUrl, PLAY_STORE_URL));
       setUpdateRequired(true);
       setUpdateRecommended(false);
       setRequiredDismissedForOffline(false);
@@ -193,30 +220,52 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
     setRecommendedDismissed(true);
   }, []);
 
+  const contextValue = useMemo<AppCompatibilityState>(
+    () => ({
+      updateRequired,
+      updateRecommended,
+      minSupportedAppVersion,
+      latestAppVersion,
+      storeUrl,
+      requiredDismissedForOffline,
+      recommendedDismissed,
+      clientVersion,
+      clientBuild,
+      clientApiVersion: CURRENT_API_VERSION,
+      serverVersion,
+      serverBuild,
+      serverApiVersion,
+      serverStatus,
+      isCheckingVersion,
+      lastCheckedAt,
+      dismissRequiredForOffline,
+      dismissRecommended,
+      recheckVersion,
+    }),
+    [
+      updateRequired,
+      updateRecommended,
+      minSupportedAppVersion,
+      latestAppVersion,
+      storeUrl,
+      requiredDismissedForOffline,
+      recommendedDismissed,
+      clientVersion,
+      clientBuild,
+      serverVersion,
+      serverBuild,
+      serverApiVersion,
+      serverStatus,
+      isCheckingVersion,
+      lastCheckedAt,
+      dismissRequiredForOffline,
+      dismissRecommended,
+      recheckVersion,
+    ],
+  );
+
   return (
-    <AppCompatibilityContext.Provider
-      value={{
-        updateRequired,
-        updateRecommended,
-        minSupportedAppVersion,
-        latestAppVersion,
-        storeUrl,
-        requiredDismissedForOffline,
-        recommendedDismissed,
-        clientVersion,
-        clientBuild,
-        clientApiVersion: CURRENT_API_VERSION,
-        serverVersion,
-        serverBuild,
-        serverApiVersion,
-        serverStatus,
-        isCheckingVersion,
-        lastCheckedAt,
-        dismissRequiredForOffline,
-        dismissRecommended,
-        recheckVersion,
-      }}
-    >
+    <AppCompatibilityContext.Provider value={contextValue}>
       {children}
     </AppCompatibilityContext.Provider>
   );

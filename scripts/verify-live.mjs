@@ -24,10 +24,19 @@ function assertCheck(name, condition, detail = '') {
 async function run() {
   console.log(`[verify-live] Checking ${baseUrl}`);
 
-  // 1. Health check
+  // 1. Health check (accepts proxied Node JSON { ok: true } or legacy plain-text "ok")
   const health = await fetch(`${baseUrl}/health`);
   const healthText = (await health.text()).trim();
-  assertCheck('GET /health -> 200 ok', health.status === 200 && healthText === 'ok', `${health.status} "${healthText}"`);
+  let healthOk = healthText === 'ok';
+  if (!healthOk) {
+    try {
+      const parsedHealth = JSON.parse(healthText);
+      healthOk = parsedHealth?.ok === true;
+    } catch {
+      healthOk = false;
+    }
+  }
+  assertCheck('GET /health -> 200 ok', health.status === 200 && healthOk, `${health.status} "${healthText}"`);
 
   // 2. SPA HTML + security headers
   const home = await fetch(`${baseUrl}/`);

@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -38,7 +38,18 @@ export default function JoinRoomScreen() {
   const [error, setError] = useState<string | null>(null);
   const [selectedSeat, setSelectedSeat] = useState<number | undefined>(undefined);
 
+  const mountedRef = useRef(true);
+  const previewReqIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadPreview = useCallback(async () => {
+    const reqId = ++previewReqIdRef.current;
     if (!validCode) {
       setError('This invite link is missing a valid room code.');
       setLoading(false);
@@ -47,6 +58,7 @@ export default function JoinRoomScreen() {
     setLoading(true);
     setError(null);
     const res = await previewOnlineRoom(roomCode, validToken ? inviteToken : undefined);
+    if (!mountedRef.current || reqId !== previewReqIdRef.current) return;
     if (!res.ok) {
       setError(res.error);
       setPreview(null);

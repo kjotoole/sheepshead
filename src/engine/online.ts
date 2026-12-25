@@ -186,6 +186,7 @@ export interface OnlineViewerPrivate {
   legalPlayIds: CardId[];
   illegalPlayReasons: Partial<Record<CardId, string>>;
   callableOptions: CallOption[];
+  canCrack?: boolean;
 }
 
 export interface SanitizedOnlineGameState extends GameState {
@@ -404,6 +405,20 @@ export function validateClientGameAction(
             cardId: 'J-hearts',
             label: 'Call J♥',
             description: 'Call the holder of the Jack of Hearts.',
+          },
+        },
+      };
+    }
+    if (opt.type === 'call-jack-diamonds') {
+      return {
+        ok: true,
+        action: {
+          type: 'call',
+          option: {
+            type: 'call-jack-diamonds',
+            cardId: 'J-diamonds',
+            label: 'Partner: J♦',
+            description: 'Holder of the Jack of Diamonds becomes your secret partner.',
           },
         },
       };
@@ -648,11 +663,16 @@ export function buildOnlineViewerPrivate(
 ): OnlineViewerPrivate {
   const isPlayingTurn = state.phase === 'playing' && state.turnSeat === viewerSeat;
   const isCallingTurn = state.phase === 'calling' && state.pickerSeat === viewerSeat && state.turnSeat === viewerSeat;
+  const isCrackingTurn = state.phase === 'cracking' && state.turnSeat === viewerSeat;
+  const canCrack =
+    isCrackingTurn &&
+    (viewerSeat === state.pickerSeat || state.goingAlone || viewerSeat !== state.partnerSeat);
 
   return {
     legalPlayIds: isPlayingTurn ? getLegalPlays(state, viewerSeat).map((c) => c.id) : [],
     illegalPlayReasons: isPlayingTurn ? getIllegalPlayReasons(state, viewerSeat) : {},
     callableOptions: isCallingTurn && callableOptionsForPicker ? callableOptionsForPicker : [],
+    ...(isCrackingTurn ? { canCrack } : {}),
   };
 }
 

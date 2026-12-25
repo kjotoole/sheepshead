@@ -226,7 +226,7 @@ export default function PlayScreen() {
 
   if (params.mode === 'online-multiplayer') {
     const safeCode = typeof params.code === 'string' ? params.code : '';
-    return <OnlineTableView roomCode={safeCode} />;
+    return <OnlineTableView key={safeCode} roomCode={safeCode} />;
   }
 
   const safeNonce =
@@ -403,7 +403,6 @@ function PlayTable({
     });
     return () => {
       unsub();
-      transport.dispose();
     };
   }, [transport]);
 
@@ -928,9 +927,54 @@ function PlayTable({
     !soloPickModalVisible &&
     !soloBuryModalVisible;
 
+  const handleHandFanLayout = useCallback(
+    (layout: { x: number; y: number; width: number; height: number }) =>
+      setHandFanLayout((prev) =>
+        prev &&
+        prev.x === layout.x &&
+        prev.y === layout.y &&
+        prev.width === layout.width &&
+        prev.height === layout.height
+          ? prev
+          : layout,
+      ),
+    [],
+  );
+
+  const handleCardSlotLayout = useCallback(
+    (cardId: CardId, layout: { x: number; y: number; width: number; height: number }) =>
+      setHandSlotLayouts((prev) => {
+        const cur = prev[cardId];
+        if (
+          cur &&
+          cur.x === layout.x &&
+          cur.y === layout.y &&
+          cur.width === layout.width &&
+          cur.height === layout.height
+        ) {
+          return prev;
+        }
+        return { ...prev, [cardId]: layout };
+      }),
+    [],
+  );
+
+  const selectedHandCardIds = useMemo(
+    () =>
+      state.phase === 'calling' && activePendingUnknownOption !== null
+        ? activeSelectedUnderCardId
+          ? [activeSelectedUnderCardId]
+          : []
+        : selectedBuryIds,
+    [state.phase, activePendingUnknownOption, activeSelectedUnderCardId, selectedBuryIds],
+  );
+
   const activeRuleReminderContent = useMemo(
-    () => (activeRuleReminderId ? getRuleReminderContent(activeRuleReminderId, state) : null),
-    [activeRuleReminderId, state],
+    () =>
+      activeRuleReminderId
+        ? getRuleReminderContent(activeRuleReminderId, state, viewerSeat)
+        : null,
+    [activeRuleReminderId, state, viewerSeat],
   );
 
   const activeBanterId = useMemo(() => {
@@ -990,6 +1034,7 @@ function PlayTable({
       !isFocused ||
       showLeaveModal ||
       showMobileMenu ||
+      showRulesModal ||
       lastTrickModalVisible ||
       soloPickModalVisible ||
       soloBuryModalVisible ||
@@ -1127,6 +1172,7 @@ function PlayTable({
     isFocused,
     showLeaveModal,
     showMobileMenu,
+    showRulesModal,
     lastTrickModalVisible,
     soloPickModalVisible,
     soloBuryModalVisible,
@@ -2527,6 +2573,7 @@ function PlayTable({
               phase={state.phase}
               isMyTurn={isHumanTurn && !autoPlay}
               isPickerCracking={state.turnSeat === state.pickerSeat}
+              canCrack={state.goingAlone || state.turnSeat !== state.partnerSeat}
               isShort={isShort}
               isCompactSize={isVeryShort || isLandscapeShort}
               selectedBuryCount={selectedBuryIds.length}
@@ -2671,43 +2718,13 @@ function PlayTable({
                 isLandscapeShort={isLandscapeShort}
                 canInteract={canInteractWithHand}
                 onCardPress={handleHandCardPress}
-                selectedCardIds={
-                  state.phase === 'calling' && activePendingUnknownOption !== null
-                    ? activeSelectedUnderCardId
-                      ? [activeSelectedUnderCardId]
-                      : []
-                    : selectedBuryIds
-                }
+                selectedCardIds={selectedHandCardIds}
                 legalPlayIds={view.legalPlayIds}
                 illegalPlayReasons={view.illegalPlayReasons}
                 isPlayDisabledActive={!autoPlay && isHumanTurn && state.phase === 'playing'}
                 suggestedCardIds={showCoachAdvice && !autoPlay ? highlightedIds : undefined}
-                onHandFanLayout={(layout) =>
-                  setHandFanLayout((prev) =>
-                    prev &&
-                    prev.x === layout.x &&
-                    prev.y === layout.y &&
-                    prev.width === layout.width &&
-                    prev.height === layout.height
-                      ? prev
-                      : layout,
-                  )
-                }
-                onCardSlotLayout={(cardId, layout) =>
-                  setHandSlotLayouts((prev) => {
-                    const cur = prev[cardId];
-                    if (
-                      cur &&
-                      cur.x === layout.x &&
-                      cur.y === layout.y &&
-                      cur.width === layout.width &&
-                      cur.height === layout.height
-                    ) {
-                      return prev;
-                    }
-                    return { ...prev, [cardId]: layout };
-                  })
-                }
+                onHandFanLayout={handleHandFanLayout}
+                onCardSlotLayout={handleCardSlotLayout}
                 onCardPointerEnter={handleCardPointerEnter}
                 onCardPointerLeave={handleCardPointerLeave}
               />

@@ -62,6 +62,8 @@ const SAFE_INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 // Strip ASCII C0/C1 control characters and Unicode bidi override / zero-width spoofing marks
 const UNSAFE_TEXT_CHARS =
   /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const UNSAFE_TEXT_CHARS_TEST =
+  /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
 
 const SAFE_PROFILE_ID_RE = /^(guest|google_[a-f0-9]{16,32}|local_[a-zA-Z0-9_-]{8,40})$/;
 const SAFE_PROVIDER_ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -619,7 +621,7 @@ export function decodeAndValidateIdTokenClaims(
 
   const email = payload.email !== undefined ? sanitizeEmail(payload.email) : undefined;
   const emailVerified = payload.email_verified === true;
-  if (email && payload.email_verified === false) {
+  if (email && payload.email_verified !== true) {
     return { ok: false, reason: 'Email address is not verified' };
   }
 
@@ -680,7 +682,7 @@ export function sanitizeGoogleAvatarUrl(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 512) return undefined;
-  if (UNSAFE_TEXT_CHARS.test(trimmed)) return undefined;
+  if (UNSAFE_TEXT_CHARS_TEST.test(trimmed)) return undefined;
 
   let parsed: URL;
   try {
@@ -772,7 +774,7 @@ export function getSafeReturnRoute(raw: unknown, fallback: string = '/profile'):
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
   if (!trimmed || !trimmed.startsWith('/')) return fallback;
-  if (trimmed.startsWith('//') || trimmed.includes('\\') || UNSAFE_TEXT_CHARS.test(trimmed)) {
+  if (trimmed.startsWith('//') || trimmed.includes('\\') || UNSAFE_TEXT_CHARS_TEST.test(trimmed)) {
     return fallback;
   }
   const qIdx = trimmed.indexOf('?');

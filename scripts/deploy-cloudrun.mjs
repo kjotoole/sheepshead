@@ -59,7 +59,7 @@ function resolveGcloud() {
       if (fs.existsSync(bin)) return bin;
       continue;
     }
-    const probe = spawnSync(`"${bin}" --version`, {
+    const probe = spawnSync(bin, ['--version'], {
       stdio: 'ignore',
       shell: process.platform === 'win32',
     });
@@ -97,15 +97,54 @@ function runStep(label, command, cmdArgs) {
   }
 }
 
+function runCapture(command, cmdArgs) {
+  const isWinCmd = process.platform === 'win32' && /\.(cmd|bat)$/i.test(command);
+  const res = isWinCmd
+    ? spawnSync([quoteWinArg(command), ...cmdArgs.map(quoteWinArg)].join(' '), {
+        encoding: 'utf8',
+        shell: true,
+      })
+    : spawnSync(command, cmdArgs, {
+        encoding: 'utf8',
+        shell: false,
+      });
+  return res.status === 0 ? String(res.stdout || '').trim() : '';
+}
+
+function getGitShortSha() {
+  const res = spawnSync('git', ['rev-parse', '--short=8', 'HEAD'], { encoding: 'utf8' });
+  return res.status === 0 ? String(res.stdout || '').trim() : '';
+}
+
 const gcloud = resolveGcloud();
+const appBuild = getGitShortSha();
+const prevRevision = dryRun
+  ? ''
+  : runCapture(gcloud, [
+      'run',
+      'services',
+      'describe',
+      SERVICE_NAME,
+      `--project=${PROJECT_ID}`,
+      `--region=${REGION}`,
+      '--format=value(status.latestReadyRevisionName)',
+      '--quiet',
+    ]);
 const substitutions = [
   `_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${PUBLIC_GOOGLE_CLIENT_ID}`,
   `_EXPO_PUBLIC_AUTH_API_URL=${PUBLIC_AUTH_API_URL}`,
+  ...(appBuild ? [`_APP_BUILD=${appBuild}`] : []),
   `_IMAGE=${image}`,
 ].join(',');
 
 console.log(`[deploy-cloudrun] Target service: ${SERVICE_NAME} (${PROJECT_ID} / ${REGION})`);
 console.log(`[deploy-cloudrun] Target image:   ${image}`);
+if (appBuild) {
+  console.log(`[deploy-cloudrun] App build SHA:  ${appBuild}`);
+}
+if (prevRevision) {
+  console.log(`[deploy-cloudrun] Rollback rev:   ${prevRevision}`);
+}
 if (dryRun) {
   console.log('[deploy-cloudrun] Mode:           DRY RUN (no commands will execute)');
 }
@@ -132,11 +171,43 @@ runStep('2/3 Roll out Cloud Run revision', gcloud, [
   '--quiet',
 ]);
 
+runStep('2b/3 Route 100% traffic to latest revision', gcloud, [
+  'run',
+  'services',
+  'update-traffic',
+  SERVICE_NAME,
+  `--project=${PROJECT_ID}`,
+  `--region=${REGION}`,
+  '--to-latest',
+  '--quiet',
+]);
+
 if (!skipVerify) {
-  runStep('3/3 Live HTTP + Playwright @smoke validation', process.execPath, [
-    'scripts/verify-live.mjs',
-    '--smoke',
-  ]);
+  console.log('\n[deploy-cloudrun] 3/3 Live HTTP + Playwright @smoke validation');
+  console.log(`  > ${process.execPath} scripts/verify-live.mjs --smoke`);
+  if (!dryRun) {
+    const verifyRes = spawnSync(process.execPath, ['scripts/verify-live.mjs', '--smoke'], {
+      stdio: 'inherit',
+      shell: false,
+    });
+    if (verifyRes.status !== 0) {
+      console.error(`[deploy-cloudrun] Live validation failed (exit ${verifyRes.status ?? 1}).`);
+      if (prevRevision) {
+        console.error(`[deploy-cloudrun] Rolling back traffic to ${prevRevision}...`);
+        runStep('Rollback traffic to previous healthy revision', gcloud, [
+          'run',
+          'services',
+          'update-traffic',
+          SERVICE_NAME,
+          `--project=${PROJECT_ID}`,
+          `--region=${REGION}`,
+          `--to-revisions=${prevRevision}=100`,
+          '--quiet',
+        ]);
+      }
+      process.exit(verifyRes.status || 1);
+    }
+  }
 } else {
   console.log('\n[deploy-cloudrun] 3/3 Skipping live verification (--skip-verify).');
 }

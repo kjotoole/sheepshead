@@ -135,6 +135,12 @@ export type CallOption =
       cardId: 'J-hearts';
       label: string;
       description: string;
+    }
+  | {
+      type: 'call-jack-diamonds';
+      cardId: 'J-diamonds';
+      label: string;
+      description: string;
     };
 
 export interface PlayedCard {

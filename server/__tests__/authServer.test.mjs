@@ -582,6 +582,83 @@ test('native OAuth callback relay validates params, redirects 302 to sheepshead:
     const nativeData = await nativeEx.json();
     assert.equal(typeof nativeData.sessionToken, 'string');
     assert.equal(nativeData.profile.id, webData.profile.id);
+
+    // Browser-initiated fetch (Sec-Fetch-Site / web platform) cannot extract native sessionToken
+    const spoofedNative = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Sheepshead-Platform': 'web',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'spoofed-native',
+        codeVerifier,
+        redirectUri: TEST_REDIRECT,
+        nonce,
+        clientType: 'native',
+      }),
+    });
+    assert.equal(spoofedNative.status, 200);
+    const spoofedData = await spoofedNative.json();
+    assert.equal(spoofedData.sessionToken, undefined);
+
+    // X-Forwarded-For left-most spoofing cannot bypass rate limits when trustedProxyHops is 0 (default)
+    const xffSrv = await startServer({ rateLimitMax: 1 });
+    try {
+      const a1 = await fetch(`${xffSrv.baseUrl}/api/auth/google/exchange`, {
+        method: 'POST',
+        headers: {
+          Origin: TEST_ORIGIN,
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.1',
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        },
+        body: JSON.stringify({ code: '', codeVerifier: 'x', redirectUri: TEST_REDIRECT, nonce }),
+      });
+      assert.equal(a1.status, 400);
+      const a2 = await fetch(`${xffSrv.baseUrl}/api/auth/google/exchange`, {
+        method: 'POST',
+        headers: {
+          Origin: TEST_ORIGIN,
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '203.0.113.99',
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        },
+        body: JSON.stringify({ code: '', codeVerifier: 'x', redirectUri: TEST_REDIRECT, nonce }),
+      });
+      assert.equal(a2.status, 429);
+
+      // Client log endpoint rejects CRITICAL severity and reserved server event names
+      const badCrit = await fetch(`${xffSrv.baseUrl}/api/logs`, {
+        method: 'POST',
+        headers: {
+          Origin: TEST_ORIGIN,
+          'Content-Type': 'application/json',
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        },
+        body: JSON.stringify({
+          entries: [{ severity: 'CRITICAL', event: 'client_crash', message: 'spoof' }],
+        }),
+      });
+      assert.equal(badCrit.status, 400);
+      const badEvt = await fetch(`${xffSrv.baseUrl}/api/logs`, {
+        method: 'POST',
+        headers: {
+          Origin: TEST_ORIGIN,
+          'Content-Type': 'application/json',
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        },
+        body: JSON.stringify({
+          entries: [{ severity: 'ERROR', event: 'uncaught_exception', message: 'spoof' }],
+        }),
+      });
+      assert.equal(badEvt.status, 400);
+    } finally {
+      await xffSrv.close();
+    }
   } finally {
     await srv.close();
   }

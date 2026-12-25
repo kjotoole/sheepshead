@@ -1,4 +1,5 @@
 import { evaluateHandStrength } from './ai';
+import { compareCardsInTrick, getTrickWinningPlay } from './rules';
 import {
   AIPersonality,
   Card,
@@ -223,24 +224,18 @@ export function recordPlayObservation(
     const partner = stateBefore.partnerSeat;
     const isPickerSide =
       obs.seat === picker || (!stateBefore.goingAlone && obs.seat === partner);
-    const winningPlay = trick.plays.reduce((best, p) => {
-      if (p.card.isTrump && !best.card.isTrump) return p;
-      if (!p.card.isTrump && best.card.isTrump) return best;
-      if (p.card.isTrump && best.card.isTrump) {
-        return p.card.trumpOrder > best.card.trumpOrder ? p : best;
-      }
-      if (p.card.effectiveSuit === trick.leadEffectiveSuit && best.card.effectiveSuit !== trick.leadEffectiveSuit) {
-        return p;
-      }
-      if (p.card.effectiveSuit === best.card.effectiveSuit && p.card.failOrder > best.card.failOrder) {
-        return p;
-      }
-      return best;
-    }, trick.plays[0]);
+    const winningPlay = getTrickWinningPlay(trick);
+    const playedBeats =
+      winningPlay && trick.leadEffectiveSuit
+        ? compareCardsInTrick(playedCard, winningPlay.card, trick.leadEffectiveSuit) > 0
+        : false;
     const winnerIsPickerSide =
-      winningPlay.seat === picker ||
-      (!stateBefore.goingAlone && stateBefore.partnerRevealed && winningPlay.seat === partner);
+      winningPlay !== null &&
+      (winningPlay.seat === picker ||
+        (!stateBefore.goingAlone && stateBefore.partnerRevealed && winningPlay.seat === partner));
     if (
+      winningPlay &&
+      !playedBeats &&
       winningPlay.seat !== obs.seat &&
       ((isPickerSide && winnerIsPickerSide) || (!isPickerSide && !winnerIsPickerSide && stateBefore.partnerRevealed))
     ) {

@@ -122,6 +122,13 @@ export class LocalMatchTransport implements MatchTransport {
     if (unchanged) return;
     this.players = players;
     this.rules = rules;
+    // Refuse to mutate structural playerCount/players length mid-hand (would desync hands/scores arrays)
+    if (
+      players.length !== this.state.hands.length ||
+      rules.playerCount !== this.state.rules.playerCount
+    ) {
+      return;
+    }
     this.state = {
       ...this.state,
       players,

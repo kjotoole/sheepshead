@@ -164,6 +164,7 @@ export interface TableActionDockProps {
   phase: GameState['phase'];
   isMyTurn: boolean;
   isPickerCracking: boolean;
+  canCrack?: boolean;
   isShort: boolean;
   isCompactSize: boolean;
   disabled?: boolean;
@@ -190,6 +191,7 @@ export const TableActionDock = React.memo(function TableActionDock({
   phase,
   isMyTurn,
   isPickerCracking,
+  canCrack = true,
   isShort,
   isCompactSize,
   disabled = false,
@@ -326,12 +328,13 @@ export const TableActionDock = React.memo(function TableActionDock({
   }
 
   if (phase === 'cracking') {
+    const crackDisabled = disabled || (!isPickerCracking && !canCrack);
     return (
       <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
         <ChessButton
-          title={isPickerCracking ? 'Recrack (4x)!' : 'Crack (2x)!'}
+          title={isPickerCracking ? 'Recrack (4x)!' : canCrack ? 'Crack (2x)!' : 'Crack (Partner)'}
           size={btnSize}
-          disabled={disabled}
+          disabled={crackDisabled}
           onPress={() => onCrack(true)}
           variant="danger"
         />

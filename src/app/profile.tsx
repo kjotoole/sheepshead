@@ -95,6 +95,16 @@ export default function ProfileScreen() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [showSetupInfo, setShowSetupInfo] = useState(false);
   const [erroredAvatarUrl, setErroredAvatarUrl] = useState<string | null>(null);
+  const [lastProfileId, setLastProfileId] = useState(activeProfile.id);
+
+  if (lastProfileId !== activeProfile.id) {
+    setLastProfileId(activeProfile.id);
+    setRevealEmail(false);
+    setConfirmDelete(false);
+    setConfirmUnlinkPlay(false);
+    setConfirmRevokeOthers(false);
+    setStatusNotice(null);
+  }
 
   const googleAccount = getLinkedAccount(activeProfile, 'google');
   const playAccount = getLinkedAccount(activeProfile, 'google-play');

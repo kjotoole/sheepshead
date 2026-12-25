@@ -41,17 +41,30 @@ process.on('unhandledRejection', (reason) => {
 
 async function createConfiguredStore() {
   const backend = (process.env.STORAGE_BACKEND || '').trim().toLowerCase();
+  const isCloudRunProd = process.env.NODE_ENV === 'production' && Boolean(process.env.K_SERVICE);
   const wantsFirestore =
     backend === 'firestore' ||
     (!backend && Boolean(process.env.FIRESTORE_PROJECT_ID || process.env.K_SERVICE));
 
   if (wantsFirestore) {
-    const projectId = await resolveGcpProjectId();
+    let projectId = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      projectId = await resolveGcpProjectId();
+      if (projectId) break;
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+    }
     if (projectId) {
       return createFirestoreStore({
         projectId,
         databaseId: process.env.FIRESTORE_DATABASE_ID || '(default)',
       });
+    }
+    if (backend === 'firestore' || isCloudRunProd) {
+      log.critical(
+        'firestore_project_unresolved',
+        'Firestore is required in production/Cloud Run but GCP project ID could not be resolved.',
+      );
+      process.exit(1);
     }
     log.warn(
       'firestore_project_unresolved',
@@ -77,3 +90,19 @@ server.listen(port, host, () => {
     },
   );
 });
+
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log.info('server_shutdown', `Received ${signal}; shutting down Auth API gracefully.`);
+  const forceTimer = setTimeout(() => process.exit(0), 5000);
+  forceTimer.unref?.();
+  server.close(() => {
+    clearTimeout(forceTimer);
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

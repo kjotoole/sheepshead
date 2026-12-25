@@ -47,9 +47,37 @@ export default function OnlineRoomLobbyScreen() {
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const versionRef = useRef<number | undefined>(undefined);
   const navigatedRef = useRef(false);
+  const pollInFlightRef = useRef(false);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pollAbortRef.current?.abort();
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  const [lastRoomCode, setLastRoomCode] = useState(roomCode);
+  if (lastRoomCode !== roomCode) {
+    setLastRoomCode(roomCode);
+    setRoom(null);
+    setLoading(true);
+    setError(null);
+  }
+
+  useEffect(() => {
+    versionRef.current = undefined;
+    navigatedRef.current = false;
+    pollAbortRef.current?.abort();
+  }, [roomCode]);
 
   const applyRoom = useCallback(
     (next: OnlineRoomView) => {
+      if (!mountedRef.current) return;
       if (versionRef.current !== undefined && next.version < versionRef.current) {
         return;
       }
@@ -67,20 +95,31 @@ export default function OnlineRoomLobbyScreen() {
   );
 
   const pollOnce = useCallback(async () => {
-    if (!validCode || !isAuthenticated || navigatedRef.current) return;
-    const res = await fetchOnlineRoomState(roomCode, versionRef.current);
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403 || res.status === 404) {
-        setError(res.error);
-        setLoading(false);
+    if (!validCode || !isAuthenticated || navigatedRef.current || pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    pollAbortRef.current = ac;
+    try {
+      const res = await fetchOnlineRoomState(roomCode, versionRef.current, {
+        signal: ac?.signal,
+      });
+      if (!mountedRef.current || ac?.signal.aborted) return;
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          setError(res.error);
+          setLoading(false);
+        }
+        return;
       }
-      return;
+      if ('unchanged' in res.data && res.data.unchanged) {
+        setRoom((prev) => (prev ? { ...prev, seats: res.data.seats } : prev));
+        return;
+      }
+      applyRoom(res.data as OnlineRoomView);
+    } finally {
+      pollInFlightRef.current = false;
+      if (pollAbortRef.current === ac) pollAbortRef.current = null;
     }
-    if ('unchanged' in res.data && res.data.unchanged) {
-      setRoom((prev) => (prev ? { ...prev, seats: res.data.seats } : prev));
-      return;
-    }
-    applyRoom(res.data as OnlineRoomView);
   }, [roomCode, validCode, isAuthenticated, applyRoom]);
 
   useEffect(() => {
@@ -102,12 +141,19 @@ export default function OnlineRoomLobbyScreen() {
         pollOnce();
       }
     };
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        pollOnce();
+      }
+    });
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVis);
     }
     return () => {
       clearTimeout(initTimer);
       clearInterval(timer);
+      appSub.remove();
+      pollAbortRef.current?.abort();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis);
       }
@@ -133,7 +179,10 @@ export default function OnlineRoomLobbyScreen() {
 
   const flashCopied = (label: string) => {
     setCopiedLabel(label);
-    setTimeout(() => setCopiedLabel(null), 2200);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setCopiedLabel(null);
+    }, 2200);
   };
 
   const handleCopyInvite = async () => {
@@ -199,11 +248,17 @@ export default function OnlineRoomLobbyScreen() {
   };
 
   const handleKick = async (seat: number) => {
-    if (!room) return;
+    if (!room || busy) return;
     triggerLightHaptic();
-    const res = await kickOnlineSeat(room.roomCode, seat);
-    if (res.ok) applyRoom(res.data);
-    else setError(res.error);
+    setBusy(true);
+    try {
+      const res = await kickOnlineSeat(room.roomCode, seat);
+      if (!mountedRef.current) return;
+      if (res.ok) applyRoom(res.data);
+      else setError(res.error);
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
   };
 
   const handleLeave = async () => {

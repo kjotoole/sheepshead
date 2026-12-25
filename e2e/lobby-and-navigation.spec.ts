@@ -96,7 +96,15 @@ test.describe('Lobby, navigation & API health', () => {
       return { status: r.status, body: await r.text() };
     });
     expect(healthRes.status).toBe(200);
-    expect(healthRes.body.trim()).toBe('ok');
+    const trimmedHealth = healthRes.body.trim();
+    const healthJson = (() => {
+      try {
+        return JSON.parse(trimmedHealth) as { ok?: boolean };
+      } catch {
+        return null;
+      }
+    })();
+    expect(trimmedHealth === 'ok' || healthJson?.ok === true).toBe(true);
 
     const apiHealth = await page.evaluate(async () => {
       const r = await fetch('/api/health');

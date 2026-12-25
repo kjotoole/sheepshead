@@ -21,19 +21,17 @@ jobs:
         id: download_aab
         with:
           build_id: ${{ needs.build_production_aab.outputs.build_id }}
-      - name: Fetch bundletool for manifest verification
+      - name: Fetch and verify pinned bundletool for manifest verification
         run: |
-          if command -v java >/dev/null 2>&1; then
-            curl -fsSL -o /tmp/bundletool.jar \
-              https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
-          fi
+          command -v java >/dev/null 2>&1 || { echo "java is required for merged manifest validation"; exit 1; }
+          curl -fsSL -o /tmp/bundletool.jar \
+            https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          echo "675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c  /tmp/bundletool.jar" | sha256sum -c -
       - name: Validate AAB structure, signature, secrets, and merged manifest
+        env:
+          ARTIFACT_PATH: ${{ steps.download_aab.outputs.artifact_path }}
         run: |
-          if [ -f /tmp/bundletool.jar ]; then
-            node scripts/validate-aab.mjs "${{ steps.download_aab.outputs.artifact_path }}" --bundletool /tmp/bundletool.jar
-          else
-            node scripts/validate-aab.mjs "${{ steps.download_aab.outputs.artifact_path }}"
-          fi
+          node scripts/validate-aab.mjs "$ARTIFACT_PATH" --bundletool /tmp/bundletool.jar --require-bundletool
 
   submit_play_internal:
     name: Submit AAB to Google Play Internal Track

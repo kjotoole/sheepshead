@@ -95,7 +95,7 @@ export default function MultiplayerScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Lobby"

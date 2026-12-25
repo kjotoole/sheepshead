@@ -117,6 +117,8 @@ export default function SettingsScreen() {
   const humanTier = getTierForRating(settings.humanRating);
   const nextHumanTier = getNextTierForRating(settings.humanRating);
   const activeTierDef = BOT_TIERS.find((t) => t.id === selectedTier) ?? BOT_TIERS[0];
+  const [confirmReset, setConfirmReset] = useState(false);
+
   const cpuPlayers = settings.players.filter((p) => !p.isHuman);
   const activeSeat = cpuPlayers.some((c) => c.seat === selectedSeat)
     ? selectedSeat
@@ -129,7 +131,7 @@ export default function SettingsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -143,7 +145,11 @@ export default function SettingsScreen() {
           title={params.from === 'play' || activeMatch ? 'Resume →' : 'Play →'}
           onPress={() => {
             if (params.from === 'play') {
-              router.back();
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/play?mode=solo-bots');
+              }
             } else if (activeMatch) {
               router.push(`/play?mode=${activeMatch.mode}&resume=1`);
             } else {
@@ -1080,9 +1086,40 @@ export default function SettingsScreen() {
                 </View>
               </View>
 
-              <Pressable onPress={resetDefaults} style={styles.resetBtn}>
-                <Text style={styles.resetText}>Reset All Settings to Defaults</Text>
-              </Pressable>
+              {confirmReset ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={[styles.toggleSub, { color: '#F0B6B6' }]}>
+                    This resets house rules, deck preferences, rating (1200), completed lessons, and bot memory. Are you sure?
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <Pressable
+                      onPress={() => {
+                        resetDefaults();
+                        setConfirmReset(false);
+                      }}
+                      accessibilityRole="button"
+                      style={[styles.resetBtn, { flex: 1 }]}
+                    >
+                      <Text style={styles.resetText}>Confirm Reset</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setConfirmReset(false)}
+                      accessibilityRole="button"
+                      style={[styles.resetBtn, { flex: 1, borderColor: THEME.borderStrong }]}
+                    >
+                      <Text style={[styles.resetText, { color: THEME.textPrimary }]}>Cancel</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={() => setConfirmReset(true)}
+                  accessibilityRole="button"
+                  style={styles.resetBtn}
+                >
+                  <Text style={styles.resetText}>Reset All Settings to Defaults</Text>
+                </Pressable>
+              )}
             </View>
           )}
 
@@ -1116,10 +1153,16 @@ function ToggleRow({
         <Text style={styles.toggleLabel}>{label}</Text>
         <Text style={styles.toggleSub}>{sub}</Text>
       </View>
-      <View pointerEvents="none">
+      <View
+        pointerEvents="none"
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+      >
         <Switch
           value={value}
           onValueChange={onValueChange}
+          accessible={false}
+          focusable={false}
           trackColor={{ false: '#4B4845', true: THEME.chessGreenDark }}
           thumbColor={value ? THEME.chessGreenLight : '#C8C6C3'}
         />

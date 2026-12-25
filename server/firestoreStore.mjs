@@ -89,16 +89,25 @@ function decodeRoomDoc(doc) {
   };
 }
 
+function encodeTimestampField(ms) {
+  const safeMs = Number.isFinite(ms) ? ms : Date.now();
+  return { timestampValue: new Date(safeMs).toISOString() };
+}
+
 function encodeRoomFields(room) {
-  const memberProfileIds = Array.isArray(room.memberProfileIds)
-    ? room.memberProfileIds.filter((id) => typeof id === 'string' && id.length > 0)
-    : [];
+  const isClosed = room.status === 'closed';
+  const memberProfileIds =
+    !isClosed && Array.isArray(room.memberProfileIds)
+      ? room.memberProfileIds.filter((id) => typeof id === 'string' && id.length > 0)
+      : [];
+  const expiresAtMs = Number.isFinite(room.expiresAt) ? room.expiresAt : Date.now();
   return {
     roomJson: encodeStringField(JSON.stringify(room)),
     version: encodeIntField(room.version ?? 1),
     status: encodeStringField(room.status || 'waiting'),
     updatedAt: encodeIntField(room.updatedAt ?? Date.now()),
-    expiresAt: encodeIntField(room.expiresAt ?? Date.now()),
+    expiresAt: encodeIntField(expiresAtMs),
+    expireAt: encodeTimestampField(expiresAtMs),
     memberProfileIds: {
       arrayValue: {
         values: memberProfileIds.map((id) => encodeStringField(id)),
@@ -115,6 +124,7 @@ export function createMemoryStore() {
   const sessions = new Map();
   const playIdIndex = new Map();
   const rooms = new Map();
+  const roomRevSeq = new Map();
   const playerBehaviors = new Map();
 
   return {
@@ -125,6 +135,9 @@ export function createMemoryStore() {
     },
     async putUser(profileId, record, opts = {}) {
       const existing = users.get(profileId);
+      if (opts.createOnly && existing) {
+        return { ok: false, conflict: true, current: structuredClone(existing) };
+      }
       if (
         opts.expectedSyncVersion !== undefined &&
         existing &&
@@ -181,26 +194,36 @@ export function createMemoryStore() {
     },
     async getRoom(roomCode) {
       const rec = rooms.get(roomCode);
-      return rec ? { room: structuredClone(rec), updateTime: String(rec.version ?? 1) } : null;
+      if (!rec) return null;
+      const rev = roomRevSeq.get(roomCode) ?? 1;
+      return { room: structuredClone(rec), updateTime: `${rec.version ?? 1}:${rev}` };
     },
     async putRoom(roomCode, room, opts = {}) {
       const existing = rooms.get(roomCode);
+      const currentRev = roomRevSeq.get(roomCode) ?? 1;
+      const currentToken = existing ? `${existing.version ?? 1}:${currentRev}` : null;
       if (opts.createOnly && existing) {
-        return { ok: false, conflict: true, current: structuredClone(existing) };
+        return { ok: false, conflict: true, current: structuredClone(existing), updateTime: currentToken };
       }
       if (
         opts.expectedVersion !== undefined &&
         existing &&
         existing.version !== opts.expectedVersion
       ) {
-        return { ok: false, conflict: true, current: structuredClone(existing) };
+        return { ok: false, conflict: true, current: structuredClone(existing), updateTime: currentToken };
+      }
+      if (opts.updateTime && currentToken && opts.updateTime !== currentToken) {
+        return { ok: false, conflict: true, current: structuredClone(existing), updateTime: currentToken };
       }
       const next = structuredClone(room);
+      const nextRev = currentRev + 1;
       rooms.set(roomCode, next);
-      return { ok: true, room: structuredClone(next), updateTime: String(next.version ?? 1) };
+      roomRevSeq.set(roomCode, nextRev);
+      return { ok: true, room: structuredClone(next), updateTime: `${next.version ?? 1}:${nextRev}` };
     },
     async deleteRoom(roomCode) {
       rooms.delete(roomCode);
+      roomRevSeq.delete(roomCode);
     },
     async listRoomsForProfile(profileId) {
       const out = [];
@@ -248,6 +271,7 @@ export function createFileStore(dataDir) {
           playIdIndex:
             parsed.playIdIndex && typeof parsed.playIdIndex === 'object' ? parsed.playIdIndex : {},
           rooms: parsed.rooms && typeof parsed.rooms === 'object' ? parsed.rooms : {},
+          roomRevs: parsed.roomRevs && typeof parsed.roomRevs === 'object' ? parsed.roomRevs : {},
           playerBehaviors:
             parsed.playerBehaviors && typeof parsed.playerBehaviors === 'object'
               ? parsed.playerBehaviors
@@ -257,7 +281,7 @@ export function createFileStore(dataDir) {
     } catch {
       // Fresh DB
     }
-    return { users: {}, sessions: {}, playIdIndex: {}, rooms: {}, playerBehaviors: {} };
+    return { users: {}, sessions: {}, playIdIndex: {}, rooms: {}, roomRevs: {}, playerBehaviors: {} };
   }
 
   function save(db) {
@@ -276,6 +300,9 @@ export function createFileStore(dataDir) {
     async putUser(profileId, record, opts = {}) {
       const db = load();
       const existing = db.users[profileId];
+      if (opts.createOnly && existing) {
+        return { ok: false, conflict: true, current: existing };
+      }
       if (
         opts.expectedSyncVersion !== undefined &&
         existing &&
@@ -300,6 +327,17 @@ export function createFileStore(dataDir) {
     },
     async putSession(sessionId, session) {
       const db = load();
+      const pruneBefore = Math.min(
+        Date.now(),
+        typeof session?.createdAt === 'number' && Number.isFinite(session.createdAt)
+          ? session.createdAt
+          : Date.now(),
+      );
+      for (const [k, s] of Object.entries(db.sessions)) {
+        if (s && typeof s.expiresAt === 'number' && s.expiresAt <= pruneBefore) {
+          delete db.sessions[k];
+        }
+      }
       db.sessions[sha256Hex(sessionId)] = session;
       save(db);
     },
@@ -361,30 +399,40 @@ export function createFileStore(dataDir) {
     async getRoom(roomCode) {
       const db = load();
       const room = db.rooms?.[roomCode] ?? null;
-      return room ? { room, updateTime: String(room.version ?? 1) } : null;
+      const rev = db.roomRevs?.[roomCode] ?? 1;
+      return room ? { room, updateTime: `${room.version ?? 1}:${rev}` } : null;
     },
     async putRoom(roomCode, room, opts = {}) {
       const db = load();
       if (!db.rooms || typeof db.rooms !== 'object') db.rooms = {};
+      if (!db.roomRevs || typeof db.roomRevs !== 'object') db.roomRevs = {};
       const existing = db.rooms[roomCode];
+      const currentRev = db.roomRevs[roomCode] ?? 1;
+      const currentToken = existing ? `${existing.version ?? 1}:${currentRev}` : null;
       if (opts.createOnly && existing) {
-        return { ok: false, conflict: true, current: existing };
+        return { ok: false, conflict: true, current: existing, updateTime: currentToken };
       }
       if (
         opts.expectedVersion !== undefined &&
         existing &&
         existing.version !== opts.expectedVersion
       ) {
-        return { ok: false, conflict: true, current: existing };
+        return { ok: false, conflict: true, current: existing, updateTime: currentToken };
       }
+      if (opts.updateTime && currentToken && opts.updateTime !== currentToken) {
+        return { ok: false, conflict: true, current: existing, updateTime: currentToken };
+      }
+      const nextRev = currentRev + 1;
       db.rooms[roomCode] = room;
+      db.roomRevs[roomCode] = nextRev;
       save(db);
-      return { ok: true, room, updateTime: String(room.version ?? 1) };
+      return { ok: true, room, updateTime: `${room.version ?? 1}:${nextRev}` };
     },
     async deleteRoom(roomCode) {
       const db = load();
       if (db.rooms && db.rooms[roomCode]) {
         delete db.rooms[roomCode];
+        if (db.roomRevs) delete db.roomRevs[roomCode];
         save(db);
       }
     },
@@ -441,6 +489,7 @@ export async function resolveGcpProjectId(fetchImpl = fetch) {
   try {
     const resp = await fetchImpl(METADATA_PROJECT_ID_URL, {
       headers: { 'Metadata-Flavor': 'Google' },
+      signal: AbortSignal.timeout(2500),
     });
     if (!resp.ok) return '';
     return (await resp.text()).trim();
@@ -478,8 +527,16 @@ export function createFirestoreStore(options = {}) {
 
   let cachedToken = null;
   let tokenExpiresAt = 0;
+  let inFlightTokenPromise = null;
 
-  async function getAuthHeaders() {
+  function fetchWithTimeout(url, init = {}, timeoutMs = 10_000) {
+    return fetchImpl(url, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+  }
+
+  async function getAuthHeaders(forceRefresh = false) {
     if (emulatorHost) {
       return { 'Content-Type': 'application/json' };
     }
@@ -498,30 +555,52 @@ export function createFirestoreStore(options = {}) {
     }
 
     const now = nowFn();
-    if (cachedToken && tokenExpiresAt > now) {
+    if (!forceRefresh && cachedToken && tokenExpiresAt > now) {
       return {
         Authorization: `Bearer ${cachedToken}`,
         'Content-Type': 'application/json',
       };
     }
 
-    const resp = await fetchImpl(METADATA_TOKEN_URL, {
-      headers: { 'Metadata-Flavor': 'Google' },
-    });
-    if (!resp.ok) {
-      throw new Error(`Failed to obtain GCP metadata access token (status ${resp.status})`);
+    if (!inFlightTokenPromise) {
+      inFlightTokenPromise = (async () => {
+        const resp = await fetchWithTimeout(
+          METADATA_TOKEN_URL,
+          { headers: { 'Metadata-Flavor': 'Google' } },
+          3000,
+        );
+        if (!resp.ok) {
+          throw new Error(`Failed to obtain GCP metadata access token (status ${resp.status})`);
+        }
+        const data = await resp.json();
+        if (!data || typeof data.access_token !== 'string' || !data.access_token) {
+          throw new Error('Invalid token response from GCP metadata server');
+        }
+        const ttlSec = typeof data.expires_in === 'number' ? data.expires_in : 300;
+        cachedToken = data.access_token;
+        tokenExpiresAt = nowFn() + Math.max(30, ttlSec - 60) * 1000;
+        return cachedToken;
+      })().finally(() => {
+        inFlightTokenPromise = null;
+      });
     }
-    const data = await resp.json();
-    if (!data || typeof data.access_token !== 'string' || !data.access_token) {
-      throw new Error('Invalid token response from GCP metadata server');
-    }
-    const ttlSec = typeof data.expires_in === 'number' ? data.expires_in : 300;
-    cachedToken = data.access_token;
-    tokenExpiresAt = now + Math.max(30, ttlSec - 60) * 1000;
+    const token = await inFlightTokenPromise;
     return {
-      Authorization: `Bearer ${cachedToken}`,
+      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     };
+  }
+
+  async function authedFetch(url, init = {}, timeoutMs = 10_000) {
+    const headers = await getAuthHeaders(false);
+    let resp = await fetchWithTimeout(url, { ...init, headers }, timeoutMs);
+    if (resp.status === 401 && !emulatorHost && !staticToken && typeof options.getAccessToken !== 'function') {
+      cachedToken = null;
+      tokenExpiresAt = 0;
+      const freshHeaders = await getAuthHeaders(true);
+      resp = await fetchWithTimeout(url, { ...init, headers: freshHeaders }, timeoutMs);
+    }
+    return resp;
   }
 
   function docUrl(collection, docId) {
@@ -533,8 +612,7 @@ export function createFirestoreStore(options = {}) {
   }
 
   async function getRawDoc(collection, docId) {
-    const headers = await getAuthHeaders();
-    const resp = await fetchImpl(docUrl(collection, docId), { method: 'GET', headers });
+    const resp = await authedFetch(docUrl(collection, docId), { method: 'GET' });
     if (resp.status === 404) return null;
     if (!resp.ok) {
       throw new Error(`Firestore GET ${collection} failed (status ${resp.status})`);
@@ -543,19 +621,17 @@ export function createFirestoreStore(options = {}) {
   }
 
   async function patchDoc(collection, docId, fields, preconditionQuery = '') {
-    const headers = await getAuthHeaders();
     const url = `${docUrl(collection, docId)}${preconditionQuery}`;
-    const resp = await fetchImpl(url, {
+    return authedFetch(url, {
       method: 'PATCH',
-      headers,
       body: JSON.stringify({ fields }),
     });
-    return resp;
   }
 
-  async function deleteDoc(collection, docId) {
-    const headers = await getAuthHeaders();
-    const resp = await fetchImpl(docUrl(collection, docId), { method: 'DELETE', headers });
+  async function deleteDoc(collection, docId, preconditionQuery = '') {
+    const resp = await authedFetch(`${docUrl(collection, docId)}${preconditionQuery}`, {
+      method: 'DELETE',
+    });
     if (!resp.ok && resp.status !== 404) {
       throw new Error(`Firestore DELETE ${collection} failed (status ${resp.status})`);
     }
@@ -570,10 +646,31 @@ export function createFirestoreStore(options = {}) {
     async putUser(profileId, record, opts = {}) {
       const fields = encodeUserFields(record);
 
-      if (opts.expectedSyncVersion === undefined) {
+      if (opts.expectedSyncVersion === undefined && !opts.createOnly) {
         const resp = await patchDoc('profiles', profileId, fields);
         if (!resp.ok) {
           throw new Error(`Firestore PATCH profiles failed (status ${resp.status})`);
+        }
+        return { ok: true, record };
+      }
+
+      if (opts.createOnly) {
+        const resp = await patchDoc('profiles', profileId, fields, '?currentDocument.exists=false');
+        if (resp.status === 400 || resp.status === 409) {
+          const errBody = await resp.json().catch(() => null);
+          const grpcStatus = errBody?.error?.status;
+          if (
+            resp.status === 409 ||
+            grpcStatus === 'FAILED_PRECONDITION' ||
+            grpcStatus === 'ALREADY_EXISTS' ||
+            grpcStatus === 'ABORTED'
+          ) {
+            const fresh = decodeUserDoc(await getRawDoc('profiles', profileId));
+            return { ok: false, conflict: true, current: fresh?.record ?? null };
+          }
+        }
+        if (!resp.ok) {
+          throw new Error(`Firestore create PATCH profiles failed (status ${resp.status})`);
         }
         return { ok: true, record };
       }
@@ -627,6 +724,7 @@ export function createFirestoreStore(options = {}) {
         profileId: encodeStringField(session.profileId),
         createdAt: encodeIntField(session.createdAt),
         expiresAt: encodeIntField(session.expiresAt),
+        expireAt: encodeTimestampField(session.expiresAt),
       });
       if (!resp.ok) {
         throw new Error(`Firestore PATCH sessions failed (status ${resp.status})`);
@@ -636,11 +734,9 @@ export function createFirestoreStore(options = {}) {
       await deleteDoc('sessions', sha256Hex(sessionId));
     },
     async deleteSessionsForProfile(profileId) {
-      const headers = await getAuthHeaders();
       const queryUrl = `${docsBaseUrl}:runQuery`;
-      const resp = await fetchImpl(queryUrl, {
+      const resp = await authedFetch(queryUrl, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           structuredQuery: {
             from: [{ collectionId: 'sessions' }],
@@ -669,9 +765,8 @@ export function createFirestoreStore(options = {}) {
       const commitUrl = `${docsBaseUrl}:commit`;
       for (let i = 0; i < writes.length; i += 400) {
         const batch = writes.slice(i, i + 400);
-        const commitResp = await fetchImpl(commitUrl, {
+        const commitResp = await authedFetch(commitUrl, {
           method: 'POST',
-          headers,
           body: JSON.stringify({ writes: batch }),
         });
         if (!commitResp.ok) {
@@ -681,11 +776,9 @@ export function createFirestoreStore(options = {}) {
     },
     async deleteOtherSessionsForProfile(profileId, keepSessionId) {
       const keepSuffix = keepSessionId ? `/sessions/${sha256Hex(keepSessionId)}` : null;
-      const headers = await getAuthHeaders();
       const queryUrl = `${docsBaseUrl}:runQuery`;
-      const resp = await fetchImpl(queryUrl, {
+      const resp = await authedFetch(queryUrl, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           structuredQuery: {
             from: [{ collectionId: 'sessions' }],
@@ -719,9 +812,8 @@ export function createFirestoreStore(options = {}) {
       const commitUrl = `${docsBaseUrl}:commit`;
       for (let i = 0; i < writes.length; i += 400) {
         const batch = writes.slice(i, i + 400);
-        const commitResp = await fetchImpl(commitUrl, {
+        const commitResp = await authedFetch(commitUrl, {
           method: 'POST',
-          headers,
           body: JSON.stringify({ writes: batch }),
         });
         if (!commitResp.ok) {
@@ -732,11 +824,9 @@ export function createFirestoreStore(options = {}) {
     },
     async claimPlayId(playerId, profileId) {
       const docId = sha256Hex(playerId);
-      const headers = await getAuthHeaders();
       const commitUrl = `${docsBaseUrl}:commit`;
-      const resp = await fetchImpl(commitUrl, {
+      const resp = await authedFetch(commitUrl, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           writes: [
             {
@@ -779,7 +869,17 @@ export function createFirestoreStore(options = {}) {
       const existing = await getRawDoc('playIdIndex', docId);
       const owner = decodeStringField(existing?.fields?.profileId);
       if (owner === profileId) {
-        await deleteDoc('playIdIndex', docId);
+        const precond = existing?.updateTime
+          ? `?currentDocument.updateTime=${encodeURIComponent(existing.updateTime)}`
+          : '';
+        try {
+          await deleteDoc('playIdIndex', docId, precond);
+        } catch (err) {
+          // Ignore precondition conflict if another request already updated/deleted the index
+          if (!String(err?.message || '').includes('status 400') && !String(err?.message || '').includes('status 409')) {
+            throw err;
+          }
+        }
       }
     },
     async getRoom(roomCode) {
@@ -836,11 +936,9 @@ export function createFirestoreStore(options = {}) {
       await deleteDoc('rooms', roomCode);
     },
     async listRoomsForProfile(profileId) {
-      const headers = await getAuthHeaders();
       const queryUrl = `${docsBaseUrl}:runQuery`;
-      const resp = await fetchImpl(queryUrl, {
+      const resp = await authedFetch(queryUrl, {
         method: 'POST',
-        headers,
         body: JSON.stringify({
           structuredQuery: {
             from: [{ collectionId: 'rooms' }],
@@ -851,7 +949,7 @@ export function createFirestoreStore(options = {}) {
                 value: encodeStringField(profileId),
               },
             },
-            limit: 20,
+            limit: 50,
           },
         }),
       });

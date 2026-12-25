@@ -51,6 +51,11 @@ async function main() {
     console.error(`[run-e2e] Missing ${distIndex}. Run "npm run build:web" first.`);
     process.exit(1);
   }
+  const serverEngineEntry = path.join(ROOT_DIR, '.server-dist', 'engine', 'online.js');
+  if (!fs.existsSync(serverEngineEntry)) {
+    console.error(`[run-e2e] Missing ${serverEngineEntry}. Run "npm run build:server" first.`);
+    process.exit(1);
+  }
 
   const server = spawn(process.execPath, ['scripts/serve-e2e.mjs'], {
     cwd: ROOT_DIR,

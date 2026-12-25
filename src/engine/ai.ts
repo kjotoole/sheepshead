@@ -319,6 +319,22 @@ export function evaluateHandStrength(
   };
 }
 
+export function getPickThreshold(
+  state: GameState,
+  personality: AIPersonality,
+): number {
+  const is3p = state.rules.playerCount === 3;
+  const baseThreshold = is3p
+    ? 78 - personality.riskAppetite * 0.34
+    : (personality.difficulty === 'easy' ? 70 : 67.5) - personality.riskAppetite * 0.34;
+  const doublerAdj =
+    state.doublerMultiplier > 1 ? (50 - personality.riskAppetite) * 0.08 : 0;
+  const bumpAdj = state.rules.doubleOnTheBump
+    ? (is3p ? 4.5 : 3.5) + (50 - personality.riskAppetite) * 0.04
+    : 0;
+  return baseThreshold + doublerAdj + bumpAdj;
+}
+
 export function decidePick(
   state: GameState,
   seat: number,
@@ -333,15 +349,7 @@ export function decidePick(
   // Simulation-calibrated thresholds:
   // - 5P Called Ace: aggressive picking (+EV blind + void creation + partner) outperforms tight passing.
   // - 3P Sheepshead (1v2): peak EV occurs at ~16% pick rate (~69% win), much tighter than 5P.
-  const is3p = state.rules.playerCount === 3;
-  const baseThreshold = is3p
-    ? 78 - personality.riskAppetite * 0.34
-    : (personality.difficulty === 'easy' ? 70 : 67.5) - personality.riskAppetite * 0.34;
-  const doublerAdj =
-    state.doublerMultiplier > 1 ? (50 - personality.riskAppetite) * 0.08 : 0;
-  const bumpAdj = state.rules.doubleOnTheBump
-    ? (is3p ? 4.5 : 3.5) + (50 - personality.riskAppetite) * 0.04
-    : 0;
+  const threshold = getPickThreshold(state, personality);
 
   const noise =
     personality.difficulty === 'easy'
@@ -350,7 +358,7 @@ export function decidePick(
         ? (rng() - 0.5) * 6
         : 0;
 
-  return m.score + positionBonus + noise >= baseThreshold + doublerAdj + bumpAdj;
+  return m.score + positionBonus + noise >= threshold;
 }
 
 const SUIT_INDEX: Record<FailSuit, 0 | 1 | 2> = {
@@ -373,7 +381,8 @@ export function chooseBury(
   const wantsAlone = personality.goAloneTendency >= 70;
   const is5pCalledAce =
     state.rules.playerCount === 5 && state.rules.partnerRule === 'called-ace';
-  const is5pJD = state.rules.partnerRule === 'jack-of-diamonds';
+  const is5pJD =
+    state.rules.playerCount === 5 && state.rules.partnerRule === 'jack-of-diamonds';
 
   // Precompute fail suit counts, Aces, 10s, and clean low-hold counts in O(n)
   const suitCounts = [0, 0, 0];
@@ -592,7 +601,7 @@ export function chooseCallOption(
   let bestScore = -Infinity;
   for (let i = 0; i < partnerOpts.length; i++) {
     const opt = partnerOpts[i];
-    if (opt.type === 'call-jack-hearts') {
+    if (opt.type === 'call-jack-hearts' || opt.type === 'call-jack-diamonds') {
       return opt;
     }
     if (opt.type !== 'call') continue;
@@ -714,9 +723,20 @@ function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker
       if (pi === 0) {
         bestSoFar = play;
         pickerWinningSoFar = play.seat === state.pickerSeat;
-      } else if (leadSuit && compareCardsInTrick(play.card, bestSoFar.card, leadSuit) > 0) {
-        // Overtaking Picker's winning trick with high trump strongly signals Defender
-        if (pickerWinningSoFar && play.card.isTrump && play.card.trumpOrder >= 7) {
+      } else if (
+        !play.isCardUnder &&
+        leadSuit &&
+        compareCardsInTrick(play.card, bestSoFar.card, leadSuit) > 0
+      ) {
+        // Only infer Defender when overtaking a high Picker trump (Q/high J),
+        // NOT when overtaking a low Picker trump lead (which invites the secret partner to step up!).
+        if (
+          pickerWinningSoFar &&
+          play.card.isTrump &&
+          play.card.trumpOrder >= 7 &&
+          bestSoFar.card.isTrump &&
+          bestSoFar.card.trumpOrder >= 9
+        ) {
           confirmedNotPartner[play.seat] = true;
         }
         bestSoFar = play;

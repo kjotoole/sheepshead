@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -82,6 +82,24 @@ export const HandResultModal = React.memo(function HandResultModal({
       setInspectedTrickNumber(null);
     }
   }, [visible, state.handNumber]);
+
+  const trickSnapshotMap = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof buildTrickReviewSnapshot>>();
+    if (!visible || !reviewSummary) return map;
+    for (const entry of reviewSummary.entries) {
+      if (
+        entry.phase === 'playing' &&
+        !map.has(entry.trickNumber) &&
+        state.completedTricks.some((t) => t.number === entry.trickNumber)
+      ) {
+        map.set(
+          entry.trickNumber,
+          buildTrickReviewSnapshot(state, entry.trickNumber, entry, viewerSeat),
+        );
+      }
+    }
+    return map;
+  }, [visible, reviewSummary, state, viewerSeat]);
 
   if (!visible || !result) return null;
 
@@ -454,12 +472,14 @@ export const HandResultModal = React.memo(function HandResultModal({
                       reviewSummary.entries.find(
                         (e) => e.phase === 'playing' && e.trickNumber === inspectedTrickNumber,
                       ) ?? null;
-                    const inspectedSnapshot = buildTrickReviewSnapshot(
-                      state,
-                      inspectedTrickNumber,
-                      matchingEntry,
-                      viewerSeat,
-                    );
+                    const inspectedSnapshot =
+                      trickSnapshotMap.get(inspectedTrickNumber) ??
+                      buildTrickReviewSnapshot(
+                        state,
+                        inspectedTrickNumber,
+                        matchingEntry,
+                        viewerSeat,
+                      );
                     if (inspectedSnapshot) {
                       return (
                         <ReviewTrickInspector
@@ -534,7 +554,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                             entry.phase === 'playing' &&
                             state.completedTricks.some((t) => t.number === entry.trickNumber);
                           const trickPreview = isTrickInspectable
-                            ? buildTrickReviewSnapshot(state, entry.trickNumber, entry, viewerSeat)
+                            ? (trickSnapshotMap.get(entry.trickNumber) ?? null)
                             : null;
 
                           const rowContent = (

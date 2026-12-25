@@ -126,7 +126,6 @@ export function extractLockfilePackages(lockJson) {
   const result = [];
   for (const [lockPath, meta] of Object.entries(packages)) {
     if (!lockPath || !meta || typeof meta !== 'object') continue;
-    if (meta.link) continue;
     const parts = lockPath.split('node_modules/');
     const name = meta.name || parts[parts.length - 1];
     result.push({
@@ -276,8 +275,18 @@ export function evaluateLockfilePolicy(pkgJson, lockJson, policy, options = {}) 
   let integrityIssueCount = 0;
 
   for (const pkg of locked) {
-    // Registry allowlist
-    if (pkg.resolved && !allowedRegistries.some((prefix) => pkg.resolved.startsWith(prefix))) {
+    // Disallow symlink/workspace link entries in lockfile
+    if (pkg.link) {
+      registryIssueCount += 1;
+      errors.push(`Disallowed link package entry in lockfile: ${pkg.name}@${pkg.version} (${pkg.lockPath}).`);
+      continue;
+    }
+
+    // Registry allowlist (missing resolved URL is also disallowed for non-link entries)
+    if (!pkg.resolved) {
+      registryIssueCount += 1;
+      errors.push(`Missing resolved registry URL for ${pkg.name}@${pkg.version} (${pkg.lockPath}).`);
+    } else if (!allowedRegistries.some((prefix) => pkg.resolved.startsWith(prefix))) {
       registryIssueCount += 1;
       errors.push(`Disallowed registry URL for ${pkg.name}@${pkg.version}: ${pkg.resolved}`);
     }

@@ -91,25 +91,46 @@ export function extractCloudTrace(req, projectId) {
   return { requestId: crypto.randomBytes(8).toString('hex') };
 }
 
+const VALID_CLIENT_SEVERITIES = new Set(['DEBUG', 'INFO', 'WARNING', 'ERROR']);
+const RESERVED_SERVER_EVENTS = new Set([
+  'http_request',
+  'server_started',
+  'missing_session_secret',
+  'degraded_auth_mode',
+  'uncaught_exception',
+  'unhandled_rejection',
+  'request_error',
+  'csrf_rejected',
+  'oauth_exchange_failed',
+  'id_token_verify_failed',
+  'profile_synced',
+  'profile_sync_unauthorized',
+  'stats_regression_blocked',
+]);
+
 export function validateClientLogEntry(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   for (const key of Object.keys(raw)) {
     if (FORBIDDEN_KEYS.has(key)) return null;
   }
   const severity =
-    typeof raw.severity === 'string' && VALID_SEVERITIES.has(raw.severity) && raw.severity !== 'NOTICE'
+    typeof raw.severity === 'string' && VALID_CLIENT_SEVERITIES.has(raw.severity)
       ? raw.severity
       : null;
   if (!severity) return null;
   const event = typeof raw.event === 'string' ? raw.event.trim() : '';
-  if (!SAFE_EVENT_RE.test(event)) return null;
+  if (!SAFE_EVENT_RE.test(event) || RESERVED_SERVER_EVENTS.has(event)) return null;
   const message = sanitizeLogText(raw.message, 500);
   if (!message) return null;
 
-  const parsedTs = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN;
-  const timestamp = Number.isFinite(parsedTs)
-    ? new Date(parsedTs).toISOString()
-    : new Date().toISOString();
+  // Always stamp authoritative server time on top-level timestamp; keep valid client time in context.
+  const nowMs = Date.now();
+  const timestamp = new Date(nowMs).toISOString();
+  const parsedClientTs = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN;
+  const boundedClientTs =
+    Number.isFinite(parsedClientTs) && Math.abs(parsedClientTs - nowMs) <= 24 * 60 * 60 * 1000
+      ? new Date(parsedClientTs).toISOString()
+      : undefined;
 
   const route = typeof raw.route === 'string' ? sanitizePathForLog(raw.route) : undefined;
   const platform =
@@ -120,7 +141,10 @@ export function validateClientLogEntry(raw) {
     typeof raw.stack === 'string'
       ? sanitizeLogText(raw.stack, 2000, { allowNewlines: true }) || undefined
       : undefined;
-  const context = sanitizeContext(raw.context);
+  const sanitizedCtx = sanitizeContext(raw.context);
+  const context = boundedClientTs
+    ? { ...(sanitizedCtx || {}), clientTimestamp: boundedClientTs }
+    : sanitizedCtx;
 
   return {
     severity,

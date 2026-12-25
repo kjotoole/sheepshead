@@ -30,7 +30,7 @@ const SENSITIVE_KEY_RE =
 const EMAIL_INLINE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const BEARER_INLINE_RE = /Bearer\s+[A-Za-z0-9._~+/-]+=*/gi;
 const QUERY_SECRET_RE =
-  /((?:[?&\s]|^)(?:code|state|nonce|id_token|access_token|refresh_token|token|session|code_verifier)=)[^&#\s]*/gi;
+  /((?:[?&\s]|^)(?:code|state|nonce|id_token|access_token|refresh_token|token|session|code_verifier)=|[?&]t=)[^&#\s]*/gi;
 const JWT_INLINE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 
 export type LogPrimitive = string | number | boolean | null;
