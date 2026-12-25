@@ -237,12 +237,12 @@ jobs:
         if: always()
         id: zap-sarif
         run: |
-          if [ -s reports/dast/zap-report.sarif.json ]; then
+          if [ -s reports/dast/zap-report.github.sarif.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "path=reports/dast/zap-report.github.sarif.json" >> "$GITHUB_OUTPUT"
+          elif [ -s reports/dast/zap-report.sarif.json ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "path=reports/dast/zap-report.sarif.json" >> "$GITHUB_OUTPUT"
-          elif [ -s reports/dast/zap-report.sarif ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "path=reports/dast/zap-report.sarif" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi

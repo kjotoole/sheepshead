@@ -10,6 +10,8 @@ import {
   evaluateSarifReport,
   evaluateWorkflowPinningPolicy,
   evaluateZapReport,
+  mapZapUriToRepoPath,
+  normalizeZapSarifForGitHub,
   isExceptionActive,
   isLicenseDisallowed,
   parseOsvToml,
@@ -432,4 +434,37 @@ test('evaluateSastDastConfigPolicy validates CodeQL, ZAP, and OpenAPI configs', 
 
   const bad = evaluateSastDastConfigPolicy({ codeqlConfigText: '', zapPlanText: '', openApiText: '' });
   assert.equal(bad.errors.length, 3);
+});
+
+test('normalizeZapSarifForGitHub rewrites HTTP URIs to repo-relative paths and preserves target URL', () => {
+  assert.equal(mapZapUriToRepoPath('http://127.0.0.1:8080/api/v1/health'), 'server/authServer.mjs');
+  assert.equal(mapZapUriToRepoPath('http://127.0.0.1:8080/_expo/static/js/app.js'), 'public/index.html');
+  assert.equal(mapZapUriToRepoPath('http://127.0.0.1:8080/'), 'deploy/security-headers.conf');
+
+  const sarif = {
+    version: '2.1.0',
+    runs: [
+      {
+        results: [
+          {
+            ruleId: '10055',
+            message: { text: 'CSP style-src unsafe-inline' },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: 'http://127.0.0.1:8080/', uriBaseId: 'SRCROOT' },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const normalized = normalizeZapSarifForGitHub(sarif);
+  const loc = normalized.runs[0].results[0].locations[0].physicalLocation.artifactLocation;
+  assert.equal(loc.uri, 'deploy/security-headers.conf');
+  assert.equal('uriBaseId' in loc, false);
+  assert.ok(normalized.runs[0].results[0].message.text.includes('http://127.0.0.1:8080/'));
 });

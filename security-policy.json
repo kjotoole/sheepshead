@@ -27,6 +27,14 @@
   ],
   "dast": {
     "failOnRisk": 2,
-    "allowedAlerts": []
+    "allowedAlerts": [
+      {
+        "pluginId": "10055",
+        "alertRef": "10055-6",
+        "maxRisk": 2,
+        "expiresOn": "2027-06-30",
+        "reason": "React Native Web injects dynamic StyleSheet rules via inline <style> tags; script-src remains strictly 'self'."
+      }
+    ]
   }
 }

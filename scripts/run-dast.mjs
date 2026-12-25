@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { evaluateZapReport } from './security-lib.mjs';
+import { evaluateZapReport, normalizeZapSarifForGitHub } from './security-lib.mjs';
 
 export const ZAP_IMAGE = 'ghcr.io/zaproxy/zaproxy:2.17.1';
 
@@ -19,6 +19,8 @@ const ZAP_PORT = (ZAP_PORT_ARG ? ZAP_PORT_ARG.slice('--zap-port='.length) : proc
 const SECURITY_DIR = path.join(ROOT_DIR, 'security');
 const REPORT_DIR = path.join(ROOT_DIR, 'reports', 'dast');
 const REPORT_JSON_PATH = path.join(REPORT_DIR, 'zap-report.json');
+const REPORT_SARIF_PATH = path.join(REPORT_DIR, 'zap-report.sarif.json');
+const REPORT_GITHUB_SARIF_PATH = path.join(REPORT_DIR, 'zap-report.github.sarif.json');
 const POLICY_PATH = path.join(ROOT_DIR, 'security-policy.json');
 const PLAN_NAME = PASSIVE_ONLY ? 'zap-plan-passive.yaml' : 'zap-plan.yaml';
 const TODAY_ISO = new Date().toISOString().slice(0, 10);
@@ -150,6 +152,12 @@ function main() {
     : {};
   const reportJson = JSON.parse(fs.readFileSync(REPORT_JSON_PATH, 'utf8'));
   const evalResult = evaluateZapReport(reportJson, policy.dast || {}, { todayIso: TODAY_ISO });
+
+  if (fs.existsSync(REPORT_SARIF_PATH)) {
+    const rawSarif = JSON.parse(fs.readFileSync(REPORT_SARIF_PATH, 'utf8'));
+    const normalizedSarif = normalizeZapSarifForGitHub(rawSarif);
+    fs.writeFileSync(REPORT_GITHUB_SARIF_PATH, JSON.stringify(normalizedSarif, null, 2));
+  }
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, buildStepSummary(evalResult, TARGET_URL));

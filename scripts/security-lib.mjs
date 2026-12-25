@@ -934,6 +934,63 @@ export function evaluateZapReport(reportJson, dastPolicy = {}, options = {}) {
 }
 
 /**
+ * Map an HTTP URL found by OWASP ZAP to a repository-relative source path so
+ * GitHub Code Scanning (which requires file-scheme relative URIs) accepts the SARIF upload.
+ * @param {string} rawUri
+ * @returns {string}
+ */
+export function mapZapUriToRepoPath(rawUri) {
+  const text = String(rawUri || '').trim();
+  if (!/^https?:\/\//i.test(text)) return text || 'deploy/security-headers.conf';
+  try {
+    const pathname = new URL(text).pathname;
+    if (pathname.startsWith('/api/') || pathname === '/health' || pathname === '/healthz') {
+      return 'server/authServer.mjs';
+    }
+    if (pathname.startsWith('/_expo/') || pathname.startsWith('/assets/')) {
+      return 'public/index.html';
+    }
+    if (pathname === '/.well-known/assetlinks.json' || pathname === '/manifest.json') {
+      return `public${pathname}`;
+    }
+    return 'deploy/security-headers.conf';
+  } catch {
+    return 'deploy/security-headers.conf';
+  }
+}
+
+/**
+ * Rewrite http(s) artifact URIs inside a ZAP SARIF 2.1.0 report to repository-relative paths
+ * while preserving the original target URL in the finding message.
+ * @param {object} sarifJson
+ * @returns {object}
+ */
+export function normalizeZapSarifForGitHub(sarifJson) {
+  const cloned = structuredClone(sarifJson || {});
+  for (const run of cloned.runs || []) {
+    for (const result of run.results || []) {
+      const targetUrls = new Set();
+      for (const loc of result.locations || []) {
+        const artifactLoc = loc?.physicalLocation?.artifactLocation;
+        if (!artifactLoc || typeof artifactLoc.uri !== 'string') continue;
+        if (/^https?:\/\//i.test(artifactLoc.uri)) {
+          targetUrls.add(artifactLoc.uri);
+          artifactLoc.uri = mapZapUriToRepoPath(artifactLoc.uri);
+          delete artifactLoc.uriBaseId;
+        }
+      }
+      if (targetUrls.size > 0 && result.message && typeof result.message.text === 'string') {
+        const sample = [...targetUrls].slice(0, 3).join(', ');
+        if (!result.message.text.includes(sample)) {
+          result.message.text = `${result.message.text} (target: ${sample})`;
+        }
+      }
+    }
+  }
+  return cloned;
+}
+
+/**
  * Validate SAST (CodeQL) and DAST (OWASP ZAP + OpenAPI) configuration files offline.
  * @param {{ codeqlConfigText?: string, zapPlanText?: string, openApiText?: string }} configs
  * @returns {{ errors: string[], warnings: string[] }}
