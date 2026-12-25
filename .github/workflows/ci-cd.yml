@@ -320,12 +320,19 @@ jobs:
             https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
       - name: Validate AAB structure, signature, secrets & merged manifest
         run: node scripts/validate-aab.mjs /tmp/release.aab --bundletool /tmp/bundletool.jar
-      - name: Extract universal APK from exact signed AAB
+      - name: Extract signed universal APK from exact production AAB (for emulator test only)
         run: |
+          keytool -genkeypair -v -keystore /tmp/ci-test.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Android Debug,O=Android,C=US"
           java -jar /tmp/bundletool.jar build-apks \
             --bundle=/tmp/release.aab \
             --output=/tmp/universal.apks \
-            --mode=universal
+            --mode=universal \
+            --ks=/tmp/ci-test.keystore \
+            --ks-pass=pass:android \
+            --ks-key-alias=androiddebugkey \
+            --key-pass=pass:android
           unzip -p /tmp/universal.apks universal.apk > /tmp/universal.apk
       - name: Free runner disk space for Android Emulator
         run: |
@@ -349,9 +356,8 @@ jobs:
           disable-animations: true
           script: |
             curl -Ls "https://get.maestro.mobile.dev" | bash
-            export PATH="$PATH:$HOME/.maestro/bin"
             adb install -r /tmp/universal.apk
-            maestro test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml
+            "$HOME/.maestro/bin/maestro" test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml
       - name: Submit validated build to Google Play Internal Track
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
