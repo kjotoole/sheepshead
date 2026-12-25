@@ -357,6 +357,8 @@ jobs:
               const eas = JSON.parse(fs.readFileSync("eas.json", "utf8"));
               eas.build.production.env = {
                 ...(eas.build.production.env || {}),
+                EAS_PROJECT_ID: process.env.EAS_PROJECT_ID || "",
+                EXPO_OWNER: process.env.EXPO_OWNER || "",
                 EXPO_PUBLIC_AUTH_API_URL: process.env.EXPO_PUBLIC_AUTH_API_URL || "",
                 EXPO_PUBLIC_GOOGLE_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || "",
               };
@@ -461,9 +463,15 @@ jobs:
         with:
           node-version: 26
           cache: 'npm'
+      - name: Install dependencies (needed by EAS CLI to resolve app.config.js plugins)
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Submit validated build to Google Play Internal Track
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID }}
+          EXPO_OWNER: ${{ secrets.EXPO_OWNER }}
+          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CLOUD_RUN_URL }}
+          EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
           EAS_NO_VCS: '1'
           EAS_BUILD_ID: ${{ needs.build-and-validate-android.outputs.build_id }}
         run: |
