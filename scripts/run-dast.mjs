@@ -14,6 +14,8 @@ const PASSIVE_ONLY = RAW_ARGS.includes('--passive-only');
 const EVALUATE_ONLY = RAW_ARGS.includes('--evaluate-only');
 const TARGET_ARG = RAW_ARGS.find((a) => a.startsWith('--target='));
 const TARGET_URL = (TARGET_ARG ? TARGET_ARG.slice('--target='.length) : process.env.DAST_TARGET_URL || 'http://127.0.0.1:8080').trim().replace(/\/+$/, '');
+const ZAP_PORT_ARG = RAW_ARGS.find((a) => a.startsWith('--zap-port='));
+const ZAP_PORT = (ZAP_PORT_ARG ? ZAP_PORT_ARG.slice('--zap-port='.length) : process.env.ZAP_PORT || '8090').trim();
 const SECURITY_DIR = path.join(ROOT_DIR, 'security');
 const REPORT_DIR = path.join(ROOT_DIR, 'reports', 'dast');
 const REPORT_JSON_PATH = path.join(REPORT_DIR, 'zap-report.json');
@@ -113,6 +115,10 @@ function main() {
       ZAP_IMAGE,
       'zap.sh',
       '-cmd',
+      '-host',
+      '127.0.0.1',
+      '-port',
+      ZAP_PORT,
       '-autorun',
       `/zap/config/${PLAN_NAME}`,
     ];

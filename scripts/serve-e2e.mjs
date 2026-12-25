@@ -33,11 +33,26 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-if (!fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
-  console.error(`[serve-e2e] Missing ${path.join(DIST_DIR, 'index.html')}. Run "npm run build:web" first.`);
+const INDEX_HTML_PATH = path.join(DIST_DIR, 'index.html');
+if (!fs.existsSync(INDEX_HTML_PATH)) {
+  console.error(`[serve-e2e] Missing ${INDEX_HTML_PATH}. Run "npm run build:web" first.`);
   process.exit(1);
 }
-const DIST_REAL = fs.realpathSync(DIST_DIR);
+
+// Build a static allowlist Map once at startup so request handling never passes user input to fs.* APIs.
+const STATIC_FILES = new Map();
+function indexDistFiles(dir, prefix = '') {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    const urlPath = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      indexDistFiles(fullPath, urlPath);
+    } else if (entry.isFile()) {
+      STATIC_FILES.set(urlPath, fullPath);
+    }
+  }
+}
+indexDistFiles(DIST_DIR);
 
 const silentLogger = {
   emit() {},
@@ -58,29 +73,6 @@ const authServer = createAuthServer({
   logger: silentLogger,
 });
 
-function resolveSafeStaticPath(urlPath) {
-  let decoded;
-  try {
-    decoded = decodeURIComponent(urlPath);
-  } catch {
-    return null;
-  }
-  const normalized = path.posix.normalize(decoded);
-  if (normalized.includes('\0') || normalized.startsWith('..')) return null;
-  const rel = normalized.replace(/^\/+/, '');
-  const fullPath = path.resolve(DIST_REAL, rel);
-  if (fullPath !== DIST_REAL && !fullPath.startsWith(DIST_REAL + path.sep)) {
-    return null;
-  }
-  if (!fs.existsSync(fullPath)) return { path: fullPath, exists: false };
-  const realPath = fs.realpathSync(fullPath);
-  if (realPath !== DIST_REAL && !realPath.startsWith(DIST_REAL + path.sep)) {
-    return null;
-  }
-  const stat = fs.statSync(realPath);
-  return { path: realPath, exists: stat.isFile() };
-}
-
 const STATIC_SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'X-Content-Type-Options': 'nosniff',
@@ -92,20 +84,14 @@ const STATIC_SECURITY_HEADERS = {
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
 };
 
-function sendFile(req, res, filePath, isHtmlFallback = false) {
-  const safeFile = fs.realpathSync(filePath);
-  if (safeFile !== DIST_REAL && !safeFile.startsWith(DIST_REAL + path.sep)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Forbidden\n');
-    return;
-  }
-  const ext = path.extname(safeFile).toLowerCase();
+function sendStaticFile(req, res, filePath, isHtmlFallback = false) {
+  const ext = path.extname(filePath).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
   const cacheControl =
     isHtmlFallback || ext === '.html'
       ? 'no-cache'
-      : safeFile.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
-          safeFile.includes(`${path.sep}assets${path.sep}`)
+      : filePath.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
+          filePath.includes(`${path.sep}assets${path.sep}`)
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=3600';
 
@@ -118,7 +104,7 @@ function sendFile(req, res, filePath, isHtmlFallback = false) {
     res.end();
     return;
   }
-  const stream = fs.createReadStream(safeFile);
+  const stream = fs.createReadStream(filePath);
   stream.on('error', () => {
     if (!res.headersSent) {
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -151,24 +137,33 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/' || pathname === '') {
-    sendFile(req, res, path.join(DIST_DIR, 'index.html'), true);
+    sendStaticFile(req, res, INDEX_HTML_PATH, true);
     return;
   }
 
-  const candidate = resolveSafeStaticPath(pathname);
-  if (!candidate) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request\n');
+    return;
+  }
+  const normalized = path.posix.normalize(decoded);
+  if (normalized.includes('\0') || normalized.startsWith('..')) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Bad Request\n');
     return;
   }
 
-  if (candidate.exists) {
-    sendFile(req, res, candidate.path, false);
+  const staticPath = STATIC_FILES.get(normalized);
+  if (staticPath) {
+    sendStaticFile(req, res, staticPath, false);
     return;
   }
 
   // If the request clearly looks like a missing static asset (has extension), return 404.
-  const ext = path.extname(pathname);
+  const ext = path.extname(normalized);
   if (ext && ext !== '.html') {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not Found\n');
@@ -176,7 +171,7 @@ const server = http.createServer((req, res) => {
   }
 
   // SPA fallback matching deploy/nginx.conf.template
-  sendFile(req, res, path.join(DIST_DIR, 'index.html'), true);
+  sendStaticFile(req, res, INDEX_HTML_PATH, true);
 });
 
 server.listen(PORT, HOST, () => {

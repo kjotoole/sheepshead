@@ -41,35 +41,32 @@ export function sanitizePathForLog(raw) {
 
 export function sanitizeContext(raw, maxKeys = 16, maxValueLen = 200) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const out = Object.create(null);
-  let count = 0;
+  const entries = new Map();
   for (const key of Object.keys(raw)) {
-    if (count >= maxKeys) break;
+    if (entries.size >= maxKeys) break;
     if (FORBIDDEN_KEYS.has(key)) continue;
     const cleanKey = key.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 48);
     if (!cleanKey || FORBIDDEN_KEYS.has(cleanKey)) continue;
     if (SENSITIVE_KEY_RE.test(cleanKey)) {
-      out[cleanKey] = '[REDACTED]';
-      count++;
+      entries.set(cleanKey, '[REDACTED]');
       continue;
     }
     const val = raw[key];
     if (val === null || val === undefined) {
-      out[cleanKey] = null;
+      entries.set(cleanKey, null);
     } else if (typeof val === 'boolean') {
-      out[cleanKey] = val;
+      entries.set(cleanKey, val);
     } else if (typeof val === 'number') {
-      out[cleanKey] = Number.isFinite(val) ? val : String(val);
+      entries.set(cleanKey, Number.isFinite(val) ? val : String(val));
     } else if (typeof val === 'string') {
-      out[cleanKey] = sanitizeLogText(val, maxValueLen);
+      entries.set(cleanKey, sanitizeLogText(val, maxValueLen));
     } else if (val instanceof Error) {
-      out[cleanKey] = sanitizeLogText(`${val.name}: ${val.message}`, maxValueLen);
+      entries.set(cleanKey, sanitizeLogText(`${val.name}: ${val.message}`, maxValueLen));
     } else {
-      out[cleanKey] = sanitizeLogText(String(val), maxValueLen);
+      entries.set(cleanKey, sanitizeLogText(String(val), maxValueLen));
     }
-    count++;
   }
-  return count > 0 ? out : undefined;
+  return entries.size > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 export function extractCloudTrace(req, projectId) {
