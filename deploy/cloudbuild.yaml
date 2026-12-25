@@ -61,3 +61,6 @@ substitutions:
   _IMAGE: 'us-central1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/the-sheepshead-fold:$BUILD_ID'
   _CACHE_REPO: 'cloud-run-source-deploy/the-sheepshead-fold'
   _CACHE_TAG: 'buildcache'
+
+options:
+  logging: CLOUD_LOGGING_ONLY

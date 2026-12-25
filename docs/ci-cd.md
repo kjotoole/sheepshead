@@ -56,7 +56,7 @@ Create a dedicated least-privilege deployer service account (`ci-deployer`) and 
   - `roles/run.developer`
   - `roles/logging.viewer`
   - `roles/serviceusage.serviceUsageConsumer`
-  - `roles/iam.serviceAccountUser` (on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` only)
+  - `roles/iam.serviceAccountUser` (on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` and `PROJECT_NUMBER-compute@developer.gserviceaccount.com`)
   - `roles/storage.admin` (scoped to `gs://your-gcp-project-id_cloudbuild`, paired with `--gcs-source-staging-dir="gs://your-gcp-project-id_cloudbuild/source"` so `gcloud builds submit` skips project-level `storage.buckets.list`)
 
 ### 2. GitHub Actions Secrets
