@@ -1,5 +1,11 @@
+import { spawnSync } from 'node:child_process';
+
+const rawArgs = process.argv.slice(2);
+const runSmoke = rawArgs.includes('--smoke');
+const positionalUrl = rawArgs.find((a) => !a.startsWith('--'));
+
 const baseUrl = (
-  process.argv[2] ||
+  positionalUrl ||
   process.env.LIVE_BASE_URL ||
   'https://your-service.example.run.app'
 ).replace(/\/+$/, '');
@@ -136,6 +142,21 @@ async function run() {
     process.exit(1);
   }
   console.log('\n[verify-live] All live checks passed.');
+
+  if (runSmoke) {
+    console.log(`\n[verify-live] Running Playwright @smoke tests against ${baseUrl}...`);
+    const smoke = spawnSync(process.execPath, ['scripts/run-e2e.mjs', '--grep', '@smoke'], {
+      stdio: 'inherit',
+      env: { ...process.env, E2E_BASE_URL: baseUrl },
+    });
+    if (smoke.error) {
+      console.error('[verify-live] Failed to run smoke E2E:', smoke.error.message);
+      process.exit(1);
+    }
+    if (smoke.status !== 0) {
+      process.exit(smoke.status || 1);
+    }
+  }
 }
 
 run().catch((err) => {

@@ -127,6 +127,16 @@ Because the 4 stages are isolated:
 > [!IMPORTANT]
 > Do **not** use bare `gcloud run deploy --source .` for routine redeploys once OAuth is configured: it skips `deploy/cloudbuild.yaml`, which omits the public `EXPO_PUBLIC_GOOGLE_CLIENT_ID` and `EXPO_PUBLIC_AUTH_API_URL` build args baked into `dist/` and breaks web Google sign-in.
 
+The simplest pre-approvable way to build, roll out, and verify live is:
+
+```bash
+npm run deploy:cloudrun
+```
+
+It accepts optional `--dry-run`, `--tag=<tag>`, and `--skip-verify` flags, and finishes by running `npm run verify:live:all` (HTTP/header/version/auth checks + Playwright `@smoke` E2E against the live URL).
+
+Or run the steps manually:
+
 1. **Build the image via Cloud Build** with only **public** `EXPO_PUBLIC_*` substitutions (never secrets; on Windows if `gcloud` isn't on `PATH`, invoke `& "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd"`):
    ```powershell
    & "$env:LOCALAPPDATA\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd" builds submit . `

@@ -70,6 +70,8 @@ npm run validate:aab        # validate signed Android .aab structure, secrets & 
 npm run verify              # run standard local pre-push validation suite
 npm run verify:full         # run full local validation (adds E2E, perf:quick, Android JS bundle export)
 npm run verify:live         # verify live Cloud Run endpoints, headers, /api/v1/version & auth guards
+npm run verify:live:all     # verify live Cloud Run endpoints + live Playwright @smoke E2E
+npm run deploy:cloudrun     # build via deploy/cloudbuild.yaml, roll out Cloud Run & run verify:live:all
 npm run build:android:bundle # export Android JS bundle check to .android-export-check/
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
@@ -95,7 +97,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
-- For Google Cloud Run redeploys, always follow `docs/deployment.md`: build with `deploy/cloudbuild.yaml` (preserving public `EXPO_PUBLIC_*` build args) and roll out with `gcloud run services update --image=...` rather than bare `gcloud run deploy --source .`.
+- For Google Cloud Run redeploys, always follow `docs/deployment.md`: use `npm run deploy:cloudrun` (which builds via `deploy/cloudbuild.yaml`, rolls out with `gcloud run services update --image=...`, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `npm.cmd run deploy:cloudrun`, `npm.cmd run verify:live:all`, `git add`, `git commit`, and `git push` as separate unchained commands so prefix approvals work cleanly.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
 
