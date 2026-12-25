@@ -1,0 +1,95 @@
+# OWASP ZAP Automation Framework Plan — Passive-Only DAST (safe for live/production probes)
+env:
+  contexts:
+    - name: "The Sheepshead Fold"
+      urls:
+        - "${ZAP_TARGET_URL}"
+      includePaths:
+        - "${ZAP_TARGET_URL}.*"
+      excludePaths: []
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 10
+      scanOnlyInScope: true
+      enableTags: false
+
+  - type: requestor
+    parameters:
+      user: ""
+    requests:
+      - url: "${ZAP_TARGET_URL}/"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/play"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/profile"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/settings"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/training"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/multiplayer"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/join"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/room"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/auth/callback"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/auth/callback?code=smoke_code&state=native.0123456789abcdef"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/.well-known/assetlinks.json"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/manifest.json"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/health"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/healthz"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/.env"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/.git/config"
+        method: GET
+
+  - type: spider
+    parameters:
+      context: "The Sheepshead Fold"
+      maxDuration: 2
+      maxDepth: 5
+      parseRobotsTxt: false
+
+  - type: openapi
+    parameters:
+      apiFile: "/zap/config/openapi.yaml"
+      targetUrl: "${ZAP_TARGET_URL}"
+      context: "The Sheepshead Fold"
+
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 3
+
+  - type: report
+    parameters:
+      template: "traditional-json-plus"
+      reportDir: "/zap/wrk"
+      reportFile: "zap-report.json"
+      reportTitle: "The Sheepshead Fold Passive DAST Report"
+
+  - type: report
+    parameters:
+      template: "traditional-html-plus"
+      reportDir: "/zap/wrk"
+      reportFile: "zap-report.html"
+      reportTitle: "The Sheepshead Fold Passive DAST Report"
+
+  - type: report
+    parameters:
+      template: "sarif-json"
+      reportDir: "/zap/wrk"
+      reportFile: "zap-report.sarif"
+      reportTitle: "The Sheepshead Fold Passive DAST Report"

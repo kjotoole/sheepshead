@@ -1,0 +1,462 @@
+openapi: 3.0.3
+info:
+  title: The Sheepshead Fold Auth & Multiplayer API
+  version: 1.0.0
+  description: Same-origin Auth, Profile Sync, Client Logging, and Authoritative Multiplayer Room API.
+servers:
+  - url: http://127.0.0.1:8080
+components:
+  parameters:
+    CsrfHeader:
+      name: X-Requested-With
+      in: header
+      required: true
+      schema:
+        type: string
+        default: SheepsheadFold
+        example: SheepsheadFold
+    RoomCode:
+      name: code
+      in: path
+      required: true
+      schema:
+        type: string
+        example: K7P4M9TX2R
+  responses:
+    OkJson:
+      description: JSON response
+      content:
+        application/json:
+          schema:
+            type: object
+paths:
+  /api/health:
+    get:
+      summary: Legacy health check
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/health:
+    get:
+      summary: API v1 health check
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/version:
+    get:
+      summary: Legacy version handshake
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/version:
+    get:
+      summary: API v1 version handshake
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/config:
+    get:
+      summary: Public OAuth and storage configuration
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/session:
+    get:
+      summary: Check active session status
+      parameters:
+        - name: includeState
+          in: query
+          schema:
+            type: string
+            example: '1'
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/native-callback:
+    get:
+      summary: Native OAuth HTTPS-to-app callback relay
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+            example: smoke_code
+        - name: state
+          in: query
+          schema:
+            type: string
+            example: native.0123456789abcdef
+      responses:
+        '302':
+          description: Redirect to custom app scheme
+        '400':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/logs:
+    post:
+      summary: Ingest structured client logs
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entries:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      severity:
+                        type: string
+                        example: INFO
+                      event:
+                        type: string
+                        example: dast_probe
+                      message:
+                        type: string
+                        example: Security scan test log entry
+              example:
+                entries:
+                  - severity: INFO
+                    event: dast_probe
+                    message: Security scan test log entry
+      responses:
+        '204':
+          description: Accepted
+        '400':
+          $ref: '#/components/responses/OkJson'
+        '403':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/google/exchange:
+    post:
+      summary: Exchange Google OAuth PKCE authorization code
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  example: invalid_dast_code
+                codeVerifier:
+                  type: string
+                  example: 0123456789abcdefghijklmnopqrstuvwxyzABCDEFG
+                redirectUri:
+                  type: string
+                  example: http://127.0.0.1:8080/auth/callback
+                nonce:
+                  type: string
+                  example: dast-nonce-0123456789abcdef
+      responses:
+        '400':
+          $ref: '#/components/responses/OkJson'
+        '401':
+          $ref: '#/components/responses/OkJson'
+        '503':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/logout:
+    post:
+      summary: Sign out current session
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/logout-others:
+    post:
+      summary: Revoke all other sessions
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/profile:
+    get:
+      summary: Read signed-in user profile
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+    put:
+      summary: Update signed-in user profile
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedSyncVersion:
+                  type: integer
+                  example: 0
+                profile:
+                  type: object
+                  properties:
+                    displayName:
+                      type: string
+                      example: Player
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+    delete:
+      summary: Delete signed-in user profile
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/profile/link/google-play:
+    post:
+      summary: Link Google Play Games identity
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  example: invalid_code
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+    delete:
+      summary: Unlink Google Play Games identity
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms:
+    post:
+      summary: Create an online multiplayer room
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                turnTimerSeconds:
+                  type: integer
+                  example: 30
+                rules:
+                  type: object
+                  properties:
+                    playerCount:
+                      type: integer
+                      example: 5
+                    partnerMode:
+                      type: string
+                      example: calledAce
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/mine:
+    get:
+      summary: List active online rooms for signed-in user
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}:
+    get:
+      summary: Poll sanitized room state
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - name: sinceVersion
+          in: query
+          schema:
+            type: integer
+            example: 0
+        - name: waitMs
+          in: query
+          schema:
+            type: integer
+            example: 0
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/preview:
+    get:
+      summary: Preview room invite details
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - name: t
+          in: query
+          schema:
+            type: string
+            example: invalid_token
+      responses:
+        '404':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/join:
+    post:
+      summary: Join an online room
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inviteToken:
+                  type: string
+                  example: invalid_token
+                preferredSeat:
+                  type: integer
+                  example: 1
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/start:
+    post:
+      summary: Start an online room
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              example: {}
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/action:
+    post:
+      summary: Submit an online game action
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      example: pass
+                expectedVersion:
+                  type: integer
+                  example: 1
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/ready:
+    post:
+      summary: Toggle player ready state
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ready:
+                  type: boolean
+                  example: true
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/react:
+    post:
+      summary: Send table reaction
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reactionId:
+                  type: string
+                  example: nice
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/rotate-invite:
+    post:
+      summary: Rotate room invite link token
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              example: {}
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/kick:
+    post:
+      summary: Kick a seat from the room
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                seat:
+                  type: integer
+                  example: 1
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/reclaim:
+    post:
+      summary: Reclaim a disconnected seat
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              example: {}
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/rooms/{code}/leave:
+    post:
+      summary: Leave an online room
+      parameters:
+        - $ref: '#/components/parameters/RoomCode'
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              example: {}
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'

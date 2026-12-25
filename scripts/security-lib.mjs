@@ -751,3 +751,224 @@ export function evaluateWorkflowPinningPolicy(workflowFiles) {
 
   return { errors, warnings };
 }
+
+const SARIF_LEVEL_ORDER = {
+  error: 3,
+  warning: 2,
+  note: 1,
+  none: 0,
+};
+
+const ZAP_RISK_LABELS = {
+  3: 'High',
+  2: 'Medium',
+  1: 'Low',
+  0: 'Informational',
+};
+
+/**
+ * Evaluate a parsed SARIF 2.1.0 report JSON across all runs.
+ * @param {object} sarifJson
+ * @param {{ failLevel?: 'error' | 'warning' | 'note' }} [options]
+ */
+export function evaluateSarifReport(sarifJson, options = {}) {
+  const failLevel = String(options.failLevel || 'error').toLowerCase();
+  const failRank = SARIF_LEVEL_ORDER[failLevel] ?? SARIF_LEVEL_ORDER.error;
+  const counts = { error: 0, warning: 0, note: 0, none: 0, total: 0 };
+  const findings = [];
+  const failing = [];
+
+  const runs = Array.isArray(sarifJson?.runs) ? sarifJson.runs : [];
+  for (const run of runs) {
+    const toolName = run?.tool?.driver?.name || 'SARIF';
+    const ruleLevels = new Map();
+    const ruleNames = new Map();
+    for (const rule of run?.tool?.driver?.rules || []) {
+      if (!rule?.id) continue;
+      if (rule.defaultConfiguration?.level) {
+        ruleLevels.set(rule.id, String(rule.defaultConfiguration.level).toLowerCase());
+      }
+      if (rule.shortDescription?.text || rule.name) {
+        ruleNames.set(rule.id, rule.shortDescription?.text || rule.name);
+      }
+    }
+
+    for (const result of run?.results || []) {
+      const ruleId = result?.ruleId || 'unknown';
+      const rawLevel = String(result?.level || ruleLevels.get(ruleId) || 'warning').toLowerCase();
+      const level = rawLevel in counts ? rawLevel : 'warning';
+      counts[level] += 1;
+      counts.total += 1;
+
+      const loc = result?.locations?.[0]?.physicalLocation;
+      const uri = loc?.artifactLocation?.uri || '';
+      const line = loc?.region?.startLine ?? null;
+      const message = String(result?.message?.text || ruleNames.get(ruleId) || ruleId).trim();
+
+      const entry = {
+        tool: toolName,
+        ruleId,
+        level,
+        message,
+        uri,
+        line,
+      };
+      findings.push(entry);
+      if ((SARIF_LEVEL_ORDER[level] ?? 0) >= failRank) {
+        failing.push(entry);
+      }
+    }
+  }
+
+  return {
+    ok: failing.length === 0,
+    failLevel,
+    counts,
+    findings,
+    failing,
+  };
+}
+
+/**
+ * Evaluate an OWASP ZAP `traditional-json-plus` report against `security-policy.json`'s `dast` block.
+ * High-risk alerts (riskcode >= 3) can NEVER be suppressed via `allowedAlerts`.
+ * @param {object} reportJson
+ * @param {object} [dastPolicy]
+ * @param {{ todayIso?: string }} [options]
+ */
+export function evaluateZapReport(reportJson, dastPolicy = {}, options = {}) {
+  const todayIso = options.todayIso || new Date().toISOString().slice(0, 10);
+  const failOnRisk = Number.isInteger(dastPolicy?.failOnRisk) ? dastPolicy.failOnRisk : 2;
+  const allowedAlerts = Array.isArray(dastPolicy?.allowedAlerts) ? dastPolicy.allowedAlerts : [];
+
+  const counts = { high: 0, medium: 0, low: 0, info: 0, total: 0 };
+  const failing = [];
+  const allowed = [];
+  const expiredAllowed = [];
+  const advisory = [];
+
+  const sites = Array.isArray(reportJson?.site) ? reportJson.site : [];
+  for (const site of sites) {
+    const siteName = site?.['@name'] || site?.name || '';
+    for (const alert of site?.alerts || []) {
+      const pluginId = String(alert?.pluginid ?? alert?.pluginId ?? '');
+      const alertRef = String(alert?.alertRef ?? pluginId);
+      const name = String(alert?.name || alert?.alert || pluginId || 'Unnamed alert');
+      const riskCode = Number.parseInt(String(alert?.riskcode ?? '0'), 10);
+      const safeRisk = Number.isFinite(riskCode) ? riskCode : 0;
+      const riskLabel = ZAP_RISK_LABELS[safeRisk] || 'Informational';
+      const instances = Array.isArray(alert?.instances) ? alert.instances : [];
+      const count = Number.parseInt(String(alert?.count ?? instances.length), 10) || instances.length;
+      const sampleUri = instances[0]?.uri || siteName || '';
+
+      counts.total += 1;
+      if (safeRisk >= 3) counts.high += 1;
+      else if (safeRisk === 2) counts.medium += 1;
+      else if (safeRisk === 1) counts.low += 1;
+      else counts.info += 1;
+
+      const entry = {
+        pluginId,
+        alertRef,
+        name,
+        riskCode: safeRisk,
+        riskLabel,
+        count,
+        sampleUri,
+        cweId: String(alert?.cweid ?? ''),
+        solution: String(alert?.solution || '').replace(/<[^>]+>/g, '').trim(),
+      };
+
+      if (safeRisk < failOnRisk) {
+        advisory.push(entry);
+        continue;
+      }
+
+      // High-risk alerts (riskCode >= 3) can NEVER be suppressed via config.
+      if (safeRisk >= 3) {
+        failing.push(entry);
+        continue;
+      }
+
+      const match = allowedAlerts.find(
+        (ex) =>
+          ex &&
+          String(ex.pluginId) === pluginId &&
+          (!ex.alertRef || String(ex.alertRef) === alertRef),
+      );
+      if (!match) {
+        failing.push(entry);
+        continue;
+      }
+
+      const maxRisk = Number.isInteger(match.maxRisk) ? Math.min(2, match.maxRisk) : 2;
+      if (safeRisk > maxRisk) {
+        failing.push(entry);
+      } else if (!isExceptionActive(match.expiresOn, todayIso)) {
+        expiredAllowed.push({ ...entry, expiresOn: match.expiresOn || 'invalid', reason: match.reason || '' });
+      } else {
+        allowed.push({ ...entry, expiresOn: match.expiresOn, reason: match.reason || '' });
+      }
+    }
+  }
+
+  return {
+    ok: failing.length === 0 && expiredAllowed.length === 0,
+    failOnRisk,
+    counts,
+    failing,
+    allowed,
+    expiredAllowed,
+    advisory,
+  };
+}
+
+/**
+ * Validate SAST (CodeQL) and DAST (OWASP ZAP + OpenAPI) configuration files offline.
+ * @param {{ codeqlConfigText?: string, zapPlanText?: string, openApiText?: string }} configs
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function evaluateSastDastConfigPolicy(configs = {}) {
+  const errors = [];
+  const warnings = [];
+  const codeqlConfigText = String(configs.codeqlConfigText || '');
+  const zapPlanText = String(configs.zapPlanText || '');
+  const openApiText = String(configs.openApiText || '');
+
+  if (!codeqlConfigText.trim()) {
+    errors.push('Missing or empty .github/codeql/codeql-config.yml.');
+  } else if (!/\bsecurity-extended\b/.test(codeqlConfigText)) {
+    errors.push('.github/codeql/codeql-config.yml must enable the "security-extended" query suite.');
+  }
+
+  if (!zapPlanText.trim()) {
+    errors.push('Missing or empty security/zap-plan.yaml.');
+  } else {
+    for (const requiredJob of ['openapi', 'passiveScan-wait', 'activeScan']) {
+      if (!new RegExp(`type:\\s*["']?${requiredJob}["']?\\b`).test(zapPlanText)) {
+        errors.push(`security/zap-plan.yaml must include a "${requiredJob}" job.`);
+      }
+    }
+    if (!/template:\s*["']?sarif-json["']?/.test(zapPlanText)) {
+      errors.push('security/zap-plan.yaml must emit a "sarif-json" report.');
+    }
+    if (!/template:\s*["']?traditional-json-plus["']?/.test(zapPlanText)) {
+      errors.push('security/zap-plan.yaml must emit a "traditional-json-plus" report.');
+    }
+  }
+
+  if (!openApiText.trim()) {
+    errors.push('Missing or empty security/openapi.yaml.');
+  } else {
+    if (!/^openapi:\s*3\./m.test(openApiText)) {
+      errors.push('security/openapi.yaml must declare OpenAPI 3.x.');
+    }
+    for (const requiredPath of ['/api/v1/health:', '/api/v1/auth/google/exchange:', '/api/v1/rooms:']) {
+      if (!openApiText.includes(requiredPath)) {
+        errors.push(`security/openapi.yaml must document "${requiredPath.slice(0, -1)}".`);
+      }
+    }
+  }
+
+  return { errors, warnings };
+}

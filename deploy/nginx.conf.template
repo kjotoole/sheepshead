@@ -75,11 +75,12 @@ server {
     try_files $uri =404;
   }
 
-  # Block hidden files (e.g. .env, .git)
+  # Block hidden files (e.g. .env, .git) with hardened headers and 404 to avoid disclosing existence
   location ~ /\. {
-    deny all;
+    include /etc/nginx/snippets/security-headers.conf;
     access_log off;
     log_not_found off;
+    return 404;
   }
 
   # Long-term immutable cache for content-hashed Expo JS bundles and assets

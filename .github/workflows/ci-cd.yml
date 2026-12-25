@@ -108,6 +108,10 @@ jobs:
           retention-days: 14
 
   security:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
     uses: ./.github/workflows/security.yml
 
   performance:

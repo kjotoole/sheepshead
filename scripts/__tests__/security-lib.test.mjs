@@ -6,7 +6,10 @@ import {
   evaluateKicsConfigPolicy,
   evaluateLockfilePolicy,
   evaluateOsvFindings,
+  evaluateSastDastConfigPolicy,
+  evaluateSarifReport,
   evaluateWorkflowPinningPolicy,
+  evaluateZapReport,
   isExceptionActive,
   isLicenseDisallowed,
   parseOsvToml,
@@ -340,4 +343,93 @@ jobs:
   ]);
   assert.equal(res.errors.length, 1);
   assert.ok(res.errors[0].includes('actions/setup-node@v7'));
+});
+
+test('evaluateSarifReport categorizes findings and enforces failLevel', () => {
+  const sarif = {
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'CodeQL',
+            rules: [
+              { id: 'js/sql-injection', defaultConfiguration: { level: 'error' }, shortDescription: { text: 'SQLi' } },
+              { id: 'js/log-injection', defaultConfiguration: { level: 'warning' } },
+            ],
+          },
+        },
+        results: [
+          {
+            ruleId: 'js/log-injection',
+            message: { text: 'Log value unescaped' },
+            locations: [{ physicalLocation: { artifactLocation: { uri: 'server/a.mjs' }, region: { startLine: 12 } } }],
+          },
+          {
+            ruleId: 'js/note-check',
+            level: 'note',
+            message: { text: 'Minor note' },
+          },
+        ],
+      },
+    ],
+  };
+
+  const errRes = evaluateSarifReport(sarif, { failLevel: 'error' });
+  assert.equal(errRes.ok, true);
+  assert.equal(errRes.counts.warning, 1);
+  assert.equal(errRes.counts.note, 1);
+
+  const warnRes = evaluateSarifReport(sarif, { failLevel: 'warning' });
+  assert.equal(warnRes.ok, false);
+  assert.equal(warnRes.failing.length, 1);
+});
+
+test('evaluateZapReport fails High/Medium, never ignores High, and tracks expired Medium exceptions', () => {
+  const report = {
+    site: [
+      {
+        '@name': 'http://127.0.0.1:8080',
+        alerts: [
+          { pluginid: '40012', alertRef: '40012', name: 'XSS', riskcode: '3', count: '1', instances: [{ uri: 'http://127.0.0.1:8080/a' }] },
+          { pluginid: '10055', alertRef: '10055-6', name: 'CSP: style-src unsafe-inline', riskcode: '2', count: '1', instances: [{ uri: 'http://127.0.0.1:8080/' }] },
+          { pluginid: '10099', alertRef: '10099', name: 'Expired medium', riskcode: '2', count: '1', instances: [{ uri: 'http://127.0.0.1:8080/' }] },
+          { pluginid: '10035', alertRef: '10035', name: 'Low info', riskcode: '1', count: '1', instances: [{ uri: 'http://127.0.0.1:8080/' }] },
+        ],
+      },
+    ],
+  };
+  const policy = {
+    failOnRisk: 2,
+    allowedAlerts: [
+      { pluginId: '40012', maxRisk: 3, expiresOn: '2099-01-01', reason: 'Should never suppress High' },
+      { pluginId: '10055', alertRef: '10055-6', maxRisk: 2, expiresOn: '2027-06-30', reason: 'RN Web inline styles' },
+      { pluginId: '10099', maxRisk: 2, expiresOn: '2026-01-01', reason: 'Expired' },
+    ],
+  };
+
+  const res = evaluateZapReport(report, policy, { todayIso: '2026-12-25' });
+  assert.equal(res.ok, false);
+  assert.equal(res.failing.length, 1);
+  assert.equal(res.failing[0].pluginId, '40012');
+  assert.equal(res.allowed.length, 1);
+  assert.equal(res.allowed[0].pluginId, '10055');
+  assert.equal(res.expiredAllowed.length, 1);
+  assert.equal(res.expiredAllowed[0].pluginId, '10099');
+  assert.equal(res.advisory.length, 1);
+  assert.equal(res.counts.high, 1);
+  assert.equal(res.counts.medium, 2);
+  assert.equal(res.counts.low, 1);
+});
+
+test('evaluateSastDastConfigPolicy validates CodeQL, ZAP, and OpenAPI configs', () => {
+  const good = evaluateSastDastConfigPolicy({
+    codeqlConfigText: 'queries:\n  - uses: security-extended\n',
+    zapPlanText: 'jobs:\n  - type: openapi\n  - type: passiveScan-wait\n  - type: activeScan\n  - type: report\n    parameters:\n      template: "sarif-json"\n  - type: report\n    parameters:\n      template: "traditional-json-plus"\n',
+    openApiText: 'openapi: 3.0.3\npaths:\n  /api/v1/health:\n  /api/v1/auth/google/exchange:\n  /api/v1/rooms:\n',
+  });
+  assert.deepEqual(good.errors, []);
+
+  const bad = evaluateSastDastConfigPolicy({ codeqlConfigText: '', zapPlanText: '', openApiText: '' });
+  assert.equal(bad.errors.length, 3);
 });

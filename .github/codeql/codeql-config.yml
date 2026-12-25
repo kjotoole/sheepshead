@@ -1,0 +1,18 @@
+name: "The Sheepshead Fold CodeQL Config"
+
+queries:
+  - uses: security-extended
+
+paths-ignore:
+  - node_modules
+  - dist
+  - web-build
+  - .expo
+  - .test-dist
+  - .server-dist
+  - .android-export-check
+  - .auth-data
+  - .stryker-tmp
+  - reports
+  - playwright-report
+  - test-results

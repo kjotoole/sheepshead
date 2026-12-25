@@ -44,6 +44,7 @@ docs
 e2e
 perf
 scripts
+security
 server/__tests__
 src/engine/__tests__
 .lockfile-lintrc.json

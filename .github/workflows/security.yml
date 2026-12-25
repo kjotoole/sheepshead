@@ -3,7 +3,7 @@ name: Security Scan
 on:
   workflow_call:
   schedule:
-    # Weekly Monday 13:00 UTC check catches newly disclosed CVEs & OpenSSF MAL-* advisories
+    # Weekly Monday 13:00 UTC check catches newly disclosed CVEs, OpenSSF MAL-*, SAST & DAST regressions
     - cron: '0 13 * * 1'
   workflow_dispatch:
 
@@ -51,6 +51,9 @@ jobs:
 
   kics-iac-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -93,10 +96,164 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
           '
 
+      - name: Check KICS SARIF report availability
+        if: always()
+        id: kics-sarif
+        run: |
+          if [ -s reports/kics/kics-results.sarif ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload KICS SARIF to GitHub Code Scanning
+        if: always() && steps.kics-sarif.outputs.exists == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: reports/kics/kics-results.sarif
+          category: kics-iac
+
       - name: Upload KICS JSON and SARIF reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: kics-iac-reports
           path: reports/kics/
+          retention-days: 14
+
+  codeql-sast:
+    name: CodeQL SAST (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - javascript-typescript
+          - actions
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          config-file: ./.github/codeql/codeql-config.yml
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: /language:${{ matrix.language }}
+          output: reports/codeql
+          upload: always
+
+      - name: Setup Node.js 26 for SARIF gating
+        if: always()
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+
+      - name: Gate and summarize CodeQL SARIF results
+        if: always()
+        env:
+          CODEQL_LANG: ${{ matrix.language }}
+        run: node scripts/check-sarif.mjs reports/codeql --tool="CodeQL ($CODEQL_LANG)" --fail-level=error
+
+      - name: Upload CodeQL SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codeql-sarif-${{ matrix.language }}
+          path: reports/codeql/
+          retention-days: 14
+
+  dast-zap-scan:
+    name: OWASP ZAP DAST (Active + OpenAPI)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js 26 for DAST policy runner
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+
+      - name: Build exact production container image for DAST
+        run: >
+          docker build
+          -t sheepshead-dast:ci
+          --build-arg EXPO_PUBLIC_AUTH_API_URL=http://127.0.0.1:8080
+          .
+
+      - name: Start ephemeral container and wait for health check
+        run: |
+          DAST_SESSION_SECRET="$(openssl rand -hex 32)"
+          docker run -d --name sheepshead-dast --network host \
+            -e PORT=8080 \
+            -e NODE_ENV=production \
+            -e STORAGE_BACKEND=file \
+            -e SESSION_SECRET="$DAST_SESSION_SECRET" \
+            -e ALLOWED_ORIGINS="http://127.0.0.1:8080,http://localhost:8080" \
+            -e ALLOWED_REDIRECT_URIS="http://127.0.0.1:8080/auth/callback,sheepshead://auth/callback" \
+            sheepshead-dast:ci
+          READY=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Container failed health check within 30s"
+            docker logs sheepshead-dast || true
+            exit 1
+          fi
+
+      - name: Prepare DAST report directory
+        run: mkdir -p reports/dast && chmod a+rwx reports/dast
+
+      - name: Run OWASP ZAP Automation Framework scan
+        run: node scripts/run-dast.mjs --target=http://127.0.0.1:8080
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker logs sheepshead-dast || true
+
+      - name: Stop and remove ephemeral container
+        if: always()
+        run: docker rm -f sheepshead-dast || true
+
+      - name: Check ZAP SARIF report availability
+        if: always()
+        id: zap-sarif
+        run: |
+          if [ -s reports/dast/zap-report.sarif ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload OWASP ZAP SARIF to GitHub Code Scanning
+        if: always() && steps.zap-sarif.outputs.exists == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: reports/dast/zap-report.sarif
+          category: owasp-zap-dast
+
+      - name: Upload OWASP ZAP reports artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dast-zap-reports
+          path: reports/dast/
           retention-days: 14

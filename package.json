@@ -56,6 +56,8 @@
     "test:e2e:mutation": "node scripts/mutate-e2e.mjs",
     "security:lockfile": "lockfile-lint",
     "security:iac": "node scripts/run-kics.mjs",
+    "security:dast": "node scripts/run-dast.mjs",
+    "security:sarif": "node scripts/check-sarif.mjs",
     "security:check": "node scripts/security-check.mjs",
     "security:check:offline": "node scripts/security-check.mjs --offline",
     "test:security": "node --test scripts/__tests__/security-lib.test.mjs",

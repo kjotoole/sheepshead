@@ -453,6 +453,9 @@ export function createAuthServer(config = {}) {
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+      'Cross-Origin-Resource-Policy': 'same-origin',
       'X-Sheepshead-Api-Version': String(apiVersion.CURRENT_API_VERSION),
       'X-Sheepshead-Min-Api-Version': String(minSupportedApiVersion),
       'X-Sheepshead-Min-App-Version': minSupportedAppVersion,
@@ -825,6 +828,9 @@ export function createAuthServer(config = {}) {
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        'Cross-Origin-Resource-Policy': 'same-origin',
       });
       res.end();
       return;
@@ -906,7 +912,11 @@ export function createAuthServer(config = {}) {
         res.writeHead(204, {
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
           'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+          'Cross-Origin-Resource-Policy': 'same-origin',
           ...corsHeaders,
         });
         res.end();

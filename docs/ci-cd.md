@@ -12,7 +12,7 @@ flowchart LR
     Q["quality-and-tests\n(typecheck, lint, unit, server, sim)"]
     A["android-preflight\n(validate:android, expo export)"]
     W["web-build-and-e2e\n(build:web + Playwright E2E)"]
-    S["security.yml\n(lockfile, OSV, KICS, audit)"]
+    S["security.yml\n(lockfile, OSV, KICS,\nCodeQL SAST, ZAP DAST)"]
     P["performance.yml\n(bundle, engine, API, web)"]
   end
   CI --> CR["4. deploy-cloud-run\n(Buildx + service.yaml + verify-live\n+ auto-rollback)"]

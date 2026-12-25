@@ -8,6 +8,7 @@ import {
   evaluateKicsConfigPolicy,
   evaluateLockfilePolicy,
   evaluateOsvFindings,
+  evaluateSastDastConfigPolicy,
   evaluateWorkflowPinningPolicy,
   extractLockfilePackages,
   parseOsvToml,
@@ -146,6 +147,11 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
   const kicsResult = evaluateKicsConfigPolicy(readTextIfExists('kics.config'));
   const serviceResult = evaluateCloudRunServicePolicy(readTextIfExists('deploy/service.yaml'));
   const workflowResult = evaluateWorkflowPinningPolicy(readWorkflowFiles());
+  const sastDastResult = evaluateSastDastConfigPolicy({
+    codeqlConfigText: readTextIfExists('.github/codeql/codeql-config.yml'),
+    zapPlanText: readTextIfExists('security/zap-plan.yaml'),
+    openApiText: readTextIfExists('security/openapi.yaml'),
+  });
 
   const errors = [
     ...lockResult.errors,
@@ -153,6 +159,7 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
     ...kicsResult.errors,
     ...serviceResult.errors,
     ...workflowResult.errors,
+    ...sastDastResult.errors,
   ];
   const warnings = [
     ...lockResult.warnings,
@@ -160,6 +167,7 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
     ...kicsResult.warnings,
     ...serviceResult.warnings,
     ...workflowResult.warnings,
+    ...sastDastResult.warnings,
   ];
   const s = lockResult.stats;
   return {
@@ -167,7 +175,7 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
     status: errors.length === 0 ? 'pass' : 'fail',
     summary:
       errors.length === 0
-        ? `Checked ${s.lockedPackages} locked pkgs (${s.directDependencies} direct), Dockerfile, kics.config, deploy/service.yaml & workflow SHA pinning: 0 violations, ${s.deprecatedAllowed} allowed deprecated dev exception(s).`
+        ? `Checked ${s.lockedPackages} locked pkgs (${s.directDependencies} direct), Dockerfile, kics.config, deploy/service.yaml, CodeQL/ZAP/OpenAPI & workflow SHA pinning: 0 violations, ${s.deprecatedAllowed} allowed deprecated dev exception(s).`
         : `Found ${errors.length} policy violation(s).`,
     errors,
     warnings,
