@@ -415,6 +415,7 @@ jobs:
   maestro-android-e2e:
     name: Maestro E2E on KVM Android Emulator (Isolated, No Secrets)
     needs: [build-and-validate-android]
+    if: always() && !cancelled() && needs.build-and-validate-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -456,6 +457,10 @@ jobs:
   release-android-eas:
     name: Submit Validated AAB to Google Play Internal Track
     needs: [build-and-validate-android, maestro-android-e2e]
+    if: >-
+      always() && !cancelled() &&
+      needs.build-and-validate-android.result == 'success' &&
+      needs.maestro-android-e2e.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
