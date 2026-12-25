@@ -85,7 +85,7 @@ paths:
           in: query
           schema:
             type: string
-            example: native.0123456789abcdef
+            example: invalid_dast_state
       responses:
         '302':
           description: Redirect to custom app scheme

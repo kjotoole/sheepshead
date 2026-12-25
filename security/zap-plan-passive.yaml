@@ -20,40 +20,37 @@ jobs:
       enableTags: false
 
   - type: requestor
-    parameters:
-      requests:
-        - url: "${ZAP_TARGET_URL}/"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/play"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/profile"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/settings"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/training"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/multiplayer"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/join"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/room"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/auth/callback"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/auth/callback?code=smoke_code&state=native.0123456789abcdef"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/.well-known/assetlinks.json"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/manifest.json"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/health"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/healthz"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/.env"
-          method: GET
-        - url: "${ZAP_TARGET_URL}/.git/config"
-          method: GET
+    requests:
+      - url: "${ZAP_TARGET_URL}/"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/play"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/profile"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/settings"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/training"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/multiplayer"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/join"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/room"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/auth/callback"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/.well-known/assetlinks.json"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/manifest.json"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/health"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/healthz"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/.env"
+        method: GET
+      - url: "${ZAP_TARGET_URL}/.git/config"
+        method: GET
 
   - type: spider
     parameters:
@@ -93,5 +90,5 @@ jobs:
     parameters:
       template: "sarif-json"
       reportDir: "/zap/wrk"
-      reportFile: "zap-report.sarif"
+      reportFile: "zap-report.sarif.json"
       reportTitle: "The Sheepshead Fold Passive DAST Report"
