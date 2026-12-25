@@ -530,11 +530,23 @@ function replaceYamlEnvValue(yamlText, envName, newValue) {
   return yamlText.replace(re, `$1${newValue}`);
 }
 
+function replaceYamlSecretKeyRefName(yamlText, envName, secretName) {
+  const re = new RegExp(
+    `^([ \\t]*-[ \\t]+name:[ \\t]+${envName}\\r?\\n[ \\t]+valueFrom:\\r?\\n[ \\t]+secretKeyRef:\\r?\\n[ \\t]+name:[ \\t]+).+$`,
+    'm',
+  );
+  const matches = yamlText.match(new RegExp(re.source, 'gm')) || [];
+  if (matches.length !== 1) {
+    throw new Error(`Expected exactly 1 secretKeyRef entry for "${envName}" in deploy/service.yaml, found ${matches.length}.`);
+  }
+  return yamlText.replace(re, `$1${secretName}`);
+}
+
 /**
  * Render deploy/service.yaml with a concrete container image reference and optional
  * runtime config injected from CI secrets / local gitignored deploy env.
  * @param {string} serviceYamlText
- * @param {string | { image: string, serviceAccount?: string, projectId?: string, allowedOrigins?: string, allowedRedirectUris?: string, googleClientId?: string }} imageOrConfig
+ * @param {string | { image: string, serviceAccount?: string, projectId?: string, allowedOrigins?: string, allowedRedirectUris?: string, googleClientId?: string, sessionSecretName?: string, googleClientSecretName?: string }} imageOrConfig
  * @returns {string}
  */
 export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
@@ -569,6 +581,12 @@ export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
   }
   if (cfg.projectId !== undefined) {
     out = replaceYamlEnvValue(out, 'FIRESTORE_PROJECT_ID', assertSingleLine('projectId', cfg.projectId));
+  }
+  if (cfg.sessionSecretName !== undefined) {
+    out = replaceYamlSecretKeyRefName(out, 'SESSION_SECRET', assertSingleLine('sessionSecretName', cfg.sessionSecretName));
+  }
+  if (cfg.googleClientSecretName !== undefined) {
+    out = replaceYamlSecretKeyRefName(out, 'GOOGLE_CLIENT_SECRET', assertSingleLine('googleClientSecretName', cfg.googleClientSecretName));
   }
   return out;
 }

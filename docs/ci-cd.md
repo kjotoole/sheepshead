@@ -75,6 +75,8 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | `EXPO_PUBLIC_GOOGLE_CLIENT_ID` | Public Google OAuth 2.0 Web client ID |
 | `GCP_RUNTIME_SERVICE_ACCOUNT` | Least-privilege Cloud Run runtime service account email |
 | `GCP_ARTIFACT_REPO` | Artifact Registry image repository path |
+| `GCP_SESSION_SECRET_NAME` | Secret Manager secret name mounted as `SESSION_SECRET` |
+| `GCP_GOOGLE_CLIENT_SECRET_NAME` | Secret Manager secret name mounted as `GOOGLE_CLIENT_SECRET` |
 | `ANDROID_ASSETLINKS_SHA256` | Play App Signing SHA-256 certificate fingerprint injected at build time |
 | `EAS_PROJECT_ID` | Expo EAS project UUID (injected dynamically via `app.config.js`) |
 | `EXPO_OWNER` | Expo account/organization owner slug (injected dynamically via `app.config.js`) |

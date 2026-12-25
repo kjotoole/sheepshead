@@ -43,6 +43,8 @@ const RUNTIME_SERVICE_ACCOUNT = requireEnv('GCP_RUNTIME_SERVICE_ACCOUNT');
 const PUBLIC_GOOGLE_CLIENT_ID = requireEnv('EXPO_PUBLIC_GOOGLE_CLIENT_ID');
 const PUBLIC_AUTH_API_URL = requireEnv('CLOUD_RUN_URL').replace(/\/+$/, '');
 const ANDROID_ASSETLINKS_SHA256 = (process.env.ANDROID_ASSETLINKS_SHA256 || '').trim();
+const SESSION_SECRET_NAME = requireEnv('GCP_SESSION_SECRET_NAME');
+const GOOGLE_CLIENT_SECRET_NAME = requireEnv('GCP_GOOGLE_CLIENT_SECRET_NAME');
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -204,6 +206,8 @@ const renderedServiceYaml = renderCloudRunServiceYaml(
     allowedOrigins: PUBLIC_AUTH_API_URL,
     allowedRedirectUris: `${PUBLIC_AUTH_API_URL}/auth/callback,sheepshead://auth/callback`,
     googleClientId: PUBLIC_GOOGLE_CLIENT_ID,
+    sessionSecretName: SESSION_SECRET_NAME,
+    googleClientSecretName: GOOGLE_CLIENT_SECRET_NAME,
   },
 );
 const renderedServicePath = path.join(os.tmpdir(), `sheepshead-service-${Date.now()}.yaml`);

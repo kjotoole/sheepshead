@@ -177,6 +177,8 @@ jobs:
       GCP_RUNTIME_SERVICE_ACCOUNT: ${{ secrets.GCP_RUNTIME_SERVICE_ACCOUNT }}
       ARTIFACT_REPO: ${{ secrets.GCP_ARTIFACT_REPO }}
       ANDROID_ASSETLINKS_SHA256: ${{ secrets.ANDROID_ASSETLINKS_SHA256 }}
+      GCP_SESSION_SECRET_NAME: ${{ secrets.GCP_SESSION_SECRET_NAME }}
+      GCP_GOOGLE_CLIENT_SECRET_NAME: ${{ secrets.GCP_GOOGLE_CLIENT_SECRET_NAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: check-creds
@@ -260,6 +262,8 @@ jobs:
                 allowedOrigins: baseUrl,
                 allowedRedirectUris: `${baseUrl}/auth/callback,sheepshead://auth/callback`,
                 googleClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID,
+                sessionSecretName: process.env.GCP_SESSION_SECRET_NAME,
+                googleClientSecretName: process.env.GCP_GOOGLE_CLIENT_SECRET_NAME,
               }),
             );
           '

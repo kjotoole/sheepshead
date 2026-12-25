@@ -282,6 +282,16 @@ spec:
               value: old-client-id.apps.googleusercontent.com
             - name: FIRESTORE_PROJECT_ID
               value: old-proj
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: old-session-secret
+                  key: latest
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: old-google-secret
+                  key: latest
 `;
   const out = renderCloudRunServiceYaml(src, 'us-central1-docker.pkg.dev/p/r/app:new');
   assert.ok(out.includes('image: us-central1-docker.pkg.dev/p/r/app:new'));
@@ -294,14 +304,20 @@ spec:
     allowedOrigins: 'https://new.example.run.app',
     allowedRedirectUris: 'https://new.example.run.app/auth/callback,sheepshead://auth/callback',
     googleClientId: 'new-client.apps.googleusercontent.com',
+    sessionSecretName: 'new-session-secret',
+    googleClientSecretName: 'new-google-secret',
   });
   assert.ok(full.includes('image: us-central1-docker.pkg.dev/p/r/app:v2'));
   assert.ok(full.includes('serviceAccountName: new-sa@new-proj.iam.gserviceaccount.com'));
   assert.ok(full.includes('value: https://new.example.run.app\n'));
   assert.ok(full.includes('value: new-client.apps.googleusercontent.com'));
   assert.ok(full.includes('value: new-proj'));
+  assert.ok(full.includes('name: new-session-secret'));
+  assert.ok(full.includes('name: new-google-secret'));
   assert.ok(!full.includes('old-sa@'));
   assert.ok(!full.includes('old-client-id'));
+  assert.ok(!full.includes('old-session-secret'));
+  assert.ok(!full.includes('old-google-secret'));
 
   assert.throws(() => renderCloudRunServiceYaml('no image here', 'repo/app:v1'));
   assert.throws(() => renderCloudRunServiceYaml(src, ''));
