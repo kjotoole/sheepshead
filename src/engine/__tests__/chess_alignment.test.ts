@@ -19,7 +19,7 @@ import {
   evaluateHumanDecision,
   summarizeHandReview,
 } from '../coachReview';
-import { createPassAndPlayPlayers, LocalMatchTransport } from '../matchController';
+import { LocalMatchTransport } from '../matchController';
 import { createPlayerView, dispatchGameAction, getPlayerHandSlots } from '../protocol';
 import {
   advanceAfterTrick,
@@ -246,34 +246,25 @@ test('PlayerGameView enforces clockwise seating and hidden partner/bury visibili
   assert.equal(view0.canSeeBuried, true);
 });
 
-test('LocalMatchTransport supports Pass & Play handoffs and full zero-sum dispatchGameAction', () => {
-  const basePlayers = createDefaultPlayers(3, 'medium');
-  const passPlayers = createPassAndPlayPlayers(basePlayers, [0, 1]);
-  assert.equal(passPlayers[0].isHuman, true);
-  assert.equal(passPlayers[1].isHuman, true);
-  assert.equal(passPlayers[2].isHuman, false);
-
+test('LocalMatchTransport runs solo-bots with full zero-sum dispatchGameAction', () => {
+  const players = createDefaultPlayers(3, 'medium');
   const transport = new LocalMatchTransport(
     {
-      mode: 'pass-and-play',
-      players: passPlayers,
+      mode: 'solo-bots',
+      players,
       rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 },
-      localSeats: [0, 1],
+      localSeats: [0],
     },
     2, // dealer seat 2 -> seat 0 acts first
   );
 
-  assert.equal(transport.capabilities.supportsCoachLive, false);
-  assert.equal(transport.getPendingHandoffSeat(), 0);
-  transport.confirmHandoff(0);
-  assert.equal(transport.getPendingHandoffSeat(), null);
+  assert.equal(transport.capabilities.supportsCoachLive, true);
+  assert.equal(transport.capabilities.supportsAutoSim, true);
+  assert.equal(transport.getViewerSeat(), 0);
 
-  // Seat 0 passes -> turn passes to Seat 1 (another human!) -> handoff curtain must activate
+  // Seat 0 passes -> turn passes to Seat 1 (bot)
   transport.dispatch({ type: 'pick', seat: 0, pick: false });
-  assert.equal(transport.getPendingHandoffSeat(), 1);
-  assert.equal(transport.getViewerSeat(), 1);
-  transport.confirmHandoff(1);
-  assert.equal(transport.getPendingHandoffSeat(), null);
+  assert.equal(transport.getState().turnSeat, 1);
 
   // Finish hand via dispatchGameAction
   let s = transport.getState();

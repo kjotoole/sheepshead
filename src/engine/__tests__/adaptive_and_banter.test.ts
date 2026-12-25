@@ -7,9 +7,17 @@ import {
   ExtendedBanterEvent,
   getBankBanterLine,
 } from '../banterBank';
-import { BOT_CATALOG, getBotBanterLine, getBotById } from '../bots';
+import {
+  BOT_CATALOG,
+  createOnlineExpertPlayer,
+  getBotBanterLine,
+  getBotById,
+  getOnlineExpertBotProfiles,
+  pickOnlineExpertBot,
+} from '../bots';
 import { getCard } from '../cards';
 import {
+  adaptOnlineBotPersonality,
   adaptPersonalityToPlayer,
   analyzePlayerStyle,
   commitHandToPlayerMemory,
@@ -258,4 +266,99 @@ test('simulation-calibrated crack/recrack and opening low-trump picker lead hold
     ),
   };
   assert.equal(choosePlayCard(pickerLeadState, 0, makePersonality('balanced', 'hard')), '7-diamonds');
+});
+
+test('online expert bot lineup uses hard adaptive profiles with subtle bounded variation', () => {
+  const experts = getOnlineExpertBotProfiles();
+  assert.equal(experts.length, 5);
+  const risks = new Set<number>();
+  for (const bot of experts) {
+    assert.equal(bot.isAdaptive, true);
+    assert.equal(bot.personality.difficulty, 'hard');
+    assert.ok(bot.rating >= 2100);
+    risks.add(bot.personality.riskAppetite);
+  }
+  assert.ok(risks.size >= 4, 'Expected distinct aggression variation across expert online bots');
+
+  const usedIds = new Set<string>();
+  const usedNames = new Set<string>();
+  const picked = [];
+  for (let seat = 0; seat < 4; seat++) {
+    const bot = pickOnlineExpertBot(seat, usedIds, usedNames, 'ROOM123456');
+    usedIds.add(bot.id);
+    usedNames.add(bot.name.toLowerCase());
+    const cfg = createOnlineExpertPlayer(seat, bot, 'ROOM123456');
+    assert.equal(cfg.personality.difficulty, 'hard');
+    assert.ok(cfg.personality.riskAppetite >= 36 && cfg.personality.riskAppetite <= 78);
+    assert.ok(cfg.personality.goAloneTendency >= 26 && cfg.personality.goAloneTendency <= 72);
+    assert.ok(cfg.personality.schmearAggression >= 42 && cfg.personality.schmearAggression <= 80);
+    assert.ok(cfg.personality.trumpAggression >= 44 && cfg.personality.trumpAggression <= 80);
+    picked.push(cfg);
+  }
+  assert.equal(new Set(picked.map((p) => p.botId)).size, 4);
+});
+
+test('adaptOnlineBotPersonality targets the specific human opponent per phase and stays hard', () => {
+  const players = [
+    { seat: 0, name: 'MauerAlice', isHuman: true, avatar: 'H', personality: makePersonality('balanced', 'medium') },
+    { seat: 1, name: 'LooseBob', isHuman: true, avatar: 'H', personality: makePersonality('balanced', 'medium') },
+    { seat: 2, name: 'Bot2', isHuman: false, avatar: 'B', personality: makePersonality('balanced', 'hard') },
+    { seat: 3, name: 'Bot3', isHuman: false, avatar: 'B', personality: makePersonality('balanced', 'hard') },
+    { seat: 4, name: 'Bot4', isHuman: false, avatar: 'B', personality: makePersonality('balanced', 'hard') },
+  ];
+  const baseState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
+    dealerSeat: 4,
+    handNumber: 1,
+    scores: [0, 0, 0, 0, 0],
+  });
+
+  const mauerMemory = {
+    ...createEmptyPlayerMemory(),
+    handsObserved: 8,
+    passStrongCount: 3,
+    mauerWinsAsPartner: 2,
+  };
+  const looseMemory = {
+    ...createEmptyPlayerMemory(),
+    handsObserved: 8,
+    pickOpportunities: 8,
+    picks: 6,
+    thinPicks: 4,
+  };
+
+  const memories = { 0: mauerMemory, 1: looseMemory };
+  const botBase = { ...makePersonality('balanced', 'hard'), riskAppetite: 52, goAloneTendency: 42, schmearAggression: 60, trumpAggression: 60 };
+
+  // During cracking against MauerAlice (seat 0), bot tightens risk/alone/schmear
+  const crackVsMauer = adaptOnlineBotPersonality(
+    botBase,
+    { ...baseState, phase: 'cracking', pickerSeat: 0 },
+    2,
+    memories,
+  );
+  // During cracking against LooseBob (seat 1), bot raises risk/trump to punish thin picks
+  const crackVsLoose = adaptOnlineBotPersonality(
+    botBase,
+    { ...baseState, phase: 'cracking', pickerSeat: 1 },
+    2,
+    memories,
+  );
+  assert.equal(crackVsMauer.difficulty, 'hard');
+  assert.equal(crackVsLoose.difficulty, 'hard');
+  assert.ok(crackVsMauer.riskAppetite < botBase.riskAppetite);
+  assert.ok(crackVsLoose.riskAppetite > botBase.riskAppetite);
+  assert.ok(crackVsLoose.riskAppetite > crackVsMauer.riskAppetite);
+  assert.ok(crackVsLoose.trumpAggression > crackVsMauer.trumpAggression);
+
+  // During picking when MauerAlice already passed, bot respects lurking strength
+  const pickAfterMauerPass = adaptOnlineBotPersonality(
+    botBase,
+    { ...baseState, phase: 'picking', passedSeats: [0] },
+    2,
+    memories,
+  );
+  assert.ok(pickAfterMauerPass.riskAppetite <= botBase.riskAppetite);
+  assert.ok(pickAfterMauerPass.goAloneTendency < botBase.goAloneTendency);
 });

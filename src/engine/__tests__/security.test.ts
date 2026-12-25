@@ -79,9 +79,6 @@ test('validatePersistedSettings rejects malformed root and hardens tampered fiel
       "coachMode": "cheat",
       "animationSpeed": "instant-crash",
       "soundVolume": null,
-      "passAndPlayHumanSeats": [0, 99, -1, 1.5],
-      "passAndPlayHumanNames": {"__proto__": {"x": 1}, "1": "  Sam\\u202E ", "9": "Bad"},
-      "passAndPlayHumanAvatars": {"1": "human-cap", "2": "bot-karl"},
       "completedLessons": ["deck-points", "deck-points", "hacked-lesson", 42]
     }`,
   );
@@ -99,11 +96,6 @@ test('validatePersistedSettings rejects malformed root and hardens tampered fiel
   assert.equal(validated.coachMode, 'coach');
   assert.equal(validated.animationSpeed, 'normal');
   assert.equal(validated.soundVolume, 80);
-  assert.deepEqual(validated.passAndPlayHumanSeats, [0, 1]);
-  assert.equal(validated.passAndPlayHumanNames[1], 'Sam');
-  assert.equal(validated.passAndPlayHumanNames[9], undefined);
-  assert.equal(validated.passAndPlayHumanAvatars[1], 'human-cap');
-  assert.equal(validated.passAndPlayHumanAvatars[2], undefined);
   assert.equal(validated.showTrumpBadges, true);
   assert.equal(validated.showPointBadges, true);
   assert.equal(validated.showLeasterRules, true);

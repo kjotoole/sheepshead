@@ -6,15 +6,12 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
-import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
 import { ChessButton } from '../components/ui/ChessButton';
-import { getPlayerAvatarId, getPlayerRating, HUMAN_AVATAR_OPTIONS } from '../engine/bots';
-import { pluralize } from '../engine/grammar';
+import { getOnlineExpertBotProfiles } from '../engine/bots';
 import { describeActiveMatch } from '../engine/matchSession';
 import {
   DEFAULT_TURN_TIMER_SECONDS,
@@ -32,20 +29,13 @@ import { triggerLightHaptic } from '../utils/haptics';
 import { createOnlineRoom, fetchMyOnlineRooms } from '../utils/onlineApi';
 import { preloadCardSounds } from '../utils/sounds';
 
-export default function MultiplayerScreen() {
-  const {
-    settings,
-    setPlayerCount,
-    setPassAndPlayHumanSeats,
-    setPassAndPlayHumanName,
-    setPassAndPlayHumanAvatar,
-  } = useGameSettings();
-  const { activeMatch, clearActiveMatch } = useActiveMatch();
-  const { isAuthenticated, authBusy, signInWithGoogle } = useAuth();
-  const { width } = useWindowDimensions();
-  const isMobile = width < 480;
+const EXPERT_ONLINE_BOTS = getOnlineExpertBotProfiles();
 
-  const [confirmStartNew, setConfirmStartNew] = useState(false);
+export default function MultiplayerScreen() {
+  const { settings, setPlayerCount } = useGameSettings();
+  const { activeMatch } = useActiveMatch();
+  const { isAuthenticated, authBusy, signInWithGoogle } = useAuth();
+
   const [turnTimer, setTurnTimer] = useState<TurnTimerSeconds>(DEFAULT_TURN_TIMER_SECONDS);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
@@ -100,40 +90,6 @@ export default function MultiplayerScreen() {
   };
 
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
-  const humanSet = new Set(settings.passAndPlayHumanSeats);
-
-  const toggleSeatType = (seat: number) => {
-    triggerLightHaptic();
-    const next = new Set(settings.passAndPlayHumanSeats);
-    if (next.has(seat)) {
-      if (next.size <= 1) return; // Always keep at least 1 human seat
-      next.delete(seat);
-    } else {
-      next.add(seat);
-    }
-    setPassAndPlayHumanSeats(Array.from(next));
-  };
-
-  const getHumanAvatarForSeat = (seat: number, orderIdx: number) => {
-    if (seat === 0) return settings.humanAvatarId;
-    return (
-      settings.passAndPlayHumanAvatars[seat] ??
-      HUMAN_AVATAR_OPTIONS[orderIdx % HUMAN_AVATAR_OPTIONS.length].id
-    );
-  };
-
-  const cycleHumanAvatar = (seat: number, orderIdx: number) => {
-    triggerLightHaptic();
-    const currentId = getHumanAvatarForSeat(seat, orderIdx);
-    const idx = HUMAN_AVATAR_OPTIONS.findIndex((o) => o.id === currentId);
-    const nextId = HUMAN_AVATAR_OPTIONS[(idx + 1) % HUMAN_AVATAR_OPTIONS.length].id;
-    setPassAndPlayHumanAvatar(seat, nextId);
-  };
-
-  const humanCount = settings.players.filter((p) => humanSet.has(p.seat)).length;
-  const botCount = settings.rules.playerCount - humanCount;
-
-  let humanOrder = 0;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -147,7 +103,7 @@ export default function MultiplayerScreen() {
           <Text style={styles.backText}>← Lobby</Text>
         </Pressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
-          {isMobile ? 'Pass & Play' : 'Play Humans'}
+          Play Online
         </Text>
         <View style={{ width: 64 }} />
       </View>
@@ -162,7 +118,7 @@ export default function MultiplayerScreen() {
             <View style={styles.resumeBanner}>
               <View style={styles.resumeBannerInfo}>
                 <Text style={styles.resumeBannerKicker}>
-                  MATCH IN PROGRESS · {activeSummary.modeLabel.toUpperCase()}
+                  SOLO MATCH IN PROGRESS
                 </Text>
                 <Text style={styles.resumeBannerTitle}>
                   {activeSummary.handLabel} · {activeSummary.phaseLabel} · {activeSummary.scoreSummary}
@@ -171,7 +127,7 @@ export default function MultiplayerScreen() {
               <ChessButton
                 title="Resume →"
                 size="sm"
-                variant="primary"
+                variant="secondary"
                 onPress={() => {
                   triggerLightHaptic();
                   preloadCardSounds();
@@ -193,7 +149,7 @@ export default function MultiplayerScreen() {
               </View>
             </View>
             <Text style={styles.cardSub}>
-              Create a private table and text or share the invite link with friends. Empty seats can be filled with bots, and hands are strictly hidden on the server so no one can peek or cheat.
+              Create a private table and share the invite link with friends. Open seats fill with adaptive expert bots, and all hands remain strictly hidden on the server so no one can peek or cheat.
             </Text>
 
             {isAuthenticated ? (
@@ -209,6 +165,8 @@ export default function MultiplayerScreen() {
                           triggerLightHaptic();
                           setPlayerCount(cnt);
                         }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                         style={[styles.pillBtn, active && styles.pillBtnActive]}
                       >
                         <Text style={[styles.pillText, active && styles.pillTextActive]}>
@@ -226,6 +184,8 @@ export default function MultiplayerScreen() {
                           triggerLightHaptic();
                           setTurnTimer(sec);
                         }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                         style={[styles.pillBtn, active && styles.pillBtnActive]}
                       >
                         <Text style={[styles.pillText, active && styles.pillTextActive]}>
@@ -299,7 +259,7 @@ export default function MultiplayerScreen() {
             ) : (
               <ChessButton
                 title={authBusy ? 'Signing in…' : 'Sign in with Google to Play Online'}
-                subtitle="Protects seats & keeps card hands private · Bot play stays free"
+                subtitle="Protects seats, keeps hands private & saves adaptive bot profiles"
                 variant="primary"
                 size="lg"
                 disabled={authBusy}
@@ -340,126 +300,36 @@ export default function MultiplayerScreen() {
             )}
           </View>
 
-          {/* Local Pass & Play */}
+          {/* Adaptive Expert Online Bots Info Card */}
           <View style={styles.card}>
-            <Text style={styles.kicker}>LOCAL TABLE</Text>
-            <Text style={styles.cardTitle}>Pass & Play</Text>
+            <View style={styles.onlineTitleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.kicker}>SUPPER CLUB AI · SERVER-TRAINED</Text>
+                <Text style={styles.cardTitle}>Adaptive Expert Online Bots</Text>
+              </View>
+              <View style={styles.expertBadge}>
+                <Text style={styles.expertBadgeText}>2100–2200</Text>
+              </View>
+            </View>
             <Text style={styles.cardSub}>
-              Share one device with friends. A privacy screen hides cards between human turns, and bots fill any remaining seats.
+              Every empty seat or substitute in online tables uses our strongest expert AI with slight per-bot aggression variation. Each player’s tendencies—picking range, Mauerer passes, solo bids, cracks, schmears, and early trump leads—are saved securely on the server so online bots adapt specifically to every opponent they face.
             </Text>
 
-            <Text style={styles.subLabel}>Table Size</Text>
-            <View style={styles.chipRow}>
-              {([5, 3] as const).map((cnt) => {
-                const active = settings.rules.playerCount === cnt;
-                return (
-                  <Pressable
-                    key={cnt}
-                    onPress={() => {
-                      triggerLightHaptic();
-                      setPlayerCount(cnt);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    style={[styles.pillBtn, active && styles.pillBtnActive]}
-                  >
-                    <Text style={[styles.pillText, active && styles.pillTextActive]}>
-                      {cnt}-Player Table
+            <View style={styles.expertGrid}>
+              {EXPERT_ONLINE_BOTS.map((bot) => (
+                <View key={bot.id} style={styles.expertBotChip}>
+                  <PlayerAvatar avatarId={bot.avatarId} size={34} />
+                  <View style={{ minWidth: 0 }}>
+                    <Text style={styles.expertBotName} numberOfLines={1}>
+                      {bot.name}
                     </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Text style={styles.subLabel}>
-              Seat Lineup ({humanCount} Human{humanCount === 1 ? '' : 's'} · {botCount} Bot
-              {botCount === 1 ? '' : 's'})
-            </Text>
-
-            <View style={styles.seatList}>
-              {settings.players.map((p, idx) => {
-                const isHumanSeat = humanSet.has(p.seat);
-                const thisHumanOrder = isHumanSeat ? humanOrder++ : 0;
-                const avatarId = isHumanSeat
-                  ? getHumanAvatarForSeat(p.seat, thisHumanOrder)
-                  : getPlayerAvatarId(p);
-                const storedHumanName =
-                  p.seat === 0
-                    ? settings.passAndPlayHumanNames[0] ?? p.name
-                    : settings.passAndPlayHumanNames[p.seat] ?? `Player ${thisHumanOrder + 1}`;
-
-                return (
-                  <View key={p.seat} style={styles.seatRow}>
-                    <Pressable
-                      onPress={() =>
-                        isHumanSeat ? cycleHumanAvatar(p.seat, thisHumanOrder) : undefined
-                      }
-                      disabled={!isHumanSeat}
-                      accessibilityRole={isHumanSeat ? 'button' : undefined}
-                      accessibilityLabel={
-                        isHumanSeat ? `Cycle avatar for seat ${idx + 1}` : undefined
-                      }
-                    >
-                      <PlayerAvatar
-                        avatarId={avatarId}
-                        size={40}
-                        badge={isHumanSeat ? 'HUMAN' : 'BOT'}
-                      />
-                    </Pressable>
-
-                    <View style={styles.seatInfo}>
-                      {isHumanSeat ? (
-                        <TextInput
-                          value={storedHumanName}
-                          onChangeText={(txt) => setPassAndPlayHumanName(p.seat, txt)}
-                          maxLength={16}
-                          placeholder={`Player ${thisHumanOrder + 1}`}
-                          placeholderTextColor={THEME.textMuted}
-                          accessibilityLabel={`Name for human player in seat ${idx + 1}`}
-                          style={styles.nameInput}
-                        />
-                      ) : (
-                        <View>
-                          <Text style={styles.botName}>{p.name}</Text>
-                          <Text style={styles.botMeta}>Bot ({getPlayerRating(p)})</Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <Pressable
-                      onPress={() => toggleSeatType(p.seat)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Seat ${idx + 1}: ${isHumanSeat ? 'Human' : 'Bot'}. Tap to toggle`}
-                      style={[
-                        styles.roleToggle,
-                        isHumanSeat ? styles.roleHuman : styles.roleBot,
-                      ]}
-                    >
-                      <Text style={styles.roleToggleText}>
-                        {isHumanSeat ? 'Human ✓' : 'Bot ⇄'}
-                      </Text>
-                    </Pressable>
+                    <Text style={styles.expertBotMeta}>
+                      {bot.rating} · Risk {bot.personality.riskAppetite}
+                    </Text>
                   </View>
-                );
-              })}
+                </View>
+              ))}
             </View>
-
-            <ChessButton
-              title={activeMatch ? 'Start New Pass & Play' : 'Start Pass & Play'}
-              subtitle={`${pluralize(humanCount, 'Human')} · ${pluralize(botCount, 'Bot')} · Private Turn Handoff`}
-              variant="primary"
-              size="lg"
-              onPress={() => {
-                triggerLightHaptic();
-                if (activeMatch) {
-                  setConfirmStartNew(true);
-                  return;
-                }
-                preloadCardSounds();
-                router.push('/play?mode=pass-and-play');
-              }}
-              style={{ marginTop: 14 }}
-            />
           </View>
 
           <View style={styles.onlineNote}>
@@ -469,26 +339,6 @@ export default function MultiplayerScreen() {
           </View>
         </View>
       </ScrollView>
-
-      <AbandonMatchModal
-        visible={confirmStartNew && activeSummary !== null}
-        intent="start-new"
-        newMatchLabel="Pass & Play"
-        summary={activeSummary}
-        onCancel={() => setConfirmStartNew(false)}
-        onResumeSaved={() => {
-          if (!activeMatch) return;
-          setConfirmStartNew(false);
-          preloadCardSounds();
-          router.push(`/play?mode=${activeMatch.mode}&resume=1`);
-        }}
-        onConfirmAbandon={() => {
-          setConfirmStartNew(false);
-          clearActiveMatch();
-          preloadCardSounds();
-          router.push(`/play?mode=pass-and-play&fresh=1&nonce=${Date.now()}`);
-        }}
-      />
     </SafeAreaView>
   );
 }
@@ -596,64 +446,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '900',
   },
-  seatList: {
-    gap: 8,
-  },
-  seatRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-    borderRadius: 11,
-    padding: 9,
-  },
-  seatInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  nameInput: {
-    color: THEME.textPrimary,
-    fontSize: 14,
-    fontWeight: '800',
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderStrong,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  botName: {
-    color: THEME.textPrimary,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  botMeta: {
-    color: THEME.textMuted,
-    fontSize: 11.5,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  roleToggle: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  roleHuman: {
-    backgroundColor: 'rgba(129, 182, 76, 0.2)',
-    borderColor: THEME.chessGreen,
-  },
-  roleBot: {
-    backgroundColor: THEME.secondaryBtn,
-    borderColor: THEME.borderStrong,
-  },
-  roleToggleText: {
-    color: THEME.textPrimary,
-    fontSize: 12,
-    fontWeight: '800',
-  },
   onlineNote: {
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
@@ -689,6 +481,48 @@ const styles = StyleSheet.create({
     color: THEME.chessGreenLight,
     fontSize: 10,
     fontWeight: '900',
+  },
+  expertBadge: {
+    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    borderWidth: 1,
+    borderColor: THEME.gold,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  expertBadgeText: {
+    color: THEME.goldLight,
+    fontSize: 10,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  expertGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+  },
+  expertBotChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: THEME.bgInset,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  expertBotName: {
+    color: THEME.textPrimary,
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  expertBotMeta: {
+    color: THEME.goldLight,
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   myRoomsWrap: {
     marginTop: 6,

@@ -252,6 +252,15 @@ test('Firestore REST store handles profile CRUD, optimistic concurrency, hashed 
   now += 4000 * 1000;
   await store.getUser('nonexistent');
   assert.equal(mock.getMetadataTokenCalls(), 2);
+
+  // Player behavior persistence on Firestore adapter
+  const mem = { handsObserved: 4, passStrongCount: 2, mauerWinsAsPartner: 1 };
+  await store.putPlayerBehavior(rec1.profile.id, mem);
+  const loadedBehavior = await store.getPlayerBehavior(rec1.profile.id);
+  assert.equal(loadedBehavior.memory.handsObserved, 4);
+  assert.equal(loadedBehavior.memory.mauerWinsAsPartner, 1);
+  await store.deletePlayerBehavior(rec1.profile.id);
+  assert.equal(await store.getPlayerBehavior(rec1.profile.id), null);
 });
 
 test('memory and file stores satisfy the same async contract and isolate hashed sessions', async () => {
@@ -292,6 +301,15 @@ test('memory and file stores satisfy the same async contract and isolate hashed 
       assert.equal((await store.claimPlayId('pid-1', 'other')).conflict, true);
       await store.releasePlayId('pid-1', id);
       assert.equal((await store.claimPlayId('pid-1', 'other')).ok, true);
+
+      // Player behavior persistence contract
+      assert.equal(await store.getPlayerBehavior(id), null);
+      await store.putPlayerBehavior(id, { handsObserved: 7, picks: 3, thinPicks: 2 });
+      const beh = await store.getPlayerBehavior(id);
+      assert.equal(beh.memory.handsObserved, 7);
+      assert.equal(beh.memory.thinPicks, 2);
+      await store.deletePlayerBehavior(id);
+      assert.equal(await store.getPlayerBehavior(id), null);
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

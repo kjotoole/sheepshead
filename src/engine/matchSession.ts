@@ -11,7 +11,7 @@ import {
 
 export const ACTIVE_MATCH_SCHEMA_VERSION = 1 as const;
 
-export type ActiveMatchMode = 'solo-bots' | 'pass-and-play';
+export type ActiveMatchMode = 'solo-bots';
 
 export interface ActiveMatchSnapshot {
   version: typeof ACTIVE_MATCH_SCHEMA_VERSION;
@@ -19,7 +19,7 @@ export interface ActiveMatchSnapshot {
   mode: ActiveMatchMode;
   localSeats: number[];
   viewerSeat: number;
-  confirmedSeat: number | null;
+  confirmedSeat?: number | null;
   state: GameState;
   handReviewEntries: MoveReviewEntry[];
   lastMoveReview: MoveReviewEntry | null;
@@ -108,7 +108,7 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   if (!isPlainObject(raw)) return false;
   if (raw.version !== ACTIVE_MATCH_SCHEMA_VERSION) return false;
   if (typeof raw.matchId !== 'string' || !SAFE_MATCH_ID_RE.test(raw.matchId)) return false;
-  if (raw.mode !== 'solo-bots' && raw.mode !== 'pass-and-play') return false;
+  if (raw.mode !== 'solo-bots') return false;
   if (typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt) || raw.savedAt < 0) return false;
 
   if (!isPlainObject(raw.state)) return false;
@@ -308,7 +308,7 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   }
 
   if (!isValidSeatIndex(raw.viewerSeat, playerCount)) return false;
-  if (raw.confirmedSeat !== null && !isValidSeatIndex(raw.confirmedSeat, playerCount)) return false;
+  if (raw.confirmedSeat !== undefined && raw.confirmedSeat !== null && !isValidSeatIndex(raw.confirmedSeat, playerCount)) return false;
 
   if (!Array.isArray(raw.handReviewEntries) || raw.handReviewEntries.length > 50) return false;
   if (
@@ -377,11 +377,11 @@ export function hasMatchProgress(state: GameState): boolean {
  * Produces a concise, UI-ready summary of an active or paused match.
  */
 export function describeActiveMatch(snapshot: ActiveMatchSnapshot): ActiveMatchSummary {
-  const { state, mode, viewerSeat, localSeats } = snapshot;
+  const { state, mode, viewerSeat } = snapshot;
   const { rules } = state;
   const totalTricks = rules.playerCount === 5 ? 6 : 10;
 
-  const modeLabel = mode === 'pass-and-play' ? 'Pass & Play' : 'Solo vs. Bots';
+  const modeLabel = 'Solo vs. Bots';
   const rulesSummary = [
     `${rules.playerCount}-Player`,
     rules.playerCount === 5
@@ -422,23 +422,9 @@ export function describeActiveMatch(snapshot: ActiveMatchSnapshot): ActiveMatchS
       break;
   }
 
-  let scoreSummary: string;
-  if (mode === 'solo-bots') {
-    const safeViewer = viewerSeat >= 0 && viewerSeat < state.scores.length ? viewerSeat : 0;
-    const score = state.scores[safeViewer] ?? 0;
-    scoreSummary = `Your score: ${formatSignedScore(score)}`;
-  } else {
-    const humanSeats =
-      localSeats.length > 0
-        ? localSeats
-        : state.players.filter((p) => p.isHuman).map((p) => p.seat);
-    const parts = humanSeats.map((seat) => {
-      const name = state.players[seat]?.name ?? `Player ${seat + 1}`;
-      const score = state.scores[seat] ?? 0;
-      return `${name} ${formatSignedScore(score)}`;
-    });
-    scoreSummary = parts.length > 0 ? parts.join(' · ') : 'Table score: 0';
-  }
+  const safeViewer = viewerSeat >= 0 && viewerSeat < state.scores.length ? viewerSeat : 0;
+  const score = state.scores[safeViewer] ?? 0;
+  const scoreSummary = `Your score: ${formatSignedScore(score)}`;
 
   return {
     mode,
@@ -469,7 +455,7 @@ export function mergeLiveSettingsIntoMatch(params: {
   rules: HouseRules;
   coreRulesDiffer: boolean;
 } {
-  const { matchPlayers, matchRules, livePlayers, liveRules, mode, localSeats } = params;
+  const { matchPlayers, matchRules, livePlayers, liveRules } = params;
 
   const coreRulesDiffer =
     liveRules.playerCount !== matchRules.playerCount ||
@@ -487,7 +473,7 @@ export function mergeLiveSettingsIntoMatch(params: {
   };
 
   if (livePlayers.length !== matchPlayers.length) {
-    if (mode === 'solo-bots' && livePlayers[0]?.isHuman && matchPlayers[0]?.isHuman) {
+    if (livePlayers[0]?.isHuman && matchPlayers[0]?.isHuman) {
       const updated = matchPlayers.map((p, idx) =>
         idx === 0
           ? {
@@ -503,53 +489,20 @@ export function mergeLiveSettingsIntoMatch(params: {
     return { players: matchPlayers, rules, coreRulesDiffer };
   }
 
-  if (mode === 'solo-bots') {
-    const players = matchPlayers.map((matchPlayer, idx) => {
-      const livePlayer = livePlayers[idx];
-      if (!livePlayer) return matchPlayer;
-      if (matchPlayer.isHuman) {
-        return livePlayer.isHuman
-          ? {
-              ...matchPlayer,
-              name: livePlayer.name,
-              avatarId: livePlayer.avatarId,
-              rating: livePlayer.rating,
-            }
-          : matchPlayer;
-      }
-      return !livePlayer.isHuman ? { ...livePlayer, seat: matchPlayer.seat } : matchPlayer;
-    });
-    return { players, rules, coreRulesDiffer };
-  }
-
-  const localSeatSet = new Set(localSeats);
   const players = matchPlayers.map((matchPlayer, idx) => {
     const livePlayer = livePlayers[idx];
-    const isLocalHuman = localSeatSet.has(matchPlayer.seat) || matchPlayer.isHuman;
-    if (isLocalHuman) {
-      if (livePlayer?.isHuman) {
-        return {
-          ...matchPlayer,
-          name: livePlayer.name,
-          avatarId: livePlayer.avatarId,
-          rating: livePlayer.rating,
-          isHuman: true,
-          seatType: 'local-human' as const,
-        };
-      }
-      return matchPlayer;
+    if (!livePlayer) return matchPlayer;
+    if (matchPlayer.isHuman) {
+      return livePlayer.isHuman
+        ? {
+            ...matchPlayer,
+            name: livePlayer.name,
+            avatarId: livePlayer.avatarId,
+            rating: livePlayer.rating,
+          }
+        : matchPlayer;
     }
-
-    if (livePlayer && !livePlayer.isHuman) {
-      return {
-        ...livePlayer,
-        seat: matchPlayer.seat,
-        isHuman: false,
-        seatType: 'bot' as const,
-      };
-    }
-    return matchPlayer;
+    return !livePlayer.isHuman ? { ...livePlayer, seat: matchPlayer.seat } : matchPlayer;
   });
-
   return { players, rules, coreRulesDiffer };
 }

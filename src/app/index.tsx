@@ -318,22 +318,35 @@ export default function HomeScreen() {
                 </View>
               </View>
 
-              <ChessButton
-                title={activeMatch ? 'New Solo Match' : 'Play vs. Bots'}
-                subtitle={ruleSummary}
-                variant="primary"
-                size="lg"
-                onPress={() => {
-                  triggerLightHaptic();
-                  if (activeMatch) {
-                    setAbandonIntent('start-new');
-                    return;
-                  }
-                  preloadCardSounds();
-                  router.push('/play?mode=solo-bots');
-                }}
-                style={isWide ? { minWidth: 260 } : { width: '100%' }}
-              />
+              <View style={[styles.heroCtaGroup, isWide && styles.heroCtaGroupWide]}>
+                <ChessButton
+                  title="Play Online"
+                  subtitle="Private Tables · Adaptive Expert Bots"
+                  variant="primary"
+                  size="lg"
+                  onPress={() => {
+                    triggerLightHaptic();
+                    router.push('/multiplayer');
+                  }}
+                  style={isWide ? { minWidth: 230 } : { width: '100%' }}
+                />
+                <ChessButton
+                  title={activeMatch ? 'New Solo Match' : 'Play vs. Bots'}
+                  subtitle={ruleSummary}
+                  variant="secondary"
+                  size="lg"
+                  onPress={() => {
+                    triggerLightHaptic();
+                    if (activeMatch) {
+                      setAbandonIntent('start-new');
+                      return;
+                    }
+                    preloadCardSounds();
+                    router.push('/play?mode=solo-bots');
+                  }}
+                  style={isWide ? { minWidth: 220 } : { width: '100%' }}
+                />
+              </View>
             </View>
           </View>
 
@@ -452,21 +465,21 @@ export default function HomeScreen() {
                 router.push('/multiplayer');
               }}
               accessibilityRole="button"
-              accessibilityLabel="Play Humans: Online Invite Tables and Local Pass and Play"
-              style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
+              accessibilityLabel="Online Tables: Invite friends by link with server-verified deals and adaptive expert bots"
+              style={({ pressed }) => [styles.navCard, styles.onlineNavCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
                 <View style={styles.navIconGroup}>
                   <PlayerAvatar avatarId="human-classic" size={30} />
-                  <PlayerAvatar avatarId="human-cap" size={30} />
+                  <PlayerAvatar avatarId="bot-liesl" size={30} />
                 </View>
                 <View style={[styles.progressBadge, styles.badgeGreen]}>
-                  <Text style={styles.badgeGreenText}>Online & Local</Text>
+                  <Text style={styles.badgeGreenText}>Live · Expert Bots</Text>
                 </View>
               </View>
-              <Text style={styles.navTitle}>Play Humans</Text>
+              <Text style={styles.navTitle}>Online Tables</Text>
               <Text style={styles.navDesc}>
-                Invite friends online by link with anti-cheat server deals, or share one device with Pass & Play.
+                Create a private invite-link table with anti-cheat server deals and adaptive expert bots trained to your style.
               </Text>
             </Pressable>
 
@@ -716,6 +729,15 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 220,
   },
+  heroCtaGroup: {
+    width: '100%',
+    gap: 10,
+  },
+  heroCtaGroupWide: {
+    width: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   lineupKicker: {
     color: THEME.textMuted,
     fontSize: 10.5,
@@ -791,6 +813,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 15,
     minHeight: 146,
+  },
+  onlineNavCard: {
+    borderColor: THEME.chessGreen,
   },
   navCardTop: {
     flexDirection: 'row',

@@ -44,7 +44,7 @@ export interface TableLayoutMetrics {
 }
 
 /**
- * Pure cross-platform table layout calculator shared by PlayTable (bot / pass & play)
+ * Pure cross-platform table layout calculator shared by PlayTable (solo vs. bots)
  * and OnlineTableView (online multiplayer) so both modes render identical card sizing,
  * 2-row trick geometry, and zero-shift felt heights.
  */

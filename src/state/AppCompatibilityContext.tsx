@@ -160,7 +160,7 @@ export function AppCompatibilityProvider({ children }: { children: React.ReactNo
         setUpdateRecommended(compat.updateRecommended);
       }
     } catch {
-      // Fail open when offline so Solo vs. Bots and Pass & Play are never blocked
+      // Fail open when offline so Solo vs. Bots is never blocked
       setServerStatus('offline');
     } finally {
       setIsCheckingVersion(false);

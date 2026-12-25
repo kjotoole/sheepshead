@@ -40,9 +40,6 @@ export interface ValidatedSettings {
   showBotBanter: boolean;
   humanRating: number;
   humanAvatarId: AvatarId;
-  passAndPlayHumanSeats: number[];
-  passAndPlayHumanNames: Record<number, string>;
-  passAndPlayHumanAvatars: Record<number, AvatarId>;
   showTrumpBadges: boolean;
   showPointBadges: boolean;
   soundEnabled: boolean;
@@ -228,34 +225,6 @@ export function sanitizePlayerConfig(
   };
 }
 
-function sanitizeHumanNamesMap(raw: unknown, playerCount: PlayerCount): Record<number, string> {
-  const out: Record<number, string> = {};
-  if (!isPlainObject(raw)) return out;
-  for (const key of Object.keys(raw)) {
-    if (FORBIDDEN_KEYS.has(key)) continue;
-    const seat = Number(key);
-    if (!Number.isInteger(seat) || seat < 0 || seat >= playerCount) continue;
-    const val = sanitizePlayerName(raw[key], '');
-    if (val) out[seat] = val;
-  }
-  return out;
-}
-
-function sanitizeHumanAvatarsMap(raw: unknown, playerCount: PlayerCount): Record<number, AvatarId> {
-  const out: Record<number, AvatarId> = {};
-  if (!isPlainObject(raw)) return out;
-  for (const key of Object.keys(raw)) {
-    if (FORBIDDEN_KEYS.has(key)) continue;
-    const seat = Number(key);
-    if (!Number.isInteger(seat) || seat < 0 || seat >= playerCount) continue;
-    const val = raw[key];
-    if (typeof val === 'string' && VALID_HUMAN_AVATAR_IDS.has(val as AvatarId)) {
-      out[seat] = val as AvatarId;
-    }
-  }
-  return out;
-}
-
 /**
  * Strictly validates and sanitizes a persisted settings payload loaded from storage.
  * Rejects prototype-pollution keys, invalid enums, out-of-range numbers, and malformed player records.
@@ -303,15 +272,6 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
       ? (raw.animationSpeed as AnimationSpeed)
       : 'normal';
 
-  const rawPassSeats = Array.isArray(raw.passAndPlayHumanSeats)
-    ? raw.passAndPlayHumanSeats.filter(
-        (s): s is number =>
-          typeof s === 'number' && Number.isInteger(s) && s >= 0 && s < expectedCount,
-      )
-    : [];
-  const uniquePassSeats = Array.from(new Set(rawPassSeats)).sort((a, b) => a - b);
-  const passAndPlayHumanSeats = uniquePassSeats.length >= 2 ? uniquePassSeats : [0, 1];
-
   const completedLessons = Array.isArray(raw.completedLessons)
     ? Array.from(
         new Set(
@@ -351,9 +311,6 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     showBotBanter: typeof raw.showBotBanter === 'boolean' ? raw.showBotBanter : true,
     humanRating,
     humanAvatarId,
-    passAndPlayHumanSeats,
-    passAndPlayHumanNames: sanitizeHumanNamesMap(raw.passAndPlayHumanNames, expectedCount),
-    passAndPlayHumanAvatars: sanitizeHumanAvatarsMap(raw.passAndPlayHumanAvatars, expectedCount),
     showTrumpBadges: typeof raw.showTrumpBadges === 'boolean' ? raw.showTrumpBadges : true,
     showPointBadges: typeof raw.showPointBadges === 'boolean' ? raw.showPointBadges : true,
     soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : true,

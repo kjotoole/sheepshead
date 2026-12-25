@@ -14,7 +14,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 
 Keep this file lean; consult these focused docs when working in an area:
 
-- `docs/architecture.md` — Layering, `GamePhase` state machine, `GameAction` reducer, `LocalMatchTransport` / Pass & Play handoffs, and `play.tsx` timer / Auto-Sim rules.
+- `docs/architecture.md` — Layering, `GamePhase` state machine, `GameAction` reducer, `LocalMatchTransport`, and `play.tsx` timer / Auto-Sim rules.
 - `docs/engine-and-rules.md` — `src/engine/` module guide, 32-card & Called-Ace/J♦ invariants, zero-sum scoring, and unit test setup.
 - `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, responsive breakpoints, and mobile-first table/zero-shift guidelines.
 - `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, troubleshooting, phone PWA testing).
@@ -102,6 +102,6 @@ Docs: https://docs.expo.dev/eas/index.md
 Whenever code changes impact project structure, workflows, or invariants, update `AGENTS.md` and/or the matching `docs/*.md` file in the same change:
 
 - **Update `AGENTS.md`** if you add/remove top-level folders, routes (`src/app/`), `package.json` scripts, build/test tooling, or upgrade the `expo` major version. Keep `AGENTS.md` concise—link out to `docs/` instead of duplicating details here.
-- **Update `docs/architecture.md`** if you change `GamePhase` transitions, `GameAction` types, `MatchTransport` capabilities/handoffs, or `play.tsx` turn/timer/Auto-Sim behavior.
+- **Update `docs/architecture.md`** if you change `GamePhase` transitions, `GameAction` types, `MatchTransport` capabilities, or `play.tsx` turn/timer/Auto-Sim behavior.
 - **Update `docs/engine-and-rules.md`** if you add/rename `src/engine/` modules, house rules, scoring logic, or test/simulation setup.
 - **Update `docs/ui-and-settings.md`** if you change routes/query params, `PersistedSettings` fields, shared components, deck styles, or sound/theme assets.

@@ -4,6 +4,7 @@ test.describe('Lobby, navigation & API health', () => {
   test('lobby renders cleanly with quick controls @smoke', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByText('The Sheepshead Fold')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Play Online/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Table size:/i })).toBeVisible();
     await expect(page.getByRole('switch', { name: /Sound/i })).toBeVisible();
@@ -78,8 +79,10 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByText(/Guest/i).first()).toBeVisible();
 
     await page.goto('/multiplayer');
-    await expect(page.getByText(/Pass & Play/i).first()).toBeVisible();
-    await expect(page.getByText(/Online|Invite/i).first()).toBeVisible();
+    await expect(page.getByText(/Play Online/i).first()).toBeVisible();
+    await expect(page.getByText(/Private Online Table/i).first()).toBeVisible();
+    await expect(page.getByText(/Adaptive Expert Online Bots/i).first()).toBeVisible();
+    await expect(page.getByText(/Pass & Play/i)).toHaveCount(0);
 
     await page.goto('/join');
     await expect(page.getByText(/INVITE UNAVAILABLE|missing a valid room code/i).first()).toBeVisible();

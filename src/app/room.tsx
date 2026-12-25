@@ -255,7 +255,7 @@ export default function OnlineRoomLobbyScreen() {
               <Text style={styles.kickerWarn}>TABLE UNAVAILABLE</Text>
               <Text style={styles.title}>{derivedError || 'Room not found'}</Text>
               <ChessButton
-                title="Back to Play Humans"
+                title="Back to Play Online"
                 variant="primary"
                 size="md"
                 onPress={() => router.replace('/multiplayer')}
@@ -331,7 +331,7 @@ export default function OnlineRoomLobbyScreen() {
               <View style={styles.card}>
                 <Text style={styles.kicker}>
                   SEATS · {humanCount}/{room.rules.playerCount} HUMANS
-                  {openSeats > 0 ? ` (${openSeats} will fill with bots)` : ''}
+                  {openSeats > 0 ? ` (${openSeats} will fill with expert adaptive bots)` : ''}
                 </Text>
 
                 <View style={styles.seatsList}>
@@ -353,7 +353,7 @@ export default function OnlineRoomLobbyScreen() {
                       />
                       <View style={styles.seatInfo}>
                         <Text style={styles.seatName}>
-                          {seat.occupied ? seat.displayName : 'Open Seat (or Bot)'}
+                          {seat.occupied ? seat.displayName : 'Open Seat (Expert Bot)'}
                           {seat.isYou ? ' (You)' : ''}
                         </Text>
                         <Text style={styles.seatMeta}>
@@ -400,7 +400,7 @@ export default function OnlineRoomLobbyScreen() {
                         busy
                           ? 'Starting…'
                           : openSeats > 0
-                            ? `Start Game (${humanCount} Human${humanCount === 1 ? '' : 's'} + ${openSeats} Bot${openSeats === 1 ? '' : 's'})`
+                            ? `Start Game (${humanCount} Human${humanCount === 1 ? '' : 's'} + ${openSeats} Expert Bot${openSeats === 1 ? '' : 's'})`
                             : 'Start Game →'
                       }
                       subtitle="Server-verified shuffles · Zero hidden-card leaks"

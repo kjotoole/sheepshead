@@ -57,9 +57,6 @@ export interface PersistedSettings {
   showBotBanter: boolean;
   humanRating: number;
   humanAvatarId: AvatarId;
-  passAndPlayHumanSeats: number[];
-  passAndPlayHumanNames: Record<number, string>;
-  passAndPlayHumanAvatars: Record<number, AvatarId>;
   showTrumpBadges: boolean;
   showPointBadges: boolean;
   soundEnabled: boolean;
@@ -91,9 +88,6 @@ function createInitialSettings(): PersistedSettings {
     showBotBanter: true,
     humanRating: 1200,
     humanAvatarId: 'human-classic',
-    passAndPlayHumanSeats: [0, 1],
-    passAndPlayHumanNames: {},
-    passAndPlayHumanAvatars: {},
     showTrumpBadges: true,
     showPointBadges: true,
     soundEnabled: true,
@@ -128,9 +122,6 @@ interface GameSettingsContextValue {
     after: number;
     delta: number;
   };
-  setPassAndPlayHumanSeats: (seats: number[]) => void;
-  setPassAndPlayHumanName: (seat: number, name: string) => void;
-  setPassAndPlayHumanAvatar: (seat: number, avatarId: AvatarId) => void;
   setShowTrumpBadges: (val: boolean) => void;
   setShowPointBadges: (val: boolean) => void;
   toggleSound: () => void;
@@ -186,29 +177,10 @@ function applyPlayerCountChange(prev: PersistedSettings, count: PlayerCount): Pe
     prev.players[idx] ? { ...prev.players[idx], seat: idx } : def,
   );
   const players = syncHumanMetadata(merged, prev.humanRating, prev.humanAvatarId);
-  const filteredSeats = prev.passAndPlayHumanSeats.filter((s) => s < count);
-  const passAndPlayHumanSeats = filteredSeats.length >= 2 ? filteredSeats : [0, 1];
-  const passAndPlayHumanNames: Record<number, string> = {};
-  for (const [k, v] of Object.entries(prev.passAndPlayHumanNames)) {
-    const seat = Number(k);
-    if (Number.isInteger(seat) && seat >= 0 && seat < count) {
-      passAndPlayHumanNames[seat] = v;
-    }
-  }
-  const passAndPlayHumanAvatars: Record<number, AvatarId> = {};
-  for (const [k, v] of Object.entries(prev.passAndPlayHumanAvatars)) {
-    const seat = Number(k);
-    if (Number.isInteger(seat) && seat >= 0 && seat < count) {
-      passAndPlayHumanAvatars[seat] = v;
-    }
-  }
   return {
     ...prev,
     rules: { ...prev.rules, playerCount: count },
     players,
-    passAndPlayHumanSeats,
-    passAndPlayHumanNames,
-    passAndPlayHumanAvatars,
   };
 }
 
@@ -492,62 +464,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
-  const setPassAndPlayHumanSeats = useCallback(
-    (seats: number[]) =>
-      persist((prev) => {
-        const clean = Array.from(
-          new Set(seats.filter((s) => Number.isInteger(s) && s >= 0 && s < prev.rules.playerCount)),
-        ).sort((a, b) => a - b);
-        return {
-          ...prev,
-          passAndPlayHumanSeats: clean.length >= 1 ? clean : [0],
-        };
-      }),
-    [persist],
-  );
-
-  const setPassAndPlayHumanName = useCallback(
-    (seat: number, name: string) =>
-      persist((prev) => {
-        if (!Number.isInteger(seat) || seat < 0 || seat >= prev.rules.playerCount) return prev;
-        const clean = sanitizePlayerNameInput(name);
-        if (seat === 0) {
-          return {
-            ...prev,
-            players: prev.players.map((p) => (p.seat === 0 ? { ...p, name: clean } : p)),
-            passAndPlayHumanNames: { ...prev.passAndPlayHumanNames, 0: clean },
-          };
-        }
-        return {
-          ...prev,
-          passAndPlayHumanNames: { ...prev.passAndPlayHumanNames, [seat]: clean },
-        };
-      }),
-    [persist],
-  );
-
-  const setPassAndPlayHumanAvatar = useCallback(
-    (seat: number, avatarId: AvatarId) => {
-      if (!VALID_HUMAN_AVATAR_IDS.has(avatarId)) return;
-      persist((prev) => {
-        if (!Number.isInteger(seat) || seat < 0 || seat >= prev.rules.playerCount) return prev;
-        if (seat === 0) {
-          return {
-            ...prev,
-            humanAvatarId: avatarId,
-            players: syncHumanMetadata(prev.players, prev.humanRating, avatarId),
-            passAndPlayHumanAvatars: { ...prev.passAndPlayHumanAvatars, 0: avatarId },
-          };
-        }
-        return {
-          ...prev,
-          passAndPlayHumanAvatars: { ...prev.passAndPlayHumanAvatars, [seat]: avatarId },
-        };
-      });
-    },
-    [persist],
-  );
-
   const setShowTrumpBadges = useCallback(
     (showTrumpBadges: boolean) => persist((prev) => ({ ...prev, showTrumpBadges })),
     [persist],
@@ -709,9 +625,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       persist((prev) => ({
         ...prev,
         players: prev.players.map((p) => (p.seat === seat ? { ...p, name: clean } : p)),
-        ...(seat === 0
-          ? { passAndPlayHumanNames: { ...prev.passAndPlayHumanNames, 0: clean } }
-          : {}),
       }));
     },
     [persist],
@@ -770,9 +683,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setHumanAvatarId,
       assignBotToSeat,
       recordHumanHandResult,
-      setPassAndPlayHumanSeats,
-      setPassAndPlayHumanName,
-      setPassAndPlayHumanAvatar,
       setShowTrumpBadges,
       setShowPointBadges,
       toggleSound,
@@ -810,9 +720,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setHumanAvatarId,
       assignBotToSeat,
       recordHumanHandResult,
-      setPassAndPlayHumanSeats,
-      setPassAndPlayHumanName,
-      setPassAndPlayHumanAvatar,
       setShowTrumpBadges,
       setShowPointBadges,
       toggleSound,

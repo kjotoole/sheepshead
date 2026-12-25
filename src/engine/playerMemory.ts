@@ -515,6 +515,129 @@ export function adaptPersonalityToPlayer(
   };
 }
 
+function clampExpertTrait(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(v)));
+}
+
+/**
+ * Adapts an online expert bot's personality dynamically for the current decision and
+ * phase based on each human player's server-saved behavioral profile (`PlayerStyleMemory`).
+ * Always keeps `difficulty: 'hard'` and clamps traits within expert-safe bounds.
+ */
+export function adaptOnlineBotPersonality(
+  base: AIPersonality,
+  state: GameState,
+  botSeat: number,
+  humanMemoriesBySeat: Readonly<Record<number, PlayerStyleMemory | undefined>>,
+): AIPersonality {
+  const expertBase: AIPersonality = { ...base, difficulty: 'hard' };
+  const playerCount = state.rules.playerCount;
+  const phase = state.phase;
+
+  // Gather human seats that actually have recorded behavioral history
+  const observedSeats: { seat: number; memory: PlayerStyleMemory }[] = [];
+  for (let s = 0; s < playerCount; s++) {
+    const p = state.players[s];
+    if (!p || !p.isHuman) continue;
+    const mem = humanMemoriesBySeat[s];
+    if (mem && mem.handsObserved > 0) {
+      observedSeats.push({ seat: s, memory: mem });
+    }
+  }
+  if (observedSeats.length === 0) return expertBase;
+
+  // Determine phase- and role-aware target weights for each observed human seat
+  const getSeatWeight = (seat: number): number => {
+    if (phase === 'cracking') {
+      if (state.pickerSeat !== null && state.pickerSeat === seat) {
+        return 1.0;
+      }
+      // If the picker is an observed human, crack decisions focus strictly on that picker
+      if (
+        state.pickerSeat !== null &&
+        observedSeats.some((o) => o.seat === state.pickerSeat)
+      ) {
+        return 0;
+      }
+      return 1.0;
+    }
+
+    if (phase === 'picking') {
+      if (state.passedSeats.includes(seat)) return 1.6;
+      const actsAfter =
+        ((seat - state.dealerSeat - 1 + playerCount) % playerCount) >
+        ((botSeat - state.dealerSeat - 1 + playerCount) % playerCount);
+      return actsAfter ? 1.2 : 0.8;
+    }
+
+    if (phase === 'burying' || phase === 'calling') {
+      return state.passedSeats.includes(seat) ? 1.4 : 1.0;
+    }
+
+    // playing / trick-over / hand-over
+    if (state.isLeaster) return 1.0;
+    const botIsPickerSide =
+      botSeat === state.pickerSeat ||
+      (!state.goingAlone && botSeat === state.partnerSeat);
+    const seatIsPicker = seat === state.pickerSeat;
+    const seatIsRevealedPartner =
+      !state.goingAlone && state.partnerRevealed && seat === state.partnerSeat;
+    const seatIsKnownPickerSide = seatIsPicker || seatIsRevealedPartner;
+
+    if (botIsPickerSide) {
+      // Weight human defenders much higher than a human co-ally
+      return seatIsKnownPickerSide ? 0.3 : 1.5;
+    }
+    // Bot is a defender: weight human picker / revealed partner highest
+    return seatIsKnownPickerSide ? 1.8 : 0.4;
+  };
+
+  let totalWeight = 0;
+  let wRisk = 0;
+  let wAlone = 0;
+  let wSchmear = 0;
+  let wTrump = 0;
+
+  for (const { seat, memory } of observedSeats) {
+    const weight = getSeatWeight(seat);
+    if (weight <= 0) continue;
+
+    const { archetypes, deltas } = analyzePlayerStyle(memory);
+    const hasImmediateMauer =
+      memory.mauerWinsAsPartner >= 1 || memory.passStrongCount >= 2;
+    const hasMauerArchetype = archetypes.some((a) => a.id === 'mauerer');
+    const confidence =
+      hasImmediateMauer && hasMauerArchetype
+        ? 1.0
+        : Math.min(1.0, memory.handsObserved / 5);
+
+    const effectiveWeight = weight * confidence;
+    if (effectiveWeight <= 0) continue;
+
+    totalWeight += effectiveWeight;
+    wRisk += deltas.riskAppetite * effectiveWeight;
+    wAlone += deltas.goAloneTendency * effectiveWeight;
+    wSchmear += deltas.schmearAggression * effectiveWeight;
+    wTrump += deltas.trumpAggression * effectiveWeight;
+  }
+
+  if (totalWeight <= 0) return expertBase;
+
+  const avgRisk = wRisk / totalWeight;
+  const avgAlone = wAlone / totalWeight;
+  const avgSchmear = wSchmear / totalWeight;
+  const avgTrump = wTrump / totalWeight;
+
+  return {
+    ...expertBase,
+    difficulty: 'hard',
+    riskAppetite: clampExpertTrait(expertBase.riskAppetite + avgRisk, 28, 86),
+    goAloneTendency: clampExpertTrait(expertBase.goAloneTendency + avgAlone, 18, 82),
+    schmearAggression: clampExpertTrait(expertBase.schmearAggression + avgSchmear, 35, 86),
+    trumpAggression: clampExpertTrait(expertBase.trumpAggression + avgTrump, 38, 88),
+  };
+}
+
 /**
  * Strict runtime sanitizer for persisted PlayerStyleMemory loaded from AsyncStorage.
  */

@@ -11,7 +11,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
 import { CoachPanel } from '../components/game/AdviceBanner';
 import {
@@ -33,7 +32,6 @@ import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
 import { SoloPickConfirmModal } from '../components/game/SoloPickConfirmModal';
 import { FeltPhasePrompt, TableActionDock } from '../components/game/TablePhaseControls';
 import { TrickCardsGrid } from '../components/game/TrickCardsGrid';
-import { ChessButton } from '../components/ui/ChessButton';
 import { SuitText } from '../components/ui/SuitText';
 import { getStrategicAdvice } from '../engine/advisor';
 import {
@@ -49,7 +47,6 @@ import {
   BotBanterEvent,
   getBotBanterLine,
   getBotById,
-  getPlayerAvatarId,
   getPlayerRating,
 } from '../engine/bots';
 import {
@@ -72,11 +69,10 @@ import {
 import { countPoints, getCard } from '../engine/cards';
 import {
   formatSubjectVerb,
-  isSecondPerson,
   objectName,
 } from '../engine/grammar';
 import { evaluateHumanDecision, summarizeHandReview } from '../engine/coachReview';
-import { createPassAndPlayPlayers, LocalMatchTransport } from '../engine/matchController';
+import { LocalMatchTransport } from '../engine/matchController';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
   ActiveMatchMode,
@@ -147,8 +143,7 @@ function resolveSession(params: {
   freshParam?: string;
 }): ResolvedSession {
   const { activeMatch, createMatchId, modeParam, resumeParam, freshParam } = params;
-  const requestedMode: ActiveMatchMode =
-    modeParam === 'pass-and-play' ? 'pass-and-play' : 'solo-bots';
+  const requestedMode: ActiveMatchMode = 'solo-bots';
 
   if (freshParam === '1') {
     return {
@@ -304,34 +299,15 @@ function PlayTable({
   }, []);
 
   const activePlayers = useMemo(() => {
-    if (mode === 'pass-and-play') {
-      return disambiguatePlayers(
-        createPassAndPlayPlayers(
-          settings.players,
-          settings.passAndPlayHumanSeats,
-          settings.passAndPlayHumanNames,
-          settings.passAndPlayHumanAvatars,
-        ),
-      );
-    }
     return disambiguatePlayers(settings.players);
-  }, [
-    mode,
-    settings.players,
-    settings.passAndPlayHumanSeats,
-    settings.passAndPlayHumanNames,
-    settings.passAndPlayHumanAvatars,
-  ]);
+  }, [settings.players]);
 
   const localSeats = useMemo(() => {
     if (initialSnapshot) {
       return initialSnapshot.localSeats;
     }
-    if (mode === 'pass-and-play') {
-      return settings.passAndPlayHumanSeats.filter((s) => s < settings.rules.playerCount);
-    }
     return [0];
-  }, [initialSnapshot, mode, settings.passAndPlayHumanSeats, settings.rules.playerCount]);
+  }, [initialSnapshot]);
 
   const [transport] = useState(
     () =>
@@ -347,15 +323,12 @@ function PlayTable({
           ? {
               state: initialSnapshot.state,
               viewerSeat: initialSnapshot.viewerSeat,
-              confirmedSeat: initialSnapshot.confirmedSeat,
-              requireHandoffOnRestore: true,
             }
           : undefined,
       ),
   );
 
   const [state, setState] = useState<GameState>(() => transport.getState());
-  const [handoffTick, setHandoffTick] = useState(0);
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingSoloBuryIds, setPendingSoloBuryIds] = useState<[CardId, CardId] | null>(null);
   const [pendingPickConfirm, setPendingPickConfirm] = useState(false);
@@ -413,7 +386,6 @@ function PlayTable({
   const handStyleObsRef = useRef<HandStyleObservation>(createEmptyHandObservation(0));
   const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
   const hintRequested = hintTurnKey === currentTurnKey;
-  const pendingHandoffSeat = transport.getPendingHandoffSeat();
   const viewerSeat = transport.getViewerSeat();
   const lastCompletedTrick =
     state.completedTricks.length > 0
@@ -422,14 +394,12 @@ function PlayTable({
   const lastTrickModalVisible =
     showLastTrickModal &&
     lastCompletedTrick !== null &&
-    state.phase !== 'hand-over' &&
-    pendingHandoffSeat === null;
+    state.phase !== 'hand-over';
 
   // Subscribe to MatchTransport state stream
   useEffect(() => {
     const unsub = transport.subscribe((next) => {
       setState(next);
-      setHandoffTick((t) => t + 1);
     });
     return () => {
       unsub();
@@ -458,7 +428,6 @@ function PlayTable({
       mode,
       localSeats,
       viewerSeat: transport.getViewerSeat(),
-      confirmedSeat: transport.getConfirmedSeat(),
       state: transport.getState(),
       handReviewEntries,
       lastMoveReview,
@@ -475,7 +444,6 @@ function PlayTable({
       mode,
       localSeats,
       viewerSeat,
-      confirmedSeat: transport.getConfirmedSeat(),
       state,
       handReviewEntries,
       lastMoveReview,
@@ -483,20 +451,16 @@ function PlayTable({
       ratingChange,
       savedAt: 0,
     }),
-    // handoffTick ensures snapshot updates when confirmHandoff(seat) changes confirmedSeat
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       matchId,
       mode,
       localSeats,
       viewerSeat,
-      handoffTick,
       state,
       handReviewEntries,
       lastMoveReview,
       suspectsState,
       ratingChange,
-      transport,
     ],
   );
 
@@ -867,7 +831,6 @@ function PlayTable({
 
   const isHumanTurn =
     view.isViewerTurn &&
-    pendingHandoffSeat === null &&
     Boolean(state.players[viewerSeat]?.isHuman);
 
   const prePickGoAloneWarning = useMemo(() => {
@@ -945,14 +908,14 @@ function PlayTable({
   );
 
   const activeRuleReminderId = useMemo(() => {
-    if (autoPlay || pendingHandoffSeat !== null) return null;
+    if (autoPlay) return null;
     return resolveActiveRuleReminder({
       state,
       viewerSeat,
       disabledReminders: disabledReminderSet,
       dismissedForHand: dismissedReminderKeySet,
     });
-  }, [autoPlay, pendingHandoffSeat, state, viewerSeat, disabledReminderSet, dismissedReminderKeySet]);
+  }, [autoPlay, state, viewerSeat, disabledReminderSet, dismissedReminderKeySet]);
 
   const shouldPromptRuleReminder = activeRuleReminderId !== null;
 
@@ -994,8 +957,7 @@ function PlayTable({
     showRulesModal ||
     soloPickModalVisible ||
     soloBuryModalVisible ||
-    ruleReminderModalVisible ||
-    pendingHandoffSeat !== null;
+    ruleReminderModalVisible;
 
   // Auto-clear bot banter bubble after reading-time-adjusted duration (paused while hovering/expanded)
   useEffect(() => {
@@ -1183,12 +1145,10 @@ function PlayTable({
     }
     return new Set(suspectsState.byViewer[viewerSeat] ?? []);
   }, [suspectsState, state.handNumber, state.partnerRevealed, viewerSeat]);
-  const suspectMarkingEnabled =
-    pendingHandoffSeat === null && canUsePartnerSuspects(state, viewerSeat);
+  const suspectMarkingEnabled = canUsePartnerSuspects(state, viewerSeat);
 
   const handleTogglePartnerSuspect = useCallback(
     (targetSeat: number) => {
-      if (pendingHandoffSeat !== null) return;
       if (!canMarkSeatAsSuspect(state, viewerSeat, targetSeat)) return;
       triggerLightHaptic();
       playSound('select', { pitchJitter: 0.08, volumeScale: 0.55 });
@@ -1202,7 +1162,7 @@ function PlayTable({
         };
       });
     },
-    [pendingHandoffSeat, state, viewerSeat],
+    [state, viewerSeat],
   );
 
   const callOptions = useMemo(() => {
@@ -1670,16 +1630,6 @@ function PlayTable({
         return;
       }
 
-      if (pendingHandoffSeat !== null) {
-        if (e.key === ' ' || e.key === 'Enter') {
-          e.preventDefault();
-          triggerMediumHaptic();
-          playSound('select', { pitchJitter: 0.05 });
-          transport.confirmHandoff(pendingHandoffSeat);
-        }
-        return;
-      }
-
       const key = e.key.toLowerCase();
       if (key === 'm') {
         const turningOn = !settings.soundEnabled;
@@ -1744,8 +1694,7 @@ function PlayTable({
     soloBuryModalVisible,
     ruleReminderModalVisible,
     showLeaveModal,
-    pendingHandoffSeat,
-    transport,
+    transport.capabilities.supportsCoachLive,
     settings.soundEnabled,
     settings.coachMode,
     toggleSound,
@@ -1842,10 +1791,10 @@ function PlayTable({
   const contractStatus = useMemo(
     () =>
       formatContractStatus(state, {
-        modeTag: mode === 'pass-and-play' ? 'PASS & PLAY · ' : '',
+        modeTag: '',
         autoPlay,
       }),
-    [state, autoPlay, mode],
+    [state, autoPlay],
   );
 
   const compactContractStatus = useMemo(
@@ -1855,7 +1804,6 @@ function PlayTable({
 
   const latestLog = state.actionLog[state.actionLog.length - 1];
   const canInteractWithHand =
-    pendingHandoffSeat === null &&
     !autoPlay &&
     isHumanTurn &&
     (state.phase === 'burying' ||
@@ -1875,9 +1823,6 @@ function PlayTable({
           ? '🎯'
           : '🎯 Solo';
 
-  const handoffPlayer =
-    pendingHandoffSeat !== null ? state.players[pendingHandoffSeat] : null;
-
   const handleCardPointerEnter = useCallback((cardId: CardId) => {
     setHoveredHandCardId(cardId);
   }, []);
@@ -1889,7 +1834,6 @@ function PlayTable({
   const activeIllegalTooltip = useMemo(() => {
     if (
       !hoveredHandCardId ||
-      pendingHandoffSeat !== null ||
       autoPlay ||
       !isHumanTurn ||
       state.phase !== 'playing' ||
@@ -1919,7 +1863,6 @@ function PlayTable({
     };
   }, [
     hoveredHandCardId,
-    pendingHandoffSeat,
     autoPlay,
     isHumanTurn,
     state.phase,
@@ -1944,7 +1887,6 @@ function PlayTable({
     if (
       !transport.capabilities.supportsBotBanter ||
       !settings.showBotBanter ||
-      pendingHandoffSeat !== null ||
       state.phase === 'hand-over' ||
       showRulesModal ||
       showMobileMenu ||
@@ -2001,7 +1943,6 @@ function PlayTable({
   }, [
     transport.capabilities.supportsBotBanter,
     settings.showBotBanter,
-    pendingHandoffSeat,
     state.phase,
     showRulesModal,
     showMobileMenu,
@@ -2311,9 +2252,7 @@ function PlayTable({
                   state.phase !== 'hand-over'
                 }
                 isPartnerSuspect={suspectMarkingEnabled && viewerSuspectSeats.has(opp.seat)}
-                canToggleSuspect={
-                  pendingHandoffSeat === null && canMarkSeatAsSuspect(state, viewerSeat, opp.seat)
-                }
+                canToggleSuspect={canMarkSeatAsSuspect(state, viewerSeat, opp.seat)}
                 onToggleSuspect={handleTogglePartnerSuspect}
                 onHoverChange={
                   !opp.isHuman &&
@@ -2508,7 +2447,7 @@ function PlayTable({
                     useTwoRowTrick={useTwoRowTrick}
                     isMobile={isMobile}
                     width={width}
-                    canToggleSuspects={pendingHandoffSeat === null}
+                    canToggleSuspects={true}
                     onToggleSuspect={handleTogglePartnerSuspect}
                     blockBackdropPress={isTrickOver}
                     reduceMotion={reduceMotion}
@@ -2583,41 +2522,6 @@ function PlayTable({
           </View>
         </View>
 
-        {/* Pass & Play Privacy Handoff Curtain OR Active Human Controls + Hand */}
-        {handoffPlayer && pendingHandoffSeat !== null ? (
-          <View style={styles.handoffCard}>
-            <PlayerAvatar
-              avatarId={getPlayerAvatarId(handoffPlayer)}
-              size={54}
-              active
-              badge="HUMAN"
-            />
-            <Text style={styles.handoffTitle}>
-              {isSecondPerson(handoffPlayer.name)
-                ? 'Your turn — take the device'
-                : `Pass the device to ${handoffPlayer.name}`}
-            </Text>
-            <Text style={styles.handoffSub}>
-              Cards are hidden so other players cannot peek at your hand.
-            </Text>
-            <ChessButton
-              title={
-                isSecondPerson(handoffPlayer.name)
-                  ? 'Ready — Show My Hand'
-                  : `I'm ${handoffPlayer.name} — Show My Hand`
-              }
-              variant="primary"
-              size="lg"
-              onPress={() => {
-                triggerMediumHaptic();
-                playSound('select', { pitchJitter: 0.05 });
-                transport.confirmHandoff(pendingHandoffSeat);
-              }}
-              style={{ marginTop: 8, width: '100%', maxWidth: 320 }}
-            />
-          </View>
-        ) : (
-          <>
             {/* Contextual Action Controls for Active Human */}
             <TableActionDock
               phase={state.phase}
@@ -2808,8 +2712,6 @@ function PlayTable({
                 onCardPointerLeave={handleCardPointerLeave}
               />
             </View>
-          </>
-        )}
 
         {activeBanter && !isMobile && (
           <BotBanterBubble
@@ -2877,7 +2779,7 @@ function PlayTable({
         colorMode={settings.deckColorMode}
         showTrumpBadges={settings.showTrumpBadges}
         showPointBadges={settings.showPointBadges}
-        canToggleSuspects={pendingHandoffSeat === null}
+        canToggleSuspects={true}
         onToggleSuspect={handleTogglePartnerSuspect}
         onClose={handleCloseLastTrick}
       />
@@ -3580,33 +3482,6 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     marginBottom: 6,
-  },
-  handoffCard: {
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1.5,
-    borderColor: THEME.borderStrong,
-    borderRadius: 16,
-    padding: 18,
-    marginHorizontal: 14,
-    marginBottom: 10,
-    alignItems: 'center',
-    gap: 6,
-    maxWidth: 520,
-    alignSelf: 'center',
-    width: '94%',
-  },
-  handoffTitle: {
-    color: THEME.textPrimary,
-    fontSize: 18,
-    fontWeight: '900',
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  handoffSub: {
-    color: THEME.textSecondary,
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 18,
   },
   humanZone: {
     paddingHorizontal: 10,

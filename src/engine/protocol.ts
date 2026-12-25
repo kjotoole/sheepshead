@@ -192,8 +192,6 @@ export interface MatchTransport {
   readonly capabilities: MatchCapabilities;
   getState(): GameState;
   getViewerSeat(): number;
-  getPendingHandoffSeat(): number | null;
-  confirmHandoff(seat: number): void;
   dispatch(action: GameAction): GameState;
   syncConfig(players: PlayerConfig[], rules: HouseRules): void;
   resetMatch(dealerSeat?: number): GameState;

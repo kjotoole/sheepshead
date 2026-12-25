@@ -43,15 +43,13 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
   });
 
-  test('launches pass & play mode from multiplayer screen @smoke', async ({ page }) => {
-    await page.goto('/multiplayer');
-    await expect(page.getByText(/Pass & Play/i).first()).toBeVisible();
+  test('navigates to online play from lobby hero with no pass & play @smoke', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play Online/i }).click();
 
-    const startBtn = page.getByRole('button', { name: /Start Pass & Play|Play Pass & Play|New Pass & Play/i });
-    await expect(startBtn.first()).toBeVisible();
-    await startBtn.first().click();
-
-    await expect(page).toHaveURL(/\/play\?mode=pass-and-play/);
-    await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+    await expect(page).toHaveURL(/\/multiplayer/);
+    await expect(page.getByText(/Private Online Table/i).first()).toBeVisible();
+    await expect(page.getByText(/Adaptive Expert Online Bots/i).first()).toBeVisible();
+    await expect(page.getByText(/Pass & Play/i)).toHaveCount(0);
   });
 });

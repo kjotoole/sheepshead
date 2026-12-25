@@ -37,6 +37,7 @@ For production Google OAuth & Play Games linking on Cloud Run:
   - `profiles/{profileId}` (`profileJson`, `displayName`, `syncVersion`, `updatedAt`, `hasActiveMatch`, `settingsJson`, `activeMatchJson`) with `currentDocument.updateTime` optimistic concurrency.
   - `sessions/{sha256(sessionId)}` (hashed doc IDs; raw session tokens never stored).
   - `playIdIndex/{sha256(playerId)}` (atomic `currentDocument.exists=false` uniqueness enforcement).
+  - `playerBehaviors/{profileId}` (`memoryJson`, `handsObserved`, `updatedAt`) storing per-player behavioral style memory so adaptive expert online bots adjust against each unique player (deleted on `DELETE /api/profile`).
 
 ### Current Secret Manager & Runtime Identity Setup
 

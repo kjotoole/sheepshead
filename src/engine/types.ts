@@ -48,7 +48,7 @@ export interface AIPersonality {
 
 export type SeatType = 'local-human' | 'remote-human' | 'bot';
 export type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected' | 'ready';
-export type GameModeId = 'solo-bots' | 'pass-and-play' | 'online-multiplayer';
+export type GameModeId = 'solo-bots' | 'online-multiplayer';
 export type CoachAssistMode = 'coach' | 'hints' | 'challenge';
 
 export type MoveClassification = 'best' | 'good' | 'mistake' | 'blunder';

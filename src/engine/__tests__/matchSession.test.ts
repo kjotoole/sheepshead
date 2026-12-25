@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDefaultPlayers } from '../ai';
-import { createPassAndPlayPlayers, LocalMatchTransport } from '../matchController';
+import { LocalMatchTransport } from '../matchController';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
   ActiveMatchSnapshot,
@@ -31,7 +31,6 @@ function makeSnapshot(overrides: Partial<ActiveMatchSnapshot> = {}): ActiveMatch
     mode: 'solo-bots',
     localSeats: [0],
     viewerSeat: transport.getViewerSeat(),
-    confirmedSeat: transport.getConfirmedSeat(),
     state: transport.getState(),
     handReviewEntries: [],
     lastMoveReview: null,
@@ -96,7 +95,7 @@ test('hasMatchProgress detects fresh deal vs in-progress match', () => {
   assert.equal(hasMatchProgress(hand2), true);
 });
 
-test('describeActiveMatch formats solo-bots and pass-and-play summaries across phases', () => {
+test('describeActiveMatch formats solo-bots summaries and rejects legacy pass-and-play snapshots', () => {
   const base = makeSnapshot();
   const pickingSummary = describeActiveMatch(base);
   assert.equal(pickingSummary.modeLabel, 'Solo vs. Bots');
@@ -141,34 +140,16 @@ test('describeActiveMatch formats solo-bots and pass-and-play summaries across p
   assert.equal(overSummary.scoreSummary, 'Your score: -8');
   assert.equal(overSummary.isBetweenHands, true);
 
-  const pnpPlayers = createPassAndPlayPlayers(createDefaultPlayers(3, 'medium'), [0, 1], {
-    0: 'Alice',
-    1: 'Bob',
-  });
-  const pnpRules = { ...DEFAULT_HOUSE_RULES, playerCount: 3 as const, allowCracking: false };
-  const pnpTransport = new LocalMatchTransport(
-    {
-      mode: 'pass-and-play',
-      players: pnpPlayers,
-      rules: pnpRules,
-      localSeats: [0, 1],
-    },
-    2,
+  // Legacy pass-and-play snapshots must be rejected cleanly
+  assert.equal(
+    isValidActiveMatchSnapshot({ ...base, mode: 'pass-and-play' }),
+    false,
   );
-  const pnpState: GameState = {
-    ...pnpTransport.getState(),
-    scores: [6, -2, -4],
-  };
-  const pnpSummary = describeActiveMatch(
-    makeSnapshot({
-      mode: 'pass-and-play',
-      localSeats: [0, 1],
-      state: pnpState,
-    }),
+  // Existing solo snapshots with confirmedSeat field remain valid
+  assert.equal(
+    isValidActiveMatchSnapshot({ ...base, confirmedSeat: 0 }),
+    true,
   );
-  assert.equal(pnpSummary.modeLabel, 'Pass & Play');
-  assert.equal(pnpSummary.rulesSummary, '3-Player · 1 vs. 2 · Leasters');
-  assert.equal(pnpSummary.scoreSummary, 'Alice +6 · Bob -2');
 });
 
 test('mergeLiveSettingsIntoMatch locks core rules and protects mismatched seat counts', () => {
@@ -204,27 +185,9 @@ test('mergeLiveSettingsIntoMatch locks core rules and protects mismatched seat c
   assert.equal(mergedMismatch.players.length, 5);
   assert.equal(mergedMismatch.players[0].name, 'Kevin');
   assert.equal(mergedMismatch.players[0].rating, 1450);
-
-  // Pass & Play preserves human seats even if livePlayers has bots in those seats
-  const pnpMatchPlayers = createPassAndPlayPlayers(matchPlayers, [0, 2], {
-    0: 'Alice',
-    2: 'Charlie',
-  });
-  const mergedPnp = mergeLiveSettingsIntoMatch({
-    matchPlayers: pnpMatchPlayers,
-    matchRules,
-    livePlayers: createDefaultPlayers(5, 'hard'),
-    liveRules: matchRules,
-    mode: 'pass-and-play',
-    localSeats: [0, 2],
-  });
-  assert.equal(mergedPnp.coreRulesDiffer, false);
-  assert.equal(mergedPnp.players[2].isHuman, true);
-  assert.equal(mergedPnp.players[2].name, 'Charlie');
-  assert.equal(mergedPnp.players[1].isHuman, false);
 });
 
-test('LocalMatchTransport restores mid-hand snapshots and enforces Pass & Play privacy handoff', () => {
+test('LocalMatchTransport restores mid-hand solo snapshots', () => {
   const players = createDefaultPlayers(5, 'medium');
   const original = new LocalMatchTransport(
     {
@@ -249,50 +212,12 @@ test('LocalMatchTransport restores mid-hand snapshots and enforces Pass & Play p
     {
       state: savedState,
       viewerSeat: 0,
-      confirmedSeat: 0,
     },
   );
   assert.equal(restoredSolo.getState().turnSeat, 1);
   assert.deepEqual(restoredSolo.getState().passedSeats, [0]);
-  assert.equal(restoredSolo.getPendingHandoffSeat(), null);
   const nextSolo = restoredSolo.dispatch({ type: 'pick', seat: 1, pick: false });
   assert.equal(nextSolo.turnSeat, 2);
-
-  // Multi-human Pass & Play must require privacy handoff on restore when turn is on a local human
-  const pnpPlayers = createPassAndPlayPlayers(players, [0, 1]);
-  const pnpOriginal = new LocalMatchTransport(
-    {
-      mode: 'pass-and-play',
-      players: pnpPlayers,
-      rules: DEFAULT_HOUSE_RULES,
-      localSeats: [0, 1],
-    },
-    4, // seat 0 acts first
-  );
-  pnpOriginal.confirmHandoff(0);
-  pnpOriginal.dispatch({ type: 'pick', seat: 0, pick: false });
-  pnpOriginal.confirmHandoff(1);
-
-  const restoredPnp = new LocalMatchTransport(
-    {
-      mode: 'pass-and-play',
-      players: pnpPlayers,
-      rules: DEFAULT_HOUSE_RULES,
-      localSeats: [0, 1],
-    },
-    undefined,
-    {
-      state: pnpOriginal.getState(),
-      viewerSeat: pnpOriginal.getViewerSeat(),
-      confirmedSeat: pnpOriginal.getConfirmedSeat(),
-      requireHandoffOnRestore: true,
-    },
-  );
-
-  assert.equal(restoredPnp.getViewerSeat(), 1);
-  assert.equal(restoredPnp.getPendingHandoffSeat(), 1);
-  restoredPnp.confirmHandoff(1);
-  assert.equal(restoredPnp.getPendingHandoffSeat(), null);
 });
 
 test('doubleOnTheBump shows in summary, merges live, and keeps legacy snapshots valid', () => {

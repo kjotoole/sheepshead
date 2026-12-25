@@ -115,6 +115,7 @@ export function createMemoryStore() {
   const sessions = new Map();
   const playIdIndex = new Map();
   const rooms = new Map();
+  const playerBehaviors = new Map();
 
   return {
     backend: 'memory',
@@ -215,6 +216,18 @@ export function createMemoryStore() {
       out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       return out.slice(0, 20);
     },
+    async getPlayerBehavior(profileId) {
+      const rec = playerBehaviors.get(profileId);
+      return rec ? structuredClone(rec) : null;
+    },
+    async putPlayerBehavior(profileId, memory) {
+      const next = { memory: structuredClone(memory), updatedAt: Date.now() };
+      playerBehaviors.set(profileId, next);
+      return structuredClone(next);
+    },
+    async deletePlayerBehavior(profileId) {
+      playerBehaviors.delete(profileId);
+    },
   };
 }
 
@@ -235,12 +248,16 @@ export function createFileStore(dataDir) {
           playIdIndex:
             parsed.playIdIndex && typeof parsed.playIdIndex === 'object' ? parsed.playIdIndex : {},
           rooms: parsed.rooms && typeof parsed.rooms === 'object' ? parsed.rooms : {},
+          playerBehaviors:
+            parsed.playerBehaviors && typeof parsed.playerBehaviors === 'object'
+              ? parsed.playerBehaviors
+              : {},
         };
       }
     } catch {
       // Fresh DB
     }
-    return { users: {}, sessions: {}, playIdIndex: {}, rooms: {} };
+    return { users: {}, sessions: {}, playIdIndex: {}, rooms: {}, playerBehaviors: {} };
   }
 
   function save(db) {
@@ -385,6 +402,27 @@ export function createFileStore(dataDir) {
       }
       out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       return out.slice(0, 20);
+    },
+    async getPlayerBehavior(profileId) {
+      const db = load();
+      return db.playerBehaviors?.[profileId] ?? null;
+    },
+    async putPlayerBehavior(profileId, memory) {
+      const db = load();
+      if (!db.playerBehaviors || typeof db.playerBehaviors !== 'object') {
+        db.playerBehaviors = {};
+      }
+      const next = { memory, updatedAt: Date.now() };
+      db.playerBehaviors[profileId] = next;
+      save(db);
+      return next;
+    },
+    async deletePlayerBehavior(profileId) {
+      const db = load();
+      if (db.playerBehaviors && db.playerBehaviors[profileId]) {
+        delete db.playerBehaviors[profileId];
+        save(db);
+      }
     },
   };
 }
@@ -829,6 +867,31 @@ export function createFirestoreStore(options = {}) {
       }
       out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       return out.slice(0, 20);
+    },
+    async getPlayerBehavior(profileId) {
+      const doc = await getRawDoc('playerBehaviors', profileId);
+      if (!doc || !doc.fields) return null;
+      const memory = decodeJsonField(doc.fields.memoryJson, null);
+      if (!memory || typeof memory !== 'object') return null;
+      return {
+        memory,
+        updatedAt: decodeIntField(doc.fields.updatedAt, 0),
+      };
+    },
+    async putPlayerBehavior(profileId, memory) {
+      const updatedAt = nowFn();
+      const resp = await patchDoc('playerBehaviors', profileId, {
+        memoryJson: encodeStringField(JSON.stringify(memory)),
+        handsObserved: encodeIntField(memory?.handsObserved ?? 0),
+        updatedAt: encodeIntField(updatedAt),
+      });
+      if (!resp.ok) {
+        throw new Error(`Firestore PATCH playerBehaviors failed (status ${resp.status})`);
+      }
+      return { memory, updatedAt };
+    },
+    async deletePlayerBehavior(profileId) {
+      await deleteDoc('playerBehaviors', profileId);
     },
   };
 }

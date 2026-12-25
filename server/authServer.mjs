@@ -1431,6 +1431,9 @@ export function createAuthServer(config = {}) {
           }
         }
         await store.deleteSessionsForProfile(profileId);
+        if (typeof store.deletePlayerBehavior === 'function') {
+          await store.deletePlayerBehavior(profileId);
+        }
         await store.deleteUser(profileId);
         sendJson(
           res,

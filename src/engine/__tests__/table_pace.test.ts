@@ -90,25 +90,25 @@ test('resolveTrickProgressionPolicy supports auto and manual wait in solo CPU ga
   assert.equal(autoSimOverridesManual.trickDelayMs, TABLE_PACE_MS.normal.trick);
 });
 
-test('resolveTrickProgressionPolicy allows local pass-and-play customization without auto-sim override', () => {
+test('resolveTrickProgressionPolicy allows local solo-bots manual advance', () => {
   const transport = new LocalMatchTransport(
     {
-      mode: 'pass-and-play',
+      mode: 'solo-bots',
       players: createDefaultPlayers(5, 'medium'),
       rules: DEFAULT_HOUSE_RULES,
-      localSeats: [0, 1],
+      localSeats: [0],
     },
     0,
   );
   assert.equal(transport.capabilities.supportsManualTrickAdvance, true);
-  assert.equal(transport.capabilities.supportsAutoSim, false);
+  assert.equal(transport.capabilities.supportsAutoSim, true);
 
   const policy = resolveTrickProgressionPolicy({
-    mode: 'pass-and-play',
+    mode: 'solo-bots',
     capabilities: transport.capabilities,
     autoAdvanceTricks: false,
     animationSpeed: 'relaxed',
-    autoPlay: true,
+    autoPlay: false,
   });
   assert.deepEqual(policy, {
     canCustomizeProgression: true,

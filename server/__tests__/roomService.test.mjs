@@ -1558,3 +1558,137 @@ test('createRoomService strict contracts: exact payloads, boundaries, errors, ev
   assert.equal(repPreview.preview.seats[1].canReclaim, true);
   assert.equal(repPreview.preview.seats[1].isYou, true);
 });
+
+test('online bots are hard adaptive experts, persist per-player behavior server-side, and never leak memories', async () => {
+  const store = createMemoryStore();
+  let fakeNow = 1_700_000_000_000;
+  const svc = createRoomService({
+    store,
+    sessionSecret: 'adaptive-secret-key-at-least-32-chars!!',
+    nowFn: () => fakeNow,
+  });
+
+  const makeUser = (id, name) => ({
+    profile: { id, displayName: name, syncVersion: 1, linkedAccounts: [], stats: {} },
+    settings: { humanRating: 1500, humanAvatarId: 'human-classic' },
+  });
+
+  const mauerUser = makeUser('u-mauer', 'Mauerer');
+  const looseUser = makeUser('u-loose', 'LoosePlayer');
+  await store.putPlayerBehavior('u-mauer', {
+    handsObserved: 10,
+    passStrongCount: 4,
+    mauerWinsAsPartner: 2,
+  });
+  await store.putPlayerBehavior('u-loose', {
+    handsObserved: 10,
+    pickOpportunities: 10,
+    picks: 8,
+    thinPicks: 5,
+  });
+
+  const created = await svc.createRoom(mauerUser, {
+    rules: { playerCount: 5, partnerRule: 'called-ace', allPassRule: 'leasters', allowCracking: true },
+    turnTimerSeconds: 60,
+  });
+  assert.equal(created.ok, true);
+  const code = created.view.roomCode;
+  const token = created.view.inviteToken;
+  await svc.joinRoom(code, looseUser, { inviteToken: token });
+
+  const started = await svc.startRoom(code, 'u-mauer');
+  assert.equal(started.ok, true);
+
+  // Check raw room state: all bots are hard, rating >= 2100, and have slight aggression variation
+  const rawRoom = (await store.getRoom(code)).room;
+  const botSeats = rawRoom.seats.filter((s) => s.seatType === 'bot');
+  assert.equal(botSeats.length, 3);
+  const riskSet = new Set();
+  for (const bs of botSeats) {
+    assert.equal(bs.personality.difficulty, 'hard');
+    assert.ok(bs.rating >= 2100);
+    riskSet.add(bs.personality.riskAppetite);
+  }
+  assert.ok(riskSet.size >= 2, 'Expected slight aggression variation across online expert bots');
+
+  // Verify room responses NEVER leak playerMemories, handObservations, or committedBehaviorHand
+  for (const payload of [started.view, (await svc.getRoomState(code, 'u-mauer')).payload, (await svc.previewRoom(code, token, 'u-mauer')).preview]) {
+    assert.equal('playerMemories' in payload, false);
+    assert.equal('handObservations' in payload, false);
+    assert.equal('committedBehaviorHand' in payload, false);
+  }
+
+  // Verify server preloaded both unique player memories separately
+  assert.equal(rawRoom.playerMemories['u-mauer'].mauerWinsAsPartner, 2);
+  assert.equal(rawRoom.playerMemories['u-loose'].thinPicks, 5);
+
+  // Verify bots adapt differently to u-mauer vs u-loose via adaptOnlineBotPersonality
+  const engine = loadEngine();
+  const botSeatIdx = botSeats[0].seat;
+  const botBase = botSeats[0].personality;
+  const bySeat = { 0: rawRoom.playerMemories['u-mauer'], 1: rawRoom.playerMemories['u-loose'] };
+  const vsMauer = engine.playerMemory.adaptOnlineBotPersonality(
+    botBase,
+    { ...rawRoom.gameState, phase: 'cracking', pickerSeat: 0 },
+    botSeatIdx,
+    bySeat,
+  );
+  const vsLoose = engine.playerMemory.adaptOnlineBotPersonality(
+    botBase,
+    { ...rawRoom.gameState, phase: 'cracking', pickerSeat: 1 },
+    botSeatIdx,
+    bySeat,
+  );
+  assert.equal(vsMauer.difficulty, 'hard');
+  assert.equal(vsLoose.difficulty, 'hard');
+  assert.ok(vsLoose.riskAppetite > vsMauer.riskAppetite);
+
+  // Play one full hand through submitAction so behavior commits and persists to store
+  let view = started.view;
+  for (let i = 0; i < 60 && view.game.phase !== 'hand-over'; i++) {
+    const turnSeat = view.game.turnSeat;
+    const actor = turnSeat === 0 ? 'u-mauer' : turnSeat === 1 ? 'u-loose' : null;
+    if (!actor) {
+      fakeNow += 5000;
+      const poll = await svc.getRoomState(code, 'u-mauer');
+      view = poll.payload;
+      continue;
+    }
+    const actorView = (await svc.getRoomState(code, actor)).payload;
+    const phase = actorView.game.phase;
+    let action;
+    if (phase === 'picking') action = { type: 'pick', pick: false };
+    else if (phase === 'burying') {
+      const h = actorView.game.hands[turnSeat];
+      action = { type: 'bury', cardIds: [h[0].id, h[1].id] };
+    } else if (phase === 'calling') {
+      const opt = actorView.viewerPrivate.callableOptions[0];
+      action = { type: 'call', option: opt };
+    } else if (phase === 'cracking') {
+      action = { type: 'crack', crack: false };
+    } else if (phase === 'playing') {
+      const cardId = actorView.viewerPrivate.legalPlayIds[0];
+      action = { type: 'play-card', cardId };
+    } else {
+      fakeNow += 5000;
+      view = (await svc.getRoomState(code, 'u-mauer')).payload;
+      continue;
+    }
+    const res = await svc.submitAction(code, actor, { action });
+    assert.equal(res.ok, true);
+    view = res.view;
+  }
+
+  assert.equal(view.game.phase, 'hand-over');
+  const mauerAfter = await store.getPlayerBehavior('u-mauer');
+  const looseAfter = await store.getPlayerBehavior('u-loose');
+  assert.equal(mauerAfter.memory.handsObserved, 11);
+  assert.equal(looseAfter.memory.handsObserved, 11);
+
+  // Verify a leave-room substitute bot is also a hard expert bot
+  await svc.leaveRoom(code, 'u-loose');
+  const afterLeave = (await store.getRoom(code)).room;
+  assert.equal(afterLeave.seats[1].seatType, 'bot');
+  assert.equal(afterLeave.seats[1].personality.difficulty, 'hard');
+  assert.ok(afterLeave.seats[1].rating >= 2100);
+});

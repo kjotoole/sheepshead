@@ -99,26 +99,27 @@ function buildPublicSeatIdentity(userRecord) {
   };
 }
 
-function pickUniqueBotForSeat(botsModule, seatIndex, usedBotIds, usedNames) {
-  const candidates = botsModule.BOT_CATALOG.filter(
-    (b) => !usedBotIds.has(b.id) && !usedNames.has(b.name.toLowerCase()),
-  );
-  const chosen =
-    candidates[seatIndex % Math.max(1, candidates.length)] ||
-    botsModule.BOT_CATALOG[seatIndex % botsModule.BOT_CATALOG.length];
+function pickUniqueExpertBotForSeat(botsModule, seatIndex, usedBotIds, usedNames, roomSeed) {
+  const chosen = botsModule.pickOnlineExpertBot(seatIndex, usedBotIds, usedNames, roomSeed);
   usedBotIds.add(chosen.id);
   usedNames.add(chosen.name.toLowerCase());
   return chosen;
 }
 
-function buildPlayerConfigFromSeat(botsModule, seatRec) {
+function buildPlayerConfigFromSeat(botsModule, seatRec, roomSeed) {
   if (seatRec.seatType === 'bot') {
     const bot =
       botsModule.getBotById(seatRec.botId) ||
       botsModule.BOT_CATALOG[seatRec.seat % botsModule.BOT_CATALOG.length];
+    const generated = botsModule.createOnlineExpertPlayer(seatRec.seat, bot, roomSeed);
     return {
-      ...botsModule.createPlayerFromBot(seatRec.seat, bot),
-      name: seatRec.displayName || bot.name,
+      ...generated,
+      name: seatRec.displayName || generated.name,
+      rating: typeof seatRec.rating === 'number' ? Math.max(generated.rating, seatRec.rating) : generated.rating,
+      personality:
+        seatRec.personality && typeof seatRec.personality === 'object'
+          ? { ...generated.personality, ...seatRec.personality, difficulty: 'hard' }
+          : generated.personality,
       connectionStatus: 'connected',
     };
   }
@@ -272,7 +273,7 @@ export function createRoomService({
   longPollCheckIntervalMs = 1200,
 }) {
   const engine = loadEngine();
-  const { ai, bots, online, protocol, rules: rulesMod, settingsValidation } = engine;
+  const { ai, bots, online, playerMemory, protocol, rules: rulesMod, settingsValidation } = engine;
   const inviteEncKey = deriveInviteEncKey(sessionSecret);
   const effectiveReconnectingMs =
     typeof reconnectingThresholdMs === 'number'
@@ -401,25 +402,158 @@ export function createRoomService({
     }
   }
 
-  function chooseAutomatedAction(gameState, seat) {
+  function initHandObservationsInPlace(room) {
+    const obs = {};
+    for (const s of room.seats) {
+      if (s.seatType === 'remote-human' && s.profileId) {
+        obs[s.seat] = playerMemory.createEmptyHandObservation(s.seat);
+      }
+    }
+    room.handObservations = obs;
+    room.committedBehaviorHand = null;
+  }
+
+  function recordHumanBehaviorInPlace(room, seat, action, stateBefore, stateAfter) {
+    if (!room.handObservations || typeof room.handObservations !== 'object') {
+      room.handObservations = {};
+    }
+    const seatRec = room.seats[seat];
+    if (!seatRec || seatRec.seatType !== 'remote-human' || !seatRec.profileId) return;
+    let obs = room.handObservations[seat] || playerMemory.createEmptyHandObservation(seat);
+    if (action.type === 'pick') {
+      obs = playerMemory.recordPickDecisionObservation(obs, stateBefore, action.pick);
+    } else if (action.type === 'bury') {
+      const hand = stateBefore.hands[seat] || [];
+      const buried = hand.filter((c) => action.cardIds.includes(c.id));
+      obs = playerMemory.recordBuryObservation(obs, buried);
+    } else if (action.type === 'crack') {
+      obs = playerMemory.recordCrackObservation(obs, action.crack);
+    } else if (action.type === 'play-card') {
+      const card = (stateBefore.hands[seat] || []).find((c) => c.id === action.cardId);
+      if (card) {
+        obs = playerMemory.recordPlayObservation(obs, stateBefore, card);
+      }
+    }
+    room.handObservations[seat] = obs;
+    if (stateAfter && stateAfter.phase === 'hand-over') {
+      // Hand completion will be committed immediately after bot-chain finishes
+    }
+  }
+
+  function commitCompletedHandBehaviorsInPlace(room) {
+    const gs = room.gameState;
+    if (!gs || gs.phase !== 'hand-over' || !gs.lastHandResult || gs.lastHandResult.isDoublerRedeal) {
+      return [];
+    }
+    if (room.committedBehaviorHand === gs.handNumber) {
+      return [];
+    }
+    room.committedBehaviorHand = gs.handNumber;
+    if (!room.playerMemories || typeof room.playerMemories !== 'object') {
+      room.playerMemories = {};
+    }
+    const obsMap = room.handObservations || {};
+    const pendingUpdates = [];
+    for (const s of room.seats) {
+      if (s.seatType !== 'remote-human' || !s.profileId) continue;
+      const obs = obsMap[s.seat];
+      if (!obs) continue;
+      const prevMem = playerMemory.sanitizePlayerStyleMemory(room.playerMemories[s.profileId]);
+      const { next } = playerMemory.commitHandToPlayerMemory(prevMem, obs, gs);
+      room.playerMemories[s.profileId] = next;
+      pendingUpdates.push({ profileId: s.profileId, memory: next });
+    }
+    return pendingUpdates;
+  }
+
+  async function flushPendingBehaviorUpdates(updates, roomCode) {
+    if (!Array.isArray(updates) || updates.length === 0) return;
+    if (typeof store.putPlayerBehavior !== 'function') return;
+    for (const u of updates) {
+      try {
+        await store.putPlayerBehavior(u.profileId, u.memory);
+      } catch (err) {
+        if (logger) {
+          logger.warn('room_behavior_persist_failed', err?.message || 'Failed to persist player behavior', {
+            context: { roomCode },
+          });
+        }
+      }
+    }
+  }
+
+  async function loadPlayerBehaviorMemory(profileId) {
+    if (!profileId) return playerMemory.createEmptyPlayerMemory();
+    try {
+      if (typeof store.getPlayerBehavior === 'function') {
+        const rec = await store.getPlayerBehavior(profileId);
+        if (rec && rec.memory) {
+          return playerMemory.sanitizePlayerStyleMemory(rec.memory);
+        }
+      }
+      if (typeof store.getUser === 'function') {
+        const userRec = await store.getUser(profileId);
+        if (userRec?.settings?.playerMemory) {
+          return playerMemory.sanitizePlayerStyleMemory(userRec.settings.playerMemory);
+        }
+      }
+    } catch (err) {
+      if (logger) {
+        logger.warn('room_behavior_load_failed', err?.message || 'Failed to load player behavior');
+      }
+    }
+    return playerMemory.createEmptyPlayerMemory();
+  }
+
+  async function loadPlayerMemoriesForProfileIds(profileIds) {
+    const out = {};
+    const unique = Array.from(new Set(profileIds.filter((id) => typeof id === 'string' && id)));
+    await Promise.all(
+      unique.map(async (id) => {
+        out[id] = await loadPlayerBehaviorMemory(id);
+      }),
+    );
+    return out;
+  }
+
+  function buildHumanMemoriesBySeat(room) {
+    const bySeat = {};
+    const memMap = room?.playerMemories && typeof room.playerMemories === 'object' ? room.playerMemories : {};
+    const seats = Array.isArray(room?.seats) ? room.seats : [];
+    for (const s of seats) {
+      if (s.seatType === 'remote-human' && s.profileId && memMap[s.profileId]) {
+        bySeat[s.seat] = memMap[s.profileId];
+      }
+    }
+    return bySeat;
+  }
+
+  function chooseAutomatedAction(room, gameState, seat) {
     const playerCfg = gameState.players[seat];
+    const humanMemoriesBySeat = buildHumanMemoriesBySeat(room);
+    const adaptedPersonality = playerMemory.adaptOnlineBotPersonality(
+      playerCfg.personality,
+      gameState,
+      seat,
+      humanMemoriesBySeat,
+    );
     const phase = gameState.phase;
     if (phase === 'picking') {
-      return { type: 'pick', seat, pick: ai.decidePick(gameState, seat, playerCfg.personality) };
+      return { type: 'pick', seat, pick: ai.decidePick(gameState, seat, adaptedPersonality) };
     }
     if (phase === 'burying') {
-      const cardIds = ai.chooseBury(gameState, seat, playerCfg.personality);
+      const cardIds = ai.chooseBury(gameState, seat, adaptedPersonality);
       return { type: 'bury', seat, cardIds };
     }
     if (phase === 'calling') {
-      const option = ai.chooseCallOption(gameState, seat, playerCfg.personality);
+      const option = ai.chooseCallOption(gameState, seat, adaptedPersonality);
       return { type: 'call', seat, option };
     }
     if (phase === 'cracking') {
-      return { type: 'crack', seat, crack: ai.decideCrack(gameState, seat, playerCfg.personality) };
+      return { type: 'crack', seat, crack: ai.decideCrack(gameState, seat, adaptedPersonality) };
     }
     if (phase === 'playing') {
-      const cardId = ai.choosePlayCard(gameState, seat, playerCfg.personality);
+      const cardId = ai.choosePlayCard(gameState, seat, adaptedPersonality);
       if (typeof cardId === 'string') {
         return { type: 'play-card', seat, cardId };
       }
@@ -461,7 +595,8 @@ export function createRoomService({
     const usedNames = new Set(
       room.seats.filter((s) => s.seat !== seatRec.seat).map((s) => s.displayName.toLowerCase()),
     );
-    const bot = pickUniqueBotForSeat(bots, seatRec.seat, usedBotIds, usedNames);
+    const bot = pickUniqueExpertBotForSeat(bots, seatRec.seat, usedBotIds, usedNames, room.roomCode);
+    const botCfg = bots.createOnlineExpertPlayer(seatRec.seat, bot, room.roomCode);
     const prevName = seatRec.displayName;
     const prevHuman = {
       profileId: seatRec.profileId,
@@ -479,7 +614,8 @@ export function createRoomService({
     seatRec.displayName = `${prevName} (Bot)`.slice(0, 16);
     seatRec.avatarId = bot.avatarId;
     seatRec.avatarUrl = undefined;
-    seatRec.rating = bot.rating;
+    seatRec.rating = botCfg.rating;
+    seatRec.personality = botCfg.personality;
     seatRec.hasPlayBadge = false;
     seatRec.isReady = true;
     seatRec.readyForNextHand = true;
@@ -713,7 +849,7 @@ export function createRoomService({
 
   function dealNextHand(room, now) {
     const prev = room.gameState;
-    const players = room.seats.map((s) => buildPlayerConfigFromSeat(bots, s));
+    const players = room.seats.map((s) => buildPlayerConfigFromSeat(bots, s, room.roomCode));
     const dealerSeat = prev
       ? (prev.dealerSeat + 1) % room.rules.playerCount
       : crypto.randomInt(0, room.rules.playerCount);
@@ -734,6 +870,7 @@ export function createRoomService({
     for (const s of room.seats) {
       s.readyForNextHand = false;
     }
+    initHandObservationsInPlace(room);
     room.recentEvents = [];
     room.eventSeq = 0;
     room.handStartedAt = now;
@@ -929,7 +1066,7 @@ export function createRoomService({
         break;
       }
 
-      const autoAction = chooseAutomatedAction(gs, turnSeatIdx);
+      const autoAction = chooseAutomatedAction(room, gs, turnSeatIdx);
       if (!autoAction) break;
       const prev = gs;
       try {
@@ -994,7 +1131,7 @@ export function createRoomService({
         return true;
       }
       if (now >= room.turnDeadlineAt) {
-        const autoAction = chooseAutomatedAction(room.gameState, turnSeatIdx);
+        const autoAction = chooseAutomatedAction(room, room.gameState, turnSeatIdx);
         if (autoAction) {
           const prev = room.gameState;
           try {
@@ -1277,12 +1414,16 @@ export function createRoomService({
 
           if (isActiveHuman) seatRec.lastSeenAt = now;
           syncPlayerStatusesIntoGameState(room, now);
-          return { extra: { viewerSeat } };
+          const pendingBehaviorUpdates = commitCompletedHandBehaviorsInPlace(room);
+          return { extra: { viewerSeat, pendingBehaviorUpdates } };
         });
       }
 
       let res = await checkOnce();
       if (!res.ok) return res;
+      if (res.extra?.pendingBehaviorUpdates?.length) {
+        await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+      }
 
       // Long-poll: wait for a room notification, next scheduled tick, disconnect threshold, or timeout
       if (
@@ -1317,6 +1458,9 @@ export function createRoomService({
           if (signal?.aborted) break;
           res = await checkOnce();
           if (!res.ok) return res;
+          if (res.extra?.pendingBehaviorUpdates?.length) {
+            await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+          }
           if (res.room.version !== sinceVersion) break;
         }
       }
@@ -1355,6 +1499,14 @@ export function createRoomService({
       if (!online.isValidRoomCode(roomCode)) {
         return { ok: false, status: 404, error: 'Room not found or expired' };
       }
+      const loadedForStart = await store.getRoom(roomCode);
+      const startProfileIds = loadedForStart?.room?.seats
+        ? loadedForStart.room.seats
+            .filter((s) => s.seatType === 'remote-human' && s.profileId)
+            .map((s) => s.profileId)
+        : [];
+      const preloadedMemories = await loadPlayerMemoriesForProfileIds(startProfileIds);
+
       const res = await mutateRoomAtomic(roomCode, (room, now) => {
         const viewerSeat = findSeatByProfileId(room, profileId);
         if (viewerSeat < 0) {
@@ -1367,7 +1519,7 @@ export function createRoomService({
           return { extra: { viewerSeat }, noWrite: true };
         }
 
-        // Fill any open seats with unique heritage bots
+        // Fill any open seats with unique expert adaptive bots
         const usedBotIds = new Set();
         const usedNames = new Set(
           room.seats
@@ -1376,14 +1528,16 @@ export function createRoomService({
         );
         for (const s of room.seats) {
           if (s.seatType === 'empty') {
-            const bot = pickUniqueBotForSeat(bots, s.seat, usedBotIds, usedNames);
+            const bot = pickUniqueExpertBotForSeat(bots, s.seat, usedBotIds, usedNames, room.roomCode);
+            const botCfg = bots.createOnlineExpertPlayer(s.seat, bot, room.roomCode);
             s.seatType = 'bot';
             s.profileId = undefined;
             s.botId = bot.id;
             s.displayName = bot.name;
             s.avatarId = bot.avatarId;
             s.avatarUrl = undefined;
-            s.rating = bot.rating;
+            s.rating = botCfg.rating;
+            s.personality = botCfg.personality;
             s.hasPlayBadge = false;
             s.isReady = true;
             s.disconnectedSince = null;
@@ -1400,6 +1554,7 @@ export function createRoomService({
           }
         }
 
+        room.playerMemories = preloadedMemories;
         room.status = 'playing';
         room.processedActionIds = [];
         room.lastTableNotice = null;
@@ -1542,10 +1697,12 @@ export function createRoomService({
           }
         }
         appendPublicEvent(room, prev, room.gameState, dispatchable, 0);
+        recordHumanBehaviorInPlace(room, viewerSeat, dispatchable, prev, room.gameState);
         // Precompute ALL consecutive bots & trick clears in ONE atomic write & ONE HTTP response!
         runBotChainInPlace(room, now);
         syncPlayerStatusesIntoGameState(room, now);
-        return { extra: { viewerSeat } };
+        const pendingBehaviorUpdates = commitCompletedHandBehaviorsInPlace(room);
+        return { extra: { viewerSeat, pendingBehaviorUpdates } };
       });
 
       if (!res.ok) {
@@ -1559,6 +1716,10 @@ export function createRoomService({
           };
         }
         return res;
+      }
+
+      if (res.extra?.pendingBehaviorUpdates?.length) {
+        await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
       }
 
       return {
@@ -1722,6 +1883,7 @@ export function createRoomService({
       if (!online.isValidRoomCode(roomCode)) {
         return { ok: false, status: 404, error: 'Room not found or expired' };
       }
+      const reclaimedMemory = await loadPlayerBehaviorMemory(profileId);
       const res = await mutateRoomAtomic(roomCode, (room, now) => {
         const activeSeat = findSeatByProfileId(room, profileId, { includeReplaced: false });
         if (activeSeat >= 0) {
@@ -1776,6 +1938,10 @@ export function createRoomService({
         appendTableNotice(room, 'human-returned', replacedIdx, human.displayName, msg, now);
         appendGameActionLog(room, msg, replacedIdx, 'highlight');
         syncPlayerStatusesIntoGameState(room, now);
+        if (!room.playerMemories || typeof room.playerMemories !== 'object') {
+          room.playerMemories = {};
+        }
+        room.playerMemories[human.profileId] = reclaimedMemory;
 
         if (logger) {
           logger.info('room_human_reclaimed_seat', msg, {
@@ -1825,12 +1991,13 @@ export function createRoomService({
           return { extra: { closed: room.status === 'closed' } };
         }
 
-        // Playing: seamlessly replace departing human with a bot substitute
+        // Playing: seamlessly replace departing human with an expert adaptive bot substitute
         const usedBotIds = new Set(room.seats.filter((s) => s.botId).map((s) => s.botId));
         const usedNames = new Set(
           room.seats.filter((s) => s.seat !== viewerSeat).map((s) => s.displayName.toLowerCase()),
         );
-        const bot = pickUniqueBotForSeat(bots, viewerSeat, usedBotIds, usedNames);
+        const bot = pickUniqueExpertBotForSeat(bots, viewerSeat, usedBotIds, usedNames, room.roomCode);
+        const botCfg = bots.createOnlineExpertPlayer(viewerSeat, bot, room.roomCode);
         const prevName = room.seats[viewerSeat].displayName;
         room.seats[viewerSeat] = {
           seat: viewerSeat,
@@ -1838,7 +2005,8 @@ export function createRoomService({
           botId: bot.id,
           displayName: `${prevName} (Bot)`.slice(0, 16),
           avatarId: bot.avatarId,
-          rating: bot.rating,
+          rating: botCfg.rating,
+          personality: botCfg.personality,
           hasPlayBadge: false,
           isReady: true,
           readyForNextHand: true,
@@ -1869,10 +2037,14 @@ export function createRoomService({
             runBotChainInPlace(room, now);
           }
         }
-        return { extra: { closed: room.status === 'closed' } };
+        const pendingBehaviorUpdates = commitCompletedHandBehaviorsInPlace(room);
+        return { extra: { closed: room.status === 'closed', pendingBehaviorUpdates } };
       });
 
       if (!res.ok) return res;
+      if (res.extra?.pendingBehaviorUpdates?.length) {
+        await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+      }
       return { ok: true, status: 200, closed: Boolean(res.extra?.closed) };
     },
   };

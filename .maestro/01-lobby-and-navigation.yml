@@ -14,12 +14,12 @@ appId: dev.otoole.sheepshead
 - assertVisible: "Play vs. Bots"
 
 - scrollUntilVisible:
-    element: "Play Humans"
+    element: "Online Tables"
     direction: DOWN
     timeout: 15000
-- tapOn: "Play Humans"
+- tapOn: "Online Tables"
 - extendedWaitUntil:
-    visible: ".*Pass & Play.*"
+    visible: ".*Private Online Table.*"
     timeout: 15000
 - back
 

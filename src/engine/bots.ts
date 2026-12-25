@@ -688,3 +688,174 @@ export function getBotBanterLine(
     isAdaptive: bot?.isAdaptive,
   });
 }
+
+export interface OnlineExpertBotSpec {
+  botId: string;
+  rating: number;
+  personality: AIPersonality;
+}
+
+/**
+ * Curated Supper Club / expert-caliber online bot lineup.
+ * Every online bot plays at `difficulty: 'hard'` with full per-player adaptive learning,
+ * while carrying slight baseline aggression variations so tables feel distinct without weak EV bleed.
+ */
+export const ONLINE_EXPERT_BOT_SPECS: readonly OnlineExpertBotSpec[] = [
+  {
+    botId: 'karl',
+    rating: 2200,
+    personality: {
+      preset: 'balanced',
+      difficulty: 'hard',
+      riskAppetite: 52,
+      goAloneTendency: 42,
+      schmearAggression: 62,
+      trumpAggression: 60,
+    },
+  },
+  {
+    botId: 'liesl',
+    rating: 2150,
+    personality: {
+      preset: 'balanced',
+      difficulty: 'hard',
+      riskAppetite: 48,
+      goAloneTendency: 38,
+      schmearAggression: 58,
+      trumpAggression: 62,
+    },
+  },
+  {
+    botId: 'loren',
+    rating: 2120,
+    personality: {
+      preset: 'balanced',
+      difficulty: 'hard',
+      riskAppetite: 42,
+      goAloneTendency: 32,
+      schmearAggression: 52,
+      trumpAggression: 54,
+    },
+  },
+  {
+    botId: 'heidi',
+    rating: 2140,
+    personality: {
+      preset: 'bold',
+      difficulty: 'hard',
+      riskAppetite: 60,
+      goAloneTendency: 50,
+      schmearAggression: 66,
+      trumpAggression: 68,
+    },
+  },
+  {
+    botId: 'tim',
+    rating: 2100,
+    personality: {
+      preset: 'bold',
+      difficulty: 'hard',
+      riskAppetite: 66,
+      goAloneTendency: 58,
+      schmearAggression: 68,
+      trumpAggression: 66,
+    },
+  },
+];
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function clampExpertTrait(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+/**
+ * Returns the expert online bot profiles hydrated from `BOT_CATALOG`, all marked
+ * `isAdaptive: true` and `difficulty: 'hard'`.
+ */
+export function getOnlineExpertBotProfiles(): BotProfile[] {
+  return ONLINE_EXPERT_BOT_SPECS.map((spec) => {
+    const base = getBotById(spec.botId) ?? BOT_CATALOG[BOT_CATALOG.length - 1];
+    return {
+      ...base,
+      rating: spec.rating,
+      isAdaptive: true,
+      personality: { ...spec.personality },
+    };
+  });
+}
+
+/**
+ * Picks a unique expert online bot for the given seat, deterministically rotating
+ * across rooms when `roomSeed` is supplied.
+ */
+export function pickOnlineExpertBot(
+  seatIndex: number,
+  usedBotIds: ReadonlySet<string>,
+  usedNames: ReadonlySet<string>,
+  roomSeed = 'online',
+): BotProfile {
+  const pool = getOnlineExpertBotProfiles();
+  const available = pool.filter(
+    (b) => !usedBotIds.has(b.id) && !usedNames.has(b.name.toLowerCase()),
+  );
+  const candidates = available.length > 0 ? available : pool;
+  const idx = (hashSeed(`${roomSeed}:pick:${seatIndex}`) + seatIndex) % candidates.length;
+  const chosen = candidates[idx];
+  return chosen;
+}
+
+/**
+ * Creates a `hard`, adaptive expert `PlayerConfig` for online tables with subtle
+ * deterministic per-room/per-seat aggression jitter (±5 pts within expert-safe bounds).
+ */
+export function createOnlineExpertPlayer(
+  seat: number,
+  bot: BotProfile,
+  roomSeed = 'online',
+): PlayerConfig {
+  const spec = ONLINE_EXPERT_BOT_SPECS.find((s) => s.botId === bot.id);
+  const baseP = spec?.personality ?? {
+    preset: 'balanced' as const,
+    difficulty: 'hard' as const,
+    riskAppetite: 52,
+    goAloneTendency: 42,
+    schmearAggression: 60,
+    trumpAggression: 60,
+  };
+  const h = hashSeed(`${roomSeed}:seat:${seat}:${bot.id}`);
+  const jitter = (shift: number) => ((h >>> shift) % 11) - 5; // -5..+5
+
+  const personality: AIPersonality = {
+    preset: baseP.preset,
+    difficulty: 'hard',
+    riskAppetite: clampExpertTrait(baseP.riskAppetite + jitter(0), 36, 78),
+    goAloneTendency: clampExpertTrait(baseP.goAloneTendency + jitter(4), 26, 72),
+    schmearAggression: clampExpertTrait(baseP.schmearAggression + jitter(8), 42, 80),
+    trumpAggression: clampExpertTrait(baseP.trumpAggression + jitter(12), 44, 80),
+  };
+
+  return {
+    seat,
+    id: `bot-${bot.id}-${seat}`,
+    name: bot.name,
+    isHuman: false,
+    seatType: 'bot',
+    botId: bot.id,
+    avatar: bot.legacySymbol,
+    avatarId: bot.avatarId,
+    rating: spec?.rating ?? Math.max(2080, bot.rating),
+    region: bot.region,
+    bio: bot.bio,
+    connectionStatus: 'connected',
+    personality,
+  };
+}
+
