@@ -32,6 +32,7 @@ android
 *.key
 *.pem
 *.mobileprovision
+gha-creds-*.json
 
 # Docs, tests, tooling, and non-runtime files
 .github
