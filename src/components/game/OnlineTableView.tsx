@@ -662,7 +662,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               phase: res.room.game?.phase ?? null,
             };
             if (res.status === 409) {
-              flashInfo('Table synced');
+              flashInfo('Table updated');
             } else {
               flashError(res.error);
             }
@@ -698,7 +698,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                   phase: retry.room.game?.phase ?? null,
                 };
               }
-              flashInfo('Table synced');
+              flashInfo('Table updated');
             } else {
               flashError(retry.error);
             }
@@ -716,7 +716,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             };
           }
           if (res.status === 409) {
-            flashInfo('Table synced');
+            flashInfo('Table updated');
           } else {
             flashError(res.error);
           }
@@ -1174,9 +1174,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.centerBox}>
           <Text style={styles.errorTitle}>Table Unavailable</Text>
-          <Text style={styles.centerText}>{derivedFatal || 'Unable to load room state.'}</Text>
+          <Text style={styles.centerText}>{derivedFatal || 'Unable to load this table.'}</Text>
           <ChessButton
-            title="Back to Play Humans"
+            title="Back to Play Online"
             variant="primary"
             size="md"
             onPress={() => router.replace('/multiplayer')}
@@ -1444,10 +1444,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       {mySeatSummary?.canReclaim && (
         <View style={styles.reconnBanner}>
           <Text style={styles.reconnText}>
-            A bot took over while you were disconnected. No extra disconnect time remains.
+            A bot stepped in while you were away. Tap below to take back your seat.
           </Text>
           <ChessButton
-            title={reclaiming ? 'Reclaiming…' : 'Take Over Seat'}
+            title={reclaiming ? 'Taking Seat…' : 'Take Over Seat'}
             size="sm"
             variant="gold"
             disabled={reclaiming}
@@ -1469,7 +1469,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         return (
           <View style={styles.reconnBanner}>
             <Text style={styles.reconnText}>
-              {dcSeat.displayName} disconnected · Turn paused · Bot takes over in {secs}s
+              {dcSeat.displayName} lost connection · Paused · Bot steps in after {secs}s
             </Text>
           </View>
         );
@@ -1702,7 +1702,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                           : displayPhase === 'hand-over'
                             ? 'Scores updated'
                             : activeOptimistic
-                              ? 'Sending move…'
+                              ? 'Playing…'
                               : gs.players[displayActiveSeat ?? gs.turnSeat]?.seatType === 'bot'
                                 ? `${gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'Bot'} is playing…`
                                 : `Waiting for ${gs.players[displayActiveSeat ?? gs.turnSeat]?.name ?? 'player'}…`}

@@ -160,7 +160,7 @@ export default function HomeScreen() {
                   <Text style={styles.profileRating}>
                     {isAuthenticated
                       ? sessionExpired
-                        ? 'Re-auth'
+                        ? 'Sign In'
                         : playLinked
                           ? 'Google + Play'
                           : 'Google'
@@ -465,7 +465,7 @@ export default function HomeScreen() {
                 router.push('/multiplayer');
               }}
               accessibilityRole="button"
-              accessibilityLabel="Online Tables: Invite friends by link with server-verified deals and adaptive expert bots"
+              accessibilityLabel="Online Tables: Invite friends by link with fair private deals and adaptive expert bots"
               style={({ pressed }) => [styles.navCard, styles.onlineNavCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
@@ -479,7 +479,7 @@ export default function HomeScreen() {
               </View>
               <Text style={styles.navTitle}>Online Tables</Text>
               <Text style={styles.navDesc}>
-                Create a private invite-link table with anti-cheat server deals and adaptive expert bots trained to your style.
+                Create a private invite-link table with fair, private deals and smart bots that adapt to your style.
               </Text>
             </Pressable>
 
@@ -527,7 +527,7 @@ export default function HomeScreen() {
               </View>
               <Text style={styles.navTitle}>Bot Roster & Rules</Text>
               <Text style={styles.navDesc}>
-                Pick bots from Backyard to Supper Club (450–2200), customize your profile, SVG decks, and house rules.
+                Pick bots from Backyard to Supper Club (450–2200), customize your profile, card decks, and house rules.
               </Text>
             </Pressable>
           </View>

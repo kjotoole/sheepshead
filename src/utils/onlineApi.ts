@@ -7,6 +7,7 @@ import {
   OnlineReactionId,
   OnlineRoomPollUnchanged,
   OnlineRoomView,
+  sanitizeOnlineErrorForUi,
   TurnTimerSeconds,
 } from '../engine/online';
 import { HouseRules } from '../engine/types';
@@ -82,7 +83,7 @@ async function apiRequest<T>(
     return {
       ok: false,
       status: 0,
-      error: 'Online server URL is not configured.',
+      error: 'Online tables are not available right now.',
     };
   }
   const method = options.method ?? 'GET';
@@ -91,7 +92,7 @@ async function apiRequest<T>(
   const onExternalAbort = () => controller?.abort();
   if (externalSignal && controller) {
     if (externalSignal.aborted) {
-      return { ok: false, status: 0, error: 'Request aborted' };
+      return { ok: false, status: 0, error: 'Action cancelled.' };
     }
     externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
@@ -116,10 +117,7 @@ async function apiRequest<T>(
       return {
         ok: false,
         status: resp.status,
-        error:
-          json && typeof json.error === 'string'
-            ? json.error
-            : `Request failed (${resp.status})`,
+        error: sanitizeOnlineErrorForUi(json?.error, 'Something went wrong. Please try again.'),
         ...(json && json.room ? { room: json.room as OnlineRoomView } : {}),
       };
     }
@@ -129,13 +127,13 @@ async function apiRequest<T>(
       return {
         ok: false,
         status: 0,
-        error: 'Request cancelled.',
+        error: 'Action cancelled.',
       };
     }
     return {
       ok: false,
       status: 0,
-      error: 'Unable to reach the game server. Check your connection.',
+      error: 'Unable to connect to the table. Please check your internet connection.',
     };
   } finally {
     if (timeoutId) clearTimeout(timeoutId);

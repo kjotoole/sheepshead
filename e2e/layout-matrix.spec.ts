@@ -25,7 +25,7 @@ async function assertHandNotBottomClipped(page: Page) {
 }
 
 async function startAutoSimDesktop(page: Page) {
-  const autoSimBtn = page.getByRole('button', { name: 'Toggle live AI simulation' });
+  const autoSimBtn = page.getByRole('button', { name: 'Toggle auto-play' });
   await expect(autoSimBtn).toBeVisible();
   await autoSimBtn.click();
 }
@@ -35,7 +35,7 @@ async function startAutoSimMobile(page: Page) {
   await expect(menuBtn).toBeVisible();
   await menuBtn.click();
   await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
-  const autoSimRow = page.getByRole('button', { name: /Live AI Auto-Sim/i });
+  const autoSimRow = page.getByRole('button', { name: /^Auto-Play:/i });
   await expect(autoSimRow).toBeVisible();
   await autoSimRow.click();
 }
@@ -123,7 +123,7 @@ test.describe('Visual & layout verification matrix', () => {
 
     await page.goto('/play?mode=solo-bots');
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Toggle live AI simulation' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Toggle auto-play' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cycle card deck style' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open quick rules reference' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open settings' })).toBeVisible();
@@ -216,7 +216,7 @@ test.describe('Visual & layout verification matrix', () => {
         await fastBtn.click();
       }
 
-      const autoSimRow = page.getByRole('button', { name: /Live AI Auto-Sim/i });
+      const autoSimRow = page.getByRole('button', { name: /^Auto-Play:/i });
       await expect(autoSimRow).toBeVisible();
       await autoSimRow.click();
 

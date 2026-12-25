@@ -166,7 +166,7 @@ export default function SettingsScreen() {
         {(
           [
             { id: 'cpu', label: isMobile ? '🤖 Bots' : '🤖 Bots & Profile' },
-            { id: 'decks', label: isMobile ? '🃏 Decks' : '🃏 SVG Decks' },
+            { id: 'decks', label: isMobile ? '🃏 Decks' : '🃏 Card Decks' },
             { id: 'rules', label: isMobile ? '⚖️ Rules' : '⚖️ Rules & Coach' },
           ] as const
         ).map((t) => (
@@ -549,7 +549,7 @@ export default function SettingsScreen() {
                           onChangeText={(txt) => updatePlayerName(activeCpu.seat, txt)}
                           style={styles.nameInput}
                           maxLength={16}
-                          placeholder="CPU Name"
+                          placeholder="Bot Name"
                           placeholderTextColor={THEME.textMuted}
                         />
                         {nameShownAs(activeCpu.seat) ? (
@@ -659,7 +659,7 @@ export default function SettingsScreen() {
           {activeTab === 'decks' && (
             <View style={styles.sectionStack}>
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Suit Color Schema</Text>
+                <Text style={styles.cardTitle}>Suit Colors</Text>
                 <Text style={styles.cardSub}>
                   {settings.deckColorMode === '4-color'
                     ? '4-Color (Default): Spades (Black), Clubs (Green), Hearts (Red), Diamonds (Blue) — prevents Diamond vs. Heart misreads.'
@@ -749,7 +749,7 @@ export default function SettingsScreen() {
               })}
 
               <Text style={styles.deckFooterNote}>
-                All card decks are open-source vector SVGs (CC0 / MIT).
+                All card decks are custom-illustrated, high-contrast playing card designs.
               </Text>
             </View>
           )}
@@ -834,7 +834,7 @@ export default function SettingsScreen() {
                   )}
                 </View>
                 <Text style={styles.cardSub}>
-                  Pop up a concise rules dialog when rare situations occur. Toggle any off to skip automatically.
+                  Show a quick rules tip when rare situations come up. Turn any off to skip them.
                 </Text>
                 {RULE_REMINDER_CATALOG.map((item) => {
                   const enabled = !settings.disabledRuleReminders.includes(item.id);
@@ -1048,14 +1048,14 @@ export default function SettingsScreen() {
 
                 <ToggleRow
                   label="Auto-Advance Tricks"
-                  sub="Wait briefly so you can see how each trick played out, then continue automatically. Turn off to wait until you click. Applies to offline CPU & local games; online multiplayer always auto-advances."
+                  sub="Pause briefly so you can see each trick, then continue automatically. Turn off to tap before moving on. Applies to Solo vs. Bots; online tables always advance automatically."
                   value={settings.autoAdvanceTricks}
                   onValueChange={setAutoAdvanceTricks}
                 />
 
                 <Text style={styles.subLabel}>Table Pace</Text>
                 <Text style={styles.cardSub}>
-                  Trick pause: {formatTrickPauseLabel(settings.animationSpeed)} · Also sets CPU turn speed (offline &amp; local games; online multiplayer always uses the standard pace).
+                  Trick pause: {formatTrickPauseLabel(settings.animationSpeed)} · Also sets how fast bots play in Solo vs. Bots (online tables always use the standard pace).
                 </Text>
                 <View style={styles.chipRow}>
                   {ANIMATION_SPEED_ORDER.map((spd: AnimationSpeed) => (

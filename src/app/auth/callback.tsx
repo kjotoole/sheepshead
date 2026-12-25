@@ -35,7 +35,7 @@ export default function OAuthCallbackScreen() {
     isWebNativeRelay ? (nativeRedirectUrl ? 'returning' : 'error') : 'verifying',
   );
   const [errorMessage, setErrorMessage] = useState<string>(() =>
-    isWebNativeRelay && !nativeRedirectUrl ? 'Invalid native sign-in callback parameters.' : '',
+    isWebNativeRelay && !nativeRedirectUrl ? 'Could not finish signing in. Please try again.' : '',
   );
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export default function OAuthCallbackScreen() {
       })
       .catch(() => {
         if (!active) return;
-        setErrorMessage('Unexpected error while verifying your Google sign-in.');
+        setErrorMessage('Something went wrong while signing in with Google. Please try again.');
         setPhase('error');
       });
     return () => {
@@ -84,7 +84,7 @@ export default function OAuthCallbackScreen() {
             <ActivityIndicator size="large" color={THEME.chessGreenLight} />
             <Text style={styles.title}>Verifying Google Sign-In…</Text>
             <Text style={styles.body}>
-              Completing PKCE security check and loading your saved profile.
+              Confirming your Google sign-in and loading your saved profile.
             </Text>
           </>
         ) : phase === 'returning' ? (
@@ -92,8 +92,7 @@ export default function OAuthCallbackScreen() {
             <ActivityIndicator size="large" color={THEME.chessGreenLight} />
             <Text style={styles.title}>Returning to The Sheepshead Fold…</Text>
             <Text style={styles.body}>
-              Handing your verified sign-in back to the app. If it does not open automatically, tap
-              below.
+              Taking you back to the app. If it does not open automatically, tap below.
             </Text>
             {nativeRedirectUrl ? (
               <View style={styles.actions}>

@@ -2105,10 +2105,10 @@ function PlayTable({
               ]}
               accessibilityRole="button"
               accessibilityState={{ selected: autoPlay }}
-              accessibilityLabel="Toggle live AI simulation"
+              accessibilityLabel="Toggle auto-play"
             >
               <Text style={[styles.topBtnText, autoPlay && styles.topBtnAutoText]}>
-                {autoPlay ? '⏸ Pause Sim' : '▶ Auto-Sim'}
+                {autoPlay ? '⏸ Stop Auto' : '▶ Auto-Play'}
               </Text>
             </Pressable>
           )}
@@ -2223,7 +2223,7 @@ function PlayTable({
                 autoPlay && styles.topBtnAutoActive,
               ]}
               accessibilityRole="button"
-              accessibilityLabel="Open table menu for pace, deck, rules, auto-sim, and settings"
+              accessibilityLabel="Open table menu for pace, deck, rules, auto-play, and settings"
             >
               <Text style={[styles.topBtnText, styles.topMenuGlyph, autoPlay && styles.topBtnAutoText]}>
                 ⋯
@@ -2673,8 +2673,8 @@ function PlayTable({
                     <Text style={styles.handHint} numberOfLines={1}>
                       {autoPlay
                         ? isMobile
-                          ? 'Auto-Sim active'
-                          : 'Auto-Sim active (tap ⏸ to take over)'
+                          ? 'Auto-Play on'
+                          : 'Auto-Play on (tap ⏸ to take over)'
                         : state.phase === 'trick-over'
                           ? !trickPolicy.canSkipTrickWait
                             ? 'Auto-advancing...'

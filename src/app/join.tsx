@@ -142,7 +142,7 @@ export default function JoinRoomScreen() {
           onPress={() => router.replace('/multiplayer')}
           style={styles.backBtn}
           accessibilityRole="button"
-          accessibilityLabel="Back to Play Humans"
+          accessibilityLabel="Back to Play Online"
         >
           <Text style={styles.backText}>← Tables</Text>
         </Pressable>
@@ -250,7 +250,7 @@ export default function JoinRoomScreen() {
                 <View style={styles.ctaWrap}>
                   <ChessButton
                     title={authBusy ? 'Signing in…' : 'Sign in with Google to Join'}
-                    subtitle="Protects seats & prevents bots from peeking at cards"
+                    subtitle="Reserves your seat and keeps every hand private"
                     variant="primary"
                     size="lg"
                     disabled={authBusy}

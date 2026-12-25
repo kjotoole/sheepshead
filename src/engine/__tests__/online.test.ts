@@ -23,6 +23,7 @@ import {
   ONLINE_TRICK_PAUSE_MS,
   OnlineActionEvent,
   ROOM_CODE_ALPHABET,
+  sanitizeOnlineErrorForUi,
   sanitizeOnlineGameState,
   TURN_TIMER_OPTIONS,
   validateClientGameAction,
@@ -1417,4 +1418,24 @@ test('buildOnlineDisplayGameState masks future partner reveal, contract, and com
   assert.equal(callingView.calledPartnerCardId, null);
   assert.equal(callingView.crackedBySeat, null);
   assert.equal(callingView.recracked, false);
+});
+
+test('sanitizeOnlineErrorForUi hides protocol jargon and keeps friendly messages', () => {
+  const fb = 'Something went wrong. Please try again.';
+  assert.equal(sanitizeOnlineErrorForUi(undefined, fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('   ', fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('Invalid action payload', fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('Invalid cardId', fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('Request failed (500)', fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('Unknown call requires a valid underCardId', fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('Online server URL is not configured.', fb), fb);
+  assert.equal(sanitizeOnlineErrorForUi('Room not found or expired', fb), 'Room not found or expired');
+  assert.equal(
+    sanitizeOnlineErrorForUi('Only the host can remove players', fb),
+    'Only the host can remove players',
+  );
+  assert.equal(
+    sanitizeOnlineErrorForUi('You are not seated at this table', fb),
+    'You are not seated at this table',
+  );
 });

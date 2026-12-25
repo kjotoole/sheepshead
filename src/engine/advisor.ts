@@ -272,8 +272,8 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
       const detail =
         (state.rules.playerCount === 3
-          ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—simulations peak around a ~16% pick rate.`
-          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—simulations favor taking playable blinds in 5-player.`) +
+          ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—picking only about 1 in 6 hands pays off best.`
+          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—taking playable blinds pays off in 5-player.`) +
         bumpNote;
       return {
         headline: 'Recommended: Pick Up the Blind',
@@ -345,7 +345,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     if (opt.type === 'alone') {
       return {
         headline: 'Suggested Call: Go It Alone!',
-        detail: 'Strong solo math: 2+ Queens with 6 trumps wins ~85% in simulations (3+ Queens ~97%). Challenge the table 1 vs. 4 for 4x stakes.',
+        detail: 'Strong solo hand: 2+ Queens with 6 trumps wins most of the time (and 3+ Queens almost always). Challenge the table 1 vs. 4 for 4x stakes.',
         recommendedAction: { type: 'call', option: opt },
         highlightedCardIds: [],
         confidence: 'moderate',
@@ -410,9 +410,9 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       detail: shouldCrack
         ? isRecrack
           ? 'You hold a true monster (3+ Queens & trump control)—recrack for 4x stakes!'
-          : 'With 3+ Queens or 2 Queens + 4+ trumps, cracking hits ~68%+ wins in simulations.'
+          : 'With 3+ Queens or 2 Queens + 4+ trumps, cracking wins more than two-thirds of the time.'
         : isRecrack
-          ? 'Accept 2x—against a defender crack, recracking with only 2 Queens loses EV in simulations unless you hold Q♣ and deep trump.'
+          ? 'Accept 2x—against a defender crack, recracking with only 2 Queens usually loses in the long run unless you hold Q♣ and deep trump.'
           : 'Keep stakes standard—only crack with 3+ Queens or 2 Queens backed by 4+ trumps.',
       recommendedAction: { type: shouldCrack ? 'crack' : 'no-crack' },
       highlightedCardIds: [],
@@ -470,7 +470,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         tacticTag = isPickerOpeningLowTrump ? 'Invite Partner' : 'Trump Lead';
         coachMood = seat === state.pickerSeat || seat === state.partnerSeat ? 'excited' : 'encouraging';
         detail = isPickerOpeningLowTrump
-          ? `Lead low trump (${formatCardShort(card)}) on trick 1—forces defenders to spend big trumps and lets your secret partner step up (+1.4% win edge in sims).`
+          ? `Lead low trump (${formatCardShort(card)}) on trick 1—forces defenders to spend big trumps and lets your secret partner step up.`
           : seat === state.pickerSeat || seat === state.partnerSeat
             ? `Lead ${formatCardShort(card)} to bleed opponents' trumps and secure control of the hand.`
             : `Lead ${formatCardShort(card)} to test trump strength safely.`;

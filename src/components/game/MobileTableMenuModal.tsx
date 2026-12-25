@@ -198,7 +198,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             {supportsAutoSim && (
               <MenuRow
                 icon={autoPlay ? '⏸' : '▶'}
-                label="Live AI Auto-Sim"
+                label="Auto-Play"
                 value={autoPlay ? 'Running' : 'Off'}
                 highlightGold={autoPlay}
                 onPress={() => {

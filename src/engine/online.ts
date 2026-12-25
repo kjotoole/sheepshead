@@ -906,3 +906,20 @@ export function buildOnlineReplayFrames(
 
   return frames;
 }
+
+const TECHNICAL_ONLINE_ERROR_RE =
+  /invalid action payload|cardid|boolean pick|boolean crack|undercardid|unsupported online action|malformed|origin not allowed|unsupported api|request failed \(\d+\)|server url|http\s*\d{3}|json|aborted/i;
+
+/**
+ * Strips technical protocol/HTTP jargon from online room errors while keeping
+ * clear, player-friendly messages intact.
+ */
+export function sanitizeOnlineErrorForUi(rawError: unknown, fallback: string): string {
+  if (typeof rawError !== 'string') return fallback;
+  const trimmed = rawError.trim();
+  if (!trimmed) return fallback;
+  if (TECHNICAL_ONLINE_ERROR_RE.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed;
+}

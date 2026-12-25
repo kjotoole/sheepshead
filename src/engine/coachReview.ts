@@ -474,7 +474,7 @@ function buildCallComparisonComment(
   if (chosenOption.type !== 'alone' && recOption?.type === 'alone') {
     const hasQC = hand.some((c) => c.id === 'Q-clubs');
     const qcNote = hasQC ? ' including Q♣' : '';
-    return `Too conservative—with ${pluralize(evalRes.queenCount, 'Queen')}${qcNote} and ${pluralize(evalRes.trumpCount, 'trump')} (${evalRes.summary}), going alone wins ~85%+ in sims and keeps the full payout instead of splitting.`;
+    return `Too conservative—with ${pluralize(evalRes.queenCount, 'Queen')}${qcNote} and ${pluralize(evalRes.trumpCount, 'trump')} (${evalRes.summary}), going alone usually wins and keeps the full payout instead of splitting.`;
   }
 
   if (chosenOption.type === 'call' && recOption?.type === 'call') {
@@ -536,13 +536,13 @@ function buildCrackComparisonComment(
 
   if (actionCrack) {
     return isRecrack
-      ? `Aggressive recrack! With only ${summary}, recracking to 4x against a defender crack loses EV unless you hold 3+ Queens & 4+ trump (or Q♣ with deep trump). ${bestActionLabel} kept stakes at 2x.`
-      : `Risky crack! With ${summary}, doubling stakes falls short of the 3+ Queens or 2 Queens + 4+ trump threshold calibrated for profitable cracking. ${bestActionLabel} kept stakes standard.`;
+      ? `Aggressive recrack! With only ${summary}, recracking to 4x against a defender crack usually loses in the long run unless you hold 3+ Queens & 4+ trump (or Q♣ with deep trump). ${bestActionLabel} kept stakes at 2x.`
+      : `Risky crack! With ${summary}, doubling stakes is tough without at least 3 Queens or 2 Queens + 4 trumps. ${bestActionLabel} kept stakes standard.`;
   }
 
   return isRecrack
     ? `Safe accept at 2x, though with ${summary} you held a true monster strong enough to recrack for 4x stakes.`
-    : `Safe pass on cracking, though with ${summary} your hand cleared the crack threshold (hits ~68%+ wins in sims) so ${bestActionLabel} was profitable.`;
+    : `Safe pass on cracking, though with ${summary} your hand was plenty strong to double the stakes—${bestActionLabel} was worth it.`;
 }
 
 function buildPlayComparisonComment(
@@ -599,7 +599,7 @@ function buildPlayComparisonComment(
         !stateBefore.partnerRevealed &&
         recCard.trumpOrder < playedCard.trumpOrder
       ) {
-        return `${leadLabel}—leading low trump (${formatCardShort(recCard)}) on Trick 1 forces defenders to spend big trumps and invites your secret partner to step up (+1.4% win edge vs. opening with ${formatCardShort(playedCard)}).`;
+        return `${leadLabel}—leading low trump (${formatCardShort(recCard)}) on Trick 1 forces defenders to spend big trumps and invites your secret partner to step up instead of opening with ${formatCardShort(playedCard)}.`;
       }
       if (recCard.trumpOrder > playedCard.trumpOrder) {
         return `${leadLabel}—leading stronger trump (${formatCardShort(recCard)}) pulls out high enemy trumps immediately instead of letting ${formatCardShort(playedCard)} be overtaken cheaply.`;
@@ -1110,7 +1110,7 @@ export function evaluateHumanDecision(
         coachComment: action.crack
           ? isRecrack
             ? `Sharp recrack to 4x—${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')} dominate!`
-            : `Sharp crack—${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')} clear the profitable 2x threshold!`
+            : `Sharp crack—${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')} make doubling to 2x well worth it!`
           : `Sound restraint—with ${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')}, keeping stakes standard avoids unnecessary risk.`,
       };
     }

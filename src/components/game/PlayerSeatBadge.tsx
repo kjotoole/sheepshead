@@ -173,7 +173,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
       )}
       {disconnectSecondsLeft !== null && disconnectSecondsLeft !== undefined && (
         <View style={[styles.pill, styles.pillDisconnect]}>
-          <Text style={styles.pillTextLight}>DC {disconnectSecondsLeft}s</Text>
+          <Text style={styles.pillTextLight}>Away {disconnectSecondsLeft}s</Text>
         </View>
       )}
       {botReplacedHuman && (
@@ -259,7 +259,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           )}
           {disconnectSecondsLeft !== null && disconnectSecondsLeft !== undefined && (
             <View style={[styles.miniChip, styles.pillDisconnect]}>
-              <Text style={styles.miniChipTextLight}>DC {disconnectSecondsLeft}s</Text>
+              <Text style={styles.miniChipTextLight}>Away {disconnectSecondsLeft}s</Text>
             </View>
           )}
           {botReplacedHuman && (

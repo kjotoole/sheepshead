@@ -331,7 +331,7 @@ export function formatContractStatus(
   options: ContractStatusOptions = {},
 ): string {
   const { modeTag = '', autoPlay = false, maskPicking = false } = options;
-  const prefix = autoPlay ? 'AUTO-SIM · ' : modeTag;
+  const prefix = autoPlay ? 'AUTO-PLAY · ' : modeTag;
 
   if (maskPicking) {
     if (state.doublerMultiplier <= 1 && !state.rules.doubleOnTheBump) {
@@ -399,7 +399,7 @@ export function formatCompactContractStatus(
   options: { autoPlay?: boolean; maskPicking?: boolean } = {},
 ): string {
   const { autoPlay = false, maskPicking = false } = options;
-  if (autoPlay) return 'AUTO-SIM';
+  if (autoPlay) return 'AUTO-PLAY';
   if (maskPicking) {
     if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
     return 'Picking';

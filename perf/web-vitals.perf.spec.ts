@@ -244,7 +244,7 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
     const playLaunchMs = Date.now() - tLaunch;
 
     // Trigger Auto-Sim and wait until trick play starts before measuring trick-play CLS & FPS
-    await page.getByRole('button', { name: 'Toggle live AI simulation' }).click();
+    await page.getByRole('button', { name: 'Toggle auto-play' }).click();
     const felt = page.getByTestId('play-felt-oval');
     await expect
       .poll(async () => ((await felt.textContent()) || '').toUpperCase(), {
@@ -321,7 +321,7 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
       await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
       const menuOpenMs = Date.now() - tMenu;
 
-      await page.getByRole('button', { name: /Live AI Auto-Sim/i }).click();
+      await page.getByRole('button', { name: /^Auto-Play:/i }).click();
       const felt = page.getByTestId('play-felt-oval');
       await expect
         .poll(async () => ((await felt.textContent()) || '').toUpperCase(), {

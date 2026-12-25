@@ -16,8 +16,8 @@ export interface DeckStyleMeta {
 export const DECK_STYLES: readonly DeckStyleMeta[] = [
   {
     id: 'classic',
-    name: 'Classic Vector',
-    subtitle: 'Traditional multi-pip layout & ornate royal courts (4-color SVG)',
+    name: 'Classic',
+    subtitle: 'Traditional card layout with ornate royal courts',
     license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#FFFFFF',
     borderColor: '#CBD5E1',
@@ -41,7 +41,7 @@ export const DECK_STYLES: readonly DeckStyleMeta[] = [
   {
     id: 'modern',
     name: 'Modern Minimal',
-    subtitle: 'Clean geometric pips with color-coded edge bar for fast reads',
+    subtitle: 'Clean, modern design with color-coded edges for fast reads',
     license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#F8FAFC',
     borderColor: '#CBD5E1',
@@ -53,7 +53,7 @@ export const DECK_STYLES: readonly DeckStyleMeta[] = [
   {
     id: 'jumbo',
     name: 'Jumbo High-Contrast',
-    subtitle: 'Oversized indices & vivid suit headers tuned for mobile fans',
+    subtitle: 'Large corner numbers & vivid suit colors made for easy reading',
     license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#FFFFFF',
     borderColor: '#475569',

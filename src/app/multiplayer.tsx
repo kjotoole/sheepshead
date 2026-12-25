@@ -145,11 +145,11 @@ export default function MultiplayerScreen() {
                 <Text style={styles.cardTitle}>Private Online Table</Text>
               </View>
               <View style={styles.antiCheatBadge}>
-                <Text style={styles.antiCheatBadgeText}>Server-Verified</Text>
+                <Text style={styles.antiCheatBadgeText}>Fair Play</Text>
               </View>
             </View>
             <Text style={styles.cardSub}>
-              Create a private table and share the invite link with friends. Open seats fill with adaptive expert bots, and all hands remain strictly hidden on the server so no one can peek or cheat.
+              Create a private table and share the invite link with friends. Open seats fill with adaptive expert bots, and every player’s hand stays completely private.
             </Text>
 
             {isAuthenticated ? (
@@ -259,7 +259,7 @@ export default function MultiplayerScreen() {
             ) : (
               <ChessButton
                 title={authBusy ? 'Signing in…' : 'Sign in with Google to Play Online'}
-                subtitle="Protects seats, keeps hands private & saves adaptive bot profiles"
+                subtitle="Reserves your seat, keeps hands private & saves your stats"
                 variant="primary"
                 size="lg"
                 disabled={authBusy}
@@ -304,7 +304,7 @@ export default function MultiplayerScreen() {
           <View style={styles.card}>
             <View style={styles.onlineTitleRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.kicker}>SUPPER CLUB AI · SERVER-TRAINED</Text>
+                <Text style={styles.kicker}>SUPPER CLUB BOTS · ADAPTIVE</Text>
                 <Text style={styles.cardTitle}>Adaptive Expert Online Bots</Text>
               </View>
               <View style={styles.expertBadge}>
@@ -312,7 +312,7 @@ export default function MultiplayerScreen() {
               </View>
             </View>
             <Text style={styles.cardSub}>
-              Every empty seat or substitute in online tables uses our strongest expert AI with slight per-bot aggression variation. Each player’s tendencies—picking range, Mauerer passes, solo bids, cracks, schmears, and early trump leads—are saved securely on the server so online bots adapt specifically to every opponent they face.
+              Empty seats and substitute players are filled by our strongest Supper Club bots, each with their own style. They learn from how you play—your picks, passes, solos, cracks, schmears, and trump leads—to give everyone a sharper match.
             </Text>
 
             <View style={styles.expertGrid}>
@@ -324,7 +324,7 @@ export default function MultiplayerScreen() {
                       {bot.name}
                     </Text>
                     <Text style={styles.expertBotMeta}>
-                      {bot.rating} · Risk {bot.personality.riskAppetite}
+                      {bot.rating} · {bot.personality.preset === 'bold' ? 'Bold' : 'Balanced'}
                     </Text>
                   </View>
                 </View>

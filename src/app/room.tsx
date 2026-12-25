@@ -367,7 +367,7 @@ export default function OnlineRoomLobbyScreen() {
                     </View>
                     <Pressable onPress={handleRotate} style={styles.rotateBtn}>
                       <Text style={styles.rotateText}>
-                        Reset link (invalidates previous invite URL)
+                        Reset link (old invite link will stop working)
                       </Text>
                     </Pressable>
                   </View>
@@ -458,7 +458,7 @@ export default function OnlineRoomLobbyScreen() {
                             ? `Start Game (${humanCount} Human${humanCount === 1 ? '' : 's'} + ${openSeats} Expert Bot${openSeats === 1 ? '' : 's'})`
                             : 'Start Game →'
                       }
-                      subtitle="Server-verified shuffles · Zero hidden-card leaks"
+                      subtitle="Fair shuffles · Private hands for every seat"
                       variant="primary"
                       size="lg"
                       disabled={busy}

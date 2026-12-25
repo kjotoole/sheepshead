@@ -11,6 +11,7 @@ import {
   OAuthIntent,
   OAuthPendingRequest,
   PlayerCareerStats,
+  sanitizeAuthErrorForUi,
   UserProfileRecord,
   validateUserProfile,
   verifyConstantTimeEqual,
@@ -129,7 +130,7 @@ export async function startGoogleOAuthFlow(options: {
     return {
       ok: false,
       code: 'not-configured',
-      error: `Google OAuth requires ${config.missingConfigKeys.join(' and ')} to be configured.`,
+      error: 'Google sign-in is not available right now. You can keep playing against bots as a Guest.',
     };
   }
 
@@ -169,7 +170,7 @@ export async function startGoogleOAuthFlow(options: {
       window.location.assign(authUrl);
       return { ok: true, redirected: true };
     }
-    return { ok: false, code: 'network', error: 'Browser window is unavailable for OAuth redirect.' };
+    return { ok: false, code: 'network', error: 'Could not open Google sign-in right now. Please try again.' };
   }
 
   // Native iOS/Android system auth session (never embeds a WebView)
@@ -204,7 +205,7 @@ export async function startGoogleOAuthFlow(options: {
     return completeGoogleOAuthCallback({ code, state: callbackState, error: oauthError });
   } catch {
     await consumeOAuthPendingRaw();
-    return { ok: false, code: 'network', error: 'Could not open Google sign-in browser.' };
+    return { ok: false, code: 'network', error: 'Could not open Google sign-in. Please try again.' };
   }
 }
 
@@ -281,7 +282,7 @@ async function runGoogleOAuthCallback(params: {
       error:
         params.error === 'access_denied'
           ? 'Google sign-in permission was declined.'
-          : 'Google returned an authentication error. Please try again.',
+          : 'Google sign-in didn’t go through. Please try again.',
     };
   }
 
@@ -306,7 +307,7 @@ async function runGoogleOAuthCallback(params: {
     return {
       ok: false,
       code: 'csrf',
-      error: 'Security check failed (state mismatch). Please try signing in again.',
+      error: 'Sign-in could not be verified. Please try signing in again.',
     };
   }
 
@@ -314,7 +315,7 @@ async function runGoogleOAuthCallback(params: {
     return {
       ok: false,
       code: 'server',
-      error: 'Google did not return a valid authorization code.',
+      error: 'Google sign-in was incomplete. Please try again.',
     };
   }
 
@@ -323,7 +324,7 @@ async function runGoogleOAuthCallback(params: {
     return {
       ok: false,
       code: 'not-configured',
-      error: 'Authentication backend URL is not configured.',
+      error: 'Sign-in is not available right now. You can continue playing as a Guest.',
     };
   }
 
@@ -353,13 +354,16 @@ async function runGoogleOAuthCallback(params: {
       notifyUpgradeRequired(data);
     }
     if (!resp.ok || !data) {
-      const msg = typeof data?.error === 'string' ? data.error : 'Authentication verification failed.';
+      const msg = sanitizeAuthErrorForUi(
+        data?.error,
+        'Could not verify your Google sign-in. Please try again.',
+      );
       return { ok: false, code: 'server', error: msg };
     }
 
     const validatedProfile = validateUserProfile(data.profile);
     if (!validatedProfile) {
-      return { ok: false, code: 'server', error: 'Server returned an invalid user profile.' };
+      return { ok: false, code: 'server', error: 'Could not load your profile right now. Please try again.' };
     }
 
     if (Platform.OS !== 'web' && typeof data.sessionToken === 'string' && data.sessionToken) {
@@ -380,7 +384,7 @@ async function runGoogleOAuthCallback(params: {
     return {
       ok: false,
       code: 'network',
-      error: 'Could not reach the sign-in server. You can continue playing bots as a Guest.',
+      error: 'Could not connect to sign in. Check your internet connection, or keep playing bots as a Guest.',
     };
   }
 }
@@ -483,6 +487,7 @@ export async function pushBackendProfile(payload: {
   | {
       ok: false;
       conflict: boolean;
+      offline?: boolean;
       error: string;
       status?: number;
       serverSnapshot?: BackendProfileSnapshot;
@@ -490,7 +495,7 @@ export async function pushBackendProfile(payload: {
 > {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) {
-    return { ok: false, conflict: false, error: 'Backend sync not configured' };
+    return { ok: false, conflict: false, error: 'Cloud sync is not available right now.' };
   }
   try {
     const headers = await buildApiHeaders(true);
@@ -531,12 +536,12 @@ export async function pushBackendProfile(payload: {
         ok: false,
         conflict: false,
         status: resp.status,
-        error: typeof data?.error === 'string' ? data.error : 'Profile sync failed',
+        error: sanitizeAuthErrorForUi(data?.error, 'Could not sync your profile right now.'),
       };
     }
     const profile = validateUserProfile(data.profile);
     if (!profile) {
-      return { ok: false, conflict: false, error: 'Invalid profile response from server' };
+      return { ok: false, conflict: false, error: 'Could not save your profile right now. Please try again.' };
     }
     return {
       ok: true,
@@ -545,7 +550,12 @@ export async function pushBackendProfile(payload: {
       updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
     };
   } catch {
-    return { ok: false, conflict: false, error: 'Network unavailable; saved locally on this device.' };
+    return {
+      ok: false,
+      conflict: false,
+      offline: true,
+      error: 'No internet connection — your progress is saved on this device.',
+    };
   }
 }
 
@@ -554,7 +564,7 @@ export async function unlinkGooglePlayOnBackend(): Promise<
 > {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) {
-    return { ok: false, error: 'Backend API is not configured.' };
+    return { ok: false, error: 'This option is not available right now.' };
   }
   try {
     const headers = await buildApiHeaders(false);
@@ -569,11 +579,14 @@ export async function unlinkGooglePlayOnBackend(): Promise<
       notifyUpgradeRequired(data);
     }
     if (!resp.ok || !data) {
-      return { ok: false, error: typeof data?.error === 'string' ? data.error : 'Failed to unlink Google Play.' };
+      return {
+        ok: false,
+        error: sanitizeAuthErrorForUi(data?.error, 'Could not unlink Google Play right now.'),
+      };
     }
     const profile = validateUserProfile(data.profile);
     if (!profile) {
-      return { ok: false, error: 'Invalid server profile response.' };
+      return { ok: false, error: 'Could not update your profile right now. Please try again.' };
     }
     return {
       ok: true,
@@ -581,7 +594,7 @@ export async function unlinkGooglePlayOnBackend(): Promise<
       syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
     };
   } catch {
-    return { ok: false, error: 'Network unavailable while unlinking Google Play.' };
+    return { ok: false, error: 'No internet connection — could not unlink Google Play right now.' };
   }
 }
 
@@ -611,7 +624,7 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
 }> {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) {
-    return { ok: false, error: 'Backend API is not configured.' };
+    return { ok: false, error: 'This option is not available right now.' };
   }
   try {
     const headers = await buildApiHeaders(false);
@@ -628,7 +641,7 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
     if (!resp.ok || !data) {
       return {
         ok: false,
-        error: typeof data?.error === 'string' ? data.error : 'Could not sign out other devices.',
+        error: sanitizeAuthErrorForUi(data?.error, 'Could not sign out other devices.'),
       };
     }
     return {
@@ -636,7 +649,7 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
       revokedCount: typeof data.revokedCount === 'number' ? data.revokedCount : 0,
     };
   } catch {
-    return { ok: false, error: 'Network unavailable; could not sign out other devices.' };
+    return { ok: false, error: 'No internet connection — could not sign out other devices right now.' };
   }
 }
 
@@ -657,12 +670,12 @@ export async function deleteAccountOnBackend(): Promise<{ ok: boolean; error?: s
       const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
       return {
         ok: false,
-        error: typeof data?.error === 'string' ? data.error : 'Failed to delete account on server.',
+        error: sanitizeAuthErrorForUi(data?.error, 'Could not delete your account right now. Please try again.'),
       };
     }
     await clearNativeSessionToken();
     return { ok: true };
   } catch {
-    return { ok: false, error: 'Network unavailable; could not delete remote account.' };
+    return { ok: false, error: 'No internet connection — could not delete your account right now.' };
   }
 }

@@ -32,6 +32,7 @@ import {
   OAUTH_PENDING_TTL_MS,
   recordCareerHandResult,
   removeProfileFromStore,
+  sanitizeAuthErrorForUi,
   sanitizeEmail,
   sanitizeGoogleAvatarUrl,
   sanitizeProfileIdForKey,
@@ -396,4 +397,20 @@ test('sanitizeGoogleAvatarUrl and getSafeReturnRoute reject consecutive unsafe b
   assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
   assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
   assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
+});
+
+test('sanitizeAuthErrorForUi replaces technical jargon with friendly messages', () => {
+  const fb = 'Could not sign in. Please try again.';
+  assert.equal(sanitizeAuthErrorForUi(null, fb), fb);
+  assert.equal(sanitizeAuthErrorForUi('', fb), fb);
+  assert.equal(
+    sanitizeAuthErrorForUi('Google email is not verified', fb),
+    'Please verify your Google email address before signing in.',
+  );
+  assert.equal(sanitizeAuthErrorForUi('Signing key not found in Google JWKS', fb), fb);
+  assert.equal(sanitizeAuthErrorForUi('ID token nonce mismatch', fb), fb);
+  assert.equal(sanitizeAuthErrorForUi('Google OAuth server credentials are not configured', fb), fb);
+  assert.equal(sanitizeAuthErrorForUi('Unsupported API version', fb), fb);
+  assert.equal(sanitizeAuthErrorForUi('Origin not allowed', fb), fb);
+  assert.equal(sanitizeAuthErrorForUi('Please try again later.', fb), 'Please try again later.');
 });

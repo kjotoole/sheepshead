@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Image,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -93,7 +92,6 @@ export default function ProfileScreen() {
   const [confirmUnlinkPlay, setConfirmUnlinkPlay] = useState(false);
   const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [showSetupInfo, setShowSetupInfo] = useState(false);
   const [erroredAvatarUrl, setErroredAvatarUrl] = useState<string | null>(null);
   const [lastProfileId, setLastProfileId] = useState(activeProfile.id);
 
@@ -133,15 +131,15 @@ export default function ProfileScreen() {
           ? 'Syncing local changes…'
           : `Synced ${formatRelativeTime(lastSyncedAt)}`
         : syncStatus === 'session-expired'
-          ? 'Session expired (sign in again to resume sync)'
+          ? 'Signed out — sign in again to sync'
           : syncStatus === 'offline'
             ? hasUnsyncedChanges
-              ? 'Offline (changes queued locally)'
-              : 'Offline (saved locally)'
+              ? 'Offline — changes saved on this device'
+              : 'Offline — saved on this device'
             : syncStatus === 'error'
-              ? 'Sync retry pending'
+              ? 'Sync paused — will try again soon'
               : syncStatus === 'local-only'
-                ? 'Stored locally on device'
+                ? 'Saved on this device'
                 : 'Ready to sync';
 
   const handleGoogleSignIn = async () => {
@@ -150,7 +148,7 @@ export default function ProfileScreen() {
     clearAuthError();
     const res = await signInWithGoogle('/profile');
     if (res.ok && !res.redirected) {
-      setStatusNotice('Signed in with Google. Your profile and game state are now remembered.');
+      setStatusNotice('Signed in with Google. Your profile and progress are now saved.');
     }
   };
 
@@ -190,8 +188,8 @@ export default function ProfileScreen() {
       const count = res.revokedCount ?? 0;
       setStatusNotice(
         count > 0
-          ? `Signed out ${count} other active session${count === 1 ? '' : 's'}.`
-          : 'No other active sessions were found.',
+          ? `Signed out ${count} other device${count === 1 ? '' : 's'}.`
+          : 'No other signed-in devices were found.',
       );
     }
   };
@@ -278,10 +276,10 @@ export default function ProfileScreen() {
           {sessionExpired ? (
             <View style={styles.errorBanner} accessibilityRole="alert">
               <View style={styles.bannerTextWrap}>
-                <Text style={styles.errorTitle}>Session Expired — Not Syncing</Text>
+                <Text style={styles.errorTitle}>Sign In to Resume Sync</Text>
                 <Text style={styles.errorBody}>
-                  Your Google session on this browser ended or was signed out. Games played here are
-                  only saved locally until you sign in again.
+                  Your Google sign-in ended on this device. Games played here are saved on this
+                  device until you sign in again.
                 </Text>
               </View>
               <Pressable
@@ -427,9 +425,8 @@ export default function ProfileScreen() {
                   <Text style={styles.cardKicker}>SAVE & REMEMBER PROGRESS</Text>
                   <Text style={styles.cardTitle}>Sign in with Google</Text>
                   <Text style={styles.cardSub}>
-                    Create your player profile using Google OAuth 2.0 to remember your rating,
-                    adaptive bot memory, career stats, deck preferences, and paused games across
-                    sessions and devices.
+                    Sign in with Google to save your rating, bot memory, career stats, deck
+                    preferences, and paused games across all your devices.
                   </Text>
 
                   <View style={styles.ctaStack}>
@@ -437,7 +434,7 @@ export default function ProfileScreen() {
                       onPress={handleGoogleSignIn}
                       disabled={authBusy}
                       accessibilityRole="button"
-                      accessibilityLabel="Continue with Google OAuth"
+                      accessibilityLabel="Continue with Google"
                       style={({ pressed }) => [
                         styles.googleBtn,
                         authBusy && styles.btnDisabled,
@@ -472,33 +469,12 @@ export default function ProfileScreen() {
                   {!authConfig.isGoogleOAuthConfigured || !authConfig.isBackendConfigured ? (
                     <View style={styles.configNotice}>
                       <View style={styles.configHeaderRow}>
-                        <Text style={styles.configTitle}>OAuth Configuration Pending</Text>
-                        <Pressable onPress={() => setShowSetupInfo((v) => !v)}>
-                          <Text style={styles.configToggle}>
-                            {showSetupInfo ? 'Hide details' : 'Setup steps'}
-                          </Text>
-                        </Pressable>
+                        <Text style={styles.configTitle}>Google Sign-In Unavailable</Text>
                       </View>
                       <Text style={styles.configBody}>
-                        Live Google OAuth is disabled until client credentials and the Auth API
-                        URL are configured. Guest bot play works immediately offline.
+                        Google sign-in is not available right now. You can play against bots as a
+                        Guest anytime—your progress stays saved on this device.
                       </Text>
-                      {showSetupInfo ? (
-                        <View style={styles.configChecklist}>
-                          <Text style={styles.configCode}>
-                            Missing: {authConfig.missingConfigKeys.join(', ')}
-                          </Text>
-                          <Text style={styles.configStep}>
-                            1. Copy .env.example → .env.local and add your Google OAuth Client ID.
-                          </Text>
-                          <Text style={styles.configStep}>
-                            2. Start the Auth API (npm run server) with GOOGLE_CLIENT_SECRET &amp; SESSION_SECRET kept strictly server-side.
-                          </Text>
-                          <Text style={styles.configStep}>
-                            3. See docs/auth-and-profiles.md for redirect URIs &amp; Play Games setup.
-                          </Text>
-                        </View>
-                      ) : null}
                     </View>
                   ) : null}
                 </View>
@@ -516,7 +492,7 @@ export default function ProfileScreen() {
                     <View style={styles.providerInfo}>
                       <Text style={styles.providerName}>Google Account</Text>
                       <Text style={styles.providerSub} numberOfLines={1}>
-                        {googleAccount?.verified ? 'Verified OAuth 2.0' : 'Unverified'}
+                        {googleAccount?.verified ? 'Connected' : 'Pending verification'}
                         {activeProfile.email
                           ? ` · ${revealEmail ? activeProfile.email : maskEmailForDisplay(activeProfile.email)}`
                           : ''}
@@ -542,10 +518,8 @@ export default function ProfileScreen() {
                       <Text style={styles.providerName}>Google Play Games</Text>
                       <Text style={styles.providerSub} numberOfLines={2}>
                         {playAccount
-                          ? `Linked as ${playAccount.gamerTag ?? playAccount.displayName} (ID: ${playAccount.providerAccountId.slice(0, 12)}…)`
-                          : Platform.OS === 'android'
-                            ? 'Link your Play Games gamer tag & cross-device identity'
-                            : 'Link via Google Play Games OAuth (games_lite scope)'}
+                          ? `Linked as ${playAccount.gamerTag ?? playAccount.displayName}`
+                          : 'Link your Google Play Games gamer tag to your profile'}
                       </Text>
                     </View>
                     {playAccount ? (
@@ -595,10 +569,8 @@ export default function ProfileScreen() {
                   ) : null}
 
                   <Text style={styles.playNote}>
-                    Your Google account is your unified cross-platform identity across Android, Web,
-                    and iOS. Linking Google Play Games optionally attaches your Play Games player ID
-                    and gamer tag using the least-privilege <Text style={styles.mono}>games_lite</Text>{' '}
-                    OAuth scope.
+                    Your Google account keeps your profile in sync across web, Android, and iOS.
+                    Linking Google Play Games adds your Play Games badge and gamer tag.
                   </Text>
                 </View>
               )}
@@ -607,7 +579,7 @@ export default function ProfileScreen() {
               <View style={styles.card}>
                 <View style={styles.cardHeaderRow}>
                   <View>
-                    <Text style={styles.cardKicker}>PERSISTENCE &amp; PRIVACY</Text>
+                    <Text style={styles.cardKicker}>SYNC &amp; PRIVACY</Text>
                     <Text style={styles.cardTitle}>Sync &amp; Security</Text>
                   </View>
                   {isAuthenticated && authConfig.isBackendConfigured ? (
@@ -644,26 +616,23 @@ export default function ProfileScreen() {
                   <View style={styles.securityItem}>
                     <Text style={styles.securityBullet}>●</Text>
                     <Text style={styles.securityText}>
-                      <Text style={styles.securityBold}>OAuth 2.0 + PKCE (S256):</Text> CSRF state,
-                      replay nonce, and server-side RS256 JWKS verification. No client secrets in the
-                      app bundle.
+                      <Text style={styles.securityBold}>Private &amp; Protected:</Text> Your sign-in
+                      is handled directly through Google, and your email is never shown to other
+                      players.
                     </Text>
                   </View>
                   <View style={styles.securityItem}>
                     <Text style={styles.securityBullet}>●</Text>
                     <Text style={styles.securityText}>
-                      <Text style={styles.securityBold}>Safe Storage:</Text>{' '}
-                      {Platform.OS === 'web'
-                        ? 'Web sessions use HttpOnly, SameSite=Lax cookies—never localStorage tokens.'
-                        : 'Native session tokens are encrypted in iOS Keychain / Android Keystore.'}
+                      <Text style={styles.securityBold}>Secure Sign-In:</Text> Your account stays
+                      protected using your device’s built-in security.
                     </Text>
                   </View>
                   <View style={styles.securityItem}>
                     <Text style={styles.securityBullet}>●</Text>
                     <Text style={styles.securityText}>
-                      <Text style={styles.securityBold}>Multi-Device Sync:</Text> Hands, rating, and
-                      lessons automatically reconcile across browsers and tabs without losing
-                      progress.
+                      <Text style={styles.securityBold}>Multi-Device Sync:</Text> Hands, ratings,
+                      and lessons automatically stay up to date across your devices.
                     </Text>
                   </View>
                 </View>
@@ -774,8 +743,8 @@ export default function ProfileScreen() {
                     {confirmDelete ? (
                       <View style={styles.inlineConfirmBox}>
                         <Text style={styles.inlineConfirmText}>
-                          Permanently delete this profile, linked Google Play reference, rating, and
-                          all saved game data? This cannot be undone.
+                          Permanently delete this profile, your Google Play link, rating, and all
+                          saved game data? This cannot be undone.
                         </Text>
                         <View style={styles.inlineConfirmActions}>
                           <Pressable
@@ -813,7 +782,7 @@ export default function ProfileScreen() {
                 <Text style={styles.cardKicker}>LIFETIME RECORD</Text>
                 <Text style={styles.cardTitle}>Career Stats</Text>
                 <Text style={styles.cardSub}>
-                  Tracked in Solo vs. Bots matches (Auto-Sim excluded) and saved with your active
+                  Tracked in Solo vs. Bots matches (Auto-Play excluded) and saved with your active
                   profile.
                 </Text>
 
@@ -1288,32 +1257,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
-  configToggle: {
-    color: THEME.chessGreenLight,
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
   configBody: {
     color: THEME.textSecondary,
     fontSize: 11.5,
     lineHeight: 16,
-  },
-  configChecklist: {
-    gap: 4,
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: THEME.borderSubtle,
-  },
-  configCode: {
-    color: '#FDE68A',
-    fontSize: 11,
-    fontWeight: '700',
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
-  },
-  configStep: {
-    color: THEME.textMuted,
-    fontSize: 11,
-    lineHeight: 15.5,
   },
   providerRow: {
     flexDirection: 'row',
@@ -1428,10 +1375,6 @@ const styles = StyleSheet.create({
     color: THEME.textMuted,
     fontSize: 11.5,
     lineHeight: 16,
-  },
-  mono: {
-    color: THEME.textSecondary,
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
   },
   securityList: {
     gap: 7,

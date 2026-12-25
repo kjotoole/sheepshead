@@ -70,8 +70,8 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
         <Text style={styles.feltSub} numberOfLines={2}>
           {autoPlay
             ? isSecondPerson(state.players[activeSeat]?.name)
-              ? 'Auto-Sim: Evaluating your hand...'
-              : `Auto-Sim: ${state.players[activeSeat]?.name} is evaluating...`
+              ? 'Auto-Play: Checking your hand...'
+              : `Auto-Play: ${state.players[activeSeat]?.name} is deciding...`
             : isMyTurn
               ? 'Your turn: Pick up the blind or Pass?'
               : `Waiting on ${objectName(state.players[activeSeat]?.name)}...`}

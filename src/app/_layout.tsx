@@ -59,8 +59,8 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
           </Text>
           <Text style={styles.errorBody}>
             {chunkError
-              ? 'The app was updated while this tab was open. Your saved match and settings remain stored on this device. Reload to grab the latest version.'
-              : 'Your saved match and settings remain stored on this device. Try reloading the screen or head back to the Lobby.'}
+              ? 'The app was updated while this page was open. Your saved match and settings are safe. Reload to get the latest version.'
+              : 'Your saved match and settings are safe. Try again or head back to the Lobby.'}
           </Text>
           <View style={styles.errorActions}>
             <ChessButton

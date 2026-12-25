@@ -618,7 +618,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          const offline = result.error.toLowerCase().includes('network');
+          const offline = Boolean(
+            result.offline ||
+              result.error.toLowerCase().includes('network') ||
+              result.error.toLowerCase().includes('internet'),
+          );
           setSyncStatus(offline ? 'offline' : 'error');
           if (!offline) {
             logger.warn('profile_sync_failed', result.error, {
@@ -1423,7 +1427,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (authConfig.isBackendConfigured) {
         const res = await deleteAccountOnBackend();
         if (!res.ok) {
-          setAuthError(res.error ?? 'Failed to delete remote account.');
+          setAuthError(res.error ?? 'Could not delete your account right now. Please try again.');
           return res;
         }
       }

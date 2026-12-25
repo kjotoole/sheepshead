@@ -45,7 +45,7 @@ export const UpdatePromptModal = React.memo(function UpdatePromptModal() {
           </View>
           <View style={styles.body}>
             <Text style={styles.text}>
-              Online multiplayer and cloud profile sync require{' '}
+              Online multiplayer and profile sync require{' '}
               {minSupportedAppVersion ? `v${minSupportedAppVersion}+` : 'the latest version'}
               {latestAppVersion && latestAppVersion !== minSupportedAppVersion
                 ? ` (latest: v${latestAppVersion})`

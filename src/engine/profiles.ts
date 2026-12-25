@@ -1325,3 +1325,23 @@ export function buildNativeOAuthCallbackUrl(params: {
   qs.set('state', params.state);
   return `sheepshead://auth/callback?${qs.toString()}`;
 }
+
+const TECHNICAL_AUTH_ERROR_RE =
+  /oauth|pkce|csrf|jwks|rs256|rsa|base64|json|nonce|audience|issuer|subject|kid|id token|token|authorization code|callback|backend|server credentials|client_id|client_secret|expo_public|payload|malformed|unsupported api|origin not allowed|http\s*\d{3}/i;
+
+/**
+ * Strips technical security/protocol jargon from auth error messages before
+ * displaying them to players in the UI.
+ */
+export function sanitizeAuthErrorForUi(rawError: unknown, fallback: string): string {
+  if (typeof rawError !== 'string') return fallback;
+  const trimmed = rawError.trim();
+  if (!trimmed) return fallback;
+  if (/Google email is not verified/i.test(trimmed)) {
+    return 'Please verify your Google email address before signing in.';
+  }
+  if (TECHNICAL_AUTH_ERROR_RE.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed;
+}
