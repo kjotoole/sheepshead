@@ -16,6 +16,15 @@ steps:
       - '--lockfile=/workspace/package-lock.json'
       - '--config=/workspace/osv-scanner.toml'
 
+  - name: 'checkmarx/kics:v2.2.3@sha256:3a4b37f6dc3e76b0169130e670f439f6d58e3a297734ff9ce1ceac5430634120'
+    id: 'kics-scan'
+    waitFor: ['-']
+    args:
+      - 'scan'
+      - '-p'
+      - '/workspace'
+      - '--ci'
+
   - name: 'gcr.io/cloud-builders/docker'
     id: 'setup-buildx'
     waitFor: ['-']
@@ -31,7 +40,7 @@ steps:
 
   - name: 'gcr.io/cloud-builders/docker'
     id: 'build-and-push'
-    waitFor: ['osv-scan', 'setup-buildx']
+    waitFor: ['osv-scan', 'kics-scan', 'setup-buildx']
     args:
       - 'buildx'
       - 'build'

@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { renderCloudRunServiceYaml } from './security-lib.mjs';
 
 const PROJECT_ID = 'your-gcp-project-id';
 const REGION = 'us-central1';
@@ -149,7 +151,7 @@ if (dryRun) {
   console.log('[deploy-cloudrun] Mode:           DRY RUN (no commands will execute)');
 }
 
-runStep('1/3 Cloud Build (deploy/cloudbuild.yaml + OSV-Scanner)', gcloud, [
+runStep('1/3 Cloud Build (deploy/cloudbuild.yaml + OSV-Scanner + KICS)', gcloud, [
   'builds',
   'submit',
   '.',
@@ -160,27 +162,40 @@ runStep('1/3 Cloud Build (deploy/cloudbuild.yaml + OSV-Scanner)', gcloud, [
   '--quiet',
 ]);
 
-runStep('2/3 Roll out Cloud Run revision', gcloud, [
-  'run',
-  'services',
-  'update',
-  SERVICE_NAME,
-  `--project=${PROJECT_ID}`,
-  `--region=${REGION}`,
-  `--image=${image}`,
-  '--quiet',
-]);
+const serviceTemplatePath = path.join(process.cwd(), 'deploy', 'service.yaml');
+const renderedServiceYaml = renderCloudRunServiceYaml(
+  fs.readFileSync(serviceTemplatePath, 'utf8'),
+  image,
+);
+const renderedServicePath = path.join(os.tmpdir(), `sheepshead-service-${Date.now()}.yaml`);
+fs.writeFileSync(renderedServicePath, renderedServiceYaml, 'utf8');
 
-runStep('2b/3 Route 100% traffic to latest revision', gcloud, [
-  'run',
-  'services',
-  'update-traffic',
-  SERVICE_NAME,
-  `--project=${PROJECT_ID}`,
-  `--region=${REGION}`,
-  '--to-latest',
-  '--quiet',
-]);
+try {
+  runStep('2a/3 Validate Cloud Run service YAML (deploy/service.yaml)', gcloud, [
+    'run',
+    'services',
+    'replace',
+    renderedServicePath,
+    `--project=${PROJECT_ID}`,
+    `--region=${REGION}`,
+    '--dry-run',
+    '--quiet',
+  ]);
+
+  runStep('2b/3 Apply Cloud Run service YAML (deploy/service.yaml)', gcloud, [
+    'run',
+    'services',
+    'replace',
+    renderedServicePath,
+    `--project=${PROJECT_ID}`,
+    `--region=${REGION}`,
+    '--quiet',
+  ]);
+} finally {
+  if (fs.existsSync(renderedServicePath)) {
+    fs.rmSync(renderedServicePath, { force: true });
+  }
+}
 
 if (!skipVerify) {
   console.log('\n[deploy-cloudrun] 3/3 Live HTTP + Playwright @smoke validation');

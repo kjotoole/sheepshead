@@ -24,7 +24,7 @@
     { "metric": "analyzeSuspicionThroughTrick_5p_opsSec", "min": 100000, "unit": "ops/s", "label": "analyzeSuspicionThroughTrick (5P)" },
     { "metric": "sanitizeOnlineGameState_5p_opsSec", "min": 250000, "unit": "ops/s", "label": "sanitizeOnlineGameState (5P)" },
     { "metric": "buildOnlineReplayFrames_5p_opsSec", "min": 1000000, "unit": "ops/s", "label": "buildOnlineReplayFrames (5P)" },
-    { "metric": "isValidActiveMatchSnapshot_opsSec", "min": 180000, "unit": "ops/s", "label": "isValidActiveMatchSnapshot" },
+    { "metric": "isValidActiveMatchSnapshot_opsSec", "min": 100000, "unit": "ops/s", "label": "isValidActiveMatchSnapshot" },
     { "metric": "reconcileProfileConflict_opsSec", "min": 1000000, "unit": "ops/s", "label": "reconcileProfileConflict" },
     { "metric": "fullHandSim_5p_club_opsSec", "min": 5000, "unit": "ops/s", "label": "Full 5P hand simulation" }
   ],

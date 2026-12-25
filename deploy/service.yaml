@@ -1,0 +1,94 @@
+# kics-scan disable=5572cc5e-1e4c-4113-92a6-7a8a3bd25e6d,cf34805e-3872-4c08-bf92-6ff7bb0cfadb,02323c00-cdc3-4fdc-a310-4f2b3e7a1660,229588ef-8fde-40c8-8756-f4f2b5825ded,dbbc6705-d541-43b0-b166-dd4be8208b54,a659f3b5-9bf0-438a-bd9a-7d3a6427f1e3,f377b83e-bd07-4f48-a591-60c82b14a78b,48471392-d4d0-47c0-b135-cdec95eb3eef,611ab018-c4aa-4ba2-b0f6-a448337509a6,ca469dd4-c736-448f-8ac1-30a642705e0a,caa3479d-885d-4882-9aac-95e5e78ef5c2,7c81d34c-8e5a-402b-9798-9f442630e678,8b36775e-183d-4d46-b0f7-96a6f34a723f,268ca686-7fb7-4ae9-b129-955a2a89064e,a97a340a-0063-418e-b3a1-3028941d0995,a9c2f49d-0671-4fc9-9ece-f4e261e128d0,3d658f8b-d988-41a0-a841-40043121de1e
+# File-scoped KICS suppressions for Kubernetes Pod/Container checks that Google Cloud Run's
+# Knative v1 API does not support (enforced instead by Cloud Run's gVisor sandbox + Dockerfile `USER nginx`):
+#   - 5572cc5e HIGH   Privilege Escalation Allowed (allowPrivilegeEscalation unsupported; gVisor sandbox)
+#   - cf34805e MEDIUM Container Running As Root (runAsNonRoot unsupported; Dockerfile sets USER nginx)
+#   - 02323c00 MEDIUM Container Running With Low UID (runAsUser unsupported; nginx uid 101 in gVisor)
+#   - 229588ef MEDIUM Memory Requests Not Defined (Cloud Run accepts resources.limits only)
+#   - dbbc6705 MEDIUM NET_RAW Capabilities Not Being Dropped (capabilities unsupported; gVisor sandbox)
+#   - a659f3b5 MEDIUM Readiness Probe Is Not Configured (Cloud Run uses startupProbe + livenessProbe)
+#   - f377b83e MEDIUM Seccomp Profile Is Not Configured (seccompProfile unsupported; gVisor sandbox)
+#   - 48471392 MEDIUM Service Account Token Automount Not Disabled (unsupported; least-privilege SA)
+#   - 611ab018 MEDIUM Using Unrecommended Namespace (Cloud Run forbids custom namespaces)
+#   - ca469dd4 LOW    CPU Requests Not Set (Cloud Run accepts resources.limits only)
+#   - caa3479d LOW    Image Pull Policy Not Always (imagePullPolicy unsupported on Cloud Run)
+#   - 7c81d34c LOW    Image Without Digest (CI/CD replaces concrete release tag per build; never :latest)
+#   - 8b36775e LOW    Missing AppArmor Profile (AppArmor annotations unsupported; gVisor sandbox)
+#   - 268ca686 LOW    No Drop Capabilities for Containers (capabilities unsupported; gVisor sandbox)
+#   - a97a340a LOW    Pod/Container Without Security Context (securityContext unsupported; gVisor)
+#   - a9c2f49d LOW    Root Container Not Mounted Read-only (readOnlyRootFilesystem unsupported; writes /tmp only)
+#   - 3d658f8b LOW    Secrets As Environment Variables (Secret Manager mounted via secretKeyRef, never plaintext)
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: the-sheepshead-fold
+  labels:
+    cloud.googleapis.com/location: us-central1
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: '0'
+        autoscaling.knative.dev/maxScale: '3'
+        run.googleapis.com/startup-cpu-boost: 'true'
+    spec:
+      containerConcurrency: 80
+      timeoutSeconds: 300
+      serviceAccountName: runtime-sa@your-gcp-project-id.iam.gserviceaccount.com
+      containers:
+        - name: the-sheepshead-fold
+          image: us-central1-docker.pkg.dev/your-gcp-project-id/cloud-run-source-deploy/the-sheepshead-fold:release-20261225-133409
+          ports:
+            - name: http1
+              containerPort: 8080
+          resources:
+            limits:
+              cpu: '1'
+              memory: 256Mi
+          env:
+            - name: ALLOWED_ORIGINS
+              value: https://your-service.example.run.app
+            - name: ALLOWED_REDIRECT_URIS
+              value: https://your-service.example.run.app/auth/callback,sheepshead://auth/callback
+            - name: GOOGLE_CLIENT_ID
+              # Public OAuth 2.0 client identifier (not a secret; client secret is mounted via secretKeyRef below)
+              # kics-scan ignore-line
+              value: YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com
+            - name: ALLOW_DEGRADED_AUTH
+              value: '0'
+            - name: STORAGE_BACKEND
+              value: firestore
+            - name: FIRESTORE_PROJECT_ID
+              value: your-gcp-project-id
+            - name: FIRESTORE_DATABASE_ID
+              value: (default)
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: session-secret-name
+                  key: latest
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: google-client-secret-name
+                  key: latest
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+  traffic:
+    - latestRevision: true
+      percent: 100

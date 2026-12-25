@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  evaluateCloudRunServicePolicy,
   evaluateDockerfilePolicy,
+  evaluateKicsConfigPolicy,
   evaluateLockfilePolicy,
   evaluateOsvFindings,
+  evaluateWorkflowPinningPolicy,
   isExceptionActive,
   isLicenseDisallowed,
   parseOsvToml,
+  renderCloudRunServiceYaml,
 } from '../security-lib.mjs';
 
 const BASE_POLICY = {
@@ -179,4 +183,116 @@ test('evaluateDockerfilePolicy enforces --ignore-scripts and blocks EOL base tag
   const good = 'FROM node:22-alpine AS deps\nRUN npm ci --ignore-scripts --no-audit --no-fund\nFROM nginx:1.30-alpine AS runtime\n';
   const goodRes = evaluateDockerfilePolicy(good, BASE_POLICY);
   assert.deepEqual(goodRes.errors, []);
+});
+
+test('evaluateKicsConfigPolicy accepts hardened config and rejects suppressed findings', () => {
+  const good = `
+no-progress: true
+disable-secrets: false
+fail-on:
+  - critical
+  - high
+  - medium
+  - low
+`;
+  assert.deepEqual(evaluateKicsConfigPolicy(good).errors, []);
+
+  const bad = `
+disable-secrets: true
+ignore-on-exit: results
+fail-on: [low]
+`;
+  const badRes = evaluateKicsConfigPolicy(bad);
+  assert.ok(badRes.errors.some((e) => e.includes('disable-secrets')));
+  assert.ok(badRes.errors.some((e) => e.includes('ignore-on-exit')));
+  assert.ok(badRes.errors.some((e) => e.includes('critical')));
+  assert.ok(badRes.errors.some((e) => e.includes('high')));
+  assert.ok(evaluateKicsConfigPolicy('').errors.length > 0);
+});
+
+test('evaluateCloudRunServicePolicy validates Knative service YAML and secretKeyRef hygiene', () => {
+  const good = `
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: app
+spec:
+  template:
+    spec:
+      timeoutSeconds: 300
+      serviceAccountName: sa@proj.iam.gserviceaccount.com
+      containers:
+        - name: app
+          image: us-central1-docker.pkg.dev/proj/repo/app:v1
+          resources:
+            limits:
+              cpu: '1'
+              memory: 256Mi
+          env:
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: s1
+                  key: latest
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: s2
+                  key: latest
+`;
+  assert.deepEqual(evaluateCloudRunServicePolicy(good).errors, []);
+
+  const bad = `
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  containers:
+    - image: us-central1-docker.pkg.dev/proj/repo/app:latest
+      env:
+        - name: SESSION_SECRET
+          value: plaintext
+`;
+  const badRes = evaluateCloudRunServicePolicy(bad);
+  assert.ok(badRes.errors.some((e) => e.includes('serving.knative.dev/v1')));
+  assert.ok(badRes.errors.some((e) => e.includes('serviceAccountName')));
+  assert.ok(badRes.errors.some((e) => e.includes('timeoutSeconds')));
+  assert.ok(badRes.errors.some((e) => e.includes('resources.limits')));
+  assert.ok(badRes.errors.some((e) => e.includes(':latest')));
+  assert.ok(badRes.errors.some((e) => e.includes('plaintext')));
+  assert.ok(badRes.errors.some((e) => e.includes('GOOGLE_CLIENT_SECRET')));
+});
+
+test('renderCloudRunServiceYaml replaces exactly one container image line', () => {
+  const src = `
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: us-central1-docker.pkg.dev/p/r/app:old
+`;
+  const out = renderCloudRunServiceYaml(src, 'us-central1-docker.pkg.dev/p/r/app:new');
+  assert.ok(out.includes('image: us-central1-docker.pkg.dev/p/r/app:new'));
+  assert.ok(!out.includes(':old'));
+  assert.throws(() => renderCloudRunServiceYaml('no image here', 'repo/app:v1'));
+  assert.throws(() => renderCloudRunServiceYaml(src, ''));
+  assert.throws(() => renderCloudRunServiceYaml(src, 'repo/app:v1\ninjected: true'));
+});
+
+test('evaluateWorkflowPinningPolicy enforces 40-char commit SHAs on third-party actions', () => {
+  const res = evaluateWorkflowPinningPolicy([
+    {
+      file: '.github/workflows/ci.yml',
+      content: `
+jobs:
+  a:
+    uses: ./.github/workflows/security.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@v7
+`,
+    },
+  ]);
+  assert.equal(res.errors.length, 1);
+  assert.ok(res.errors[0].includes('actions/setup-node@v7'));
 });

@@ -43,6 +43,8 @@ scripts
 server/__tests__
 src/engine/__tests__
 osv-scanner.toml
+kics.config
+.lockfile-lintrc.json
 security-policy.json
 README.md
 AGENTS.md

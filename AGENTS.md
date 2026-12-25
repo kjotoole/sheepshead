@@ -8,7 +8,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, HttpOnly cookie/bearer sessions, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
 - `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/`, `deploy/`, `.eas/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run nginx/security config (`deploy/`), EAS Workflows (`android-e2e.yml`, `android-release.yml`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `simulate-online.mjs`, `security-lib.mjs`, `security-check.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`, `deploy-cloudrun.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml`), policy configs (`osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
+- `assets/sounds/`, `public/`, `deploy/`, `.eas/`, `.maestro/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run declarative Knative service (`deploy/service.yaml`), Cloud Build (`deploy/cloudbuild.yaml`) & nginx/security config (`deploy/`), EAS Workflows (`android-e2e.yml`, `android-release.yml`), Maestro Android E2E flows (`.maestro/`), generators/simulators/security/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `simulate-online.mjs`, `security-lib.mjs`, `security-check.mjs`, `run-kics.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`, `deploy-cloudrun.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml` — all third-party actions SHA-pinned), standard security/policy configs (`kics.config`, `.lockfile-lintrc.json`, `osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
 
 ## Reference Docs (Read As Needed)
 
@@ -19,7 +19,7 @@ Keep this file lean; consult these focused docs when working in an area:
 - `docs/ui-and-settings.md` — Router screens, `PersistedSettings` schema, components map, SVG decks, audio pool, responsive breakpoints, and mobile-first table/zero-shift guidelines.
 - `docs/deployment.md` — Google Cloud Run free-tier deployment (`Dockerfile`, `deploy/nginx.conf.template`, troubleshooting, phone PWA testing).
 - `docs/ci-cd.md` — Full GitHub Actions + Cloud Run + Expo EAS Workflows + Maestro E2E + Play Store Internal Track CI/CD pipeline and `/api/v1/*` backward-compatibility versioning guide.
-- `docs/security.md` — Free dependency security & supply-chain scanning (`osv-scanner`, `lockfile-lint`, `npm audit signatures`, policy exceptions, CI/Cloud Build gates).
+- `docs/security.md` — Free dependency security, supply-chain & KICS IaC scanning (`kics.config`, `.lockfile-lintrc.json`, `osv-scanner`, `lockfile-lint`, `npm audit signatures`, policy exceptions, CI/Cloud Build gates).
 - `docs/performance.md` — 4-pillar performance testing suite (`tinybench` engine microbenchmarks, Node.js API/long-poll load & RSS soak, Playwright CDP Web Vitals/FPS/heap leak check, gzip-6 bundle auditor, measured baselines, CI gate).
 - `docs/auth-and-profiles.md` — Persistable user profiles, Google OAuth 2.0 + PKCE setup, Google Play Games `games_lite` linking, Auth API endpoints, and security checklist.
 
@@ -53,8 +53,9 @@ npm run test:e2e:build      # build web & server engine, then run Playwright E2E
 npm run test:e2e:smoke      # run @smoke-tagged Playwright checks (used for live Cloud Run validation)
 npm run test:e2e:mutation   # fault-injection E2E mutation runner verifying 100% mutant kill score (scripts/mutate-e2e.mjs)
 npm run security:check      # full dependency security scan (lockfile-lint, policy, OSV.dev + MAL-*, npm audit, signatures)
-npm run security:check:offline # offline lockfile-lint, supply-chain policy, and Dockerfile checks
-npm run security:lockfile   # standalone lockfile-lint registry/HTTPS/integrity check
+npm run security:check:offline # offline lockfile-lint, supply-chain/IaC policy, and Dockerfile checks
+npm run security:lockfile   # standalone lockfile-lint check (reads .lockfile-lintrc.json)
+npm run security:iac        # Checkmarx KICS IaC scan via local CLI or digest-pinned Docker (scripts/run-kics.mjs)
 npm run test:security       # unit tests for scripts/security-lib.mjs
 npm run perf                # full 4-pillar performance suite -> reports/perf/summary.{json,md}
 npm run perf:quick          # fast CI performance suite (~24s across all 4 pillars)
@@ -97,7 +98,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
-- For Google Cloud Run redeploys, always follow `docs/deployment.md`: use `npm run deploy:cloudrun` (which builds via `deploy/cloudbuild.yaml`, rolls out with `gcloud run services update --image=...`, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `npm.cmd run deploy:cloudrun`, `npm.cmd run verify:live:all`, `git add`, `git commit`, and `git push` as separate unchained commands so prefix approvals work cleanly.
+- For Google Cloud Run redeploys, always follow `docs/deployment.md`: use `npm run deploy:cloudrun` (which builds via `deploy/cloudbuild.yaml`, validates/applies `deploy/service.yaml` via `gcloud run services replace`, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `npm.cmd run deploy:cloudrun`, `npm.cmd run verify:live:all`, `git add`, `git commit`, and `git push` as separate unchained commands so prefix approvals work cleanly.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
 

@@ -506,3 +506,189 @@ export async function queryOsvBatch(packages, fetchImpl = fetch) {
 
   return { checkedCount: deduped.length, findings, details };
 }
+
+/**
+ * Render deploy/service.yaml with a concrete container image reference.
+ * Throws unless exactly one container `image:` entry is replaced.
+ * @param {string} serviceYamlText
+ * @param {string} imageRef
+ * @returns {string}
+ */
+export function renderCloudRunServiceYaml(serviceYamlText, imageRef) {
+  const trimmedImage = String(imageRef || '').trim();
+  if (!trimmedImage) {
+    throw new Error('renderCloudRunServiceYaml requires a non-empty imageRef.');
+  }
+  if (/[\r\n]/.test(trimmedImage)) {
+    throw new Error('renderCloudRunServiceYaml imageRef must be a single line.');
+  }
+  const imageLineRe = /^([ \t]+image:[ \t]+).+$/gm;
+  const matches = serviceYamlText.match(imageLineRe) || [];
+  if (matches.length !== 1) {
+    throw new Error(
+      `Expected exactly 1 container image line in deploy/service.yaml, found ${matches.length}.`,
+    );
+  }
+  return serviceYamlText.replace(imageLineRe, `$1${trimmedImage}`);
+}
+
+/**
+ * Validate Checkmarx KICS standard Configuration as Code (`kics.config`).
+ * @param {string} kicsConfigText
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function evaluateKicsConfigPolicy(kicsConfigText) {
+  const errors = [];
+  const warnings = [];
+  if (!kicsConfigText || !kicsConfigText.trim()) {
+    return { errors: ['Missing or empty kics.config at repository root.'], warnings };
+  }
+
+  // Disallow disabling secrets scanning
+  if (/^\s*disable-secrets\s*:\s*true\b/im.test(kicsConfigText)) {
+    errors.push('kics.config must not set "disable-secrets: true".');
+  }
+
+  // Disallow silencing scan results or all exit codes
+  const ignoreExitMatch = /^\s*ignore-on-exit\s*:\s*["']?([a-zA-Z]+)["']?/im.exec(kicsConfigText);
+  if (ignoreExitMatch) {
+    const val = ignoreExitMatch[1].toLowerCase();
+    if (val === 'all' || val === 'results') {
+      errors.push(`kics.config must not suppress findings with "ignore-on-exit: ${val}".`);
+    }
+  }
+
+  // Verify fail-on includes critical and high (YAML list or inline array/CSV)
+  const failOnValues = extractYamlListOrScalarValues(kicsConfigText, 'fail-on').map((v) => v.toLowerCase());
+  for (const required of ['critical', 'high']) {
+    if (!failOnValues.includes(required)) {
+      errors.push(`kics.config "fail-on" must include "${required}".`);
+    }
+  }
+
+  return { errors, warnings };
+}
+
+function extractYamlListOrScalarValues(yamlText, key) {
+  const lines = yamlText.split(/\r?\n/);
+  const keyRe = new RegExp(`^([ \\t]*)${key}\\s*:\\s*(.*)$`);
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = keyRe.exec(lines[i]);
+    if (!m) continue;
+    const baseIndent = m[1].length;
+    const inlineVal = m[2].replace(/\s+#.*$/, '').trim();
+    if (inlineVal) {
+      if (inlineVal.startsWith('[') && inlineVal.endsWith(']')) {
+        return inlineVal
+          .slice(1, -1)
+          .split(',')
+          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean);
+      }
+      return inlineVal
+        .split(',')
+        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
+    }
+    const items = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j];
+      const stripped = line.trim();
+      if (!stripped || stripped.startsWith('#')) continue;
+      const indent = line.match(/^[ \t]*/)[0].length;
+      const itemMatch = /^\s*-\s+(.+)$/.exec(line);
+      if (itemMatch && indent >= baseIndent) {
+        items.push(itemMatch[1].replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, ''));
+      } else {
+        break;
+      }
+    }
+    return items;
+  }
+  return [];
+}
+
+/**
+ * Validate declarative Cloud Run Knative service YAML (`deploy/service.yaml`).
+ * @param {string} serviceYamlText
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function evaluateCloudRunServicePolicy(serviceYamlText) {
+  const errors = [];
+  const warnings = [];
+  if (!serviceYamlText || !serviceYamlText.trim()) {
+    return { errors: ['Missing or empty deploy/service.yaml.'], warnings };
+  }
+
+  if (!/^\s*apiVersion:\s*serving\.knative\.dev\/v1\s*$/m.test(serviceYamlText)) {
+    errors.push('deploy/service.yaml must declare "apiVersion: serving.knative.dev/v1".');
+  }
+  if (!/^\s*kind:\s*Service\s*$/m.test(serviceYamlText)) {
+    errors.push('deploy/service.yaml must declare "kind: Service".');
+  }
+  if (!/^\s*serviceAccountName:\s*\S+/m.test(serviceYamlText)) {
+    errors.push('deploy/service.yaml must set a least-privilege "serviceAccountName".');
+  }
+  if (!/^\s*timeoutSeconds:\s*\d+/m.test(serviceYamlText)) {
+    errors.push('deploy/service.yaml must specify "timeoutSeconds".');
+  }
+  if (!/^\s*resources:\s*$/m.test(serviceYamlText) || !/^\s*limits:\s*$/m.test(serviceYamlText)) {
+    errors.push('deploy/service.yaml must declare container "resources.limits".');
+  }
+
+  const imageMatch = /^\s*(?:-\s+)?image:\s*(\S+)/m.exec(serviceYamlText);
+  if (!imageMatch) {
+    errors.push('deploy/service.yaml must declare a container "image:".');
+  } else if (/:latest\b/i.test(imageMatch[1])) {
+    errors.push(`deploy/service.yaml must not use a mutable ":latest" image tag (${imageMatch[1]}).`);
+  }
+
+  // Ensure secrets are mounted only via secretKeyRef, never plaintext `value:`.
+  for (const secretEnv of ['SESSION_SECRET', 'GOOGLE_CLIENT_SECRET']) {
+    const envBlockRe = new RegExp(
+      `^[ \\t]*-[ \\t]+name:[ \\t]+${secretEnv}\\s*\\r?\\n((?:^[ \\t]+(?!-[ \\t]+name:).*\\r?\\n?)*)`,
+      'm',
+    );
+    const match = envBlockRe.exec(serviceYamlText);
+    if (!match) {
+      errors.push(`deploy/service.yaml must mount "${secretEnv}" via Secret Manager secretKeyRef.`);
+      continue;
+    }
+    const block = match[1];
+    if (/^\s*value:/m.test(block)) {
+      errors.push(`deploy/service.yaml must not specify plaintext "value:" for secret "${secretEnv}".`);
+    }
+    if (!/^\s*secretKeyRef:/m.test(block)) {
+      errors.push(`deploy/service.yaml must mount "${secretEnv}" using "valueFrom.secretKeyRef".`);
+    }
+  }
+
+  return { errors, warnings };
+}
+
+/**
+ * Validate that every third-party GitHub Action `uses:` entry across workflow files
+ * is pinned to a full 40-character lowercase hex commit SHA.
+ * @param {Array<{ file: string, content: string }>} workflowFiles
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function evaluateWorkflowPinningPolicy(workflowFiles) {
+  const errors = [];
+  const warnings = [];
+  const shaPinRe = /@[0-9a-f]{40}$/;
+
+  for (const wf of workflowFiles || []) {
+    const lines = String(wf.content || '').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = /^\s*(?:-\s*)?uses:\s*([^\s#]+)/.exec(lines[i]);
+      if (!m) continue;
+      const target = m[1].replace(/^["']|["']$/g, '');
+      if (target.startsWith('./')) continue;
+      if (!shaPinRe.test(target)) {
+        errors.push(`${wf.file}:${i + 1} uses unpinned action "${target}" (must pin a 40-char commit SHA).`);
+      }
+    }
+  }
+
+  return { errors, warnings };
+}

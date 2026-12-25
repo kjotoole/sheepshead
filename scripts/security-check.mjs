@@ -3,9 +3,12 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  evaluateCloudRunServicePolicy,
   evaluateDockerfilePolicy,
+  evaluateKicsConfigPolicy,
   evaluateLockfilePolicy,
   evaluateOsvFindings,
+  evaluateWorkflowPinningPolicy,
   extractLockfilePackages,
   parseOsvToml,
   queryOsvBatch,
@@ -104,15 +107,7 @@ function runLockfileLint() {
   }
   const proc = spawnSync(
     process.execPath,
-    [
-      binPath,
-      '--type', 'npm',
-      '--path', 'package-lock.json',
-      '--allowed-hosts', 'npm',
-      '--validate-https',
-      '--validate-package-names',
-      '--validate-integrity',
-    ],
+    [binPath],
     { cwd: ROOT_DIR, encoding: 'utf8', windowsHide: true }
   );
   const ok = proc.status === 0;
@@ -125,6 +120,19 @@ function runLockfileLint() {
   };
 }
 
+function readWorkflowFiles() {
+  const wfDir = path.join(ROOT_DIR, '.github', 'workflows');
+  if (!fs.existsSync(wfDir)) return [];
+  return fs
+    .readdirSync(wfDir)
+    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+    .sort()
+    .map((name) => ({
+      file: `.github/workflows/${name}`,
+      content: fs.readFileSync(path.join(wfDir, name), 'utf8'),
+    }));
+}
+
 function runPolicyAudit(pkgJson, lockJson, policy) {
   const nodeModulesScripts = scanInstalledLifecycleScripts(lockJson);
   const lockResult = evaluateLockfilePolicy(pkgJson, lockJson, policy, {
@@ -135,16 +143,31 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
   const dockerResult = dockerfileText
     ? evaluateDockerfilePolicy(dockerfileText, policy)
     : { errors: [], warnings: [] };
+  const kicsResult = evaluateKicsConfigPolicy(readTextIfExists('kics.config'));
+  const serviceResult = evaluateCloudRunServicePolicy(readTextIfExists('deploy/service.yaml'));
+  const workflowResult = evaluateWorkflowPinningPolicy(readWorkflowFiles());
 
-  const errors = [...lockResult.errors, ...dockerResult.errors];
-  const warnings = [...lockResult.warnings, ...dockerResult.warnings];
+  const errors = [
+    ...lockResult.errors,
+    ...dockerResult.errors,
+    ...kicsResult.errors,
+    ...serviceResult.errors,
+    ...workflowResult.errors,
+  ];
+  const warnings = [
+    ...lockResult.warnings,
+    ...dockerResult.warnings,
+    ...kicsResult.warnings,
+    ...serviceResult.warnings,
+    ...workflowResult.warnings,
+  ];
   const s = lockResult.stats;
   return {
     name: 'supply-chain-policy',
     status: errors.length === 0 ? 'pass' : 'fail',
     summary:
       errors.length === 0
-        ? `Checked ${s.lockedPackages} locked pkgs (${s.directDependencies} direct): 0 install scripts, 0 license issues, ${s.deprecatedAllowed} allowed deprecated dev exception(s).`
+        ? `Checked ${s.lockedPackages} locked pkgs (${s.directDependencies} direct), Dockerfile, kics.config, deploy/service.yaml & workflow SHA pinning: 0 violations, ${s.deprecatedAllowed} allowed deprecated dev exception(s).`
         : `Found ${errors.length} policy violation(s).`,
     errors,
     warnings,

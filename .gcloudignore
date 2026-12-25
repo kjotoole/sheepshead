@@ -1,5 +1,5 @@
 # Keep Cloud Build source upload minimal; mirrors .dockerignore
-# Required files NOT ignored: deploy/, Dockerfile, package.json, package-lock.json, osv-scanner.toml,
+# Required files NOT ignored: deploy/, Dockerfile, package.json, package-lock.json, osv-scanner.toml, kics.config,
 # app.json, tsconfig.json, tsconfig.server.json, src/ (minus tests), assets/, public/, server/*.mjs
 
 # Dependencies and build artifacts
@@ -46,6 +46,7 @@ perf
 scripts
 server/__tests__
 src/engine/__tests__
+.lockfile-lintrc.json
 security-policy.json
 README.md
 AGENTS.md

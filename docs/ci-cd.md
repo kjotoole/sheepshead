@@ -12,10 +12,10 @@ flowchart LR
     Q["quality-and-tests\n(typecheck, lint, unit, server, sim)"]
     A["android-preflight\n(validate:android, expo export)"]
     W["web-build-and-e2e\n(build:web + Playwright E2E)"]
-    S["security.yml\n(lockfile, OSV, audit)"]
+    S["security.yml\n(lockfile, OSV, KICS, audit)"]
     P["performance.yml\n(bundle, engine, API, web)"]
   end
-  CI --> CR["4. deploy-cloud-run\n(Buildx + Cloud Run + verify-live\n+ auto-rollback)"]
+  CI --> CR["4. deploy-cloud-run\n(Buildx + service.yaml + verify-live\n+ auto-rollback)"]
   CR --> Rel{"Release trigger?\n(tag v* / app.json bump\n/ manual dispatch)"}
   Rel -- Yes --> EAS["5. EAS Build (1 credit)\nSigned Production AAB"]
   EAS --> Val["6. GitHub Actions (Free)\nvalidate-aab + bundletool\nuniversal APK -> KVM Emulator\nMaestro E2E"]

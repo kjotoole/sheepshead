@@ -15,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js 26
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: 'npm'
@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Scan lockfile with Google OSV-Scanner (CVEs + OpenSSF MAL-*)
         env:
@@ -48,3 +48,54 @@ jobs:
           scan source
           --lockfile=/workspace/package-lock.json
           --config=/workspace/osv-scanner.toml
+
+  kics-iac-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Prepare KICS report directory
+        run: mkdir -p reports/kics
+
+      - name: Scan IaC and CI workflows with Checkmarx KICS (v2.2.3)
+        env:
+          WORKSPACE_DIR: ${{ github.workspace }}
+        run: |
+          docker run --rm \
+            -v "${WORKSPACE_DIR}:/workspace:ro" \
+            -v "${WORKSPACE_DIR}/reports/kics:/reports" \
+            checkmarx/kics:v2.2.3@sha256:3a4b37f6dc3e76b0169130e670f439f6d58e3a297734ff9ce1ceac5430634120 \
+            scan -p /workspace -o /reports --ci
+
+      - name: Publish KICS summary to workflow step summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("fs");
+            const reportPath = "reports/kics/kics-results.json";
+            if (!fs.existsSync(reportPath)) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### KICS IaC Scan\nReport file not generated.\n");
+              process.exit(0);
+            }
+            const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+            const counts = report.severity_counters || {};
+            const lines = [
+              "### KICS IaC Scan (`" + (report.kics_version || "unknown") + "`)",
+              `- **Files scanned**: ${report.files_scanned ?? 0} (${report.files_parsed ?? 0} parsed)`,
+              `- **Total findings**: ${report.total_counter ?? 0}`,
+              `- **Severities**: CRITICAL=${counts.CRITICAL ?? 0}, HIGH=${counts.HIGH ?? 0}, MEDIUM=${counts.MEDIUM ?? 0}, LOW=${counts.LOW ?? 0}, INFO=${counts.INFO ?? 0}`,
+            ];
+            for (const q of report.queries || []) {
+              lines.push(`- **[${q.severity}]** ${q.query_name} (\`${q.query_id}\`, ${q.platform}): ${(q.files || []).length} occurrence(s)`);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          '
+
+      - name: Upload KICS JSON and SARIF reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kics-iac-reports
+          path: reports/kics/
+          retention-days: 14

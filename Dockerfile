@@ -47,15 +47,17 @@ RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json
 # Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Auth API (127.0.0.1:8787)
 FROM nginx:1.30-alpine AS runtime
 
-RUN apk add --no-cache nodejs \
-    && rm -f /etc/nginx/conf.d/default.conf \
-    && sed -i -e '/^user /d' -e 's|^pid .*;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
-    && mkdir -p /var/cache/nginx /etc/nginx/conf.d /var/log/nginx /tmp/sheepshead-auth \
-    && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d /var/log/nginx /tmp/sheepshead-auth
+# Keep apk add isolated from sed (which contains `;`) so KICS accurately verifies the version pin
+RUN apk add --no-cache nodejs~=24
 
 ENV PORT=8080 \
     NODE_ENV=production \
     NGINX_ENVSUBST_FILTER=PORT
+
+RUN rm -f /etc/nginx/conf.d/default.conf \
+    && sed -i -e '/^user /d' -e 's|^pid .*;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && mkdir -p /var/cache/nginx /etc/nginx/conf.d /var/log/nginx /tmp/sheepshead-auth \
+    && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d /var/log/nginx /tmp/sheepshead-auth
 
 # Copy Cloud Run nginx template, security headers, and entrypoint script
 COPY deploy/security-headers.conf /etc/nginx/snippets/security-headers.conf
@@ -79,6 +81,9 @@ USER nginx
 
 # Validate rendered nginx config at build time as the unprivileged runtime user
 RUN envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && nginx -t
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q -T 2 -O /dev/null http://127.0.0.1:8787/api/health || exit 1
 
 EXPOSE 8080
 
