@@ -26,6 +26,17 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+      testIgnore: ['**/gecko-*.spec.ts'],
+    },
+    {
+      name: 'firefox',
+      use: { ...devices['Desktop Firefox'] },
+      testMatch: [
+        '**/gecko-mobile.spec.ts',
+        '**/lobby-and-navigation.spec.ts',
+        '**/gameplay-and-persistence.spec.ts',
+        '**/web-best-practices.spec.ts',
+      ],
     },
   ],
   webServer: externalBaseURL

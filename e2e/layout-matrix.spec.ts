@@ -4,7 +4,10 @@ import { seedHandResultModal } from './handResultFixture';
 
 async function assertNoHorizontalOverflow(page: Page) {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
+    scrollWidth: Math.max(
+      document.documentElement.scrollWidth,
+      document.body?.scrollWidth ?? 0,
+    ),
     innerWidth: window.innerWidth,
   }));
   expect(

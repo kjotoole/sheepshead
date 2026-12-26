@@ -11,7 +11,7 @@ flowchart LR
   subgraph CI["3. GitHub Actions Parallel Gates"]
     Q["quality-and-tests\n(typecheck, lint, unit, server, sim)"]
     A["android-preflight\n(validate:android, expo export)"]
-    W["web-build-and-e2e\n(build:web + Playwright E2E)"]
+    W["web-build-and-e2e\n(build:web + Playwright\nChromium & Firefox E2E)"]
     S["security.yml\n(lockfile, OSV, KICS,\nCodeQL SAST, ZAP DAST)"]
     P["performance.yml\n(bundle, engine, API, web)"]
     WC["wcag.yml\n(token contrast, color drift,\naxe-core WCAG 2.2 AA)"]

@@ -97,8 +97,8 @@ jobs:
         run: npm run build:web
       - name: Build server engine
         run: npm run build:server
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright Chromium & Firefox
+        run: npx playwright install --with-deps chromium firefox
       - name: Run Playwright E2E tests
         run: npm run test:e2e
       - name: Upload Playwright report on failure

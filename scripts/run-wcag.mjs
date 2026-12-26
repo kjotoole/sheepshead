@@ -48,6 +48,7 @@ function runPlaywrightWcag() {
         PLAYWRIGHT_CLI,
         'test',
         'e2e/wcag.spec.ts',
+        '--project=chromium',
         `--reporter=list,${path.join(__dirname, 'wcag-reporter.mjs')}`,
       ],
       {

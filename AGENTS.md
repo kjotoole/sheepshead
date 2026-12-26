@@ -50,7 +50,8 @@ npm run build:web           # expo export --platform web (outputs to dist/; set 
 npm run simulate            # headless game simulation via scripts/simulate-game.mjs
 npm run simulate:online     # online multiplayer multi-latency + disconnect/reclaim simulation (scripts/simulate-online.mjs)
 npm run test:mutation       # StrykerJS mutation testing on online.ts, roomService.mjs, webSecurity.mjs & webA11y.ts (stryker.config.mjs)
-npm run test:e2e            # Playwright Chromium E2E tests against dist/ via scripts/serve-e2e.mjs (or E2E_BASE_URL)
+npm run test:e2e            # Playwright Chromium + Firefox (Gecko) E2E tests against dist/ via scripts/serve-e2e.mjs (or E2E_BASE_URL)
+npm run test:e2e:firefox    # Playwright Firefox (Gecko) E2E project only (includes e2e/gecko-mobile.spec.ts)
 npm run test:e2e:build      # build web & server engine, then run Playwright E2E suite
 npm run test:e2e:smoke      # run @smoke-tagged Playwright checks (used for live Cloud Run validation)
 npm run test:e2e:mutation   # fault-injection E2E mutation runner verifying 100% mutant kill score (scripts/mutate-e2e.mjs)

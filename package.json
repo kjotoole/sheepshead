@@ -53,6 +53,7 @@
     "test:mutation-target": "tsc -p tsconfig.test.json && node --test .test-dist/engine/__tests__/online.test.js .test-dist/utils/__tests__/webA11y.test.js && npm run build:server && node --test server/__tests__/roomService.test.mjs server/__tests__/onlineDisconnectAndRaces.test.mjs server/__tests__/webSecurity.test.mjs",
     "test:mutation": "npx stryker run stryker.config.mjs",
     "test:e2e": "node scripts/run-e2e.mjs",
+    "test:e2e:firefox": "node scripts/run-e2e.mjs --project=firefox",
     "test:e2e:build": "npm run build:web && npm run build:server && node scripts/run-e2e.mjs",
     "test:e2e:smoke": "node scripts/run-e2e.mjs --grep @smoke",
     "test:e2e:mutation": "node scripts/mutate-e2e.mjs",

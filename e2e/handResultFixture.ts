@@ -184,7 +184,10 @@ export async function seedHandResultModal(
   scenario: HandResultScenario = 'worst-case',
 ): Promise<ActiveMatchSnapshot> {
   const snapshot = playDeterministicHand(scenario);
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  // Wait for the lobby route chunk to finish loading so navigating to /play never
+  // aborts an in-flight lazy JS chunk request in Firefox (which logs chunk_load_error).
+  await page.waitForSelector('[role="banner"]', { timeout: 15_000 });
   await page.evaluate((payload) => {
     window.localStorage.setItem('sheepshead_club_active_match_v1', JSON.stringify(payload));
   }, snapshot);

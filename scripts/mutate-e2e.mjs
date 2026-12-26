@@ -75,6 +75,18 @@ const MUTANTS = [
     description: 'Forces #root.inert to stay false while a modal dialog is open',
     specs: ['e2e/web-best-practices.spec.ts'],
   },
+  {
+    id: 'gecko-hand-result-overflow',
+    description: 'Forces HandResultModal Summary to overflow vertically in Firefox Gecko',
+    specs: ['e2e/gecko-mobile.spec.ts'],
+    project: 'firefox',
+  },
+  {
+    id: 'gecko-dialog-missing-overscroll',
+    description: 'Clears overscroll-behavior and overflow on [role="dialog"] in Firefox Gecko',
+    specs: ['e2e/gecko-mobile.spec.ts'],
+    project: 'firefox',
+  },
 ];
 
 function runCommand(cmd, args, options = {}) {
@@ -188,10 +200,12 @@ async function main() {
     const results = [];
     for (const mutant of MUTANTS) {
       const start = Date.now();
+      const project = mutant.project || 'chromium';
       const args = [
         PLAYWRIGHT_CLI,
         'test',
         ...mutant.specs,
+        `--project=${project}`,
         '--reporter=line',
         '--retries=0',
         '--workers=2',

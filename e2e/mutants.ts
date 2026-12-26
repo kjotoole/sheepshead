@@ -73,6 +73,16 @@ export const E2E_MUTANTS: E2EMutantSpec[] = [
     description: 'Forces #root.inert to stay false while a modal dialog is open',
     targetSpecs: ['e2e/web-best-practices.spec.ts'],
   },
+  {
+    id: 'gecko-hand-result-overflow',
+    description: 'Forces HandResultModal Summary to overflow vertically in Firefox Gecko',
+    targetSpecs: ['e2e/gecko-mobile.spec.ts'],
+  },
+  {
+    id: 'gecko-dialog-missing-overscroll',
+    description: 'Clears overscroll-behavior and overflow on [role="dialog"] in Firefox Gecko',
+    targetSpecs: ['e2e/gecko-mobile.spec.ts'],
+  },
 ];
 
 export const VALID_E2E_MUTANT_IDS = new Set(E2E_MUTANTS.map((m) => m.id));
@@ -246,6 +256,45 @@ export async function applyE2EMutant(page: Page, mutantId?: string): Promise<voi
       const obs = new MutationObserver(keepRootInteractive);
       obs.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['inert'] });
       setInterval(keepRootInteractive, 50);
+      return;
+    }
+
+    if (activeMutant === 'gecko-hand-result-overflow') {
+      const forceOverflow = () => {
+        const scroll = document.querySelector('[data-testid="hand-result-scroll"]') as HTMLElement | null;
+        if (!scroll) return;
+        scroll.style.setProperty('overflow-y', 'auto', 'important');
+        if (!document.getElementById('__e2e_mutant_gecko_spacer')) {
+          const target = (scroll.firstElementChild as HTMLElement | null) ?? scroll;
+          const spacer = document.createElement('div');
+          spacer.id = '__e2e_mutant_gecko_spacer';
+          spacer.style.height = '240px';
+          spacer.style.width = '100%';
+          spacer.style.flexShrink = '0';
+          target.appendChild(spacer);
+        }
+      };
+      const obs = new MutationObserver(forceOverflow);
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+      setInterval(forceOverflow, 50);
+      return;
+    }
+
+    if (activeMutant === 'gecko-dialog-missing-overscroll') {
+      const clearContainment = () => {
+        for (const dialog of Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'))) {
+          dialog.style.setProperty('overscroll-behavior', 'auto', 'important');
+          dialog.style.setProperty('overflow', 'visible', 'important');
+        }
+      };
+      const obs = new MutationObserver(clearContainment);
+      obs.observe(document.documentElement, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+        attributeFilter: ['style', 'role'],
+      });
+      setInterval(clearContainment, 50);
     }
   }, id);
 }
