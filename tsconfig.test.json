@@ -10,5 +10,11 @@
     "outDir": ".test-dist",
     "rootDir": "src"
   },
-  "include": ["src/engine/**/*.ts", "src/utils/webA11y.ts", "src/utils/__tests__/webA11y.test.ts"]
+  "include": [
+    "src/engine/**/*.ts",
+    "src/utils/webA11y.ts",
+    "src/utils/__tests__/webA11y.test.ts",
+    "src/utils/soundLogic.ts",
+    "src/utils/__tests__/soundLogic.test.ts"
+  ]
 }
