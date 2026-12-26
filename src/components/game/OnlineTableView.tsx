@@ -1054,7 +1054,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused || isExiting) return;
     const guardKey = `sheepshead-online-guard-${roomCode}`;
-    const expectedPath = `/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`;
     const isAtOnlineTableUrl = () => {
       if (window.location.pathname !== '/play') return false;
       const params = new URLSearchParams(window.location.search);
@@ -1096,12 +1095,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         window.history.state && typeof window.history.state === 'object'
           ? window.history.state
           : {};
-      if (!st[guardKey]) {
-        const targetUrl = isAtOnlineTableUrl()
-          ? window.location.href
-          : `${window.location.origin}${expectedPath}`;
-        window.history.pushState({ ...st, [guardKey]: true }, '', targetUrl);
-      }
+      // Returning forward/back onto the guard entry (e.g. closing /settings via router.back())
+      // should not be treated as pressing Back to leave the table.
+      if (st[guardKey]) return;
+      // History already popped past /play (e.g. rapid double-back); do not overwrite the new URL.
+      if (!isAtOnlineTableUrl()) return;
+      window.history.pushState({ ...st, [guardKey]: true }, '', window.location.href);
       const modals = modalStateRef.current;
       if (modals.showMobileMenu) {
         setShowMobileMenu(false);
