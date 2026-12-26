@@ -86,6 +86,71 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
   });
 
+  test('returning from settings to bot game does not open leave modal, and subsequent back does', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+
+    await page.waitForFunction(() => {
+      const st = window.history.state;
+      return Boolean(
+        st &&
+          typeof st === 'object' &&
+          Object.keys(st).some((k) => k.startsWith('sheepshead-solo-guard-') && st[k]),
+      );
+    });
+
+    await page.getByRole('button', { name: /Settings/i }).click();
+    await expect(page).toHaveURL(/\/settings/);
+
+    // Returning via Settings Back should land cleanly on the table without opening LeaveMatchModal.
+    await page.getByRole('button', { name: 'Go back' }).click();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByText('Leave the Table?')).toHaveCount(0);
+
+    // Pressing browser Back afterward must still open LeaveMatchModal.
+    await page.goBack();
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+  });
+
+  test('rapid double-back does not leave lobby rendered at /play URL', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+
+    await page.waitForFunction(() => {
+      const st = window.history.state;
+      return Boolean(
+        st &&
+          typeof st === 'object' &&
+          Object.keys(st).some((k) => k.startsWith('sheepshead-solo-guard-') && st[k]),
+      );
+    });
+
+    await page.evaluate(() => {
+      window.history.back();
+      window.history.back();
+    });
+
+    // Either the table stayed visible with the leave prompt at /play, OR history cleanly reached /.
+    await expect
+      .poll(async () => {
+        const path = new URL(page.url()).pathname;
+        const onTable = (await page.getByTestId('play-top-bar').count()) > 0;
+        const leaveVisible = (await page.getByText('Leave the Table?').count()) > 0;
+        if (path === '/' && !onTable) return 'clean-lobby';
+        if (path === '/play' && onTable && leaveVisible) return 'guarded-table';
+        return `desync:${path}:table=${onTable}:leave=${leaveVisible}`;
+      })
+      .toMatch(/^(clean-lobby|guarded-table)$/);
+  });
+
   test('navigates to online play from lobby hero with no pass & play @smoke', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /Play Online/i }).click();

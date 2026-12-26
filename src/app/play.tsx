@@ -1710,10 +1710,12 @@ function PlayTable({
         window.history.state && typeof window.history.state === 'object'
           ? window.history.state
           : {};
-      if (!st[guardKey]) {
-        const targetUrl = isAtSoloTableUrl() ? window.location.href : expectedUrl;
-        window.history.pushState({ ...st, [guardKey]: true }, '', targetUrl);
-      }
+      // Returning forward/back onto the guard entry (e.g. closing /settings via router.back())
+      // should not be treated as pressing Back to leave the table.
+      if (st[guardKey]) return;
+      // History already popped past /play (e.g. rapid double-back); do not overwrite the new URL.
+      if (!isAtSoloTableUrl()) return;
+      window.history.pushState({ ...st, [guardKey]: true }, '', window.location.href);
       const modals = modalStateRef.current;
       if (modals.showMobileMenu) {
         setShowMobileMenu(false);
