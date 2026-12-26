@@ -1035,17 +1035,61 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     disablePreventionRef.current = disablePrevention;
   }, [disablePrevention]);
 
+  const modalStateRef = useRef({
+    showMobileMenu,
+    rulesVisible,
+    lastTrickVisible,
+    leaveConfirmVisible,
+  });
+  useEffect(() => {
+    modalStateRef.current = {
+      showMobileMenu,
+      rulesVisible,
+      lastTrickVisible,
+      leaveConfirmVisible,
+    };
+  }, [showMobileMenu, rulesVisible, lastTrickVisible, leaveConfirmVisible]);
+
   // Web back button (popstate) and Escape key trigger the same leave dialog.
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused || isExiting) return;
     const guardKey = `sheepshead-online-guard-${roomCode}`;
-    const currentState =
-      window.history.state && typeof window.history.state === 'object'
-        ? window.history.state
-        : {};
-    if (!currentState[guardKey]) {
-      window.history.pushState({ ...currentState, [guardKey]: true }, '', window.location.href);
-    }
+    const expectedPath = `/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`;
+    const isAtOnlineTableUrl = () => {
+      if (window.location.pathname !== '/play') return false;
+      const params = new URLSearchParams(window.location.search);
+      return (
+        params.get('mode') === 'online-multiplayer' &&
+        normalizeRoomCode(params.get('code') ?? '') === roomCode
+      );
+    };
+
+    let cancelled = false;
+    let guardTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    const ensureGuard = () => {
+      if (cancelled || isExitingRef.current || !isFocusedRef.current) return;
+      if (!isAtOnlineTableUrl()) {
+        if (attempts < 20) {
+          attempts += 1;
+          guardTimer = setTimeout(ensureGuard, 25);
+        }
+        return;
+      }
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {};
+      if (!currentState[guardKey]) {
+        window.history.pushState({ ...currentState, [guardKey]: true }, '', window.location.href);
+      }
+    };
+
+    // Defer past Expo Router's queued microtask replaceState so the guard entry
+    // is pushed onto the settled /play entry instead of being overwritten by it.
+    guardTimer = setTimeout(ensureGuard, 0);
+
     const onPopState = () => {
       if (isExitingRef.current || !isFocusedRef.current) return;
       const st =
@@ -1053,15 +1097,19 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           ? window.history.state
           : {};
       if (!st[guardKey]) {
-        window.history.pushState({ ...st, [guardKey]: true }, '', window.location.href);
+        const targetUrl = isAtOnlineTableUrl()
+          ? window.location.href
+          : `${window.location.origin}${expectedPath}`;
+        window.history.pushState({ ...st, [guardKey]: true }, '', targetUrl);
       }
-      if (showMobileMenu) {
+      const modals = modalStateRef.current;
+      if (modals.showMobileMenu) {
         setShowMobileMenu(false);
-      } else if (rulesVisible) {
+      } else if (modals.rulesVisible) {
         setRulesVisible(false);
-      } else if (lastTrickVisible) {
+      } else if (modals.lastTrickVisible) {
         setLastTrickVisible(false);
-      } else if (leaveConfirmVisible) {
+      } else if (modals.leaveConfirmVisible) {
         setLeaveConfirmVisible(false);
       } else {
         triggerLightHaptic();
@@ -1076,13 +1124,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
-      if (showMobileMenu) {
+      const modals = modalStateRef.current;
+      if (modals.showMobileMenu) {
         setShowMobileMenu(false);
-      } else if (rulesVisible) {
+      } else if (modals.rulesVisible) {
         setRulesVisible(false);
-      } else if (lastTrickVisible) {
+      } else if (modals.lastTrickVisible) {
         setLastTrickVisible(false);
-      } else if (leaveConfirmVisible) {
+      } else if (modals.leaveConfirmVisible) {
         setLeaveConfirmVisible(false);
       } else if (!isExitingRef.current) {
         triggerLightHaptic();
@@ -1092,10 +1141,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     window.addEventListener('popstate', onPopState);
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      cancelled = true;
+      if (guardTimer) clearTimeout(guardTimer);
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isFocused, isExiting, roomCode, showMobileMenu, rulesVisible, lastTrickVisible, leaveConfirmVisible]);
+  }, [isFocused, isExiting, roomCode]);
 
   const handleLeaveConfirm = async () => {
     if (leaving) return;

@@ -1,4 +1,13 @@
 import { expect, test } from './fixtures';
+import { makePersonality } from '../src/engine/ai';
+import { getOnlineExpertBotProfiles } from '../src/engine/bots';
+import {
+  PROFILE_STORE_STORAGE_KEY,
+  createInitialProfileStore,
+  createProfileFromGoogleIdentity,
+} from '../src/engine/profiles';
+import { startNewHand } from '../src/engine/rules';
+import { PlayerConfig } from '../src/engine/types';
 
 test.describe('Lobby, navigation & API health', () => {
   test('lobby renders cleanly with quick controls @smoke', async ({ page }) => {
@@ -166,5 +175,262 @@ test.describe('Lobby, navigation & API health', () => {
     await page.goBack();
     await expect(page).not.toHaveURL(/\/play\?mode=online-multiplayer/);
     await expect(page.getByText('Table Unavailable')).toHaveCount(0);
+  });
+
+  test('browser back in a newly started online game shows leave prompt without remounting', async ({
+    page,
+  }) => {
+    const roomCode = 'ABCDEFGHJK';
+    const baseStore = createInitialProfileStore();
+    const profile = createProfileFromGoogleIdentity({
+      sub: 'e2e-back-guard-user',
+      name: 'Host Player',
+      email: 'host@example.com',
+      verified: true,
+    });
+    const seededStore = {
+      ...baseStore,
+      activeProfileId: profile.id,
+      profiles: [...baseStore.profiles, profile],
+    };
+
+    const rules = {
+      playerCount: 5 as const,
+      partnerRule: 'called-ace' as const,
+      allPassRule: 'leasters' as const,
+      allowCracking: true,
+      allowBlitz: false,
+      doubleOnTheBump: true,
+      allowCallTen: true,
+      allowUnknown: true,
+      schneiderBonus: true,
+      noTrickerBonus: true,
+    };
+    const expertBots = getOnlineExpertBotProfiles().slice(0, 4);
+    const defaultPersonality = makePersonality('balanced', 'hard');
+    const players: PlayerConfig[] = [
+      {
+        seat: 0,
+        name: 'Host Player',
+        avatar: '🧑',
+        avatarId: 'human-classic',
+        isHuman: true,
+        personality: defaultPersonality,
+        rating: 1200,
+      },
+      ...expertBots.map((bot, idx) => ({
+        seat: idx + 1,
+        name: bot.name,
+        avatar: '🃏',
+        avatarId: bot.avatarId,
+        isHuman: false,
+        personality: bot.personality,
+        rating: bot.rating,
+      })),
+    ];
+    const seats = players.map((p, i) => ({
+      seat: i,
+      occupied: i === 0,
+      seatType: i === 0 ? 'remote-human' : 'bot',
+      userId: i === 0 ? profile.id : null,
+      displayName: p.name,
+      avatarId: p.avatarId,
+      rating: p.rating,
+      isHost: i === 0,
+      isReady: true,
+      isYou: i === 0,
+      hasPlayBadge: false,
+      connectionStatus: 'connected',
+      replacedByBot: false,
+    }));
+
+    const makeView = (status: 'waiting' | 'playing') => {
+      const now = Date.now();
+      if (status === 'waiting') {
+        return {
+          roomCode,
+          status: 'waiting',
+          version: 1,
+          hostSeat: 0,
+          viewerSeat: 0,
+          rules,
+          turnTimerSeconds: 30,
+          turnDeadlineAt: null,
+          trickAdvanceAt: null,
+          nextTickAt: null,
+          serverNow: now,
+          inviteToken: 'tok_1234567890123456',
+          seats,
+          eventSeq: 0,
+          recentEvents: [],
+          game: null,
+        };
+      }
+      const gs = startNewHand({
+        players,
+        rules,
+        handNumber: 1,
+        dealerSeat: 0,
+        scores: [0, 0, 0, 0, 0],
+      });
+      return {
+        roomCode,
+        status: 'playing',
+        version: 2,
+        hostSeat: 0,
+        viewerSeat: 0,
+        rules,
+        turnTimerSeconds: 30,
+        turnDeadlineAt: now + 30000,
+        trickAdvanceAt: null,
+        nextTickAt: null,
+        serverNow: now,
+        inviteToken: 'tok_1234567890123456',
+        seats,
+        eventSeq: 2,
+        recentEvents: [
+          { seq: 1, handNumber: 1, type: 'pass', seat: 1, at: now - 1000, summary: 'Otto passed' },
+          { seq: 2, handNumber: 1, type: 'pass', seat: 2, at: now - 500, summary: 'Marge passed' },
+        ],
+        game: {
+          ...gs,
+          hands: [gs.hands[0], [], [], [], []],
+          bury: [],
+          blind: [],
+          handCounts: gs.hands.map((h) => h.length),
+          blindCount: gs.blind.length,
+          partnerSeatKnown: null,
+          myDealtHandIds: gs.hands[0].map((c) => c.id),
+          legalPlayIds: [],
+          illegalPlayReasons: {},
+          callableOptions: [],
+        },
+      };
+    };
+
+    let roomStatus: 'waiting' | 'playing' = 'waiting';
+    let initialStateFetches = 0;
+
+    await page.addInitScript(
+      ({ key, value }) => {
+        localStorage.setItem(key, value);
+      },
+      { key: PROFILE_STORE_STORAGE_KEY, value: JSON.stringify(seededStore) },
+    );
+
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      const p = url.pathname;
+      const m = route.request().method();
+      if (p.endsWith('/rooms/mine')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ rooms: [] }),
+        });
+      }
+      if (p.endsWith('/rooms') && m === 'POST') {
+        roomStatus = 'waiting';
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(makeView('waiting')),
+        });
+      }
+      if (p.endsWith(`/rooms/${roomCode}/start`) && m === 'POST') {
+        roomStatus = 'playing';
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(makeView('playing')),
+        });
+      }
+      if (p.endsWith(`/rooms/${roomCode}`) && m === 'GET') {
+        const sinceVersion = url.searchParams.get('sinceVersion');
+        if (sinceVersion === null && roomStatus === 'playing') {
+          initialStateFetches += 1;
+        }
+        if (sinceVersion !== null && roomStatus === 'playing') {
+          await new Promise((r) => setTimeout(r, 1500));
+          return route
+            .fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                unchanged: true,
+                version: 2,
+                serverNow: Date.now(),
+                turnDeadlineAt: Date.now() + 30000,
+                trickAdvanceAt: null,
+                nextTickAt: null,
+                seats,
+              }),
+            })
+            .catch(() => {});
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(makeView(roomStatus)),
+        });
+      }
+      if (p.endsWith(`/rooms/${roomCode}/leave`) && m === 'POST') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, closed: true }),
+        });
+      }
+      if (p.endsWith('/auth/session')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ authenticated: false }),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play Online/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    await page.getByRole('button', { name: /Create Table/i }).click();
+    await expect(page).toHaveURL(/\/room\?code=ABCDEFGHJK/);
+
+    await page.getByRole('button', { name: /Start Game/i }).click();
+    await expect(page).toHaveURL(/\/play\?mode=online-multiplayer&code=ABCDEFGHJK/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+
+    // Mark the mounted table DOM node so we can assert it never unmounts/remounts on Back.
+    await page.evaluate(() => {
+      const topBar = document.querySelector('[data-testid="play-top-bar"]');
+      if (topBar instanceof HTMLElement) topBar.dataset.e2eTableInstance = 'original';
+    });
+    const fetchesBeforeBack = initialStateFetches;
+
+    await page.waitForFunction(
+      (key) => Boolean(window.history.state && window.history.state[key]),
+      `sheepshead-online-guard-${roomCode}`,
+    );
+
+    await page.goBack();
+    await expect(page.getByTestId('leave-online-modal')).toBeVisible();
+    await expect(page).toHaveURL(/\/play\?mode=online-multiplayer&code=ABCDEFGHJK/);
+    await expect(
+      page.locator('[data-testid="play-top-bar"][data-e2e-table-instance="original"]'),
+    ).toBeVisible();
+    expect(initialStateFetches).toBe(fetchesBeforeBack);
+
+    // Dismissing keeps the player at the table; pressing Back again re-opens the modal.
+    await page.getByRole('button', { name: /Keep Playing/i }).click();
+    await expect(page.getByTestId('leave-online-modal')).toHaveCount(0);
+
+    await page.goBack();
+    await expect(page.getByTestId('leave-online-modal')).toBeVisible();
+
+    // Confirming Leave exits cleanly to /multiplayer.
+    await page.getByTestId('leave-online-modal').getByRole('button', { name: /^Leave Table$/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
   });
 });
