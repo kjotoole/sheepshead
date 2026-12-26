@@ -270,7 +270,7 @@ export default function OnlineRoomLobbyScreen() {
     setBusy(true);
     await leaveOnlineRoom(roomCode);
     setBusy(false);
-    router.replace('/multiplayer');
+    router.dismissTo('/multiplayer');
   };
 
   const derivedError = !authHydrated
@@ -285,7 +285,7 @@ export default function OnlineRoomLobbyScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View role="banner" style={styles.header}>
         <Pressable
-          onPress={() => router.replace('/multiplayer')}
+          onPress={() => router.dismissTo('/multiplayer')}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Tables"
@@ -318,7 +318,7 @@ export default function OnlineRoomLobbyScreen() {
                 title="Back to Play Online"
                 variant="primary"
                 size="md"
-                onPress={() => router.replace('/multiplayer')}
+                onPress={() => router.dismissTo('/multiplayer')}
               />
             </View>
           ) : (

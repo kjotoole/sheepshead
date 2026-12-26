@@ -185,7 +185,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             exitPopCleanupRef.current();
             exitPopCleanupRef.current = null;
           }
-          router.replace(target);
+          router.dismissTo(target);
         };
         const onPop = () => finish();
         exitPopCleanupRef.current?.();
@@ -195,7 +195,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         exitNavTimerRef.current = setTimeout(finish, 250);
         return;
       }
-      router.replace(target);
+      router.dismissTo(target);
     },
     [roomCode],
   );

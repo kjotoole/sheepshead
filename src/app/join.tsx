@@ -143,7 +143,7 @@ export default function JoinRoomScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View role="banner" style={styles.header}>
         <Pressable
-          onPress={() => router.replace('/multiplayer')}
+          onPress={() => router.dismissTo('/multiplayer')}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Play Online"
@@ -176,13 +176,13 @@ export default function JoinRoomScreen() {
                   title="Go to Lobby"
                   variant="primary"
                   size="md"
-                  onPress={() => router.replace('/multiplayer')}
+                  onPress={() => router.dismissTo('/multiplayer')}
                 />
                 <ChessButton
                   title="Play vs. Bots"
                   variant="secondary"
                   size="md"
-                  onPress={() => router.replace('/')}
+                  onPress={() => router.dismissTo('/')}
                 />
               </View>
             </View>

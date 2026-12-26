@@ -432,5 +432,129 @@ test.describe('Lobby, navigation & API health', () => {
     // Confirming Leave exits cleanly to /multiplayer.
     await page.getByTestId('leave-online-modal').getByRole('button', { name: /^Leave Table$/i }).click();
     await expect(page).toHaveURL(/\/multiplayer/);
+
+    // A single Back press from /multiplayer should return straight to the main menu (no duplicate /multiplayer entry).
+    await page.getByRole('button', { name: /Back to Lobby/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('creating and leaving an online room returns to main menu in a single back press', async ({
+    page,
+  }) => {
+    const roomCode = 'MNPQRSTVWX';
+    const baseStore = createInitialProfileStore();
+    const profile = createProfileFromGoogleIdentity({
+      sub: 'e2e-room-leave-user',
+      name: 'Room Host',
+      email: 'roomhost@example.com',
+      verified: true,
+    });
+    const seededStore = {
+      ...baseStore,
+      activeProfileId: profile.id,
+      profiles: [...baseStore.profiles, profile],
+    };
+
+    const rules = {
+      playerCount: 5 as const,
+      partnerRule: 'called-ace' as const,
+      allPassRule: 'leasters' as const,
+      allowCracking: true,
+      allowBlitz: false,
+      doubleOnTheBump: true,
+      allowCallTen: true,
+      allowUnknown: true,
+      schneiderBonus: true,
+      noTrickerBonus: true,
+    };
+    const waitingView = {
+      roomCode,
+      status: 'waiting',
+      version: 1,
+      hostSeat: 0,
+      viewerSeat: 0,
+      rules,
+      turnTimerSeconds: 30,
+      turnDeadlineAt: null,
+      trickAdvanceAt: null,
+      nextTickAt: null,
+      serverNow: Date.now(),
+      inviteToken: 'tok_abcdefghijklmnop',
+      seats: [0, 1, 2, 3, 4].map((seat) => ({
+        seat,
+        occupied: seat === 0,
+        seatType: seat === 0 ? 'remote-human' : 'bot',
+        userId: seat === 0 ? profile.id : null,
+        displayName: seat === 0 ? 'Room Host' : `Bot ${seat}`,
+        avatarId: 'human-classic',
+        rating: 1200,
+        isHost: seat === 0,
+        isReady: true,
+        isYou: seat === 0,
+        hasPlayBadge: false,
+        connectionStatus: 'connected',
+        replacedByBot: false,
+      })),
+      eventSeq: 0,
+      recentEvents: [],
+      game: null,
+    };
+
+    await page.addInitScript(
+      ({ key, value }) => {
+        localStorage.setItem(key, value);
+      },
+      { key: PROFILE_STORE_STORAGE_KEY, value: JSON.stringify(seededStore) },
+    );
+
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      const p = url.pathname;
+      const m = route.request().method();
+      if (p.endsWith('/rooms/mine')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rooms: [] }) });
+      }
+      if (p.endsWith('/rooms') && m === 'POST') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(waitingView) });
+      }
+      if (p.endsWith(`/rooms/${roomCode}`) && m === 'GET') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(waitingView) });
+      }
+      if (p.endsWith(`/rooms/${roomCode}/leave`) && m === 'POST') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, closed: true }) });
+      }
+      if (p.endsWith('/auth/session')) {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: false }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play Online/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    await page.getByRole('button', { name: /Create Table/i }).click();
+    await expect(page).toHaveURL(/\/room\?code=MNPQRSTVWX/);
+
+    // Leave table via "Leave Table" button -> /multiplayer
+    await page.getByText('Leave Table').click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    // Single click on "← Lobby" returns straight to main menu (/).
+    await page.getByRole('button', { name: /Back to Lobby/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // Repeat with browser Back button to verify browser history stack has no duplicate /multiplayer entry.
+    await page.getByRole('button', { name: /Play Online/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    await page.getByRole('button', { name: /Create Table/i }).click();
+    await expect(page).toHaveURL(/\/room\?code=MNPQRSTVWX/);
+
+    await page.getByRole('button', { name: /Back to Tables/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
   });
 });
