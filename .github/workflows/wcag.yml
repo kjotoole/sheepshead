@@ -1,0 +1,60 @@
+name: WCAG 2.2 AA Validation
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wcag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Node.js 26
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: 'npm'
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Run WCAG validator unit tests
+        run: npm run test:wcag:unit
+
+      - name: Validate design-token contrast, color consistency & font assets
+        run: npm run test:wcag:tokens
+
+      - name: Build web bundle
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: npm run build:web
+
+      - name: Build server engine
+        run: npm run build:server
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run axe-core WCAG 2.2 AA browser audit
+        run: npm run test:wcag:web
+
+      - name: Publish summary to workflow step summary
+        if: always()
+        run: |
+          if [ -f reports/wcag/summary.md ]; then
+            cat reports/wcag/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload WCAG reports artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wcag-reports
+          path: reports/wcag/
+          retention-days: 30

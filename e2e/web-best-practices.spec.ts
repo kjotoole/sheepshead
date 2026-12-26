@@ -87,7 +87,7 @@ async function auditCurrentRoute(
           if (bg[3] >= 0.999) break;
           cur = cur.parentElement;
         }
-        let acc: [number, number, number, number] = [38, 36, 33, 1];
+        let acc: [number, number, number, number] = [22, 24, 22, 1];
         for (let i = layers.length - 1; i >= 0; i -= 1) {
           acc = compositeOver(layers[i], acc);
         }

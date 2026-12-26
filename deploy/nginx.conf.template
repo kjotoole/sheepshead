@@ -85,7 +85,7 @@ server {
   }
 
   # Long-term immutable cache for content-hashed Expo JS bundles and assets
-  location ~* ^/(_expo/static|assets)/ {
+  location ~* ^/(_expo/static|assets|fonts)/ {
     include /etc/nginx/snippets/security-headers.conf;
     add_header Cache-Control "public, max-age=31536000, immutable" always;
     try_files $uri =404;

@@ -239,7 +239,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.84)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   sheetDanger: {
-    borderColor: THEME.crimson,
+    borderColor: THEME.dangerAction,
   },
   header: {
     backgroundColor: THEME.bgInset,
@@ -265,17 +265,17 @@ const styles = StyleSheet.create({
     borderBottomColor: THEME.borderSubtle,
   },
   headerDanger: {
-    borderBottomColor: 'rgba(202, 52, 49, 0.45)',
+    borderBottomColor: THEME.dangerBorder,
   },
   kicker: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,
   },
   kickerDanger: {
-    color: '#F87171',
+    color: THEME.dangerText,
   },
   title: {
     color: THEME.textPrimary,
@@ -295,8 +295,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   statusCardDanger: {
-    backgroundColor: 'rgba(202, 52, 49, 0.12)',
-    borderColor: 'rgba(202, 52, 49, 0.65)',
+    backgroundColor: THEME.dangerSubtle,
+    borderColor: THEME.dangerBorder,
   },
   statusTopRow: {
     flexDirection: 'row',
@@ -329,7 +329,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   statusScore: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 13,
     fontWeight: '800',
     marginTop: 2,
@@ -379,18 +379,18 @@ const styles = StyleSheet.create({
   },
   abandonOutlineBtn: {
     borderWidth: 1.5,
-    borderColor: 'rgba(202, 52, 49, 0.72)',
-    backgroundColor: 'rgba(202, 52, 49, 0.1)',
+    borderColor: THEME.dangerBorder,
+    backgroundColor: THEME.dangerSubtle,
     borderRadius: 11,
     paddingHorizontal: 14,
     paddingVertical: 11,
     alignItems: 'center',
   },
   abandonOutlineBtnPressed: {
-    backgroundColor: 'rgba(202, 52, 49, 0.22)',
+    backgroundColor: THEME.dangerSubtleStrong,
   },
   abandonOutlineTitle: {
-    color: '#FCA5A5',
+    color: THEME.dangerText,
     fontSize: 14.5,
     fontWeight: '800',
   },

@@ -36,19 +36,19 @@ export function getSuitColors(
   return mode === '2-color' ? SUIT_COLORS_2 : SUIT_COLORS;
 }
 
-/** High-contrast suit colors tuned for dark charcoal (#262421 / #302E2B) surfaces */
+/** High-contrast suit colors tuned for dark obsidian (#161816 / #232824) surfaces */
 export const DARK_SUIT_TEXT_COLORS: Record<Suit, string> = {
-  spades: '#E2E8F0',
-  clubs: '#4ADE80',
-  hearts: '#FCA5A5',
+  spades: '#E6EBE7',
+  clubs: '#6EE7A8',
+  hearts: '#FF9B9E',
   diamonds: '#93C5FD',
 };
 
 export const DARK_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
-  spades: '#E2E8F0',
-  clubs: '#E2E8F0',
-  hearts: '#FCA5A5',
-  diamonds: '#FCA5A5',
+  spades: '#E6EBE7',
+  clubs: '#E6EBE7',
+  hearts: '#FF9B9E',
+  diamonds: '#FF9B9E',
 };
 
 export function getDarkSurfaceSuitColors(

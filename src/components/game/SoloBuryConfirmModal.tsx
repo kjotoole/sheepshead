@@ -208,7 +208,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -278,8 +278,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   ptsPillActive: {
-    backgroundColor: 'rgba(129, 182, 76, 0.2)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
+    borderColor: THEME.accentEmerald,
   },
   ptsPillMuted: {
     backgroundColor: THEME.bgCard,
@@ -290,7 +290,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   ptsPillTextActive: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   ptsPillTextMuted: {
     color: THEME.textSecondary,
@@ -301,7 +301,7 @@ const styles = StyleSheet.create({
     lineHeight: 19.5,
   },
   tipBox: {
-    backgroundColor: 'rgba(247, 198, 49, 0.1)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 10,
@@ -335,11 +335,11 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   checkboxBoxChecked: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmerald,
   },
   checkboxMark: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 13,
     fontWeight: '900',
     lineHeight: 15,

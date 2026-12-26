@@ -412,10 +412,10 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
             {
               backgroundColor:
                 connectionStatus === 'connected' || connectionStatus === 'ready'
-                  ? THEME.chessGreen
+                  ? THEME.accentEmerald
                   : connectionStatus === 'reconnecting'
                     ? THEME.gold
-                    : THEME.crimson,
+                    : THEME.dangerAction,
             },
           ]}
         />
@@ -452,22 +452,22 @@ const styles = StyleSheet.create({
     borderColor: THEME.bgDeep,
   },
   badgeBot: {
-    backgroundColor: '#4B4845',
+    backgroundColor: THEME.badgeNeutral,
   },
   badgeCoach: {
-    backgroundColor: '#127A75',
+    backgroundColor: THEME.coachAction,
   },
   badgeHuman: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
   },
   badgeHost: {
-    backgroundColor: '#B45309',
+    backgroundColor: THEME.badgeHostBg,
   },
   badgePlay: {
-    backgroundColor: '#0E7490',
+    backgroundColor: THEME.badgePlayBg,
   },
   badgeText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 7.5,
     fontWeight: '900',
     letterSpacing: 0.3,

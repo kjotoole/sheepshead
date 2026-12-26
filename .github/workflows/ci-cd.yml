@@ -44,6 +44,8 @@ jobs:
       - run: npm test
       - run: npm run test:server
       - run: npm run test:ci-scripts
+      - run: npm run test:wcag:unit
+      - run: npm run test:wcag:tokens
       - run: npm run simulate
       - run: npm run simulate:online
 
@@ -117,6 +119,9 @@ jobs:
   performance:
     uses: ./.github/workflows/performance.yml
 
+  wcag:
+    uses: ./.github/workflows/wcag.yml
+
   detect-release:
     name: Detect Android Release Trigger
     runs-on: ubuntu-latest
@@ -164,6 +169,7 @@ jobs:
       - web-build-and-e2e
       - security
       - performance
+      - wcag
       - detect-release
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
@@ -304,6 +310,7 @@ jobs:
       - web-build-and-e2e
       - security
       - performance
+      - wcag
       - detect-release
       - deploy-cloud-run
     if: >-
@@ -313,6 +320,7 @@ jobs:
       needs.web-build-and-e2e.result == 'success' &&
       needs.security.result == 'success' &&
       needs.performance.result == 'success' &&
+      needs.wcag.result == 'success' &&
       (needs.deploy-cloud-run.result == 'success' || needs.deploy-cloud-run.result == 'skipped') &&
       needs.detect-release.outputs.should_release_android == 'true'
     outputs:

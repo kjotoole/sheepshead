@@ -86,52 +86,52 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
         return {
           label: 'LIKELY PART',
           badge: 'HIGH',
-          bg: 'rgba(229, 143, 42, 0.22)',
-          border: '#E58F2A',
-          text: '#FDE68A',
+          bg: THEME.warningSubtle,
+          border: THEME.goldAction,
+          text: THEME.goldLight,
         };
       }
       return {
         label: 'LIKELY PART',
         badge: 'MOD',
-        bg: 'rgba(247, 198, 49, 0.14)',
-        border: 'rgba(247, 198, 49, 0.45)',
-        text: '#FDE68A',
+        bg: THEME.goldSubtle,
+        border: THEME.borderGold,
+        text: THEME.goldLight,
       };
     }
     if (tell.level === 'high') {
       return {
         label: 'HIGH TELL',
         badge: 'HIGH',
-        bg: 'rgba(229, 143, 42, 0.22)',
-        border: '#E58F2A',
-        text: '#FDE68A',
+        bg: THEME.warningSubtle,
+        border: THEME.goldAction,
+        text: THEME.goldLight,
       };
     }
     if (tell.level === 'moderate') {
       return {
         label: 'SUSPECT',
         badge: 'MOD',
-        bg: 'rgba(247, 198, 49, 0.14)',
-        border: 'rgba(247, 198, 49, 0.45)',
-        text: '#FDE68A',
+        bg: THEME.goldSubtle,
+        border: THEME.borderGold,
+        text: THEME.goldLight,
       };
     }
     if (tell.level === 'cleared') {
       return {
         label: 'NOT PART',
         badge: 'DEF',
-        bg: 'rgba(27, 173, 166, 0.18)',
-        border: 'rgba(94, 234, 212, 0.48)',
-        text: '#99F6E4',
+        bg: THEME.coachSubtle,
+        border: THEME.coachBorder,
+        text: THEME.coachTealText,
       };
     }
     return {
       label: 'LIKELY DEF',
       badge: 'DEF',
-      bg: 'rgba(148, 163, 184, 0.14)',
-      border: 'rgba(148, 163, 184, 0.35)',
-      text: '#CBD5E1',
+      bg: THEME.neutralTintBg,
+      border: THEME.neutralTintBorder,
+      text: THEME.brandGoogleLip,
     };
   };
 
@@ -139,32 +139,32 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
     if (level === 'high') {
       return {
         badge: 'HIGH',
-        bg: 'rgba(229, 143, 42, 0.22)',
-        border: '#E58F2A',
-        text: '#FDE68A',
+        bg: THEME.warningSubtle,
+        border: THEME.goldAction,
+        text: THEME.goldLight,
       };
     }
     if (level === 'moderate') {
       return {
         badge: 'MOD',
-        bg: 'rgba(247, 198, 49, 0.14)',
-        border: 'rgba(247, 198, 49, 0.45)',
-        text: '#FDE68A',
+        bg: THEME.goldSubtle,
+        border: THEME.borderGold,
+        text: THEME.goldLight,
       };
     }
     if (level === 'cleared') {
       return {
         badge: 'DEF',
-        bg: 'rgba(27, 173, 166, 0.18)',
-        border: 'rgba(94, 234, 212, 0.48)',
-        text: '#99F6E4',
+        bg: THEME.coachSubtle,
+        border: THEME.coachBorder,
+        text: THEME.coachTealText,
       };
     }
     return {
       badge: 'LIKELY DEF',
-      bg: 'rgba(148, 163, 184, 0.14)',
-      border: 'rgba(148, 163, 184, 0.35)',
-      text: '#CBD5E1',
+      bg: THEME.neutralTintBg,
+      border: THEME.neutralTintBorder,
+      text: THEME.brandGoogleLip,
     };
   };
 
@@ -244,7 +244,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
               ]}
               accessibilityRole="button"
               accessibilityLabel={`Inspect Trick ${t.number}`}
-              accessibilityState={{ selected: isActive }}
+              aria-pressed={isActive}
             >
               {dotColor && <View style={[styles.trickPillDot, { backgroundColor: dotColor }]} />}
               <Text style={[styles.trickPillText, isActive && styles.trickPillTextActive]}>
@@ -265,38 +265,38 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
         >
           {snapshot.plays.map((play) => {
             let timingLabel: string | null = null;
-            let timingBg = THEME.bgInset;
-            let timingBorder = THEME.borderSubtle;
-            let timingText = THEME.textMuted;
+            let timingBg: string = THEME.bgInset;
+            let timingBorder: string = THEME.borderSubtle;
+            let timingText: string = THEME.textMuted;
 
             if (play.timing === 'player') {
               const clsStyle = entry
                 ? MOVE_CLASS_STYLE[entry.classification]
-                : { bg: THEME.chessGreen, text: '#FFFFFF' };
+                : { bg: THEME.accentEmerald, text: THEME.textOnAccent };
               timingLabel = 'YOUR PLAY';
               timingBg = clsStyle.bg;
               timingBorder = clsStyle.bg;
               timingText = clsStyle.text;
             } else if (play.wasWinningBeforePlayer) {
               timingLabel = 'WINNING';
-              timingBg = 'rgba(247, 198, 49, 0.18)';
+              timingBg = THEME.goldSubtle;
               timingBorder = THEME.borderGold;
               timingText = THEME.goldLight;
             } else if (play.timing === 'before') {
               timingLabel = 'BEFORE YOU';
-              timingBg = 'rgba(148, 163, 184, 0.12)';
-              timingBorder = 'rgba(148, 163, 184, 0.28)';
+              timingBg = THEME.neutralTintBg;
+              timingBorder = THEME.neutralTintBorder;
               timingText = THEME.textSecondary;
             } else if (play.isFinalWinner && play.timing === 'after') {
               timingLabel = '★ WON';
-              timingBg = 'rgba(247, 198, 49, 0.16)';
+              timingBg = THEME.goldSubtle;
               timingBorder = THEME.borderGold;
               timingText = THEME.goldLight;
             } else if (play.timing === 'after') {
               timingLabel = 'AFTER';
             } else if (play.isFinalWinner) {
               timingLabel = '★ WON';
-              timingBg = 'rgba(247, 198, 49, 0.16)';
+              timingBg = THEME.goldSubtle;
               timingBorder = THEME.borderGold;
               timingText = THEME.goldLight;
             }
@@ -764,8 +764,8 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   trickPillActive: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreenLight,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmeraldText,
   },
   trickPillDot: {
     width: 7,
@@ -778,7 +778,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   trickPillTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
   },
   sectionBlock: {
     backgroundColor: THEME.bgInset,
@@ -840,7 +840,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   ptsTagPos: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   ptsTagZero: {
     color: THEME.textMuted,
@@ -857,7 +857,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   revealedHereText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 7.5,
     fontWeight: '900',
     letterSpacing: 0.3,
@@ -879,7 +879,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     padding: 11,
     borderWidth: 1,
-    borderColor: 'rgba(229, 143, 42, 0.36)',
+    borderColor: THEME.warningBorder,
     gap: 8,
   },
   suspicionHeader: {
@@ -983,7 +983,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   hiddenPartnerNote: {
-    color: '#5EEAD4',
+    color: THEME.coachTealText,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1029,21 +1029,21 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   coachBestLine: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 12,
     fontWeight: '800',
   },
   equivChip: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(129, 182, 76, 0.45)',
+    borderColor: THEME.accentEmeraldBorder,
     borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
   equivChipText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '800',
   },
@@ -1084,13 +1084,13 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   handTagBest: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmerald,
   },
   handTagPlayed: {
     backgroundColor: THEME.coachBlue,
   },
   handTagText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 7.5,
     fontWeight: '900',
     letterSpacing: 0.2,

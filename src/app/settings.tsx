@@ -303,7 +303,7 @@ export default function SettingsScreen() {
                       borderRadius: 10,
                       backgroundColor: THEME.bgInset,
                       borderWidth: 1,
-                      borderColor: isAuthenticated ? THEME.chessGreen : THEME.borderStrong,
+                      borderColor: isAuthenticated ? THEME.accentEmerald : THEME.borderStrong,
                     },
                     pressed && { opacity: 0.88 },
                   ]}
@@ -1112,7 +1112,7 @@ export default function SettingsScreen() {
 
               {confirmReset ? (
                 <View style={{ gap: 8 }}>
-                  <Text style={[styles.toggleSub, { color: '#F0B6B6' }]}>
+                  <Text style={[styles.toggleSub, { color: THEME.dangerText }]}>
                     This resets house rules, deck preferences, rating (1200), completed lessons, and bot memory. Are you sure?
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1206,8 +1206,8 @@ function ToggleRow({
             onValueChange={onValueChange}
             accessible={false}
             focusable={false}
-            trackColor={{ false: '#4B4845', true: THEME.chessGreenDark }}
-            thumbColor={value ? THEME.chessGreenLight : '#C8C6C3'}
+            trackColor={{ false: THEME.borderStrong, true: THEME.actionPrimary }}
+            thumbColor={value ? THEME.accentEmeraldText : THEME.textSecondary}
           />
         </View>
       )}
@@ -1266,8 +1266,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabBtnActive: {
-    backgroundColor: 'rgba(129, 182, 76, 0.18)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtle,
+    borderColor: THEME.accentEmerald,
   },
   tabText: {
     color: THEME.textSecondary,
@@ -1275,7 +1275,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   tabTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontWeight: '900',
   },
   scroll: {
@@ -1298,7 +1298,7 @@ const styles = StyleSheet.create({
     padding: 15,
   },
   selectedDeckCard: {
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderWidth: 2,
     backgroundColor: THEME.bgCardElevated,
   },
@@ -1381,8 +1381,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   avatarOptionActive: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   avatarOptionLabel: {
     color: THEME.textSecondary,
@@ -1468,8 +1468,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   tierTabActive: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmerald,
   },
   tierTitle: {
     color: THEME.textSecondary,
@@ -1477,7 +1477,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   tierTitleActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
   },
   tierRange: {
     color: THEME.textMuted,
@@ -1486,7 +1486,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   tierRangeActive: {
-    color: '#E8F5E3',
+    color: THEME.actionPrimarySub,
   },
   botList: {
     gap: 9,
@@ -1502,8 +1502,8 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   botCardSelected: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   botTitleRow: {
     flexDirection: 'row',
@@ -1528,27 +1528,27 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   regionPill: {
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: THEME.neutralTintBg,
     paddingHorizontal: 5,
     paddingVertical: 1.5,
     borderRadius: 4,
   },
   adaptivePill: {
-    backgroundColor: 'rgba(20, 184, 166, 0.2)',
-    borderColor: 'rgba(45, 212, 191, 0.55)',
+    backgroundColor: THEME.coachSubtle,
+    borderColor: THEME.coachBorder,
     borderWidth: 1,
     borderRadius: 5,
     paddingHorizontal: 6,
     paddingVertical: 1.5,
   },
   adaptivePillText: {
-    color: '#5EEAD4',
+    color: THEME.coachTealText,
     fontSize: 9.5,
     fontWeight: '900',
     letterSpacing: 0.5,
   },
   memoryChip: {
-    backgroundColor: 'rgba(247, 198, 49, 0.14)',
+    backgroundColor: THEME.goldSubtle,
     borderColor: THEME.borderGold,
     borderWidth: 1,
     borderRadius: 999,
@@ -1571,7 +1571,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   botStyle: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '700',
     marginTop: 1,
@@ -1589,7 +1589,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   assignBadgeActive: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
   },
   assignBadgeText: {
     color: THEME.textSecondary,
@@ -1597,7 +1597,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   assignBadgeTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontWeight: '900',
   },
   expandToggle: {
@@ -1644,8 +1644,8 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   pillBtnActive: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmerald,
   },
   pillBtnText: {
     color: THEME.textPrimary,
@@ -1653,7 +1653,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   pillBtnTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontWeight: '900',
   },
   cpuHeader: {
@@ -1670,7 +1670,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   dupNameNote: {
-    color: '#f5b942',
+    color: THEME.gold,
     fontSize: 12,
     fontWeight: '700',
     marginTop: 4,
@@ -1681,7 +1681,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
-    borderColor: THEME.borderStrong,
+    borderColor: THEME.borderInteractive,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -1698,7 +1698,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.bgInset,
   },
   miniPillActive: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
   },
   miniPillText: {
     color: THEME.textSecondary,
@@ -1706,7 +1706,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   miniPillTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontWeight: '900',
   },
   deckHeader: {
@@ -1723,7 +1723,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.bgInset,
   },
   radioBadgeActive: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
   },
   radioText: {
     color: THEME.textSecondary,
@@ -1731,7 +1731,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   radioTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
   },
   deckPreviewRow: {
     gap: 10,
@@ -1755,14 +1755,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   webSwitchTrackOn: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
   },
   webSwitchTrackOff: {
-    backgroundColor: '#4B4845',
+    backgroundColor: THEME.switchTrackOff,
     borderWidth: 1,
-    borderColor: '#6E6B67',
+    borderColor: THEME.borderInteractive,
   },
   webSwitchThumb: {
     width: 16,
@@ -1770,11 +1770,11 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   webSwitchThumbOn: {
-    backgroundColor: THEME.chessGreenLight,
+    backgroundColor: THEME.accentEmeraldText,
     alignSelf: 'flex-end',
   },
   webSwitchThumbOff: {
-    backgroundColor: '#E6E4E0',
+    backgroundColor: THEME.switchThumbOff,
     alignSelf: 'flex-start',
   },
   toggleLabel: {
@@ -1788,26 +1788,26 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   resetBtn: {
-    backgroundColor: 'rgba(202, 52, 49, 0.16)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(202, 52, 49, 0.45)',
+    borderColor: THEME.dangerBorder,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
   },
   resetText: {
-    color: '#FCA5A5',
+    color: THEME.dangerText,
     fontSize: 14,
     fontWeight: '800',
   },
   testSoundBtn: {
     alignSelf: 'flex-start',
     marginTop: 10,
-    backgroundColor: 'rgba(129, 182, 76, 0.18)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtle,
+    borderColor: THEME.accentEmerald,
   },
   activeMatchNotice: {
-    backgroundColor: 'rgba(247, 198, 49, 0.1)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 10,

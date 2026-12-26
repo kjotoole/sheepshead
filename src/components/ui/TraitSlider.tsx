@@ -34,7 +34,7 @@ export function TraitSlider({
               onPress={() => onChange(step)}
               style={styles.segmentTarget}
               accessibilityRole="button"
-              accessibilityState={{ selected: active }}
+              aria-pressed={active}
               accessibilityLabel={`${label} ${step} percent`}
             >
               <View style={[styles.segment, active ? styles.segmentActive : styles.segmentInactive]} />
@@ -85,10 +85,10 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   segmentActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmerald,
   },
   segmentInactive: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: THEME.neutralTintBorder,
   },
   captionRow: {
     flexDirection: 'row',

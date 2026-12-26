@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
 import { THEME } from '../../theme/colors';
+import { FONT_FAMILY } from '../../theme/typography';
 
 export type ChessButtonVariant = 'primary' | 'secondary' | 'coach' | 'danger' | 'gold';
 export type ChessButtonSize = 'sm' | 'md' | 'lg';
@@ -19,37 +20,47 @@ interface ChessButtonProps {
 
 const VARIANT_STYLES: Record<
   ChessButtonVariant,
-  { bg: string; lip: string; text: string; sub: string }
+  { bg: string; hoverBg: string; border: string; lip: string; text: string; sub: string }
 > = {
   primary: {
-    bg: THEME.chessGreenDark,
-    lip: '#2C4F24',
-    text: '#FFFFFF',
-    sub: '#EEF8EA',
+    bg: THEME.actionPrimary,
+    hoverBg: THEME.actionPrimaryHover,
+    border: THEME.borderLightHairline,
+    lip: THEME.actionPrimaryLip,
+    text: THEME.textOnAccent,
+    sub: THEME.actionPrimarySub,
   },
   secondary: {
     bg: THEME.secondaryBtn,
-    lip: THEME.secondaryBtnShadow,
-    text: '#FFFFFF',
+    hoverBg: THEME.bgCardElevated,
+    border: THEME.borderStrong,
+    lip: THEME.secondaryBtnLip,
+    text: THEME.textPrimary,
     sub: THEME.textSecondary,
   },
   coach: {
-    bg: '#127A75',
-    lip: '#0B5551',
-    text: '#FFFFFF',
-    sub: '#E6FBF9',
+    bg: THEME.coachAction,
+    hoverBg: THEME.coachActionLip,
+    border: THEME.borderLightHairline,
+    lip: THEME.coachActionLip,
+    text: THEME.textOnAccent,
+    sub: THEME.coachActionSub,
   },
   danger: {
-    bg: THEME.crimson,
-    lip: THEME.crimsonDark,
-    text: '#FFFFFF',
-    sub: '#FFF1F2',
+    bg: THEME.dangerAction,
+    hoverBg: THEME.dangerActionLip,
+    border: THEME.borderLightHairline,
+    lip: THEME.dangerActionLip,
+    text: THEME.textOnAccent,
+    sub: THEME.dangerActionSub,
   },
   gold: {
-    bg: '#E58F2A',
-    lip: '#A66316',
-    text: '#1F1E1C',
-    sub: '#262421',
+    bg: THEME.goldAction,
+    hoverBg: THEME.gold,
+    border: THEME.borderLightHairline,
+    lip: THEME.goldActionLip,
+    text: THEME.textOnGold,
+    sub: THEME.textOnGold,
   },
 };
 
@@ -65,7 +76,7 @@ export const ChessButton = React.memo(function ChessButton({
   accessibilityLabel,
 }: ChessButtonProps) {
   const palette = VARIANT_STYLES[variant];
-  const lipHeight = size === 'sm' ? 3 : 4;
+  const lipHeight = size === 'sm' ? 2 : 3;
 
   return (
     <Pressable
@@ -78,11 +89,11 @@ export const ChessButton = React.memo(function ChessButton({
         styles.base,
         size === 'sm' ? styles.sm : size === 'lg' ? styles.lg : styles.md,
         {
-          backgroundColor: palette.bg,
+          backgroundColor: hovered && !disabled && !pressed ? palette.hoverBg : palette.bg,
+          borderColor: palette.border,
           borderBottomColor: palette.lip,
           borderBottomWidth: pressed && !disabled ? 1 : lipHeight,
         },
-        hovered && !disabled && !pressed && styles.hovered,
         pressed && !disabled && { transform: [{ translateY: lipHeight - 1 }] },
         disabled && styles.disabled,
         style,
@@ -112,6 +123,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
+    borderWidth: 1,
   },
   sm: {
     paddingHorizontal: 12,
@@ -125,32 +137,31 @@ const styles = StyleSheet.create({
   },
   lg: {
     paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingVertical: 13,
     borderRadius: 12,
   },
   title: {
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontFamily: FONT_FAMILY.display,
+    fontWeight: '700',
+    letterSpacing: 0.1,
     textAlign: 'center',
   },
   titleSm: {
-    fontSize: 12,
+    fontSize: 12.5,
   },
   titleMd: {
     fontSize: 15,
   },
   titleLg: {
-    fontSize: 18,
-    fontWeight: '900',
+    fontSize: 17,
+    fontWeight: '800',
   },
   subtitle: {
+    fontFamily: FONT_FAMILY.sans,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     marginTop: 2,
     textAlign: 'center',
-  },
-  hovered: {
-    opacity: 0.94,
   },
   disabled: {
     opacity: 0.45,

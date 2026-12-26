@@ -60,7 +60,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
                     style={[
                       styles.swatch,
                       { backgroundColor: suitColors[s].primary },
-                      s === 'spades' && { borderWidth: 1, borderColor: 'rgba(226, 232, 240, 0.45)' },
+                      s === 'spades' && { borderWidth: 1, borderColor: THEME.neutralTintBorder },
                     ]}
                   />
                   <Text style={styles.suitLabel}>{suitColors[s].label}</Text>
@@ -135,7 +135,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -191,7 +191,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: THEME.neutralTintBg,
     borderWidth: 1.2,
   },
   swatch: {

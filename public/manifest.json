@@ -10,8 +10,8 @@
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#262421",
-  "theme_color": "#262421",
+  "background_color": "#161816",
+  "theme_color": "#161816",
   "icons": [
     {
       "src": "/favicon.png",

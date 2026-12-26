@@ -189,7 +189,7 @@ export const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
               ? `Remove partner suspect mark from ${objectName(playerName)}`
               : `Mark ${objectName(playerName)} as a partner suspect`
           }
-          accessibilityState={{ selected: roleIndicator === 'suspect' }}
+          aria-pressed={roleIndicator === 'suspect'}
         >
           {slotContent}
         </Pressable>
@@ -406,7 +406,7 @@ const styles = StyleSheet.create({
     minHeight: 19,
   },
   cardUnderBadge: {
-    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    backgroundColor: THEME.goldSubtleStrong,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 5,

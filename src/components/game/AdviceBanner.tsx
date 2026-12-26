@@ -36,36 +36,36 @@ function getBadgeStyle(
   if (tone === 'clubs') {
     const c = suitPalette.clubs;
     return {
-      bg: colorMode === '4-color' ? 'rgba(74, 222, 128, 0.14)' : 'rgba(226, 232, 240, 0.12)',
-      border: colorMode === '4-color' ? 'rgba(74, 222, 128, 0.45)' : 'rgba(226, 232, 240, 0.35)',
+      bg: colorMode === '4-color' ? THEME.accentEmeraldSubtle : THEME.neutralTintBg,
+      border: colorMode === '4-color' ? THEME.accentEmeraldBorder : THEME.neutralTintBorder,
       text: c,
     };
   }
   if (tone === 'spades') {
     return {
-      bg: 'rgba(226, 232, 240, 0.12)',
-      border: 'rgba(226, 232, 240, 0.35)',
+      bg: THEME.neutralTintBg,
+      border: THEME.neutralTintBorder,
       text: suitPalette.spades,
     };
   }
   if (tone === 'hearts') {
     return {
-      bg: 'rgba(248, 113, 113, 0.14)',
-      border: 'rgba(248, 113, 113, 0.45)',
+      bg: THEME.dangerSubtle,
+      border: THEME.dangerBorder,
       text: suitPalette.hearts,
     };
   }
   if (tone === 'diamonds') {
     return {
-      bg: colorMode === '4-color' ? 'rgba(96, 165, 250, 0.16)' : 'rgba(248, 113, 113, 0.14)',
-      border: colorMode === '4-color' ? 'rgba(96, 165, 250, 0.45)' : 'rgba(248, 113, 113, 0.45)',
+      bg: colorMode === '4-color' ? THEME.infoSubtle : THEME.dangerSubtle,
+      border: colorMode === '4-color' ? THEME.infoBorder : THEME.dangerBorder,
       text: suitPalette.diamonds,
     };
   }
   if (tone === 'trump') {
     return {
-      bg: 'rgba(247, 198, 49, 0.15)',
-      border: 'rgba(247, 198, 49, 0.45)',
+      bg: THEME.goldSubtle,
+      border: THEME.borderGold,
       text: THEME.goldLight,
     };
   }
@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   tagPill: {
-    backgroundColor: 'rgba(27, 173, 166, 0.2)',
+    backgroundColor: THEME.coachSubtle,
     borderWidth: 1,
     borderColor: THEME.coachTeal,
     paddingHorizontal: 5.5,
@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   tagText: {
-    color: '#5EEAD4',
+    color: THEME.coachTealText,
     fontSize: 9,
     fontWeight: '900',
     letterSpacing: 0.4,
@@ -361,30 +361,30 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   applyBtn: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
     borderBottomWidth: 2,
-    borderBottomColor: '#2C4F24',
+    borderBottomColor: THEME.actionPrimaryLip,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,
     flexShrink: 0,
   },
   applyText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 11,
     fontWeight: '900',
   },
   hintBtn: {
-    backgroundColor: '#127A75',
+    backgroundColor: THEME.coachAction,
     borderBottomWidth: 2,
-    borderBottomColor: '#0B5551',
+    borderBottomColor: THEME.coachActionLip,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,
     flexShrink: 0,
   },
   hintBtnText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 11,
     fontWeight: '900',
   },

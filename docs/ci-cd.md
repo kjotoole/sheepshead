@@ -14,6 +14,7 @@ flowchart LR
     W["web-build-and-e2e\n(build:web + Playwright E2E)"]
     S["security.yml\n(lockfile, OSV, KICS,\nCodeQL SAST, ZAP DAST)"]
     P["performance.yml\n(bundle, engine, API, web)"]
+    WC["wcag.yml\n(token contrast, color drift,\naxe-core WCAG 2.2 AA)"]
   end
   CI --> CR["4. deploy-cloud-run\n(Buildx + service.yaml + verify-live\n+ auto-rollback)"]
   CR --> Rel{"Release trigger?\n(tag v* / app.json bump\n/ manual dispatch)"}

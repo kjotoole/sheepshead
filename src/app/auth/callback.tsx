@@ -84,7 +84,7 @@ export default function OAuthCallbackScreen() {
       <View role="main" style={styles.card}>
         {phase === 'verifying' ? (
           <>
-            <ActivityIndicator size="large" color={THEME.chessGreenLight} />
+            <ActivityIndicator size="large" color={THEME.accentEmeraldText} />
             <Heading level={1} style={styles.title}>Verifying Google Sign-In…</Heading>
             <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={styles.body}>
               Confirming your Google sign-in and loading your saved profile.
@@ -92,7 +92,7 @@ export default function OAuthCallbackScreen() {
           </>
         ) : phase === 'returning' ? (
           <>
-            <ActivityIndicator size="large" color={THEME.chessGreenLight} />
+            <ActivityIndicator size="large" color={THEME.accentEmeraldText} />
             <Heading level={1} style={styles.title}>Returning to The Sheepshead Fold…</Heading>
             <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={styles.body}>
               Taking you back to the app. If it does not open automatically, tap below.
@@ -158,7 +158,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   kicker: {
-    color: '#F87171',
+    color: THEME.dangerText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 1.0,

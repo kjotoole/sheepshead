@@ -21,6 +21,7 @@ import {
 } from '../engine/online';
 import { useAuth } from '../state/AuthContext';
 import { THEME } from '../theme/colors';
+import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
 import { joinOnlineRoom, previewOnlineRoom } from '../utils/onlineApi';
 import { preloadCardSounds } from '../utils/sounds';
@@ -321,7 +322,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   kicker: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '900',
     letterSpacing: 1,
@@ -342,6 +343,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     color: THEME.goldLight,
     fontSize: 13,
+    fontFamily: FONT_FAMILY.mono,
     fontWeight: '900',
     letterSpacing: 1.2,
     paddingHorizontal: 10,
@@ -365,9 +367,9 @@ const styles = StyleSheet.create({
     borderColor: THEME.borderStrong,
   },
   seatRowSelected: {
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderStyle: 'solid',
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   seatMeta: { flex: 1, minWidth: 0 },
   seatName: { color: THEME.textPrimary, fontSize: 14, fontWeight: '800' },
@@ -381,13 +383,13 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   errorBox: {
-    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: '#DC2626',
+    borderColor: THEME.dangerAction,
     borderRadius: 10,
     padding: 10,
   },
-  errorText: { color: '#FCA5A5', fontSize: 13, fontWeight: '700' },
+  errorText: { color: THEME.dangerText, fontSize: 13, fontWeight: '700' },
   noticeBox: {
     backgroundColor: THEME.bgInset,
     borderWidth: 1,

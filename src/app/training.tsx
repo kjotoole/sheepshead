@@ -371,7 +371,7 @@ export default function TrainingScreen() {
                       style={[
                         styles.swatch,
                         { backgroundColor: suitColors[suit].primary },
-                        suit === 'spades' && { borderWidth: 1, borderColor: 'rgba(226, 232, 240, 0.45)' },
+                        suit === 'spades' && { borderWidth: 1, borderColor: THEME.neutralTintBorder },
                       ]}
                     />
                     <Text style={styles.suitBoxText}>{suitColors[suit].label}</Text>
@@ -550,7 +550,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.6,
   },
   progressCount: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11.5,
     fontWeight: '900',
   },
@@ -562,7 +562,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmerald,
     borderRadius: 4,
   },
   stepperScroll: {
@@ -584,12 +584,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   stepPillActive: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmerald,
   },
   stepPillDone: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.16)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   stepPillText: {
     color: THEME.textSecondary,
@@ -597,7 +597,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   stepPillTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontWeight: '900',
   },
   scroll: {
@@ -649,15 +649,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1.1,
   },
   doneBadge: {
-    backgroundColor: 'rgba(129, 182, 76, 0.2)',
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
   },
   doneBadgeText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10,
     fontWeight: '900',
   },
@@ -681,7 +681,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   bulletDot: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 15,
     fontWeight: '900',
     lineHeight: 20,
@@ -770,11 +770,11 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
   },
   feedbackOk: {
-    backgroundColor: 'rgba(38, 36, 33, 0.92)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.overlaySurface,
+    borderColor: THEME.accentEmerald,
   },
   feedbackHint: {
-    backgroundColor: 'rgba(38, 36, 33, 0.92)',
+    backgroundColor: THEME.overlaySurface,
     borderColor: THEME.gold,
   },
   feedbackHead: {

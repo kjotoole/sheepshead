@@ -18,7 +18,7 @@ export const RoleIcon = React.memo(function RoleIcon({
 }: RoleIconProps) {
   const fill =
     color ??
-    (role === 'picker' ? '#1F1E1C' : '#FFFFFF');
+    (role === 'picker' ? THEME.textOnGold : THEME.textOnAccent);
 
   if (role === 'picker') {
     return (
@@ -80,24 +80,24 @@ export const RoleBadge = React.memo(function RoleBadge({
       ? {
           bg: THEME.gold,
           border: THEME.goldDark,
-          fg: '#1F1E1C',
+          fg: THEME.textOnGold,
         }
       : role === 'partner'
         ? {
-            bg: THEME.chessGreenDark,
-            border: THEME.chessGreen,
-            fg: '#FFFFFF',
+            bg: THEME.actionPrimary,
+            border: THEME.accentEmerald,
+            fg: THEME.textOnAccent,
           }
         : muted
           ? {
-              bg: 'rgba(255, 255, 255, 0.05)',
-              border: 'rgba(255, 255, 255, 0.14)',
+              bg: THEME.neutralTintBg,
+              border: THEME.neutralTintBorder,
               fg: THEME.textMuted,
             }
           : {
-              bg: 'rgba(20, 184, 166, 0.16)',
-              border: 'rgba(45, 212, 191, 0.45)',
-              fg: '#99F6E4',
+              bg: THEME.coachSubtle,
+              border: THEME.coachBorder,
+              fg: THEME.coachTealText,
             };
 
   const iconSize = compact ? 11 : 12;

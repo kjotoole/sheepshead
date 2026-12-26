@@ -38,6 +38,8 @@ try {
   runStep('Security helper unit tests', npmBin, ['run', 'test:security']);
   runStep('Perf helper unit tests', npmBin, ['run', 'test:perf']);
   runStep('CI validator unit tests', npmBin, ['run', 'test:ci-scripts']);
+  runStep('WCAG validator unit tests', npmBin, ['run', 'test:wcag:unit']);
+  runStep('WCAG design-token & color-consistency check', npmBin, ['run', 'test:wcag:tokens']);
   runStep('Headless game simulation', npmBin, ['run', 'simulate']);
   runStep('Online multiplayer latency & disconnect simulation', npmBin, ['run', 'simulate:online']);
   runStep('Android project config validation', npmBin, ['run', 'validate:android']);
@@ -46,6 +48,7 @@ try {
 
   if (isFull) {
     runStep('Playwright E2E tests', npmBin, ['run', 'test:e2e']);
+    runStep('WCAG 2.2 AA browser audit (axe-core)', npmBin, ['run', 'test:wcag:web']);
     runStep('Quick performance suite', npmBin, ['run', 'perf:quick']);
     runStep('Android JS bundle export check', npxBin, [
       'expo',

@@ -401,14 +401,14 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   trickPtsText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   buryTotalPillActive: {
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
   },
   buryTotalText: {
     color: THEME.textSecondary,
@@ -416,7 +416,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   soloBuryWarnPill: {
-    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     paddingHorizontal: 10,

@@ -183,7 +183,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                       style={[
                         styles.orderPill,
                         play.isCardUnder
-                          ? { backgroundColor: 'rgba(247, 198, 49, 0.22)', borderColor: THEME.borderGold }
+                          ? { backgroundColor: THEME.goldSubtleStrong, borderColor: THEME.borderGold }
                           : idx === 0 && styles.orderPillLead,
                       ]}
                     >
@@ -248,7 +248,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                         ? `Remove partner suspect mark from ${objectName(playerName)}`
                         : `Mark ${objectName(playerName)} as a partner suspect`
                     }
-                    accessibilityState={{ selected: roleIndicator === 'suspect' }}
+                    aria-pressed={roleIndicator === 'suspect'}
                   >
                     {cardSlot}
                   </Pressable>
@@ -273,7 +273,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -346,8 +346,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   ptsPillActive: {
-    backgroundColor: 'rgba(129, 182, 76, 0.2)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
+    borderColor: THEME.accentEmerald,
   },
   ptsPillMuted: {
     backgroundColor: THEME.bgCard,
@@ -358,7 +358,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   ptsPillTextActive: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   ptsPillTextMuted: {
     color: THEME.textSecondary,
@@ -396,7 +396,7 @@ const styles = StyleSheet.create({
   },
   orderPillLead: {
     borderColor: THEME.borderGold,
-    backgroundColor: 'rgba(247, 198, 49, 0.14)',
+    backgroundColor: THEME.goldSubtle,
   },
   orderText: {
     color: THEME.textMuted,
@@ -421,7 +421,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   cardPtsPositive: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   cardPtsZero: {
     color: THEME.textMuted,

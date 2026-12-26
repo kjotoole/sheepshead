@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatVersionLabel } from '../../engine/apiVersion';
 import { useAppCompatibility } from '../../state/AppCompatibilityContext';
 import { THEME } from '../../theme/colors';
+import { FONT_FAMILY } from '../../theme/typography';
 import { triggerLightHaptic } from '../../utils/haptics';
 
 function formatShortServerLabel(
@@ -209,8 +210,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2.5,
   },
   statusBadgeOnline: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   statusDot: {
     width: 6,
@@ -219,7 +220,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.textMuted,
   },
   statusDotOnline: {
-    backgroundColor: THEME.chessGreenLight,
+    backgroundColor: THEME.accentEmeraldText,
   },
   statusText: {
     color: THEME.textMuted,
@@ -227,7 +228,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   statusTextOnline: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   refreshBtn: {
     backgroundColor: THEME.bgInset,
@@ -269,8 +270,9 @@ const styles = StyleSheet.create({
   },
   rowValue: {
     color: THEME.textPrimary,
-    fontSize: 12.5,
-    fontWeight: '800',
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: 12,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },

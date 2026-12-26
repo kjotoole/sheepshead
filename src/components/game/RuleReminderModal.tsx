@@ -151,7 +151,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 14,
@@ -231,7 +231,7 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   tipBox: {
-    backgroundColor: 'rgba(247, 198, 49, 0.1)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 10,
@@ -265,11 +265,11 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   checkboxBoxChecked: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmerald,
   },
   checkboxMark: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 13,
     fontWeight: '900',
     lineHeight: 15,

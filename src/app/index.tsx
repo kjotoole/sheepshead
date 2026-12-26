@@ -698,7 +698,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(33, 32, 29, 0.72)',
+    backgroundColor: THEME.overlaySurfaceSoft,
     borderWidth: 1,
     borderColor: THEME.borderSubtle,
     paddingHorizontal: 9,
@@ -717,7 +717,7 @@ const styles = StyleSheet.create({
   },
   legendDotOutline: {
     borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.45)',
+    borderColor: THEME.neutralTintBorder,
   },
   legendText: {
     color: THEME.textSecondary,
@@ -795,8 +795,8 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   quickPillActive: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   quickPillLabel: {
     color: THEME.textMuted,
@@ -825,7 +825,7 @@ const styles = StyleSheet.create({
     minHeight: 146,
   },
   onlineNavCard: {
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
   },
   navCardTop: {
     flexDirection: 'row',
@@ -852,11 +852,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   badgeGreen: {
-    backgroundColor: 'rgba(129, 182, 76, 0.18)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtle,
+    borderColor: THEME.accentEmerald,
   },
   badgeGreenText: {
-    color: '#B4DC6A',
+    color: THEME.accentEmeraldText,
     fontSize: 10.5,
     fontWeight: '800',
   },
@@ -880,7 +880,7 @@ const styles = StyleSheet.create({
   },
   lessonFill: {
     height: '100%',
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmerald,
     borderRadius: 3,
   },
   btnPressed: {
@@ -891,7 +891,7 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: THEME.bgCard,
     borderWidth: 1.5,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderRadius: 14,
     padding: 12,
     marginBottom: 12,
@@ -913,10 +913,10 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: THEME.chessGreenLight,
+    backgroundColor: THEME.accentEmeraldText,
   },
   resumeKicker: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.9,
@@ -963,15 +963,15 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   abandonBtn: {
-    backgroundColor: 'rgba(202, 52, 49, 0.14)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(202, 52, 49, 0.55)',
+    borderColor: THEME.dangerBorder,
     borderRadius: 10,
     paddingHorizontal: 13,
     paddingVertical: 11,
   },
   abandonBtnText: {
-    color: '#FCA5A5',
+    color: THEME.dangerText,
     fontSize: 13,
     fontWeight: '800',
   },

@@ -19,6 +19,7 @@ import {
   MoveClassification,
 } from '../../engine/types';
 import { MOVE_CLASS_STYLE, THEME } from '../../theme/colors';
+import { FONT_FAMILY } from '../../theme/typography';
 import { createTabListKeyDownHandler } from '../../utils/webA11y';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { SvgCard } from '../cards/SvgCard';
@@ -121,9 +122,9 @@ export const HandResultModal = React.memo(function HandResultModal({
   const headerAccent = result.isDoublerRedeal
     ? THEME.gold
     : viewerDelta > 0
-      ? THEME.chessGreen
+      ? THEME.accentEmerald
       : viewerDelta < 0
-        ? THEME.crimson
+        ? THEME.dangerAction
         : THEME.gold;
 
   const padTop = isCompact ? Math.max(8, insets.top + 4) : 14;
@@ -158,7 +159,10 @@ export const HandResultModal = React.memo(function HandResultModal({
       >
         <View
           testID="hand-result-modal"
-          style={[styles.card, { maxHeight: maxCardHeight }]}
+          style={[
+            styles.card,
+            { maxHeight: maxCardHeight, borderTopColor: headerAccent },
+          ]}
         >
           {/* Top Banner */}
           <View
@@ -166,7 +170,6 @@ export const HandResultModal = React.memo(function HandResultModal({
               styles.banner,
               isCompact && styles.bannerCompact,
               isVeryCompact && styles.bannerVeryCompact,
-              { borderBottomColor: headerAccent },
             ]}
           >
             <Text
@@ -324,6 +327,8 @@ export const HandResultModal = React.memo(function HandResultModal({
                 {reviewSummary && reviewSummary.entries.length > 0 && (
                   <Pressable
                     onPress={() => setTab('review')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Inspect move-by-move Coach Review"
                     style={[styles.accuracyPreview, isCompact && styles.accuracyPreviewCompact]}
                   >
                     <PlayerAvatar avatarId="coach" size={isCompact ? 32 : 38} />
@@ -754,7 +759,7 @@ export const HandResultModal = React.memo(function HandResultModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.82)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 14,
@@ -765,8 +770,9 @@ const styles = StyleSheet.create({
     maxHeight: '92%',
     backgroundColor: THEME.bgCard,
     borderRadius: 16,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: THEME.borderStrong,
+    borderTopWidth: 3,
     overflow: 'hidden',
   },
   banner: {
@@ -775,7 +781,8 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     paddingHorizontal: 18,
     paddingBottom: 12,
-    borderBottomWidth: 3,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.borderSubtle,
     alignItems: 'center',
   },
   bannerCompact: {
@@ -802,8 +809,10 @@ const styles = StyleSheet.create({
   },
   title: {
     color: THEME.textPrimary,
+    fontFamily: FONT_FAMILY.display,
     fontSize: 22,
-    fontWeight: '900',
+    fontWeight: '800',
+    letterSpacing: -0.3,
     textAlign: 'center',
     marginTop: 2,
   },
@@ -827,7 +836,8 @@ const styles = StyleSheet.create({
   ratingNum: {
     color: THEME.textPrimary,
     fontSize: 14,
-    fontWeight: '900',
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   deltaChip: {
     paddingHorizontal: 7,
@@ -835,15 +845,16 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   deltaPosBg: {
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
   },
   deltaNegBg: {
-    backgroundColor: THEME.crimsonDark,
+    backgroundColor: THEME.dangerAction,
   },
   deltaChipText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   promotedText: {
     color: THEME.gold,
@@ -854,8 +865,10 @@ const styles = StyleSheet.create({
   },
   tabRow: {
     flexDirection: 'row',
-    backgroundColor: THEME.bgCard,
-    borderRadius: 9,
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.borderDefault,
+    borderRadius: 10,
     padding: 3,
     marginTop: 10,
     width: '100%',
@@ -868,15 +881,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabBtnActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
   },
   tabText: {
     color: THEME.textSecondary,
+    fontFamily: FONT_FAMILY.display,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   tabTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
   },
   scroll: {
     flexShrink: 1,
@@ -964,8 +978,10 @@ const styles = StyleSheet.create({
   },
   splitValue: {
     color: THEME.gold,
+    fontFamily: FONT_FAMILY.display,
     fontSize: 22,
-    fontWeight: '900',
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
     marginTop: 2,
   },
   splitValueCompact: {
@@ -1011,9 +1027,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   accuracyPct: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
+    fontFamily: FONT_FAMILY.display,
     fontSize: 16,
-    fontWeight: '900',
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   progressTrack: {
     height: 7,
@@ -1024,7 +1042,7 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: '100%',
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmerald,
     borderRadius: 4,
   },
   accuracyHint: {
@@ -1131,7 +1149,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3.5,
   },
   tableRowHighlight: {
-    backgroundColor: 'rgba(129, 182, 76, 0.1)',
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   playerCell: {
     flexDirection: 'row',
@@ -1152,7 +1170,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   readyTag: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '900',
   },
@@ -1161,10 +1179,10 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
   },
   pos: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   neg: {
-    color: '#F87171',
+    color: THEME.dangerText,
   },
   reviewWrap: {
     gap: 12,
@@ -1272,15 +1290,15 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   inspectPill: {
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(129, 182, 76, 0.4)',
+    borderColor: THEME.accentEmeraldBorder,
     borderRadius: 999,
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
   inspectPillText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10,
     fontWeight: '800',
   },
@@ -1300,25 +1318,25 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   suspicionMiniPillWarn: {
-    backgroundColor: 'rgba(229, 143, 42, 0.16)',
-    borderColor: 'rgba(229, 143, 42, 0.5)',
+    backgroundColor: THEME.warningSubtle,
+    borderColor: THEME.warningBorder,
   },
   suspicionMiniPillDef: {
-    backgroundColor: 'rgba(27, 173, 166, 0.14)',
-    borderColor: 'rgba(94, 234, 212, 0.4)',
+    backgroundColor: THEME.coachSubtle,
+    borderColor: THEME.coachBorder,
   },
   suspicionMiniPillText: {
     fontSize: 10.5,
     fontWeight: '800',
   },
   suspicionMiniPillTextWarn: {
-    color: '#FDE68A',
+    color: THEME.goldLight,
   },
   suspicionMiniPillTextDef: {
-    color: '#99F6E4',
+    color: THEME.coachTealText,
   },
   reviewBestText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11.5,
     fontWeight: '800',
     marginTop: 2,

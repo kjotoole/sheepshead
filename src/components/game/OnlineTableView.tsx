@@ -1977,7 +1977,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             <View style={styles.confirmRow}>
               <ChessButton
                 title="Keep Playing"
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 onPress={() => setLeaveConfirmVisible(false)}
                 disabled={leaving}
@@ -1985,7 +1985,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               />
               <ChessButton
                 title="Leave Table"
-                variant="primary"
+                variant="danger"
                 size="sm"
                 onPress={handleLeaveConfirm}
                 disabled={leaving}
@@ -2061,8 +2061,8 @@ const styles = StyleSheet.create({
   },
   topBtnMobile: { paddingHorizontal: 7, paddingVertical: 4 },
   topBtnActive: {
-    backgroundColor: 'rgba(129, 182, 76, 0.22)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
+    borderColor: THEME.accentEmerald,
   },
   topBtnText: { color: THEME.textPrimary, fontSize: 12, fontWeight: '700' },
   handPill: {
@@ -2107,7 +2107,7 @@ const styles = StyleSheet.create({
     borderBottomColor: THEME.borderSubtle,
   },
   contractText: { color: THEME.goldLight, fontSize: 12, fontWeight: '700' },
-  connDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#4ADE80' },
+  connDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.accentEmerald },
   connDotWarn: { backgroundColor: THEME.gold },
   timerPill: {
     backgroundColor: THEME.bgCard,
@@ -2118,8 +2118,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   timerPillUrgent: {
-    borderColor: '#EF4444',
-    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    borderColor: THEME.dangerAction,
+    backgroundColor: THEME.dangerSubtleStrong,
   },
   timerText: {
     color: THEME.textPrimary,
@@ -2128,7 +2128,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   reconnBanner: {
-    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    backgroundColor: THEME.warningSubtle,
     borderBottomWidth: 1,
     borderBottomColor: THEME.gold,
     paddingVertical: 5,
@@ -2223,10 +2223,10 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   buryCardChipText: { color: THEME.goldLight, fontSize: 11, fontWeight: '800' },
-  buryTotalPillActive: { borderWidth: 1, borderColor: THEME.chessGreen },
+  buryTotalPillActive: { borderWidth: 1, borderColor: THEME.accentEmerald },
   buryTotalText: { color: THEME.textSecondary, fontSize: 11, fontWeight: '800' },
   soloBuryWarnPill: {
-    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     paddingHorizontal: 10,
@@ -2265,7 +2265,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   trickPtsText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
@@ -2290,7 +2290,7 @@ const styles = StyleSheet.create({
     top: 32,
     alignSelf: 'center',
     zIndex: 20,
-    backgroundColor: 'rgba(24, 24, 21, 0.94)',
+    backgroundColor: THEME.overlaySurface,
     borderWidth: 1,
     borderColor: THEME.gold,
     borderRadius: 999,
@@ -2312,7 +2312,7 @@ const styles = StyleSheet.create({
   trickRoleSlot: { minHeight: 20, justifyContent: 'center', alignItems: 'center' },
   trickRoleSlotCompact: { minHeight: 19 },
   cardUnderBadge: {
-    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    backgroundColor: THEME.goldSubtleStrong,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 5,
@@ -2334,7 +2334,7 @@ const styles = StyleSheet.create({
   turnStatusActive: { color: THEME.goldLight },
   tickerSlot: { height: 26, width: '100%', maxWidth: 740, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
   tickerBar: {
-    backgroundColor: 'rgba(24, 24, 21, 0.6)',
+    backgroundColor: THEME.overlaySurfaceSoft,
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 3,
@@ -2342,22 +2342,22 @@ const styles = StyleSheet.create({
   },
   tickerText: { color: THEME.textSecondary, fontSize: 11.5, fontWeight: '700' },
   tickerHighlight: { color: THEME.goldLight },
-  tickerWarn: { color: '#FCA5A5' },
+  tickerWarn: { color: THEME.dangerText },
   errorToast: {
     marginHorizontal: 12,
     marginVertical: 4,
-    backgroundColor: 'rgba(220, 38, 38, 0.22)',
+    backgroundColor: THEME.dangerSubtleStrong,
     borderWidth: 1,
-    borderColor: '#DC2626',
+    borderColor: THEME.dangerAction,
     borderRadius: 9,
     paddingHorizontal: 12,
     paddingVertical: 6,
   },
-  errorToastText: { color: '#FCA5A5', fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  errorToastText: { color: THEME.dangerText, fontSize: 12, fontWeight: '800', textAlign: 'center' },
   infoToast: {
     alignSelf: 'center',
     marginVertical: 4,
-    backgroundColor: 'rgba(24, 24, 21, 0.85)',
+    backgroundColor: THEME.overlaySurface,
     borderWidth: 1,
     borderColor: THEME.borderStrong,
     borderRadius: 999,
@@ -2410,22 +2410,22 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   yourTurnPillMobile: { paddingHorizontal: 8, paddingVertical: 4 },
-  yourTurnText: { color: '#1F1E1C', fontSize: 11, fontWeight: '900', letterSpacing: 0.4 },
+  yourTurnText: { color: THEME.textOnGold, fontSize: 11, fontWeight: '900', letterSpacing: 0.4 },
   handHint: { color: THEME.textMuted, fontSize: 11.5, fontWeight: '700' },
   handArea: { paddingHorizontal: 6, alignItems: 'center', justifyContent: 'flex-end' },
   handRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' },
   playedHalo: {
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderColor: THEME.neutralTintBorder,
     borderRadius: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
+    backgroundColor: THEME.neutralTintBg,
   },
   handUnderPill: {
     position: 'absolute',
     bottom: 2,
     alignSelf: 'center',
-    backgroundColor: 'rgba(247, 198, 49, 0.92)',
+    backgroundColor: THEME.goldPillBg,
     borderRadius: 4,
     paddingHorizontal: 4,
     paddingVertical: 1,
@@ -2433,7 +2433,7 @@ const styles = StyleSheet.create({
   handUnderPillText: { color: THEME.bgDeep, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.4 },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.72)',
+    backgroundColor: THEME.backdropSoft,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
@@ -2479,8 +2479,8 @@ const styles = StyleSheet.create({
   },
   deltaName: { color: THEME.textPrimary, fontSize: 13, fontWeight: '700' },
   deltaValue: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  pos: { color: THEME.chessGreenLight },
-  neg: { color: '#F87171' },
+  pos: { color: THEME.accentEmeraldText },
+  neg: { color: THEME.dangerText },
   resultActions: { gap: 8, marginTop: 4 },
   hostDealBtn: { alignSelf: 'center', paddingVertical: 5, paddingHorizontal: 10 },
   hostDealText: { color: THEME.goldLight, fontSize: 12.5, fontWeight: '800' },

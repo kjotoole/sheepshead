@@ -28,6 +28,7 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
+import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
 import { preloadCardSounds } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
@@ -448,7 +449,7 @@ export default function ProfileScreen() {
                       ]}
                     >
                       {authBusy ? (
-                        <ActivityIndicator size="small" color="#1F2937" />
+                        <ActivityIndicator size="small" color={THEME.brandGoogleText} />
                       ) : (
                         <View style={styles.googleLogoBadge}>
                           <Text style={styles.googleLogoText}>G</Text>
@@ -798,7 +799,7 @@ export default function ProfileScreen() {
                     <Text style={styles.statLabel}>Hands Played</Text>
                   </View>
                   <View style={styles.statTile}>
-                    <Text style={[styles.statValue, { color: THEME.chessGreenLight }]}>
+                    <Text style={[styles.statValue, { color: THEME.accentEmeraldText }]}>
                       {winRate}%
                     </Text>
                     <Text style={styles.statLabel}>Win Rate</Text>
@@ -972,9 +973,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    backgroundColor: 'rgba(202, 52, 49, 0.16)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(202, 52, 49, 0.7)',
+    borderColor: THEME.dangerBorder,
     borderRadius: 12,
     padding: 12,
   },
@@ -983,7 +984,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   errorTitle: {
-    color: '#FCA5A5',
+    color: THEME.dangerText,
     fontSize: 12.5,
     fontWeight: '800',
   },
@@ -997,9 +998,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    backgroundColor: 'rgba(129, 182, 76, 0.16)',
+    backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderRadius: 12,
     padding: 12,
   },
@@ -1046,7 +1047,7 @@ const styles = StyleSheet.create({
     height: 64,
     borderRadius: 14,
     borderWidth: 2,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
   },
   heroInfo: {
     flex: 1,
@@ -1065,15 +1066,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   accountPillGoogle: {
-    backgroundColor: 'rgba(129, 182, 76, 0.16)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtle,
+    borderColor: THEME.accentEmerald,
   },
   accountPillGuest: {
     backgroundColor: THEME.bgInset,
     borderColor: THEME.borderStrong,
   },
   accountPillPlay: {
-    backgroundColor: 'rgba(27, 173, 166, 0.18)',
+    backgroundColor: THEME.coachSubtle,
     borderColor: THEME.coachTeal,
   },
   accountPillText: {
@@ -1082,13 +1083,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
   },
   accountPillTextGoogle: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   accountPillTextGuest: {
     color: THEME.textSecondary,
   },
   accountPillTextPlay: {
-    color: '#5EEAD4',
+    color: THEME.coachTealText,
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.7,
@@ -1096,7 +1097,7 @@ const styles = StyleSheet.create({
   nameInput: {
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
-    borderColor: THEME.borderStrong,
+    borderColor: THEME.borderInteractive,
     borderRadius: 9,
     paddingHorizontal: 11,
     paddingVertical: 7,
@@ -1149,7 +1150,7 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: THEME.chessGreenLight,
+    backgroundColor: THEME.accentEmeraldText,
   },
   savedMatchText: {
     flex: 1,
@@ -1161,10 +1162,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 7,
-    backgroundColor: THEME.chessGreenDark,
+    backgroundColor: THEME.actionPrimary,
   },
   inlineResumeText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 12,
     fontWeight: '900',
   },
@@ -1220,28 +1221,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME.textOnAccent,
     borderRadius: 10,
     paddingVertical: 13,
     paddingHorizontal: 16,
     borderBottomWidth: 3,
-    borderBottomColor: '#CBD5E1',
+    borderBottomColor: THEME.brandGoogleLip,
   },
   googleLogoBadge: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: THEME.brandGoogleBadgeBg,
     alignItems: 'center',
     justifyContent: 'center',
   },
   googleLogoText: {
-    color: '#2563EB',
+    color: THEME.brandGoogleBlue,
     fontSize: 15,
     fontWeight: '900',
   },
   googleBtnText: {
-    color: '#1F2937',
+    color: THEME.brandGoogleText,
     fontSize: 15,
     fontWeight: '800',
   },
@@ -1288,13 +1289,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   googleIconBg: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME.textOnAccent,
   },
   playIconBg: {
-    backgroundColor: '#01875F',
+    backgroundColor: THEME.brandPlayBg,
   },
   playIconText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 15,
     fontWeight: '900',
   },
@@ -1314,13 +1315,13 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   linkPlayBtn: {
-    backgroundColor: '#01875F',
+    backgroundColor: THEME.brandPlayBg,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
   },
   linkPlayBtnText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 12,
     fontWeight: '800',
   },
@@ -1338,33 +1339,33 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   dangerOutlineBtn: {
-    backgroundColor: 'rgba(202, 52, 49, 0.12)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: THEME.crimson,
+    borderColor: THEME.dangerAction,
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 8,
   },
   dangerOutlineBtnText: {
-    color: '#FCA5A5',
+    color: THEME.dangerText,
     fontSize: 12,
     fontWeight: '800',
   },
   dangerSolidBtn: {
-    backgroundColor: THEME.crimson,
+    backgroundColor: THEME.dangerAction,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 8,
   },
   dangerSolidBtnText: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontSize: 12,
     fontWeight: '800',
   },
   inlineConfirmBox: {
-    backgroundColor: 'rgba(202, 52, 49, 0.12)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(202, 52, 49, 0.6)',
+    borderColor: THEME.dangerBorder,
     borderRadius: 10,
     padding: 11,
     gap: 8,
@@ -1393,7 +1394,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   securityBullet: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 9,
     marginTop: 4,
   },
@@ -1432,8 +1433,8 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   profileRowActive: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.12)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   profileRowLeft: {
     gap: 2,
@@ -1448,7 +1449,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   activeTag: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.6,
@@ -1468,7 +1469,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   deleteLinkText: {
-    color: '#F87171',
+    color: THEME.dangerText,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1491,6 +1492,7 @@ const styles = StyleSheet.create({
   statValue: {
     color: THEME.textPrimary,
     fontSize: 20,
+    fontFamily: FONT_FAMILY.display,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
@@ -1513,7 +1515,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.85)',
+    backgroundColor: THEME.backdrop,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,

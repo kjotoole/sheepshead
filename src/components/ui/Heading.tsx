@@ -1,5 +1,6 @@
 import React from 'react';
 import { Platform, StyleSheet, Text, type TextProps } from 'react-native';
+import { FONT_FAMILY } from '../../theme/typography';
 
 export interface HeadingProps extends TextProps {
   level: 1 | 2 | 3 | 4;
@@ -22,7 +23,7 @@ export function Heading({ level, visuallyHidden = false, style, children, ...res
         {...rest}
         role="heading"
         aria-level={level}
-        style={visuallyHidden ? styles.visuallyHidden : style}
+        style={visuallyHidden ? styles.visuallyHidden : [styles.headingBase, style]}
       >
         {children}
       </Text>
@@ -30,13 +31,16 @@ export function Heading({ level, visuallyHidden = false, style, children, ...res
   }
 
   return (
-    <Text {...rest} accessibilityRole="header" style={style}>
+    <Text {...rest} accessibilityRole="header" style={[styles.headingBase, style]}>
       {children}
     </Text>
   );
 }
 
 const styles = StyleSheet.create({
+  headingBase: {
+    fontFamily: FONT_FAMILY.display,
+  },
   visuallyHidden: {
     position: 'absolute',
     width: 1,

@@ -7,8 +7,10 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `src/state/` — Global persisted state (`AppCompatibilityContext.tsx`, `AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `webSecurity.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, `__Host-` HttpOnly cookie/bearer sessions, Fetch Metadata isolation, `Clear-Site-Data`, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
-- `src/theme/` & `src/utils/` — Theme colors (`colors.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
-- `assets/sounds/`, `public/`, `deploy/`, `.maestro/`, `security/`, `.github/codeql/`, `scripts/`, `e2e/` & `perf/` — 10 WAV foley assets, web SPA template (`public/index.html`, `manifest.json`, `_headers`, copied icons), Cloud Run declarative Knative service (`deploy/service.yaml`), Cloud Build (`deploy/cloudbuild.yaml`) & nginx/security config (`deploy/`), Maestro Android E2E flows (`.maestro/`), OWASP ZAP Automation Framework plans & OpenAPI 3.0.3 spec (`security/`), CodeQL `security-extended` config (`.github/codeql/codeql-config.yml`), generators/simulators/security/SARIF/DAST/E2E/perf/CI validators (`generate-card-sounds.mjs`, `generate-brand-assets.mjs`, `simulate-game.mjs`, `simulate-online.mjs`, `security-lib.mjs`, `security-check.mjs`, `check-sarif.mjs`, `run-kics.mjs`, `run-dast.mjs`, `serve-e2e.mjs`, `run-e2e.mjs`, `mutate-e2e.mjs`, `run-perf.mjs`, `validate-android.mjs`, `validate-aab.mjs`, `verify-local.mjs`, `verify-live.mjs`, `verify-gh.mjs`, `deploy-cloudrun.mjs`), GitHub Actions workflows (`.github/workflows/ci-cd.yml`, `security.yml`, `performance.yml` — all third-party actions SHA-pinned), standard security/policy configs (`kics.config`, `.lockfile-lintrc.json`, `osv-scanner.toml`, `security-policy.json`), Playwright E2E specs & fault-injection mutants (`e2e/`, configured by `playwright.config.ts`), and the 4-pillar performance testing suite (`perf/`, configured by `playwright.perf.config.ts` and `perf/budgets.json`).
+- `src/theme/` & `src/utils/` — Unified 2026 design tokens (`colors.ts`, `typography.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
+- `assets/fonts/` & `public/fonts/` — Self-hosted `Inter` and `Plus Jakarta Sans` font assets (static TTFs embedded natively via `expo-font` config plugin; Latin variable WOFF2s served strictly from `'self'` on web).
+- `assets/sounds/`, `public/`, `deploy/`, `.maestro/` — Bundled `expo-audio` SFX, PWA manifest/icons/HTML shell, Cloud Run `cloudbuild.yaml`/`service.yaml`/`nginx.conf.template`, and Maestro native E2E flows.
+- `scripts/` & `e2e/wcag.spec.ts` & `.github/workflows/wcag.yml` — Verification, security, deploy, and 2-layer WCAG 2.2 AA pipeline (`wcag-lib.mjs`, `validate-wcag-tokens.mjs`, `run-wcag.mjs`, `wcag-reporter.mjs`).
 
 ## Reference Docs (Read As Needed)
 
@@ -68,6 +70,10 @@ npm run perf:web            # Playwright CDP Web Vitals, 4x CPU mobile FPS & hea
 npm run perf:live           # polite read-only live Cloud Run check (requires PERF_BASE_URL)
 npm run test:perf           # unit tests for perf/perf-lib.mjs
 npm run test:ci-scripts     # unit tests for scripts/validate-android.mjs & validate-aab.mjs
+npm run test:wcag:unit      # unit tests for scripts/wcag-lib.mjs
+npm run test:wcag:tokens    # WCAG 2.2 AA design-token contrast, color drift & font asset check
+npm run test:wcag:web       # axe-core WCAG 2.2 AA browser audit (e2e/wcag.spec.ts)
+npm run test:wcag           # full 2-layer WCAG 2.2 AA validation -> reports/wcag/summary.{json,md}
 npm run validate:android    # validate package.json, app.json, eas.json & assetlinks.json consistency
 npm run validate:aab        # validate signed Android .aab structure, secrets & merged manifest
 npm run verify              # run standard local pre-push validation suite

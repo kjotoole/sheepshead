@@ -22,6 +22,7 @@ import {
 } from '../engine/online';
 import { useAuth } from '../state/AuthContext';
 import { THEME } from '../theme/colors';
+import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
 import {
   fetchOnlineRoomState,
@@ -533,7 +534,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   kicker: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.9,
@@ -552,6 +553,7 @@ const styles = StyleSheet.create({
   codePillText: {
     color: THEME.goldLight,
     fontSize: 13,
+    fontFamily: FONT_FAMILY.mono,
     fontWeight: '900',
     letterSpacing: 1.1,
     fontVariant: ['tabular-nums'],
@@ -569,6 +571,7 @@ const styles = StyleSheet.create({
   inviteUrlText: {
     color: THEME.textPrimary,
     fontSize: 12,
+    fontFamily: FONT_FAMILY.mono,
     backgroundColor: THEME.bgDeep,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -580,13 +583,13 @@ const styles = StyleSheet.create({
   rotateBtn: { alignSelf: 'flex-start', paddingVertical: 2 },
   rotateText: { color: THEME.textMuted, fontSize: 11.5, textDecorationLine: 'underline' },
   guestWaitBanner: {
-    backgroundColor: 'rgba(129, 182, 76, 0.14)',
+    backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderRadius: 10,
     padding: 10,
   },
-  guestWaitText: { color: THEME.chessGreenLight, fontSize: 13, fontWeight: '700' },
+  guestWaitText: { color: THEME.accentEmeraldText, fontSize: 13, fontWeight: '700' },
   seatsList: { gap: 8 },
   seatRow: {
     flexDirection: 'row',
@@ -602,31 +605,31 @@ const styles = StyleSheet.create({
   seatName: { color: THEME.textPrimary, fontSize: 14, fontWeight: '800' },
   seatMeta: { color: THEME.textMuted, fontSize: 12, fontWeight: '600' },
   readyBadge: {
-    backgroundColor: 'rgba(129, 182, 76, 0.22)',
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderRadius: 6,
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
-  readyBadgeText: { color: THEME.chessGreenLight, fontSize: 10, fontWeight: '900' },
+  readyBadgeText: { color: THEME.accentEmeraldText, fontSize: 10, fontWeight: '900' },
   kickBtn: {
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 7,
-    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: '#DC2626',
+    borderColor: THEME.dangerAction,
   },
-  kickText: { color: '#FCA5A5', fontSize: 11.5, fontWeight: '800' },
+  kickText: { color: THEME.dangerText, fontSize: 11.5, fontWeight: '800' },
   errorBox: {
-    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: '#DC2626',
+    borderColor: THEME.dangerAction,
     borderRadius: 10,
     padding: 10,
   },
-  errorText: { color: '#FCA5A5', fontSize: 13, fontWeight: '700' },
+  errorText: { color: THEME.dangerText, fontSize: 13, fontWeight: '700' },
   bottomActions: { gap: 10, marginTop: 4 },
   leaveBtn: {
     alignSelf: 'center',

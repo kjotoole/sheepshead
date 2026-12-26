@@ -123,7 +123,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(18, 17, 15, 0.84)',
+    backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,
@@ -135,7 +135,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.bgCard,
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: THEME.crimson,
+    borderColor: THEME.dangerAction,
     overflow: 'hidden',
   },
   header: {
@@ -143,10 +143,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(202, 52, 49, 0.45)',
+    borderBottomColor: THEME.dangerBorder,
   },
   kicker: {
-    color: '#F87171',
+    color: THEME.dangerText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 1.0,
@@ -162,9 +162,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   warningCard: {
-    backgroundColor: 'rgba(202, 52, 49, 0.12)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: 'rgba(202, 52, 49, 0.65)',
+    borderColor: THEME.dangerBorder,
     borderRadius: 12,
     padding: 12,
     gap: 4,

@@ -170,7 +170,7 @@ export default function MultiplayerScreen() {
                           setPlayerCount(cnt);
                         }}
                         accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
+                        aria-pressed={active}
                         style={[styles.pillBtn, active && styles.pillBtnActive]}
                       >
                         <Text style={[styles.pillText, active && styles.pillTextActive]}>
@@ -189,7 +189,7 @@ export default function MultiplayerScreen() {
                           setTurnTimer(sec);
                         }}
                         accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
+                        aria-pressed={active}
                         style={[styles.pillBtn, active && styles.pillBtnActive]}
                       >
                         <Text style={[styles.pillText, active && styles.pillTextActive]}>
@@ -405,7 +405,7 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   kicker: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 1.0,
@@ -445,8 +445,8 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   pillBtnActive: {
-    backgroundColor: THEME.chessGreenDark,
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.actionPrimary,
+    borderColor: THEME.accentEmerald,
   },
   pillText: {
     color: THEME.textSecondary,
@@ -454,7 +454,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   pillTextActive: {
-    color: '#FFFFFF',
+    color: THEME.textOnAccent,
     fontWeight: '900',
   },
   onlineNote: {
@@ -472,7 +472,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   onlineHeroCard: {
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
   },
   onlineTitleRow: {
     flexDirection: 'row',
@@ -481,20 +481,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   antiCheatBadge: {
-    backgroundColor: 'rgba(129, 182, 76, 0.16)',
+    backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   antiCheatBadgeText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10,
     fontWeight: '900',
   },
   expertBadge: {
-    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.gold,
     borderRadius: 999,
@@ -569,7 +569,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   myRoomBadgeTurn: {
-    backgroundColor: 'rgba(247, 198, 49, 0.2)',
+    backgroundColor: THEME.goldSubtleStrong,
     borderColor: THEME.gold,
   },
   myRoomBadgeText: {
@@ -594,21 +594,21 @@ const styles = StyleSheet.create({
     fontSize: 16,
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
-    borderColor: THEME.borderStrong,
+    borderColor: THEME.borderInteractive,
     borderRadius: 9,
     paddingHorizontal: 10,
     paddingVertical: 9,
   },
   onlineErrorBox: {
     marginTop: 10,
-    backgroundColor: 'rgba(220, 38, 38, 0.16)',
+    backgroundColor: THEME.dangerSubtle,
     borderWidth: 1,
-    borderColor: '#DC2626',
+    borderColor: THEME.dangerAction,
     borderRadius: 9,
     padding: 9,
   },
   onlineErrorText: {
-    color: '#FCA5A5',
+    color: THEME.dangerText,
     fontSize: 12.5,
     fontWeight: '700',
   },
@@ -619,7 +619,7 @@ const styles = StyleSheet.create({
     gap: 10,
     backgroundColor: THEME.bgCard,
     borderWidth: 1.5,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
     borderRadius: 13,
     paddingHorizontal: 14,
     paddingVertical: 11,
@@ -630,7 +630,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   resumeBannerKicker: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.8,

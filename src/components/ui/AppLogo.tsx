@@ -41,7 +41,7 @@ export function AppLogo({
 
   const isFourColor = colorMode === '4-color';
   const jewelClubColor = isFourColor ? '#15803D' : '#18181B';
-  const cornerClubColor = isFourColor ? '#6EE787' : '#FAF6EC';
+  const cornerClubColor = isFourColor ? '#6EE7A8' : '#FAF6EC';
 
   const sheepTransform =
     variant === 'badge'
@@ -59,13 +59,13 @@ export function AppLogo({
     >
       <Defs>
         <RadialGradient id={feltGradId} cx="50%" cy="46%" r="62%">
-          <Stop offset="0%" stopColor="#355B2D" />
-          <Stop offset="65%" stopColor="#263822" />
-          <Stop offset="100%" stopColor="#182716" />
+          <Stop offset="0%" stopColor="#264831" />
+          <Stop offset="65%" stopColor="#182C1E" />
+          <Stop offset="100%" stopColor="#101E14" />
         </RadialGradient>
         <LinearGradient id={goldGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-          <Stop offset="0%" stopColor="#FDE68A" />
-          <Stop offset="50%" stopColor="#F7C631" />
+          <Stop offset="0%" stopColor="#FBE094" />
+          <Stop offset="50%" stopColor="#F2C14E" />
           <Stop offset="100%" stopColor="#C98A16" />
         </LinearGradient>
         <LinearGradient id={faceGradId} x1="0%" y1="0%" x2="0%" y2="100%">
@@ -84,7 +84,7 @@ export function AppLogo({
             height={116}
             rx={26}
             fill={`url(#${feltGradId})`}
-            stroke="#45753C"
+            stroke="#34B872"
             strokeWidth={2}
           />
           {/* Inner playing-card gold frame */}
@@ -95,7 +95,7 @@ export function AppLogo({
             height={106}
             rx={21}
             fill="none"
-            stroke="#F7C631"
+            stroke="#F2C14E"
             strokeOpacity={0.78}
             strokeWidth={1.8}
           />

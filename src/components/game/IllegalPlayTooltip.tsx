@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    shadowColor: '#000000',
+    shadowColor: THEME.shadowColor,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.48,
     shadowRadius: 7,

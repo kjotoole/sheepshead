@@ -10,7 +10,7 @@
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#262421",
+    "backgroundColor": "#161816",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sheepsheadfold.app"
@@ -18,7 +18,7 @@
     "android": {
       "package": "dev.otoole.sheepshead",
       "adaptiveIcon": {
-        "backgroundColor": "#243B20",
+        "backgroundColor": "#182C1E",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -44,8 +44,8 @@
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/favicon.png",
-      "backgroundColor": "#262421",
-      "themeColor": "#262421"
+      "backgroundColor": "#161816",
+      "themeColor": "#161816"
     },
     "plugins": [
       "expo-router",
@@ -60,7 +60,44 @@
       ],
       "expo-secure-store",
       "expo-web-browser",
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Inter",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/Inter-Regular.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/Inter-Medium.ttf", "weight": 500 },
+                  { "path": "./assets/fonts/Inter-SemiBold.ttf", "weight": 600 },
+                  { "path": "./assets/fonts/Inter-Bold.ttf", "weight": 700 }
+                ]
+              },
+              {
+                "fontFamily": "Plus Jakarta Sans",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/PlusJakartaSans-SemiBold.ttf", "weight": 600 },
+                  { "path": "./assets/fonts/PlusJakartaSans-Bold.ttf", "weight": 700 },
+                  { "path": "./assets/fonts/PlusJakartaSans-ExtraBold.ttf", "weight": 800 }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/Inter-Regular.ttf",
+              "./assets/fonts/Inter-Medium.ttf",
+              "./assets/fonts/Inter-SemiBold.ttf",
+              "./assets/fonts/Inter-Bold.ttf",
+              "./assets/fonts/PlusJakartaSans-SemiBold.ttf",
+              "./assets/fonts/PlusJakartaSans-Bold.ttf",
+              "./assets/fonts/PlusJakartaSans-ExtraBold.ttf"
+            ]
+          }
+        }
+      ]
     ],
     "extra": {
       "router": {

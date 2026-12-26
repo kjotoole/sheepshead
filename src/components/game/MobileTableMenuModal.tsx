@@ -274,7 +274,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.62)',
+    backgroundColor: THEME.backdropSoft,
     justifyContent: 'flex-end',
     alignItems: 'center',
   },
@@ -351,12 +351,12 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   rowActive: {
-    borderColor: 'rgba(129, 182, 76, 0.45)',
-    backgroundColor: 'rgba(129, 182, 76, 0.10)',
+    borderColor: THEME.accentEmeraldBorder,
+    backgroundColor: THEME.accentEmeraldSubtle,
   },
   rowGold: {
     borderColor: THEME.borderGold,
-    backgroundColor: 'rgba(247, 198, 49, 0.14)',
+    backgroundColor: THEME.goldSubtle,
   },
   rowPressed: {
     opacity: 0.8,
@@ -388,12 +388,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   valuePillActive: {
-    borderColor: THEME.chessGreen,
-    backgroundColor: 'rgba(129, 182, 76, 0.22)',
+    borderColor: THEME.accentEmerald,
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
   },
   valuePillGold: {
     borderColor: THEME.gold,
-    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    backgroundColor: THEME.goldSubtleStrong,
   },
   valueText: {
     color: THEME.textSecondary,
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   valueTextActive: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   valueTextGold: {
     color: THEME.goldLight,

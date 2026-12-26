@@ -2903,7 +2903,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,
-    backgroundColor: THEME.bgDeep,
+    backgroundColor: THEME.bgInset,
     gap: 8,
   },
   topBarMobile: {
@@ -2993,11 +2993,11 @@ const styles = StyleSheet.create({
     color: THEME.textMuted,
   },
   topBtnActive: {
-    backgroundColor: 'rgba(129, 182, 76, 0.22)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
+    borderColor: THEME.accentEmerald,
   },
   topBtnAutoActive: {
-    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    backgroundColor: THEME.goldSubtleStrong,
     borderColor: THEME.gold,
   },
   topBtnText: {
@@ -3006,7 +3006,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   topBtnTextActive: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
   },
   topBtnAutoText: {
     color: THEME.goldLight,
@@ -3152,7 +3152,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
   },
   feltTapOverlayPressed: {
-    backgroundColor: 'rgba(247, 198, 49, 0.08)',
+    backgroundColor: THEME.goldSubtle,
   },
   blindBox: {
     alignItems: 'center',
@@ -3180,7 +3180,7 @@ const styles = StyleSheet.create({
   },
   buryTotalPillActive: {
     borderWidth: 1,
-    borderColor: THEME.chessGreen,
+    borderColor: THEME.accentEmerald,
   },
   buryTotalText: {
     color: THEME.textSecondary,
@@ -3188,7 +3188,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   soloBuryWarnPill: {
-    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     paddingHorizontal: 10,
@@ -3202,7 +3202,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   cardUnderBadge: {
-    backgroundColor: 'rgba(247, 198, 49, 0.22)',
+    backgroundColor: THEME.goldSubtleStrong,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 5,
@@ -3219,7 +3219,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 2,
     alignSelf: 'center',
-    backgroundColor: 'rgba(247, 198, 49, 0.92)',
+    backgroundColor: THEME.goldPillBg,
     borderRadius: 4,
     paddingHorizontal: 4,
     paddingVertical: 1,
@@ -3304,8 +3304,8 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   autoAdvancePillActive: {
-    backgroundColor: 'rgba(129, 182, 76, 0.22)',
-    borderColor: THEME.chessGreen,
+    backgroundColor: THEME.accentEmeraldSubtleStrong,
+    borderColor: THEME.accentEmerald,
   },
   autoAdvanceText: {
     color: THEME.textSecondary,
@@ -3313,7 +3313,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   autoAdvanceTextActive: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontWeight: '800',
   },
   trickCardsArea: {
@@ -3358,7 +3358,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   trickPtsText: {
-    color: THEME.chessGreenLight,
+    color: THEME.accentEmeraldText,
     fontSize: 11,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
@@ -3430,7 +3430,7 @@ const styles = StyleSheet.create({
     height: 20,
   },
   ticker: {
-    backgroundColor: 'rgba(33, 32, 29, 0.85)',
+    backgroundColor: THEME.overlaySurface,
     paddingHorizontal: 12,
     paddingVertical: 3,
     borderRadius: 999,
@@ -3458,7 +3458,7 @@ const styles = StyleSheet.create({
     zIndex: 40,
   },
   mobileBanterPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.98)',
+    backgroundColor: THEME.surfaceLight,
     borderWidth: 1.5,
     borderColor: THEME.borderGold,
     paddingHorizontal: 12,
@@ -3466,7 +3466,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     maxWidth: '98%',
     alignSelf: 'center',
-    shadowColor: '#000000',
+    shadowColor: THEME.shadowColor,
     shadowOffset: { width: 0, height: -2 },
     shadowOpacity: 0.28,
     shadowRadius: 6,
@@ -3476,7 +3476,7 @@ const styles = StyleSheet.create({
     opacity: 0.86,
   },
   mobileBanterText: {
-    color: '#1F1E1C',
+    color: THEME.textOnGold,
     fontSize: 13.5,
     lineHeight: 18,
     fontWeight: '700',
@@ -3488,7 +3488,7 @@ const styles = StyleSheet.create({
     lineHeight: 16.5,
   },
   mobileBanterSpeaker: {
-    color: '#14532D',
+    color: THEME.actionPrimary,
     fontWeight: '900',
   },
   actionDock: {
@@ -3555,7 +3555,7 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   yourTurnPill: {
-    backgroundColor: 'rgba(247, 198, 49, 0.16)',
+    backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,
     borderRadius: 999,
@@ -3621,14 +3621,14 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: 'rgba(247, 198, 49, 0.30)',
-    backgroundColor: 'rgba(15, 24, 18, 0.24)',
+    borderColor: THEME.goldHaloBorder,
+    backgroundColor: THEME.feltInset,
     padding: 4,
   },
   emptyCardHaloInner: {
     flex: 1,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.07)',
+    borderColor: THEME.neutralTintBg,
   },
 });

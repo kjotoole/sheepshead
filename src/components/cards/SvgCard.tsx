@@ -14,6 +14,7 @@ import Svg, {
 } from 'react-native-svg';
 import { getSuitColors } from '../../engine/cards';
 import { Card, CardId, DeckColorMode, DeckStyleId, Rank, Suit } from '../../engine/types';
+import { THEME } from '../../theme/colors';
 import { getDeckStyleMeta } from './deckStyles';
 
 export interface SvgCardProps {
@@ -423,7 +424,8 @@ export const SvgCard = React.memo(function SvgCard({
         pressed && !disabled && styles.pressedCard,
       ]}
       accessibilityRole="button"
-      accessibilityState={{ selected, disabled }}
+      accessibilityState={{ disabled }}
+      aria-pressed={selected}
       accessibilityLabel={cardLabel}
       accessibilityHint={disabled && disabledReason ? disabledReason : undefined}
     >
@@ -467,9 +469,9 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   const isHeritage = deckStyle === 'heritage';
 
   const strokeColor = selected
-    ? '#F7C631'
+    ? THEME.gold
     : highlighted
-      ? '#81B64C'
+      ? THEME.accentEmerald
       : borderColor;
   const strokeWidth = selected || highlighted ? 2.8 : 1.4;
 
@@ -683,28 +685,28 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
       {showTrumpBadge && card.isTrump && (
         leftAlignedIndices ? (
           <G transform={isJumbo ? 'translate(17, 70)' : isModern ? 'translate(19, 53)' : 'translate(13.5, 53)'}>
-            <Circle cx={0} cy={0} r={7.0} fill="#F7C631" stroke="#262421" strokeWidth={1.2} />
+            <Circle cx={0} cy={0} r={7.0} fill={THEME.gold} stroke={THEME.bgDeep} strokeWidth={1.2} />
             <SvgText
               x={0}
               y={3}
               textAnchor="middle"
               fontSize={8.5}
               fontWeight="900"
-              fill="#1F1E1C"
+              fill={THEME.textOnGold}
             >
               T
             </SvgText>
           </G>
         ) : (
           <G transform={isJumbo ? 'translate(82, 122)' : 'translate(83, 17)'}>
-            <Circle cx={0} cy={0} r={9} fill="#F7C631" stroke="#262421" strokeWidth={1.4} />
+            <Circle cx={0} cy={0} r={9} fill={THEME.gold} stroke={THEME.bgDeep} strokeWidth={1.4} />
             <SvgText
               x={0}
               y={3.5}
               textAnchor="middle"
               fontSize={10}
               fontWeight="900"
-              fill="#1F1E1C"
+              fill={THEME.textOnGold}
             >
               T
             </SvgText>
@@ -738,17 +740,17 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
         </G>
       )}
 
-      {/* Chess.com Coach Recommended Star Badge */}
+      {/* Coach Recommended Star Badge */}
       {highlighted && !selected && (
         <G transform={`translate(17, ${coachStarY})`}>
-          <Circle cx={0} cy={0} r={9.5} fill="#81B64C" stroke="#FFFFFF" strokeWidth={1.4} />
+          <Circle cx={0} cy={0} r={9.5} fill={THEME.actionPrimary} stroke={THEME.textOnAccent} strokeWidth={1.4} />
           <SvgText
             x={0}
             y={3.8}
             textAnchor="middle"
             fontSize={11}
             fontWeight="900"
-            fill="#FFFFFF"
+            fill={THEME.textOnAccent}
           >
             ★
           </SvgText>
@@ -769,7 +771,7 @@ export function getRankDisplay(rank: Rank): string {
 const styles = StyleSheet.create({
   cardWrap: {
     borderRadius: 10,
-    shadowColor: '#000000',
+    shadowColor: THEME.shadowColor,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.28,
     shadowRadius: 5,
@@ -777,14 +779,14 @@ const styles = StyleSheet.create({
   },
   selectedCard: {
     transform: [{ translateY: -14 }],
-    shadowColor: '#F7C631',
+    shadowColor: THEME.gold,
     shadowOpacity: 0.55,
     shadowRadius: 10,
     elevation: 8,
   },
   highlightedCard: {
     transform: [{ translateY: -8 }],
-    shadowColor: '#81B64C',
+    shadowColor: THEME.accentEmerald,
     shadowOpacity: 0.55,
     shadowRadius: 9,
     elevation: 7,

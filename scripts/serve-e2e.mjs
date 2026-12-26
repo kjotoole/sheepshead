@@ -94,7 +94,8 @@ function sendStaticFile(req, res, filePath, isHtmlFallback = false) {
     isHtmlFallback || ext === '.html'
       ? 'no-cache'
       : filePath.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
-          filePath.includes(`${path.sep}assets${path.sep}`)
+          filePath.includes(`${path.sep}assets${path.sep}`) ||
+          filePath.includes(`${path.sep}fonts${path.sep}`)
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=3600';
 
