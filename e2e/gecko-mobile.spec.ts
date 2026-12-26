@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test';
+import { LEGACY_SETTINGS_STORAGE_KEY } from '../src/engine/profiles';
+import { RULE_REMINDER_IDS } from '../src/engine/ruleReminders';
 import { expect, test } from './fixtures';
 import { seedHandResultModal } from './handResultFixture';
 
@@ -244,6 +246,32 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     page,
   }) => {
     test.setTimeout(60_000);
+    // Suppress one-time rule reminder modals (e.g. Going Alone, Cracking, Leasters) so a
+    // random bot decision never blocks the hand before reaching the viewer's turn.
+    await page.addInitScript(
+      ({ key, disabledRuleReminders }) => {
+        try {
+          const existing = JSON.parse(window.localStorage.getItem(key) || '{}');
+          window.localStorage.setItem(
+            key,
+            JSON.stringify({
+              ...existing,
+              showLeasterRules: false,
+              disabledRuleReminders,
+            }),
+          );
+        } catch {
+          window.localStorage.setItem(
+            key,
+            JSON.stringify({ showLeasterRules: false, disabledRuleReminders }),
+          );
+        }
+      },
+      {
+        key: LEGACY_SETTINGS_STORAGE_KEY,
+        disabledRuleReminders: [...RULE_REMINDER_IDS],
+      },
+    );
     for (const vp of [
       { width: 384, height: 735 },
       { width: 384, height: 680 },
@@ -287,6 +315,26 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
         `${label}: scrollWidth=${metrics.docScrollW} > innerWidth=${metrics.innerW}`,
       ).toBeLessThanOrEqual(metrics.innerW + 1);
 
+      // Wait for a human decision turn (YOUR TURN / BURY 2) so all bot timers are paused
+      // before checking bottom hand clipping and vertical drag lock. During bot turns inside
+      // Picking, TableActionDock and CoachPanel mount/expand when the turn reaches the viewer,
+      // which legitimately re-centers feltOval even though play-top-bar still reads "Picking".
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(() => {
+              const human =
+                document.querySelector('[data-testid="play-human-zone"]')?.textContent || '';
+              return /YOUR TURN|BURY 2/i.test(human);
+            }),
+          {
+            timeout: 20_000,
+            intervals: [100],
+            message: `${label}: expected human turn to pause bot timers`,
+          },
+        )
+        .toBe(true);
+
       const handBox = await hand.boundingBox();
       expect(handBox, `${label}: hand boundingBox`).not.toBeNull();
       expect(
@@ -294,32 +342,45 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
         `${label}: hand bottom clipped`,
       ).toBeLessThanOrEqual(vp.height + 2);
 
-      // Verify vertical drag never scrolls or shifts felt within the same game phase.
-      // Bots may legitimately advance Picking -> Bury mid-drag, so guard with phase equality
-      // and retry up to 3 times if a live phase transition occurs during the gesture.
-      const readPhaseText = () =>
-        page.evaluate(() =>
-          (document.querySelector('[data-testid="play-top-bar"]')?.textContent || '').trim(),
-        );
+      // Verify vertical drag never scrolls or shifts felt within the same game/UI state.
+      // Exclude mobile bot banter buttons (absolutely positioned, 0px layout impact) so an
+      // auto-dismissing quote does not trigger unnecessary retries.
+      const readUiStateKey = () =>
+        page.evaluate(() => {
+          const topBar = (
+            document.querySelector('[data-testid="play-top-bar"]')?.textContent || ''
+          ).trim();
+          const coachEl = document.querySelector('[data-testid="play-coach-slot"]');
+          const coachText = (coachEl?.textContent || '').trim();
+          const coachHeight = coachEl ? Math.round(coachEl.getBoundingClientRect().height) : 0;
+          const human = (
+            document.querySelector('[data-testid="play-human-zone"]')?.textContent || ''
+          ).trim();
+          const buttons = Array.from(document.querySelectorAll('[data-testid="play-arena"] button'))
+            .filter((btn) => !(btn.getAttribute('aria-label') || '').includes('says:'))
+            .map((btn) => (btn.textContent || '').trim())
+            .join('|');
+          return `${topBar}::${buttons}::${coachHeight}::${coachText}::${human}`;
+        });
 
       let verifiedDrag = false;
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        let phaseBefore = await readPhaseText();
+        let stateKeyBefore = await readUiStateKey();
         let feltBefore = await felt.boundingBox();
         for (let settle = 0; settle < 8; settle += 1) {
           await page.waitForTimeout(200);
-          const nextPhase = await readPhaseText();
+          const nextStateKey = await readUiStateKey();
           const nextBox = await felt.boundingBox();
           if (
             feltBefore &&
             nextBox &&
-            nextPhase === phaseBefore &&
+            nextStateKey === stateKeyBefore &&
             Math.abs(nextBox.y - feltBefore.y) <= 0.5
           ) {
             feltBefore = nextBox;
             break;
           }
-          phaseBefore = nextPhase;
+          stateKeyBefore = nextStateKey;
           feltBefore = nextBox;
         }
         expect(feltBefore, `${label}: felt boundingBox`).not.toBeNull();
@@ -334,7 +395,7 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
         await page.waitForTimeout(80);
 
         const feltAfter = await felt.boundingBox();
-        const phaseAfter = await readPhaseText();
+        const stateKeyAfter = await readUiStateKey();
         const scrollAfter = await page.evaluate(() => ({
           arenaScrollTop: document.querySelector('[data-testid="play-arena"]')?.scrollTop ?? 0,
           windowScrollY: window.scrollY,
@@ -342,7 +403,7 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
         expect(scrollAfter.arenaScrollTop, `${label}: arena scrollTop after drag`).toBe(0);
         expect(scrollAfter.windowScrollY, `${label}: window.scrollY after drag`).toBe(0);
 
-        if (phaseAfter !== phaseBefore) {
+        if (stateKeyAfter !== stateKeyBefore) {
           continue;
         }
         expect(
@@ -352,7 +413,7 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
         verifiedDrag = true;
         break;
       }
-      expect(verifiedDrag, `${label}: completed drag check within a stable phase`).toBe(true);
+      expect(verifiedDrag, `${label}: completed drag check within a stable UI state`).toBe(true);
     }
   });
 });
