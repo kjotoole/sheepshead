@@ -443,7 +443,8 @@ jobs:
             echo "Reusing existing EAS build: $EXISTING_BUILD_ID"
             npx --yes eas-cli@latest build:view "$EXISTING_BUILD_ID" --json > /tmp/eas-build.json
           else
-            node -e '
+            SHORT_SHA="${GITHUB_SHA::8}"
+            EXPO_PUBLIC_APP_BUILD="$SHORT_SHA" node -e '
               const fs = require("fs");
               const eas = JSON.parse(fs.readFileSync("eas.json", "utf8"));
               eas.build.production.env = {
@@ -452,6 +453,7 @@ jobs:
                 EXPO_OWNER: process.env.EXPO_OWNER || "",
                 EXPO_PUBLIC_AUTH_API_URL: process.env.EXPO_PUBLIC_AUTH_API_URL || "",
                 EXPO_PUBLIC_GOOGLE_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID || "",
+                EXPO_PUBLIC_APP_BUILD: process.env.EXPO_PUBLIC_APP_BUILD || "",
               };
               fs.writeFileSync("eas.json", JSON.stringify(eas, null, 2) + "\n");
             '

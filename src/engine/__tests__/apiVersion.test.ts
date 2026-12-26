@@ -8,6 +8,7 @@ import {
   formatVersionLabel,
   parseSemver,
   PLAY_STORE_URL,
+  resolveClientBuildId,
   sanitizeBuildId,
   sanitizeStoreUrl,
 } from '../apiVersion';
@@ -117,6 +118,53 @@ test('sanitizeBuildId accepts safe identifiers and rejects unsafe or empty value
   assert.equal(sanitizeBuildId('a'.repeat(49)), null);
   assert.equal(sanitizeBuildId(null), null);
   assert.equal(sanitizeBuildId(123), null);
+});
+
+test('resolveClientBuildId prioritizes envBuild, then extraBuild, then nativeBuildVersion', () => {
+  assert.equal(
+    resolveClientBuildId({
+      envBuild: '2ea85a15',
+      extraBuild: '11112222',
+      nativeBuildVersion: 42,
+    }),
+    '2ea85a15',
+  );
+  assert.equal(
+    resolveClientBuildId({
+      envBuild: 'invalid build!',
+      extraBuild: '2ea85a15',
+      nativeBuildVersion: 42,
+    }),
+    '2ea85a15',
+  );
+  assert.equal(
+    resolveClientBuildId({
+      envBuild: '',
+      extraBuild: null,
+      nativeBuildVersion: 7,
+    }),
+    '7',
+  );
+  assert.equal(
+    resolveClientBuildId({
+      envBuild: undefined,
+      extraBuild: undefined,
+      nativeBuildVersion: '12',
+    }),
+    '12',
+  );
+  assert.equal(
+    resolveClientBuildId({
+      envBuild: '',
+      extraBuild: '',
+      nativeBuildVersion: 0,
+    }),
+    null,
+  );
+  assert.equal(
+    resolveClientBuildId({}),
+    null,
+  );
 });
 
 test('formatVersionLabel formats version, build, platform, and apiVersion cleanly', () => {

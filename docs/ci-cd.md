@@ -34,7 +34,10 @@ Because Google Cloud Run deploys immediately on green `main` pushes while Androi
   - `X-Sheepshead-App-Version: <expo.version>`
   - `X-Sheepshead-Platform: android | ios | web`
 - **Version handshake**: `GET /api/v1/version` (and `/api/version`) returns:
-  - `apiVersion`, `supportedApiVersions`, `minSupportedApiVersion`, `minSupportedAppVersion`, `latestAppVersion`, `storeUrls.android`.
+  - `apiVersion`, `supportedApiVersions`, `minSupportedApiVersion`, `minSupportedAppVersion`, `latestAppVersion`, `serverVersion`, `serverBuild`, `storeUrls.android`.
+- **Build hash stamping**:
+  - Cloud Run builds pass the 8-character commit SHA (`SHORT_SHA`) into both `EXPO_PUBLIC_APP_BUILD` (web client) and `SERVER_BUILD` (Node API).
+  - EAS Android release builds in `.github/workflows/ci-cd.yml` pass the same 8-character `EXPO_PUBLIC_APP_BUILD` into `eas.build.production.env`, and `app.config.js` falls back to `git rev-parse --short=8 HEAD` in `expo.extra.appBuild` for local builds. `src/utils/clientVersion.ts` resolves `EXPO_PUBLIC_APP_BUILD` → `Constants.expoConfig.extra.appBuild` → native `versionCode`/`buildNumber` (no longer relying on the removed `Constants.nativeBuildVersion` property from older `expo-constants` releases).
 - **Non-breaking policy & `426 Upgrade Required`**:
   - Prefer additive changes on `/api/v1/*` (never remove/rename fields used by older builds).
   - Firestore room docs are stamped with `protocolVersion: 1` and default safely when reading older docs.

@@ -213,6 +213,33 @@ export function sanitizeBuildId(raw: unknown): string | null {
   return trimmed;
 }
 
+export interface ResolveClientBuildIdInput {
+  envBuild?: unknown;
+  extraBuild?: unknown;
+  nativeBuildVersion?: unknown;
+}
+
+/**
+ * Resolves the client build identifier in priority order:
+ * 1. Explicit `EXPO_PUBLIC_APP_BUILD` env var
+ * 2. Embedded `expo.extra.appBuild` (populated by `app.config.js`)
+ * 3. Optional native build number fallback (Android `versionCode` / iOS `buildNumber`)
+ */
+export function resolveClientBuildId(input: ResolveClientBuildIdInput): string | null {
+  const envBuild = sanitizeBuildId(input.envBuild);
+  if (envBuild) return envBuild;
+  const extraBuild = sanitizeBuildId(input.extraBuild);
+  if (extraBuild) return extraBuild;
+  if (
+    typeof input.nativeBuildVersion === 'number' &&
+    Number.isInteger(input.nativeBuildVersion) &&
+    input.nativeBuildVersion > 0
+  ) {
+    return sanitizeBuildId(String(input.nativeBuildVersion));
+  }
+  return sanitizeBuildId(input.nativeBuildVersion);
+}
+
 function formatPlatformLabel(platform?: string | null): string | null {
   if (!platform || typeof platform !== 'string') return null;
   const lower = platform.trim().toLowerCase();

@@ -4,7 +4,7 @@ import {
   API_PREFIX,
   CURRENT_API_VERSION,
   PLAY_STORE_URL,
-  sanitizeBuildId,
+  resolveClientBuildId,
   sanitizeStoreUrl,
 } from '../engine/apiVersion';
 
@@ -25,12 +25,18 @@ export function getInstalledAppVersion(): string {
 }
 
 export function getClientBuildId(): string | null {
-  const envBuild = sanitizeBuildId(process.env.EXPO_PUBLIC_APP_BUILD);
-  if (envBuild) return envBuild;
-  if (Platform.OS !== 'web') {
-    return sanitizeBuildId(Constants.nativeBuildVersion);
-  }
-  return null;
+  const extra = Constants.expoConfig?.extra as Record<string, unknown> | undefined;
+  const nativeBuildVersion =
+    Platform.OS === 'android'
+      ? Constants.expoConfig?.android?.versionCode
+      : Platform.OS === 'ios'
+        ? Constants.expoConfig?.ios?.buildNumber
+        : null;
+  return resolveClientBuildId({
+    envBuild: process.env.EXPO_PUBLIC_APP_BUILD,
+    extraBuild: extra?.appBuild,
+    nativeBuildVersion,
+  });
 }
 
 export function getClientVersionHeaders(): Record<string, string> {

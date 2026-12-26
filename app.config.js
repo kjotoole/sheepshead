@@ -1,4 +1,26 @@
+const { execFileSync } = require('child_process');
 const baseConfig = require('./app.json');
+
+const SAFE_BUILD_ID_RE = /^[A-Za-z0-9._-]{1,48}$/;
+
+function resolveAppBuild() {
+  const envBuild = (process.env.EXPO_PUBLIC_APP_BUILD || '').trim();
+  if (envBuild && SAFE_BUILD_ID_RE.test(envBuild)) {
+    return envBuild;
+  }
+  try {
+    const gitSha = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (gitSha && SAFE_BUILD_ID_RE.test(gitSha)) {
+      return gitSha;
+    }
+  } catch {
+    // .git may be absent inside Docker web-builder or EAS_NO_VCS uploads
+  }
+  return '';
+}
 
 function extractNonLocalHttpsHost(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
@@ -40,6 +62,14 @@ module.exports = ({ config }) => {
         ...(expo.extra?.eas || {}),
         projectId: easProjectId,
       },
+    };
+  }
+
+  const appBuild = resolveAppBuild();
+  if (appBuild) {
+    expo.extra = {
+      ...expo.extra,
+      appBuild,
     };
   }
 

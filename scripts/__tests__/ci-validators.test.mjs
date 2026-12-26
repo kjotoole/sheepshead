@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
 import { validateMergedAndroidManifest } from '../validate-aab.mjs';
 import { validateAndroidProjectConfig } from '../validate-android.mjs';
 import { evaluateCommitChecks, parseGitHubRepoFromRemote } from '../verify-gh.mjs';
+
+const require = createRequire(import.meta.url);
+const appConfigFn = require('../../app.config.js');
 
 const validConfig = () => ({
   pkg: { version: '1.0.0' },
@@ -187,5 +191,26 @@ describe('evaluateCommitChecks', () => {
     assert.equal(res.done, false);
     assert.equal(res.ok, false);
     assert.equal(res.pending.length, 1);
+  });
+});
+
+describe('app.config.js extra.appBuild', () => {
+  it('uses EXPO_PUBLIC_APP_BUILD when valid and falls back to 8-char git SHA otherwise', () => {
+    const prevBuild = process.env.EXPO_PUBLIC_APP_BUILD;
+    try {
+      process.env.EXPO_PUBLIC_APP_BUILD = 'deadbeef';
+      const explicit = appConfigFn({ config: {} });
+      assert.equal(explicit.extra?.appBuild, 'deadbeef');
+
+      process.env.EXPO_PUBLIC_APP_BUILD = 'invalid build id!';
+      const fallback = appConfigFn({ config: {} });
+      assert.match(String(fallback.extra?.appBuild || ''), /^[0-9a-f]{8}$/);
+    } finally {
+      if (prevBuild === undefined) {
+        delete process.env.EXPO_PUBLIC_APP_BUILD;
+      } else {
+        process.env.EXPO_PUBLIC_APP_BUILD = prevBuild;
+      }
+    }
   });
 });
