@@ -23,6 +23,15 @@ loadLocalDeployEnv();
 
 const rawArgs = process.argv.slice(2);
 const runSmoke = rawArgs.includes('--smoke');
+const waitReady = rawArgs.includes('--wait-ready');
+const allowUnconfiguredOauth = rawArgs.includes('--allow-unconfigured-oauth');
+const getArgValue = (prefix) => {
+  const match = rawArgs.find((a) => a.startsWith(prefix));
+  return match ? match.slice(prefix.length).trim() : '';
+};
+const expectBuild = getArgValue('--expect-build=');
+const expectStorage = getArgValue('--expect-storage=');
+const expectedOriginArg = getArgValue('--expected-origin=').replace(/\/+$/, '');
 const positionalUrl = rawArgs.find((a) => !a.startsWith('--'));
 
 const baseUrl = (
@@ -31,6 +40,8 @@ const baseUrl = (
   process.env.CLOUD_RUN_URL ||
   ''
 ).replace(/\/+$/, '');
+const expectedOrigin = expectedOriginArg || baseUrl;
+const isHttpsTarget = baseUrl.startsWith('https://');
 
 if (!baseUrl) {
   console.error('[verify-live] Missing target URL. Pass a URL argument, set LIVE_BASE_URL/CLOUD_RUN_URL, or create .env.deploy.local.');
@@ -48,8 +59,45 @@ function assertCheck(name, condition, detail = '') {
   }
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchReadyWithRetry(url, shouldRetry) {
+  const maxAttempts = shouldRetry ? 12 : 1;
+  let lastResp = null;
+  let lastJson = null;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const resp = await fetch(`${url}/api/ready`, { signal: AbortSignal.timeout(10_000) });
+      const json = await resp.json().catch(() => null);
+      lastResp = resp;
+      lastJson = json;
+      const buildMatches = !expectBuild || json?.serverBuild === expectBuild;
+      if (resp.status === 200 && json?.ok === true && json?.status === 'ready' && buildMatches) {
+        return { resp, json, attempts: attempt };
+      }
+      if (!shouldRetry || attempt === maxAttempts) {
+        return { resp, json, attempts: attempt };
+      }
+    } catch (err) {
+      lastErr = err;
+      if (!shouldRetry || attempt === maxAttempts) {
+        throw err;
+      }
+    }
+    await sleep(1_500);
+  }
+  if (lastErr && !lastResp) throw lastErr;
+  return { resp: lastResp, json: lastJson, attempts: maxAttempts };
+}
+
 async function run() {
   console.log(`[verify-live] Checking ${baseUrl}`);
+  if (expectBuild) console.log(`        Expecting build:   ${expectBuild}`);
+  if (expectStorage) console.log(`        Expecting storage: ${expectStorage}`);
+  if (expectedOrigin !== baseUrl) console.log(`        Expected origin:   ${expectedOrigin}`);
 
   // 1. Health check (accepts proxied Node JSON { ok: true } or legacy plain-text "ok")
   const health = await fetch(`${baseUrl}/health`);
@@ -65,6 +113,35 @@ async function run() {
   }
   assertCheck('GET /health -> 200 ok', health.status === 200 && healthOk, `${health.status} "${healthText}"`);
 
+  // 1b. Deep readiness check (/api/ready + /api/v1/ready) — verifies engine, storage backend, auth config & build SHA
+  const readyResult = await fetchReadyWithRetry(baseUrl, waitReady);
+  const readyJson = readyResult.json;
+  const authCheckOk = allowUnconfiguredOauth
+    ? readyJson?.checks?.authConfig === 'ok' || readyJson?.checks?.authConfig === 'unconfigured'
+    : readyJson?.checks?.authConfig === 'ok';
+  const storageMatches = !expectStorage || readyJson?.storageBackend === expectStorage;
+  const readyBuildMatches = !expectBuild || readyJson?.serverBuild === expectBuild;
+  assertCheck(
+    `GET /api/ready -> 200 ready${readyResult.attempts > 1 ? ` (attempt ${readyResult.attempts})` : ''}`,
+    readyResult.resp?.status === 200 &&
+      readyJson?.ok === true &&
+      readyJson?.status === 'ready' &&
+      readyJson?.checks?.engine === 'ok' &&
+      readyJson?.checks?.storage === 'ok' &&
+      authCheckOk &&
+      storageMatches &&
+      readyBuildMatches,
+    `status=${readyResult.resp?.status} body=${JSON.stringify(readyJson)}`,
+  );
+
+  const readyV1 = await fetch(`${baseUrl}/api/v1/ready`);
+  const readyV1Json = await readyV1.json().catch(() => null);
+  assertCheck(
+    'GET /api/v1/ready -> 200 ready',
+    readyV1.status === 200 && readyV1Json?.ok === true && readyV1Json?.status === 'ready',
+    `status=${readyV1.status} body=${JSON.stringify(readyV1Json)}`,
+  );
+
   // 2. SPA HTML + security headers
   const home = await fetch(`${baseUrl}/`);
   const homeHtml = await home.text();
@@ -75,13 +152,40 @@ async function run() {
     (home.headers.get('content-security-policy') || '').includes("base-uri 'none'"),
     `csp=${home.headers.get('content-security-policy')}`,
   );
-  assertCheck('Security header HSTS', Boolean(home.headers.get('strict-transport-security')));
-  assertCheck(
-    'GET /health includes HSTS',
-    Boolean(health.headers.get('strict-transport-security')),
-  );
+  if (isHttpsTarget) {
+    assertCheck('Security header HSTS', Boolean(home.headers.get('strict-transport-security')));
+    assertCheck(
+      'GET /health includes HSTS',
+      Boolean(health.headers.get('strict-transport-security')),
+    );
+  }
   assertCheck('Security header X-Frame-Options: DENY', home.headers.get('x-frame-options') === 'DENY');
   assertCheck('Security header X-Content-Type-Options: nosniff', home.headers.get('x-content-type-options') === 'nosniff');
+  assertCheck('Security header COOP', Boolean(home.headers.get('cross-origin-opener-policy')));
+  assertCheck('Security header CORP', Boolean(home.headers.get('cross-origin-resource-policy')));
+
+  // 2b. Built web JS bundle assets (every script tag referenced by index.html)
+  const scriptSrcMatches = [...homeHtml.matchAll(/<script[^>]+src="(\/_expo\/static\/[^"]+\.js)"/gi)].map((m) => m[1]);
+  const uniqueScriptSrcs = [...new Set(scriptSrcMatches)];
+  assertCheck('HTML references hashed /_expo/static/ JS bundle(s)', uniqueScriptSrcs.length > 0);
+  for (const scriptSrc of uniqueScriptSrcs) {
+    const bundleResp = await fetch(`${baseUrl}${scriptSrc}`);
+    const bundleLen = (await bundleResp.arrayBuffer()).byteLength;
+    const bundleType = bundleResp.headers.get('content-type') || '';
+    const bundleCc = bundleResp.headers.get('cache-control') || '';
+    assertCheck(
+      `GET ${scriptSrc} -> 200 immutable JS`,
+      bundleResp.status === 200 &&
+        /javascript/i.test(bundleType) &&
+        bundleLen > 0 &&
+        bundleCc.includes('immutable'),
+      `status=${bundleResp.status} type=${bundleType} bytes=${bundleLen} cc=${bundleCc}`,
+    );
+  }
+
+  // 2c. Dotfile deny rule
+  const dotfileResp = await fetch(`${baseUrl}/.env`);
+  assertCheck('GET /.env -> 404 (dotfile blocked)', dotfileResp.status === 404, `status=${dotfileResp.status}`);
 
   // 3. SPA route fallbacks
   for (const route of ['/play', '/profile', '/auth/callback', '/multiplayer', '/join', '/room']) {
@@ -97,16 +201,32 @@ async function run() {
   const loc = relay.headers.get('location') || '';
   assertCheck(
     'GET /auth/callback native relay -> 302 sheepshead://',
-    relay.status === 302 && loc.startsWith('sheepshead://auth/callback?code=smoke_code&state=native.0123456789abcdef'),
-    `status=${relay.status} location=${loc}`,
+    relay.status === 302 &&
+      loc.startsWith('sheepshead://auth/callback?code=smoke_code&state=native.0123456789abcdef') &&
+      (relay.headers.get('cache-control') || '').includes('no-store'),
+    `status=${relay.status} location=${loc} cc=${relay.headers.get('cache-control')}`,
   );
 
   // 5. Digital Asset Links & Manifest
   const assetLinks = await fetch(`${baseUrl}/.well-known/assetlinks.json`);
   const assetText = await assetLinks.text();
+  let assetValid = false;
+  try {
+    const parsedAssets = JSON.parse(assetText);
+    assetValid =
+      Array.isArray(parsedAssets) &&
+      parsedAssets.some(
+        (entry) =>
+          entry?.target?.package_name === 'dev.otoole.sheepshead' &&
+          Array.isArray(entry?.target?.sha256_cert_fingerprints) &&
+          entry.target.sha256_cert_fingerprints.some((fp) => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(String(fp))),
+      );
+  } catch {
+    assetValid = false;
+  }
   assertCheck(
-    'GET /.well-known/assetlinks.json -> 200 dev.otoole.sheepshead',
-    assetLinks.status === 200 && assetText.includes('dev.otoole.sheepshead'),
+    'GET /.well-known/assetlinks.json -> 200 valid dev.otoole.sheepshead JSON',
+    assetLinks.status === 200 && assetValid,
     `status=${assetLinks.status}`,
   );
 
@@ -135,12 +255,13 @@ async function run() {
   const versionV1 = await fetch(`${baseUrl}/api/v1/version`);
   const versionV1Json = await versionV1.json().catch(() => null);
   assertCheck(
-    'GET /api/v1/version -> 200 apiVersion=1 + serverVersion',
+    `GET /api/v1/version -> 200 apiVersion=1 + serverVersion${expectBuild ? ` + build=${expectBuild}` : ''}`,
     versionV1.status === 200 &&
       versionV1Json?.ok === true &&
       versionV1Json?.apiVersion === 1 &&
       typeof versionV1Json?.serverVersion === 'string' &&
-      versionV1Json.serverVersion.length > 0,
+      versionV1Json.serverVersion.length > 0 &&
+      (!expectBuild || versionV1Json?.serverBuild === expectBuild),
     `status=${versionV1.status} body=${JSON.stringify(versionV1Json)}`,
   );
   if (versionV1Json?.serverVersion) {
@@ -153,18 +274,50 @@ async function run() {
 
   const authCfg = await fetch(`${baseUrl}/api/auth/config`);
   const authCfgJson = await authCfg.json().catch(() => null);
+  const oauthOk = allowUnconfiguredOauth ? typeof authCfgJson?.oauthConfigured === 'boolean' : authCfgJson?.oauthConfigured === true;
   assertCheck(
-    'GET /api/auth/config -> 200 oauthConfigured=true',
-    authCfg.status === 200 && authCfgJson?.ok === true && authCfgJson?.oauthConfigured === true,
+    `GET /api/auth/config -> 200${allowUnconfiguredOauth ? '' : ' oauthConfigured=true'}${expectStorage ? ` storage=${expectStorage}` : ''}`,
+    authCfg.status === 200 &&
+      authCfgJson?.ok === true &&
+      oauthOk &&
+      (!expectStorage || authCfgJson?.storageBackend === expectStorage),
     `status=${authCfg.status} body=${JSON.stringify(authCfgJson)}`,
   );
 
   const sess = await fetch(`${baseUrl}/api/auth/session`);
   const sessJson = await sess.json().catch(() => null);
   assertCheck(
-    'GET /api/auth/session -> 200 authenticated=false',
-    sess.status === 200 && sessJson?.authenticated === false,
-    `status=${sess.status}`,
+    'GET /api/auth/session -> 200 authenticated=false + no-store',
+    sess.status === 200 &&
+      sessJson?.authenticated === false &&
+      (sess.headers.get('cache-control') || '').includes('no-store'),
+    `status=${sess.status} cc=${sess.headers.get('cache-control')}`,
+  );
+
+  // 6b. Fetch Metadata isolation & CORS allowlist/rejection
+  const crossSite = await fetch(`${baseUrl}/api/auth/session`, {
+    headers: { 'Sec-Fetch-Site': 'cross-site' },
+  });
+  assertCheck(
+    'GET /api/auth/session (Sec-Fetch-Site: cross-site) -> 403',
+    crossSite.status === 403,
+    `status=${crossSite.status}`,
+  );
+
+  const badCors = await fetch(`${baseUrl}/api/auth/session`, {
+    method: 'OPTIONS',
+    headers: { Origin: 'https://evil.example.invalid' },
+  });
+  assertCheck('OPTIONS /api/auth/session (disallowed Origin) -> 403', badCors.status === 403, `status=${badCors.status}`);
+
+  const goodCors = await fetch(`${baseUrl}/api/auth/session`, {
+    method: 'OPTIONS',
+    headers: { Origin: expectedOrigin },
+  });
+  assertCheck(
+    'OPTIONS /api/auth/session (allowlisted Origin) -> 204',
+    goodCors.status === 204 && goodCors.headers.get('access-control-allow-origin') === expectedOrigin,
+    `status=${goodCors.status} acao=${goodCors.headers.get('access-control-allow-origin')}`,
   );
 
   // 7. Rooms CSRF + Auth + Preview guards

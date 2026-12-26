@@ -129,13 +129,16 @@ Because the 4 stages are isolated:
 > [!IMPORTANT]
 > Do **not** use bare `gcloud run deploy --source .` for routine redeploys once OAuth is configured: it skips `deploy/cloudbuild.yaml`, which omits the public `EXPO_PUBLIC_GOOGLE_CLIENT_ID` and `EXPO_PUBLIC_AUTH_API_URL` build args baked into `dist/` and breaks web Google sign-in.
 
-The simplest pre-approvable way to build, roll out, and verify live is:
+The simplest pre-approvable way to manually build, validate before switching traffic, promote, and verify live (**only after all GitHub checks pass for `HEAD`**) is:
 
 ```bash
 npm run deploy:cloudrun
 ```
 
-It automatically loads deployment identifiers from a gitignored `.env.deploy.local` file (or shell environment variables matching the GitHub Actions secrets in [docs/ci-cd.md](ci-cd.md)), accepts optional `--dry-run`, `--tag=<tag>`, and `--skip-verify` flags, injects the runtime config into `deploy/service.yaml` and the Android Asset Links fingerprint into `dist/.well-known/assetlinks.json` at build time, and finishes by running `npm run verify:live:all` (HTTP/header/version/auth checks + Playwright `@smoke` E2E against the live URL).
+It enforces a clean working tree and verifies via `scripts/verify-gh.mjs` that every GitHub check-run and commit status on `HEAD` has passed (pass `--wait-gh` to wait for in-progress checks, or `--skip-gh-checks` strictly for emergencies). It loads deployment identifiers from a gitignored `.env.deploy.local` file (or shell environment variables matching the GitHub Actions secrets in [docs/ci-cd.md](ci-cd.md)), accepts optional `--dry-run`, `--tag=<tag>`, and `--skip-verify` flags, renders `deploy/service.yaml` keeping **100% of live traffic pinned to the active revision** while tagging the new candidate revision at **0% traffic** (`tag: candidate`), validates the candidate URL deeply (`GET /api/ready`, `/api/v1/ready`, expected `serverBuild` SHA, `storageBackend=firestore`, built JS bundle, dotfile deny, CORS, Fetch Metadata, auth & room guards) **before shifting traffic**, promotes the validated revision to 100% traffic only on pass, removes the temporary tag, and finishes with post-promotion `verify:live:all` (with automatic rollback on post-promotion failure).
+
+> [!NOTE]
+> Routine pushes to `main` are already deployed automatically by `.github/workflows/ci-cd.yml` after all parallel GitHub checks pass using the exact same 0%-traffic candidate → validate → promote flow. Do not run `npm run deploy:cloudrun` prior to pushing and passing all GitHub checks.
 
 Or run the steps manually:
 
@@ -198,6 +201,7 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
   - `GET /manifest.json` → `200` JSON containing `"The Sheepshead Fold"`
   - `GET /.well-known/assetlinks.json` → `200` `application/json` containing `"dev.otoole.sheepshead"` and the Play signing SHA-256 fingerprint
   - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`
+  - `GET /api/ready` & `GET /api/v1/ready` → `200` `{"ok":true,"status":"ready","storageBackend":"firestore","checks":{"engine":"ok","storage":"ok","authConfig":"ok"}}` (performs a lightweight Firestore sentinel read, cached 5s; returns `503` if storage or production auth config is unavailable)
   - `GET /api/auth/config` → `200` `{"ok":true,"oauthConfigured":true,"storageBackend":"firestore"}`
   - `GET /api/auth/session` → `200` `{"authenticated":false}`
   - `POST /api/rooms` (no auth) → `401` (and `403` without `X-Requested-With: SheepsheadFold`), `GET /api/rooms/mine` (no auth) → `401`, `GET /api/rooms/K7P4M9TX2R/preview` (no/bad token) → identical `404`

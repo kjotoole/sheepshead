@@ -2,7 +2,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { renderCloudRunServiceYaml } from './security-lib.mjs';
+import {
+  extractTrafficTagTarget,
+  renderCloudRunServiceYaml,
+  selectActiveLiveRevision,
+} from './security-lib.mjs';
 
 function loadLocalDeployEnv() {
   const envPath = path.join(process.cwd(), '.env.deploy.local');
@@ -49,7 +53,10 @@ const GOOGLE_CLIENT_SECRET_NAME = requireEnv('GCP_GOOGLE_CLIENT_SECRET_NAME');
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const skipVerify = args.includes('--skip-verify');
+const skipGhChecks = args.includes('--skip-gh-checks');
+const waitGh = args.includes('--wait-gh');
 const tagArg = args.find((a) => a.startsWith('--tag='));
+const CANDIDATE_TAG = 'candidate';
 
 function defaultTag() {
   const now = new Date();
@@ -151,20 +158,85 @@ function getGitShortSha() {
   return res.status === 0 ? String(res.stdout || '').trim() : '';
 }
 
+function getGitFullSha() {
+  const res = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+  return res.status === 0 ? String(res.stdout || '').trim() : '';
+}
+
+function getGitStatusPorcelain() {
+  const res = spawnSync('git', ['status', '--porcelain'], { encoding: 'utf8' });
+  return res.status === 0 ? String(res.stdout || '').trim() : '';
+}
+
+function describeServiceJson(gcloudBin) {
+  const raw = runCapture(gcloudBin, [
+    'run',
+    'services',
+    'describe',
+    SERVICE_NAME,
+    `--project=${PROJECT_ID}`,
+    `--region=${REGION}`,
+    '--format=json',
+    '--quiet',
+  ]);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function removeCandidateTag(gcloudBin) {
+  runStep(`Remove temporary "${CANDIDATE_TAG}" traffic tag`, gcloudBin, [
+    'run',
+    'services',
+    'update-traffic',
+    SERVICE_NAME,
+    `--project=${PROJECT_ID}`,
+    `--region=${REGION}`,
+    `--remove-tags=${CANDIDATE_TAG}`,
+    '--quiet',
+  ]);
+}
+
 const gcloud = resolveGcloud();
 const appBuild = getGitShortSha();
-const prevRevision = dryRun
-  ? ''
-  : runCapture(gcloud, [
-      'run',
-      'services',
-      'describe',
-      SERVICE_NAME,
-      `--project=${PROJECT_ID}`,
-      `--region=${REGION}`,
-      '--format=value(status.latestReadyRevisionName)',
-      '--quiet',
-    ]);
+const fullHeadSha = getGitFullSha();
+
+if (!skipGhChecks) {
+  console.log('\n[deploy-cloudrun] 0/5 Verifying clean worktree & passing GitHub checks');
+  if (dryRun) {
+    console.log(`  > git status --porcelain (must be clean)`);
+    console.log(`  > ${process.execPath} scripts/verify-gh.mjs --sha=${fullHeadSha || 'HEAD'}${waitGh ? '' : ' --no-wait'}`);
+  } else {
+    const dirty = getGitStatusPorcelain();
+    if (dirty) {
+      console.error('[deploy-cloudrun] Refusing to deploy with uncommitted changes. Commit and push to origin/main first so GitHub checks validate this exact code.');
+      console.error(dirty);
+      process.exit(1);
+    }
+    if (!fullHeadSha) {
+      console.error('[deploy-cloudrun] Could not resolve HEAD commit SHA.');
+      process.exit(1);
+    }
+    const ghArgs = ['scripts/verify-gh.mjs', `--sha=${fullHeadSha}`, ...(waitGh ? [] : ['--no-wait'])];
+    const ghRes = spawnSync(process.execPath, ghArgs, { stdio: 'inherit', shell: false });
+    if (ghRes.status !== 0) {
+      console.error(
+        '\n[deploy-cloudrun] Refusing to deploy: GitHub checks have not all passed for this commit.\n' +
+          'Push to origin/main and wait for all GitHub checks to pass (npm run verify:gh).\n' +
+          'Note: pushes to main also trigger automated Cloud Run deployment in .github/workflows/ci-cd.yml.',
+      );
+      process.exit(ghRes.status || 1);
+    }
+  }
+} else {
+  console.warn('\n[deploy-cloudrun] WARNING: Bypassing GitHub checks gate (--skip-gh-checks).');
+}
+
+const prevServiceJson = dryRun ? null : describeServiceJson(gcloud);
+const prevRevision = dryRun ? '' : selectActiveLiveRevision(prevServiceJson);
 const substitutions = [
   `_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${PUBLIC_GOOGLE_CLIENT_ID}`,
   `_EXPO_PUBLIC_AUTH_API_URL=${PUBLIC_AUTH_API_URL}`,
@@ -179,13 +251,13 @@ if (appBuild) {
   console.log(`[deploy-cloudrun] App build SHA:  ${appBuild}`);
 }
 if (prevRevision) {
-  console.log(`[deploy-cloudrun] Rollback rev:   ${prevRevision}`);
+  console.log(`[deploy-cloudrun] Active rev:     ${prevRevision} (100% traffic pinned during candidate validation)`);
 }
 if (dryRun) {
   console.log('[deploy-cloudrun] Mode:           DRY RUN (no commands will execute)');
 }
 
-runStep('1/3 Cloud Build (deploy/cloudbuild.yaml + OSV-Scanner + KICS)', gcloud, [
+runStep('1/5 Cloud Build (deploy/cloudbuild.yaml + OSV-Scanner + KICS)', gcloud, [
   'builds',
   'submit',
   '.',
@@ -208,6 +280,7 @@ const renderedServiceYaml = renderCloudRunServiceYaml(
     googleClientId: PUBLIC_GOOGLE_CLIENT_ID,
     sessionSecretName: SESSION_SECRET_NAME,
     googleClientSecretName: GOOGLE_CLIENT_SECRET_NAME,
+    ...(prevRevision ? { pinnedRevision: prevRevision, candidateTag: CANDIDATE_TAG } : {}),
   },
 );
 const renderedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheepshead-service-'));
@@ -215,7 +288,7 @@ const renderedServicePath = path.join(renderedTmpDir, 'service.yaml');
 fs.writeFileSync(renderedServicePath, renderedServiceYaml, { encoding: 'utf8', mode: 0o600 });
 
 try {
-  runStep('2a/3 Validate Cloud Run service YAML (deploy/service.yaml)', gcloud, [
+  runStep('2a/5 Validate Cloud Run service YAML (deploy/service.yaml)', gcloud, [
     'run',
     'services',
     'replace',
@@ -226,32 +299,104 @@ try {
     '--quiet',
   ]);
 
-  runStep('2b/3 Apply Cloud Run service YAML (deploy/service.yaml)', gcloud, [
-    'run',
-    'services',
-    'replace',
-    renderedServicePath,
-    `--project=${PROJECT_ID}`,
-    `--region=${REGION}`,
-    '--quiet',
-  ]);
+  runStep(
+    prevRevision
+      ? `2b/5 Deploy candidate revision at 0% traffic (tag=${CANDIDATE_TAG})`
+      : '2b/5 Apply initial Cloud Run service YAML (deploy/service.yaml)',
+    gcloud,
+    [
+      'run',
+      'services',
+      'replace',
+      renderedServicePath,
+      `--project=${PROJECT_ID}`,
+      `--region=${REGION}`,
+      '--quiet',
+    ],
+  );
 } finally {
   if (fs.existsSync(renderedTmpDir)) {
     fs.rmSync(renderedTmpDir, { recursive: true, force: true });
   }
 }
 
-if (!skipVerify) {
-  console.log('\n[deploy-cloudrun] 3/3 Live HTTP + Playwright @smoke validation');
-  console.log(`  > ${process.execPath} scripts/verify-live.mjs --smoke`);
+let newRevision = '';
+if (prevRevision) {
+  let candidateUrl = `https://${CANDIDATE_TAG}---${SERVICE_NAME}.example.run.app`;
   if (!dryRun) {
-    const verifyRes = spawnSync(process.execPath, ['scripts/verify-live.mjs', '--smoke'], {
+    const updatedServiceJson = describeServiceJson(gcloud);
+    const candidateTarget = extractTrafficTagTarget(updatedServiceJson, CANDIDATE_TAG);
+    if (!candidateTarget?.revisionName || !candidateTarget?.url) {
+      console.error(`[deploy-cloudrun] Could not resolve "${CANDIDATE_TAG}" traffic tag revision/URL from Cloud Run status.`);
+      process.exit(1);
+    }
+    newRevision = candidateTarget.revisionName;
+    candidateUrl = candidateTarget.url;
+  }
+
+  const candidateVerifyArgs = [
+    'scripts/verify-live.mjs',
+    candidateUrl,
+    '--wait-ready',
+    ...(appBuild ? [`--expect-build=${appBuild}`] : []),
+    '--expect-storage=firestore',
+    `--expected-origin=${PUBLIC_AUTH_API_URL}`,
+  ];
+  console.log(`\n[deploy-cloudrun] 3/5 Pre-traffic readiness & live validation (${candidateUrl})`);
+  console.log(`  > ${process.execPath} ${candidateVerifyArgs.join(' ')}`);
+  if (!dryRun) {
+    const preVerifyRes = spawnSync(process.execPath, candidateVerifyArgs, {
+      stdio: 'inherit',
+      shell: false,
+    });
+    if (preVerifyRes.status !== 0) {
+      console.error(
+        `[deploy-cloudrun] Pre-traffic validation FAILED (exit ${preVerifyRes.status ?? 1}). ` +
+          `Live traffic remains 100% on ${prevRevision}.`,
+      );
+      removeCandidateTag(gcloud);
+      process.exit(preVerifyRes.status || 1);
+    }
+  }
+
+  runStep(
+    `4/5 Promote validated revision ${newRevision || '<candidate>'} to 100% traffic`,
+    gcloud,
+    [
+      'run',
+      'services',
+      'update-traffic',
+      SERVICE_NAME,
+      `--project=${PROJECT_ID}`,
+      `--region=${REGION}`,
+      `--to-revisions=${newRevision || '<candidate>'}=100`,
+      `--remove-tags=${CANDIDATE_TAG}`,
+      '--quiet',
+    ],
+  );
+} else {
+  console.log('\n[deploy-cloudrun] 3-4/5 Initial service creation (no prior live revision to pin).');
+}
+
+if (!skipVerify) {
+  const postVerifyArgs = [
+    'scripts/verify-live.mjs',
+    PUBLIC_AUTH_API_URL,
+    '--wait-ready',
+    ...(appBuild ? [`--expect-build=${appBuild}`] : []),
+    '--expect-storage=firestore',
+    '--smoke',
+  ];
+  console.log('\n[deploy-cloudrun] 5/5 Post-promotion live HTTP + Playwright @smoke validation');
+  console.log(`  > ${process.execPath} ${postVerifyArgs.join(' ')}`);
+  if (!dryRun) {
+    const verifyRes = spawnSync(process.execPath, postVerifyArgs, {
       stdio: 'inherit',
       shell: false,
     });
     if (verifyRes.status !== 0) {
-      console.error(`[deploy-cloudrun] Live validation failed (exit ${verifyRes.status ?? 1}).`);
-      if (prevRevision) {
+      console.error(`[deploy-cloudrun] Post-promotion validation failed (exit ${verifyRes.status ?? 1}).`);
+      if (prevRevision && newRevision && prevRevision !== newRevision) {
         console.error(`[deploy-cloudrun] Rolling back traffic to ${prevRevision}...`);
         runStep('Rollback traffic to previous healthy revision', gcloud, [
           'run',
@@ -268,7 +413,7 @@ if (!skipVerify) {
     }
   }
 } else {
-  console.log('\n[deploy-cloudrun] 3/3 Skipping live verification (--skip-verify).');
+  console.log('\n[deploy-cloudrun] 5/5 Skipping post-promotion verification (--skip-verify).');
 }
 
 console.log(`\n[deploy-cloudrun] ${dryRun ? 'Dry run complete.' : 'Deploy complete!'}`);

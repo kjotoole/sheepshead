@@ -20,7 +20,7 @@ test('constants expose safe cookie names, clear-site-data without storage, and p
   assert.ok(!CLEAR_SITE_DATA_HEADER_VALUE.includes('storage'));
   assert.deepEqual(
     [...FETCH_METADATA_PUBLIC_NAV_PATHS],
-    ['/health', '/api/health', '/api/version', '/api/auth/config', '/api/auth/native-callback'],
+    ['/health', '/api/health', '/api/ready', '/api/version', '/api/auth/config', '/api/auth/native-callback'],
   );
 });
 

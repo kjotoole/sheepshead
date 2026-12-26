@@ -882,3 +882,75 @@ test('__Host- cookie prefix, legacy dual-read, Clear-Site-Data, and Fetch Metada
     await srv.close();
   }
 });
+
+test('GET /api/ready and /api/v1/ready validate storage, authConfig, build SHA, and cache results', async () => {
+  let now = 1_700_000_000_000;
+  let storageCalls = 0;
+  let storageOk = true;
+  const fakeStore = {
+    backend: 'firestore',
+    async checkReady() {
+      storageCalls += 1;
+      return storageOk
+        ? { ok: true, backend: 'firestore' }
+        : { ok: false, backend: 'firestore', error: 'Secret internal detail must not leak' };
+    },
+  };
+
+  const srv = await startServer({
+    store: fakeStore,
+    serverBuild: 'abcd1234',
+    readinessCacheMs: 5_000,
+    requireAuthConfigForReadiness: true,
+    nowFn: () => now,
+  });
+
+  try {
+    const r1 = await fetch(`${srv.baseUrl}/api/ready`);
+    assert.equal(r1.status, 200);
+    const b1 = await r1.json();
+    assert.equal(b1.ok, true);
+    assert.equal(b1.status, 'ready');
+    assert.equal(b1.storageBackend, 'firestore');
+    assert.equal(b1.serverBuild, 'abcd1234');
+    assert.deepEqual(b1.checks, { engine: 'ok', storage: 'ok', authConfig: 'ok' });
+    assert.equal(storageCalls, 1);
+
+    // Within cache TTL, /api/v1/ready returns cached result without re-probing storage
+    const r2 = await fetch(`${srv.baseUrl}/api/v1/ready`);
+    assert.equal(r2.status, 200);
+    assert.equal(storageCalls, 1);
+
+    // After TTL expires, failing storage returns 503 without leaking internal error text
+    now += 6_000;
+    storageOk = false;
+    const r3 = await fetch(`${srv.baseUrl}/api/ready`);
+    assert.equal(r3.status, 503);
+    const raw3 = await r3.text();
+    assert.ok(!raw3.includes('Secret internal detail'));
+    const b3 = JSON.parse(raw3);
+    assert.equal(b3.ok, false);
+    assert.equal(b3.status, 'not_ready');
+    assert.equal(b3.checks.storage, 'error');
+    assert.equal(storageCalls, 2);
+  } finally {
+    await srv.close();
+  }
+
+  // Missing OAuth config fails readiness when requireAuthConfigForReadiness is enabled
+  const unconfSrv = await startServer({
+    googleClientId: '',
+    googleClientSecret: '',
+    requireAuthConfigForReadiness: true,
+  });
+  try {
+    const r = await fetch(`${unconfSrv.baseUrl}/api/ready`);
+    assert.equal(r.status, 503);
+    const body = await r.json();
+    assert.equal(body.ok, false);
+    assert.equal(body.checks.authConfig, 'error');
+    assert.equal(body.checks.storage, 'ok');
+  } finally {
+    await unconfSrv.close();
+  }
+});

@@ -354,6 +354,69 @@ export function createAuthServer(config = {}) {
   const hasExplicitSessionSecret = Boolean(rawSessionSecret);
   const sessionSecret = rawSessionSecret || crypto.randomBytes(32).toString('base64url');
   const authReady = Boolean(googleClientId && googleClientSecret && (hasExplicitSessionSecret || process.env.NODE_ENV !== 'production'));
+  const allowDegradedAuth =
+    config.allowDegradedAuth !== undefined
+      ? Boolean(config.allowDegradedAuth)
+      : process.env.ALLOW_DEGRADED_AUTH === '1';
+  const requireAuthConfigForReadiness =
+    config.requireAuthConfigForReadiness !== undefined
+      ? Boolean(config.requireAuthConfigForReadiness)
+      : process.env.NODE_ENV === 'production' && !allowDegradedAuth;
+  const readinessCacheMs = Math.max(0, Number(config.readinessCacheMs ?? 5_000));
+  let readinessCache = null;
+  let readinessInFlight = null;
+
+  async function evaluateReadiness() {
+    const now = nowFn();
+    if (readinessCache && readinessCacheMs > 0 && readinessCache.expiresAt > now) {
+      return readinessCache.value;
+    }
+    if (readinessInFlight) {
+      return readinessInFlight;
+    }
+    readinessInFlight = (async () => {
+      const engineOk = Boolean(apiVersion && settingsValidation && roomService);
+      let storageOk = true;
+      if (typeof store.checkReady === 'function') {
+        try {
+          const storageRes = await store.checkReady();
+          storageOk = Boolean(storageRes?.ok);
+        } catch {
+          storageOk = false;
+        }
+      }
+      const authConfigStatus = authReady
+        ? 'ok'
+        : requireAuthConfigForReadiness
+          ? 'error'
+          : 'unconfigured';
+      const ok = engineOk && storageOk && authConfigStatus !== 'error';
+      const result = {
+        ok,
+        status: ok ? 'ready' : 'not_ready',
+        service: 'sheepshead-auth-api',
+        storageBackend: store.backend || 'custom',
+        checks: {
+          engine: engineOk ? 'ok' : 'error',
+          storage: storageOk ? 'ok' : 'error',
+          authConfig: authConfigStatus,
+        },
+        apiVersion: apiVersion.CURRENT_API_VERSION,
+        serverVersion,
+        serverBuild,
+      };
+      if (readinessCacheMs > 0) {
+        readinessCache = { value: result, expiresAt: nowFn() + readinessCacheMs };
+      }
+      return result;
+    })();
+    try {
+      return await readinessInFlight;
+    } finally {
+      readinessInFlight = null;
+    }
+  }
+
   const sessionTtlMs = config.sessionTtlMs ?? 30 * 24 * 60 * 60 * 1000; // 30 days
   const secureCookie =
     config.secureCookie !== undefined
@@ -671,7 +734,7 @@ export function createAuthServer(config = {}) {
       safePath = sanitizePathForLog(pathname);
 
     res.on('finish', () => {
-      if ((safePath === '/health' || safePath === '/api/health') && res.statusCode < 400) {
+      if ((safePath === '/health' || safePath === '/api/health' || safePath === '/api/ready') && res.statusCode < 400) {
         return;
       }
       if (safePath === '/api/logs' && res.statusCode === 204) {
@@ -766,6 +829,12 @@ export function createAuthServer(config = {}) {
       return;
     }
 
+    if (pathname === '/api/ready' && method === 'GET') {
+      const readiness = await evaluateReadiness();
+      sendJson(res, readiness.ok ? 200 : 503, readiness, corsHeaders);
+      return;
+    }
+
     if (pathname === '/api/version' && method === 'GET') {
       sendJson(
         res,
@@ -848,6 +917,7 @@ export function createAuthServer(config = {}) {
     const isVersionExempt =
       pathname === '/health' ||
       pathname === '/api/health' ||
+      pathname === '/api/ready' ||
       pathname === '/api/version' ||
       pathname === '/api/auth/config' ||
       pathname === '/api/auth/native-callback';

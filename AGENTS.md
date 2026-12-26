@@ -88,7 +88,7 @@ npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run tests, lint, and typecheck before declaring any task done. After changes are ready, follow the full release workflow: **deploy to Cloud Run** (per `docs/deployment.md`), **test and validate live**, **commit (using Conventional Commits) and push to `origin/main`**, and **verify that all GitHub workflows and commit statuses succeed** via `npm run verify:gh` (unless the user explicitly asks not to).
+Run tests, lint, and typecheck before declaring any task done. After changes are ready, follow the full release workflow: **commit (using Conventional Commits) and push to `origin/main`**, **wait for and verify that all GitHub workflows and commit statuses succeed** via `npm run verify:gh` (which includes CI's gated blue/green Cloud Run rollout: candidate deployed at 0% traffic, deep `/api/ready` + live validation against the candidate URL, traffic switched only after validation passes, then post-promotion verification with rollback safety), and **validate live** via `npm run verify:live:all` (unless the user explicitly asks not to). Never deploy to Google Cloud Run prior to all GitHub checks passing. If a manual redeploy is ever needed after checks are green, `npm run deploy:cloudrun` enforces a clean worktree and passing GitHub checks for `HEAD` before running the same 0%-traffic candidate → validate → promote flow.
 
 ## Navigation & Routing
 
@@ -108,7 +108,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
-- For Google Cloud Run redeploys, always follow `docs/deployment.md`: use `npm run deploy:cloudrun` (which builds via `deploy/cloudbuild.yaml`, validates/applies `deploy/service.yaml` via `gcloud run services replace`, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `npm.cmd run deploy:cloudrun`, `npm.cmd run verify:live:all`, `npm.cmd run verify:gh`, `git add`, `git commit`, and `git push` as separate unchained commands so prefix approvals work cleanly.
+- For Google Cloud Run redeploys, always follow `docs/deployment.md`: deploy **only after** changes are committed, pushed to `origin/main`, and all GitHub checks pass (`npm run verify:gh`). CI (`ci-cd.yml`) deploys automatically after all parallel checks pass using zero-downtime blue/green candidate rollout (0% traffic → deep `/api/ready` & live validation → promote 100%). For manual post-check redeploys, use `npm run deploy:cloudrun` (enforces clean tree + passing GH checks, builds via `deploy/cloudbuild.yaml`, validates candidate at 0% traffic before switching traffic, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `git add`, `git commit`, `git push`, `npm.cmd run verify:gh`, and `npm.cmd run verify:live:all` (or `npm.cmd run deploy:cloudrun`) as separate unchained commands so prefix approvals work cleanly.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
 

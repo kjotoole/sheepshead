@@ -5,6 +5,7 @@ export const CLEAR_SITE_DATA_HEADER_VALUE = '"cookies", "cache"';
 export const FETCH_METADATA_PUBLIC_NAV_PATHS = new Set([
   '/health',
   '/api/health',
+  '/api/ready',
   '/api/version',
   '/api/auth/config',
   '/api/auth/native-callback',

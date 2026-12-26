@@ -42,6 +42,22 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/OkJson'
+  /api/ready:
+    get:
+      summary: Legacy deep readiness check (engine, storage backend, auth config, build SHA)
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+        '503':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/ready:
+    get:
+      summary: API v1 deep readiness check (engine, storage backend, auth config, build SHA)
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+        '503':
+          $ref: '#/components/responses/OkJson'
   /api/version:
     get:
       summary: Legacy version handshake

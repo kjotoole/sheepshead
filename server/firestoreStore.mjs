@@ -129,6 +129,9 @@ export function createMemoryStore() {
 
   return {
     backend: 'memory',
+    async checkReady() {
+      return { ok: true, backend: 'memory' };
+    },
     async getUser(profileId) {
       const rec = users.get(profileId);
       return rec ? structuredClone(rec) : null;
@@ -293,6 +296,15 @@ export function createFileStore(dataDir) {
 
   return {
     backend: 'file',
+    async checkReady() {
+      try {
+        fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+        fs.accessSync(dataDir, fs.constants.R_OK | fs.constants.W_OK);
+        return { ok: true, backend: 'file' };
+      } catch (err) {
+        return { ok: false, backend: 'file', error: err?.message || 'File store directory unavailable' };
+      }
+    },
     async getUser(profileId) {
       const db = load();
       return db.users[profileId] ?? null;
@@ -639,6 +651,25 @@ export function createFirestoreStore(options = {}) {
 
   return {
     backend: 'firestore',
+    async checkReady() {
+      try {
+        // A document-level 404 on a sentinel doc proves metadata ADC token acquisition, IAM read access, and Firestore reachability.
+        const resp = await authedFetch(docUrl('profiles', '__readiness_probe__'), { method: 'GET' }, 5_000);
+        if (resp.status === 200) {
+          return { ok: true, backend: 'firestore' };
+        }
+        if (resp.status === 404) {
+          const text = await resp.text().catch(() => '');
+          if (/database .* does not exist/i.test(text)) {
+            return { ok: false, backend: 'firestore', error: 'Firestore database does not exist' };
+          }
+          return { ok: true, backend: 'firestore' };
+        }
+        return { ok: false, backend: 'firestore', error: `Firestore readiness check failed (status ${resp.status})` };
+      } catch (err) {
+        return { ok: false, backend: 'firestore', error: err?.message || 'Firestore readiness check error' };
+      }
+    },
     async getUser(profileId) {
       const doc = await getRawDoc('profiles', profileId);
       return decodeUserDoc(doc)?.record ?? null;

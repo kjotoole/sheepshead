@@ -10,12 +10,14 @@ import {
   evaluateSarifReport,
   evaluateWorkflowPinningPolicy,
   evaluateZapReport,
+  extractTrafficTagTarget,
   mapZapUriToRepoPath,
   normalizeZapSarifForGitHub,
   isExceptionActive,
   isLicenseDisallowed,
   parseOsvToml,
   renderCloudRunServiceYaml,
+  selectActiveLiveRevision,
 } from '../security-lib.mjs';
 
 const BASE_POLICY = {
@@ -327,6 +329,78 @@ spec:
   assert.throws(() => renderCloudRunServiceYaml('no image here', 'repo/app:v1'));
   assert.throws(() => renderCloudRunServiceYaml(src, ''));
   assert.throws(() => renderCloudRunServiceYaml(src, 'repo/app:v1\ninjected: true'));
+});
+
+test('renderCloudRunServiceYaml pins live traffic and tags candidate at 0% for pre-traffic validation', () => {
+  const src = `
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          image: us-central1-docker.pkg.dev/p/r/app:old
+  traffic:
+    - latestRevision: true
+      percent: 100
+`;
+  const candidate = renderCloudRunServiceYaml(src, {
+    image: 'us-central1-docker.pkg.dev/p/r/app:v2',
+    pinnedRevision: 'the-sheepshead-fold-00010-abc',
+    candidateTag: 'candidate',
+  });
+  assert.ok(candidate.includes('image: us-central1-docker.pkg.dev/p/r/app:v2'));
+  assert.ok(candidate.includes('revisionName: the-sheepshead-fold-00010-abc'));
+  assert.ok(candidate.includes('percent: 100'));
+  assert.ok(candidate.includes('latestRevision: true'));
+  assert.ok(candidate.includes('percent: 0'));
+  assert.ok(candidate.includes('tag: candidate'));
+
+  assert.throws(() =>
+    renderCloudRunServiceYaml(src, {
+      image: 'repo/app:v2',
+      pinnedRevision: 'bad rev with spaces',
+      candidateTag: 'candidate',
+    }),
+  );
+  assert.throws(() =>
+    renderCloudRunServiceYaml(src, {
+      image: 'repo/app:v2',
+      pinnedRevision: 'rev-1',
+      candidateTag: 'INVALID_TAG',
+    }),
+  );
+  assert.throws(() =>
+    renderCloudRunServiceYaml('spec:\n  template:\n    spec:\n      containers:\n        - image: repo/app:old\n', {
+      image: 'repo/app:v2',
+      pinnedRevision: 'rev-1',
+      candidateTag: 'candidate',
+    }),
+  );
+});
+
+test('selectActiveLiveRevision ignores 0% candidate revisions and extractTrafficTagTarget parses tag URL', () => {
+  const svc = {
+    status: {
+      latestReadyRevisionName: 'svc-00012-failed-cand',
+      traffic: [
+        { revisionName: 'svc-00011-live', percent: 100 },
+        {
+          revisionName: 'svc-00012-failed-cand',
+          percent: 0,
+          tag: 'candidate',
+          url: 'https://candidate---svc-xyz.a.run.app/',
+        },
+      ],
+    },
+  };
+  assert.equal(selectActiveLiveRevision(svc), 'svc-00011-live');
+  assert.deepEqual(extractTrafficTagTarget(svc, 'candidate'), {
+    revisionName: 'svc-00012-failed-cand',
+    url: 'https://candidate---svc-xyz.a.run.app',
+    percent: 0,
+  });
+  assert.equal(extractTrafficTagTarget(svc, 'missing'), null);
+  assert.equal(selectActiveLiveRevision({ status: { latestReadyRevisionName: 'svc-00001-init' } }), 'svc-00001-init');
 });
 
 test('evaluateWorkflowPinningPolicy enforces 40-char commit SHAs on third-party actions', () => {

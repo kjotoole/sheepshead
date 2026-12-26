@@ -220,16 +220,29 @@ jobs:
       - name: Setup gcloud CLI
         if: steps.check-creds.outputs.configured == 'true'
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
-      - name: Record current live revision for rollback
+      - name: Setup Node.js 26 for rendering service YAML and live verification
+        if: steps.check-creds.outputs.configured == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+      - name: Record current active live revision for traffic pinning & rollback
         if: steps.check-creds.outputs.configured == 'true'
         id: prev
         run: |
-          REV=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+          gcloud run services describe "$CLOUD_RUN_SERVICE" \
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
-            --format="value(status.latestReadyRevisionName)" \
-            --quiet)
+            --format=json \
+            --quiet > /tmp/service-before.json
+          REV=$(node --input-type=module -e '
+            import fs from "node:fs";
+            import { selectActiveLiveRevision } from "./scripts/security-lib.mjs";
+            const svc = JSON.parse(fs.readFileSync("/tmp/service-before.json", "utf8"));
+            process.stdout.write(selectActiveLiveRevision(svc));
+          ')
+          rm -f /tmp/service-before.json
           echo "revision=$REV" >> "$GITHUB_OUTPUT"
+          echo "Active live revision serving production traffic: ${REV:-<none>}"
       - name: Build container image via Cloud Build
         if: steps.check-creds.outputs.configured == 'true'
         id: build
@@ -240,6 +253,7 @@ jobs:
           IMAGE_TAG="v${APP_VERSION}-${SHORT_SHA}"
           IMAGE="${ARTIFACT_REPO}:${IMAGE_TAG}"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
           gcloud builds submit . \
             --project="$GCP_PROJECT_ID" \
             --region="$GCP_REGION" \
@@ -248,21 +262,20 @@ jobs:
             --suppress-logs \
             --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_ANDROID_ASSETLINKS_SHA256=${ANDROID_ASSETLINKS_SHA256},_APP_BUILD=${SHORT_SHA},_IMAGE=${IMAGE}" \
             --quiet
-      - name: Setup Node.js 26 for rendering service YAML and live verification
+      - name: Deploy candidate Cloud Run revision at 0% traffic from deploy/service.yaml
         if: steps.check-creds.outputs.configured == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 26
-      - name: Roll out new Cloud Run revision from deploy/service.yaml
-        if: steps.check-creds.outputs.configured == 'true'
+        id: deploy_candidate
         env:
           BUILT_IMAGE: ${{ steps.build.outputs.image }}
+          PREV_REVISION: ${{ steps.prev.outputs.revision }}
+          CANDIDATE_TAG: candidate
         run: |
           node --input-type=module -e '
             import fs from "node:fs";
             import { renderCloudRunServiceYaml } from "./scripts/security-lib.mjs";
             const src = fs.readFileSync("deploy/service.yaml", "utf8");
             const baseUrl = process.env.CLOUD_RUN_URL.replace(/\/+$/, "");
+            const prevRev = (process.env.PREV_REVISION || "").trim();
             fs.writeFileSync(
               "/tmp/service.rendered.yaml",
               renderCloudRunServiceYaml(src, {
@@ -274,6 +287,7 @@ jobs:
                 googleClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID,
                 sessionSecretName: process.env.GCP_SESSION_SECRET_NAME,
                 googleClientSecretName: process.env.GCP_GOOGLE_CLIENT_SECRET_NAME,
+                ...(prevRev ? { pinnedRevision: prevRev, candidateTag: process.env.CANDIDATE_TAG } : {}),
               }),
             );
           '
@@ -287,11 +301,80 @@ jobs:
             --region="$GCP_REGION" \
             --quiet
           rm -f /tmp/service.rendered.yaml
-      - name: Verify live Cloud Run endpoints & API compatibility
+          if [ -n "$PREV_REVISION" ]; then
+            gcloud run services describe "$CLOUD_RUN_SERVICE" \
+              --project="$GCP_PROJECT_ID" \
+              --region="$GCP_REGION" \
+              --format=json \
+              --quiet > /tmp/service-after.json
+            CAND_INFO=$(node --input-type=module -e '
+              import fs from "node:fs";
+              import { extractTrafficTagTarget } from "./scripts/security-lib.mjs";
+              const svc = JSON.parse(fs.readFileSync("/tmp/service-after.json", "utf8"));
+              const target = extractTrafficTagTarget(svc, process.env.CANDIDATE_TAG);
+              if (!target?.revisionName || !target?.url) {
+                console.error("Failed to resolve candidate tag revision/url");
+                process.exit(1);
+              }
+              process.stdout.write(`${target.revisionName}|${target.url}`);
+            ')
+            rm -f /tmp/service-after.json
+            CAND_REV="${CAND_INFO%%|*}"
+            CAND_URL="${CAND_INFO#*|}"
+            echo "revision=$CAND_REV" >> "$GITHUB_OUTPUT"
+            echo "url=$CAND_URL" >> "$GITHUB_OUTPUT"
+            echo "Candidate revision $CAND_REV deployed at 0% traffic: $CAND_URL"
+          else
+            echo "revision=" >> "$GITHUB_OUTPUT"
+            echo "url=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Validate candidate revision readiness & security BEFORE shifting traffic
+        if: steps.check-creds.outputs.configured == 'true' && steps.deploy_candidate.outputs.url != ''
+        env:
+          CANDIDATE_URL: ${{ steps.deploy_candidate.outputs.url }}
+          SHORT_SHA: ${{ steps.build.outputs.short_sha }}
+        run: |
+          node scripts/verify-live.mjs "$CANDIDATE_URL" \
+            --wait-ready \
+            --expect-build="$SHORT_SHA" \
+            --expect-storage=firestore \
+            --expected-origin="$CLOUD_RUN_URL"
+      - name: Promote validated candidate revision to 100% live traffic
+        if: steps.check-creds.outputs.configured == 'true' && steps.deploy_candidate.outputs.revision != ''
+        id: promote
+        env:
+          NEW_REVISION: ${{ steps.deploy_candidate.outputs.revision }}
+        run: |
+          echo "Promoting validated revision $NEW_REVISION to 100% live traffic"
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --to-revisions="${NEW_REVISION}=100" \
+            --remove-tags=candidate \
+            --quiet
+      - name: Verify live Cloud Run URL serves promoted revision & API compatibility
         if: steps.check-creds.outputs.configured == 'true'
-        run: node scripts/verify-live.mjs "$CLOUD_RUN_URL"
-      - name: Roll back traffic to previous healthy revision on failure
-        if: failure() && steps.check-creds.outputs.configured == 'true' && steps.build.outcome == 'success' && steps.prev.outputs.revision != ''
+        id: verify_live
+        env:
+          SHORT_SHA: ${{ steps.build.outputs.short_sha }}
+        run: |
+          node scripts/verify-live.mjs "$CLOUD_RUN_URL" \
+            --wait-ready \
+            --expect-build="$SHORT_SHA" \
+            --expect-storage=firestore
+      - name: Remove temporary candidate tag on pre-traffic failure (live traffic untouched)
+        if: failure() && steps.check-creds.outputs.configured == 'true' && steps.deploy_candidate.outcome == 'success' && steps.deploy_candidate.outputs.url != '' && steps.promote.outcome != 'success'
+        env:
+          PREV_REVISION: ${{ steps.prev.outputs.revision }}
+        run: |
+          echo "Pre-traffic validation failed; live traffic remained 100% on $PREV_REVISION. Removing candidate tag."
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --remove-tags=candidate \
+            --quiet || true
+      - name: Roll back traffic to previous healthy revision on post-promotion failure
+        if: failure() && steps.check-creds.outputs.configured == 'true' && steps.promote.outcome == 'success' && steps.prev.outputs.revision != '' && steps.prev.outputs.revision != steps.deploy_candidate.outputs.revision
         env:
           PREV_REVISION: ${{ steps.prev.outputs.revision }}
         run: |

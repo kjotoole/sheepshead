@@ -518,6 +518,22 @@ function assertSingleLine(name, value) {
   return trimmed;
 }
 
+function assertSafeRevisionName(name, value) {
+  const trimmed = assertSingleLine(name, value);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(trimmed)) {
+    throw new Error(`renderCloudRunServiceYaml invalid ${name}: "${trimmed}".`);
+  }
+  return trimmed;
+}
+
+function assertSafeTrafficTag(tag) {
+  const trimmed = assertSingleLine('candidateTag', tag);
+  if (!/^[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(trimmed)) {
+    throw new Error(`renderCloudRunServiceYaml invalid candidateTag: "${trimmed}".`);
+  }
+  return trimmed;
+}
+
 function replaceYamlEnvValue(yamlText, envName, newValue) {
   const re = new RegExp(
     `^([ \\t]*-[ \\t]+name:[ \\t]+${envName}\\r?\\n(?:[ \\t]*#.*\\r?\\n)*[ \\t]+value:[ \\t]+).+$`,
@@ -546,7 +562,7 @@ function replaceYamlSecretKeyRefName(yamlText, envName, secretName) {
  * Render deploy/service.yaml with a concrete container image reference and optional
  * runtime config injected from CI secrets / local gitignored deploy env.
  * @param {string} serviceYamlText
- * @param {string | { image: string, serviceAccount?: string, projectId?: string, allowedOrigins?: string, allowedRedirectUris?: string, googleClientId?: string, sessionSecretName?: string, googleClientSecretName?: string }} imageOrConfig
+ * @param {string | { image: string, serviceAccount?: string, projectId?: string, allowedOrigins?: string, allowedRedirectUris?: string, googleClientId?: string, sessionSecretName?: string, googleClientSecretName?: string, pinnedRevision?: string, candidateTag?: string }} imageOrConfig
  * @returns {string}
  */
 export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
@@ -588,7 +604,61 @@ export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
   if (cfg.googleClientSecretName !== undefined) {
     out = replaceYamlSecretKeyRefName(out, 'GOOGLE_CLIENT_SECRET', assertSingleLine('googleClientSecretName', cfg.googleClientSecretName));
   }
+  if (cfg.candidateTag !== undefined && cfg.pinnedRevision !== undefined) {
+    const pinnedRevision = assertSafeRevisionName('pinnedRevision', cfg.pinnedRevision);
+    const candidateTag = assertSafeTrafficTag(cfg.candidateTag);
+    const trafficBlockRe = /^([ \t]+traffic:\r?\n)[ \t]+-[ \t]+latestRevision:[ \t]+true\r?\n[ \t]+percent:[ \t]+100[ \t]*$/gm;
+    const trafficMatches = out.match(trafficBlockRe) || [];
+    if (trafficMatches.length !== 1) {
+      throw new Error(`Expected exactly 1 default latestRevision traffic block in deploy/service.yaml, found ${trafficMatches.length}.`);
+    }
+    out = out.replace(
+      trafficBlockRe,
+      `$1    - revisionName: ${pinnedRevision}\n      percent: 100\n    - latestRevision: true\n      percent: 0\n      tag: ${candidateTag}`,
+    );
+  }
   return out;
+}
+
+/**
+ * Selects the revision currently serving live production traffic from `gcloud run services describe --format=json`.
+ * Ignores 0%-traffic tagged candidate revisions so a prior failed candidate is never treated as the rollback target.
+ * @param {object | null | undefined} serviceJson
+ * @returns {string}
+ */
+export function selectActiveLiveRevision(serviceJson) {
+  const traffic = Array.isArray(serviceJson?.status?.traffic) ? serviceJson.status.traffic : [];
+  let best = null;
+  for (const entry of traffic) {
+    const rev = typeof entry?.revisionName === 'string' ? entry.revisionName.trim() : '';
+    const pct = Number(entry?.percent ?? 0);
+    if (!rev || !Number.isFinite(pct) || pct <= 0) continue;
+    if (!best || pct > best.pct) {
+      best = { rev, pct };
+    }
+  }
+  if (best) return best.rev;
+  const fallback = serviceJson?.status?.latestReadyRevisionName;
+  return typeof fallback === 'string' ? fallback.trim() : '';
+}
+
+/**
+ * Extracts the revision name, direct HTTPS URL, and traffic percent for a named Cloud Run traffic tag.
+ * @param {object | null | undefined} serviceJson
+ * @param {string} tagName
+ * @returns {{ revisionName: string, url: string, percent: number } | null}
+ */
+export function extractTrafficTagTarget(serviceJson, tagName) {
+  const targetTag = String(tagName || '').trim();
+  if (!targetTag) return null;
+  const traffic = Array.isArray(serviceJson?.status?.traffic) ? serviceJson.status.traffic : [];
+  const entry = traffic.find((item) => item && String(item.tag || '').trim() === targetTag);
+  if (!entry) return null;
+  return {
+    revisionName: typeof entry.revisionName === 'string' ? entry.revisionName.trim() : '',
+    url: typeof entry.url === 'string' ? entry.url.trim().replace(/\/+$/, '') : '',
+    percent: Number.isFinite(Number(entry.percent)) ? Number(entry.percent) : 0,
+  };
 }
 
 /**

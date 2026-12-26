@@ -310,8 +310,61 @@ test('memory and file stores satisfy the same async contract and isolate hashed 
       assert.equal(beh.memory.thinPicks, 2);
       await store.deletePlayerBehavior(id);
       assert.equal(await store.getPlayerBehavior(id), null);
+
+      // Readiness check succeeds on memory and file stores
+      const ready = await store.checkReady();
+      assert.equal(ready.ok, true);
+      assert.equal(ready.backend, store.backend);
     }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Firestore checkReady treats 200 and 404 as healthy and fails on auth/server errors', async () => {
+  const mock = makeMockFirestoreFetch();
+  const okStore = createFirestoreStore({
+    projectId: 'the-sheepshead-fold',
+    fetchImpl: mock.fetchImpl,
+  });
+  assert.deepEqual(await okStore.checkReady(), { ok: true, backend: 'firestore' });
+
+  const deniedStore = createFirestoreStore({
+    projectId: 'the-sheepshead-fold',
+    fetchImpl: async (url) => {
+      if (String(url).startsWith('http://metadata.google.internal/')) {
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ error: { status: 'PERMISSION_DENIED' } }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+  const denied = await deniedStore.checkReady();
+  assert.equal(denied.ok, false);
+  assert.equal(denied.backend, 'firestore');
+  assert.match(denied.error, /403/);
+
+  const missingDbStore = createFirestoreStore({
+    projectId: 'the-sheepshead-fold',
+    fetchImpl: async (url) => {
+      if (String(url).startsWith('http://metadata.google.internal/')) {
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: { code: 404, status: 'NOT_FOUND', message: 'The database (default) does not exist for project foo.' } }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      );
+    },
+  });
+  const missingDb = await missingDbStore.checkReady();
+  assert.equal(missingDb.ok, false);
+  assert.match(missingDb.error, /does not exist/i);
 });

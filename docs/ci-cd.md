@@ -16,7 +16,7 @@ flowchart LR
     P["performance.yml\n(bundle, engine, API, web)"]
     WC["wcag.yml\n(token contrast, color drift,\naxe-core WCAG 2.2 AA)"]
   end
-  CI --> CR["4. deploy-cloud-run\n(Buildx + service.yaml + verify-live\n+ auto-rollback)"]
+  CI --> CR["4. deploy-cloud-run\n(Buildx + 0%-traffic candidate\n-> /api/ready & live validation\n-> promote 100% + rollback)"]
   CR --> Rel{"Release trigger?\n(tag v* / app.json bump\n/ manual dispatch)"}
   Rel -- Yes --> EAS["5. EAS Build (1 credit)\nSigned Production AAB"]
   EAS --> Val["6. GitHub Actions (Free)\nvalidate-aab + bundletool\nuniversal APK -> KVM Emulator\nMaestro E2E"]
@@ -97,7 +97,8 @@ For local deploys and live verification (`npm run deploy:cloudrun`, `npm run ver
    ```bash
    npm run verify:full
    ```
-2. **Routine web/API change**: Commit using Conventional Commits and push to `main`. GitHub Actions runs all checks and deploys to Cloud Run automatically (with live verification and automatic revision rollback on failure).
+2. **Routine web/API change**: Commit using Conventional Commits and push to `main`. **Only after all parallel GitHub checks pass**, GitHub Actions runs `deploy-cloud-run`, deploys the new revision at **0% traffic** with tag `candidate`, runs deep pre-traffic readiness and security validation (`GET /api/ready`, `/api/v1/ready`, build SHA match, Firestore probe, built JS bundle, dotfile block, CORS, Fetch Metadata, auth & room guards) directly against the candidate URL, and **switches 100% of live traffic only after validation passes** (removing the `candidate` tag on pass or failure, plus post-promotion live verification with automatic rollback to the previous active revision).
+3. **Manual redeploy (only after GH checks pass)**: Run `npm run deploy:cloudrun` after committing/pushing to `origin/main` and verifying all GitHub checks pass. It enforces a clean working tree and passing GitHub checks for `HEAD` (pass `--wait-gh` to wait for in-progress checks; `--skip-gh-checks` is emergency break-glass only) and performs the same 0%-traffic candidate → validate → promote → post-promote `@smoke` flow.
 3. **Android Play Store release**:
    - Bump `version` identically in both `package.json` and `app.json` (e.g. `1.0.1`).
    - Run `npm run verify:full` locally.
