@@ -524,7 +524,7 @@ export function chooseBury(
  * Card Under for an Unknown Ace call.
  */
 export function chooseUnderCard(hand: readonly Card[]): CardId {
-  const scored = [...hand].sort((a, b) => {
+  const scored = hand.toSorted((a, b) => {
     // Prefer expendable non-Ace fail cards first, then low trumps; avoid Queens, Jacks, and fail Aces
     const penalty = (c: Card): number => {
       if (!c.isTrump && c.rank === 'A') return 120;
@@ -1312,7 +1312,7 @@ export function choosePlayCard(
 }
 
 function sortWinningCards(winningCards: readonly Card[]): Card[] {
-  return [...winningCards].sort((a, b) => {
+  return winningCards.toSorted((a, b) => {
     if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
     if (a.isTrump && b.isTrump) return a.trumpOrder - b.trumpOrder;
     return a.failOrder - b.failOrder;
@@ -1438,7 +1438,7 @@ function chooseLeadCard(
         return calledSuitFail[0].id;
       }
     }
-    const safeFails = [...fails].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+    const safeFails = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
     if (safeFails.length > 0) {
       return safeFails[0].id;
     }
@@ -1450,7 +1450,7 @@ function chooseLeadCard(
       ? trumps[0].id
       : trumps[trumps.length - 1].id;
   }
-  const sortedFails = [...fails].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+  const sortedFails = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
   return (sortedFails[0] ?? legal[0]).id;
 }
 
@@ -1461,7 +1461,7 @@ function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardI
   const remainingCards = state.hands[seat].length;
 
   if (isLeading) {
-    const sorted = [...legal].sort((a, b) => {
+    const sorted = legal.toSorted((a, b) => {
       if (a.points !== b.points) return a.points - b.points;
       if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
       return a.failOrder - b.failOrder;
@@ -1475,16 +1475,16 @@ function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardI
   const winners = legal.filter((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
 
   if (losers.length > 0 && (myTricks > 0 || trick.points > 4 || remainingCards > 2)) {
-    const dump = [...losers].sort((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
+    const dump = losers.toSorted((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
     return dump[0].id;
   }
 
   if (myTricks === 0 && trick.points <= 4 && winners.length > 0) {
-    const cheapWin = [...winners].sort((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
+    const cheapWin = winners.toSorted((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
     return cheapWin[0].id;
   }
 
-  const safest = [...legal].sort((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
+  const safest = legal.toSorted((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
   return safest[0].id;
 }
 
@@ -1502,7 +1502,7 @@ function pickCheapestDuck(cards: Card[], fullHand?: readonly Card[]): CardId {
     }
   }
 
-  const sorted = [...cards].sort((a, b) => {
+  const sorted = cards.toSorted((a, b) => {
     if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
     if (a.points !== b.points) return a.points - b.points;
     if (a.isTrump && b.isTrump) return a.trumpOrder - b.trumpOrder;

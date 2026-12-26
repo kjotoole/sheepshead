@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import test from 'node:test';
 import {
   createAuthServer,
@@ -8,6 +9,7 @@ import {
   GOOGLE_JWKS_ENDPOINT,
   GOOGLE_PLAY_PLAYER_ME_ENDPOINT,
   GOOGLE_TOKEN_ENDPOINT,
+  HOST_SESSION_COOKIE_NAME,
   SESSION_COOKIE_NAME,
 } from '../authServer.mjs';
 
@@ -397,6 +399,7 @@ test('full Google OAuth exchange, profile sync, optimistic concurrency, Play Gam
   }
 });
 
+
 test('rejects forged RSA ID token signature, nonce mismatch, and enforces rate limit', async () => {
   const { privateKey: attackerKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const nowSec = Math.floor(Date.now() / 1000);
@@ -471,6 +474,7 @@ test('rejects forged RSA ID token signature, nonce mismatch, and enforces rate l
     await srv.close();
   }
 });
+
 
 test('native OAuth callback relay validates params, redirects 302 to sheepshead://, and shares profile ID across web & native', async () => {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -659,6 +663,221 @@ test('native OAuth callback relay validates params, redirects 302 to sheepshead:
     } finally {
       await xffSrv.close();
     }
+  } finally {
+    await srv.close();
+  }
+});
+
+test('__Host- cookie prefix, legacy dual-read, Clear-Site-Data, and Fetch Metadata isolation', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nonce = 'nonce_sec_headers_1234567890';
+  const codeVerifier = 's'.repeat(64);
+  const idToken = signTestJwt({
+    iss: 'https://accounts.google.com',
+    aud: TEST_CLIENT_ID,
+    sub: 'google-sub-host-cookie',
+    exp: nowSec + 3600,
+    iat: nowSec - 5,
+    nonce,
+    email: 'host@example.com',
+    email_verified: true,
+    name: 'HostUser',
+  });
+
+  const srv = await startServer({
+    secureCookie: true,
+    fetchImpl: makeMockFetch({ idToken }),
+  });
+
+  try {
+    // 1. Exchange with secureCookie: true issues __Host-sheepshead_session without Domain
+    const exResp = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'host-code',
+        codeVerifier,
+        redirectUri: TEST_REDIRECT,
+        nonce,
+      }),
+    });
+    assert.equal(exResp.status, 200);
+    const setCookieHeader = exResp.headers.get('set-cookie') || '';
+    assert.ok(setCookieHeader.startsWith(`${HOST_SESSION_COOKIE_NAME}=`));
+    assert.ok(setCookieHeader.includes('Secure'));
+    assert.ok(setCookieHeader.includes('HttpOnly'));
+    assert.ok(setCookieHeader.includes('Path=/'));
+    assert.ok(setCookieHeader.includes('SameSite=Lax'));
+    assert.ok(!/Domain=/i.test(setCookieHeader));
+    assert.equal(exResp.headers.get('cross-origin-opener-policy'), 'same-origin');
+    const varyHeader = exResp.headers.get('vary') || '';
+    assert.ok(varyHeader.includes('Origin'));
+    assert.ok(varyHeader.includes('Sec-Fetch-Dest'));
+    assert.ok(varyHeader.includes('Sec-Fetch-Mode'));
+    assert.ok(varyHeader.includes('Sec-Fetch-Site'));
+
+    const match = new RegExp(`${HOST_SESSION_COOKIE_NAME}=([^;]+)`).exec(setCookieHeader);
+    assert.ok(match);
+    const tokenValue = match[1];
+
+    // 2. Dual-read accepts BOTH __Host- cookie and legacy sheepshead_session cookie
+    const hostSess = await fetch(`${srv.baseUrl}/api/auth/session`, {
+      headers: { Cookie: `${HOST_SESSION_COOKIE_NAME}=${tokenValue}` },
+    });
+    assert.equal((await hostSess.json()).authenticated, true);
+
+    const legacySess = await fetch(`${srv.baseUrl}/api/auth/session`, {
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${tokenValue}` },
+    });
+    assert.equal((await legacySess.json()).authenticated, true);
+
+    // 3. OPTIONS 204 returns baseline security headers, COOP, CORP, and Vary
+    const optResp = await fetch(`${srv.baseUrl}/api/auth/session`, {
+      method: 'OPTIONS',
+      headers: { Origin: TEST_ORIGIN },
+    });
+    assert.equal(optResp.status, 204);
+    assert.equal(optResp.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.equal(optResp.headers.get('cross-origin-resource-policy'), 'same-origin');
+    assert.ok((optResp.headers.get('vary') || '').includes('Sec-Fetch-Site'));
+
+    // 4. Fetch Metadata blocks untrusted cross-site requests before auth
+    for (const reqSpec of [
+      { path: '/api/auth/session', method: 'GET', headers: { 'Sec-Fetch-Site': 'cross-site' } },
+      { path: '/api/profile', method: 'GET', headers: { 'Sec-Fetch-Site': 'cross-site' } },
+      {
+        path: '/api/rooms',
+        method: 'POST',
+        headers: { 'Sec-Fetch-Site': 'cross-site', [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE },
+      },
+      {
+        path: '/api/auth/session',
+        method: 'GET',
+        headers: {
+          'Sec-Fetch-Site': 'cross-site',
+          'Sec-Fetch-Mode': 'no-cors',
+          'Sec-Fetch-Dest': 'image',
+        },
+      },
+    ]) {
+      const blocked = await fetch(`${srv.baseUrl}${reqSpec.path}`, {
+        method: reqSpec.method,
+        headers: reqSpec.headers,
+      });
+      assert.equal(blocked.status, 403, `Expected 403 for ${reqSpec.method} ${reqSpec.path}`);
+    }
+
+    // Allows same-origin, none, allowlisted Origin, and cross-site GET navigate on native-callback
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/auth/session`, {
+          headers: { 'Sec-Fetch-Site': 'same-origin' },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/auth/session`, {
+          headers: { 'Sec-Fetch-Site': 'none' },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/auth/session`, {
+          headers: { 'Sec-Fetch-Site': 'cross-site', Origin: TEST_ORIGIN },
+        })
+      ).status,
+      200,
+    );
+    const navRelay = await new Promise((resolve, reject) => {
+      const target = new URL(
+        `${srv.baseUrl}/api/auth/native-callback?code=nav_code&state=native.0123456789abcdef`,
+      );
+      const req = http.request(
+        {
+          hostname: target.hostname,
+          port: target.port,
+          path: `${target.pathname}${target.search}`,
+          method: 'GET',
+          headers: {
+            'Sec-Fetch-Site': 'cross-site',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Dest': 'document',
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve({ status: res.statusCode, headers: res.headers });
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(navRelay.status, 302);
+    assert.equal(navRelay.headers['cross-origin-opener-policy'], 'same-origin');
+    assert.ok(String(navRelay.headers.vary || '').includes('Sec-Fetch-Site'));
+
+    // 5. Logout clears BOTH cookies and emits Clear-Site-Data without "storage"
+    const logoutResp = await fetch(`${srv.baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: `${HOST_SESSION_COOKIE_NAME}=${tokenValue}`,
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+    });
+    assert.equal(logoutResp.status, 200);
+    const logoutClearData = logoutResp.headers.get('clear-site-data') || '';
+    assert.equal(logoutClearData, '"cookies", "cache"');
+    assert.ok(!logoutClearData.includes('storage'));
+    const logoutCookies =
+      typeof logoutResp.headers.getSetCookie === 'function'
+        ? logoutResp.headers.getSetCookie()
+        : [logoutResp.headers.get('set-cookie') || ''];
+    assert.ok(logoutCookies.some((c) => c.startsWith(`${HOST_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')));
+    assert.ok(logoutCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')));
+
+    // 6. Re-login and DELETE /api/profile also clears BOTH cookies and emits Clear-Site-Data without "storage"
+    const reEx = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({
+        code: 'host-code-2',
+        codeVerifier,
+        redirectUri: TEST_REDIRECT,
+        nonce,
+      }),
+    });
+    const reMatch = new RegExp(`${HOST_SESSION_COOKIE_NAME}=([^;]+)`).exec(
+      reEx.headers.get('set-cookie') || '',
+    );
+    const delResp = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'DELETE',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: `${HOST_SESSION_COOKIE_NAME}=${reMatch[1]}`,
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+    });
+    assert.equal(delResp.status, 200);
+    assert.equal(delResp.headers.get('clear-site-data'), '"cookies", "cache"');
+    const delCookies =
+      typeof delResp.headers.getSetCookie === 'function'
+        ? delResp.headers.getSetCookie()
+        : [delResp.headers.get('set-cookie') || ''];
+    assert.ok(delCookies.some((c) => c.startsWith(`${HOST_SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')));
+    assert.ok(delCookies.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=;`) && c.includes('Max-Age=0')));
   } finally {
     await srv.close();
   }

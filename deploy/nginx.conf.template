@@ -43,6 +43,7 @@ server {
   # Cloud Run / uptime health check — verifies the loopback Node API is alive
   location ~ ^/healthz?$ {
     access_log off;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     rewrite ^ /api/health break;
     proxy_pass http://127.0.0.1:8787;
     proxy_http_version 1.1;
@@ -90,8 +91,19 @@ server {
     try_files $uri =404;
   }
 
-  # Short cache for PWA icons and manifest so phone updates appear promptly
-  location ~* ^/(favicon\.ico|favicon\.png|icon\.png|manifest\.json)$ {
+  # Web App Manifest with canonical MIME type
+  location = /manifest.json {
+    include /etc/nginx/snippets/security-headers.conf;
+    types {
+      application/manifest+json json;
+    }
+    default_type application/manifest+json;
+    add_header Cache-Control "public, max-age=3600" always;
+    try_files $uri =404;
+  }
+
+  # Short cache for PWA icons so phone updates appear promptly
+  location ~* ^/(favicon\.ico|favicon\.png|icon\.png)$ {
     include /etc/nginx/snippets/security-headers.conf;
     add_header Cache-Control "public, max-age=3600" always;
     try_files $uri =404;

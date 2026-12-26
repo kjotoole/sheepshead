@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "commonjs",
     "moduleResolution": "node",
     "ignoreDeprecations": "6.0",
@@ -10,5 +10,5 @@
     "outDir": ".test-dist",
     "rootDir": "src"
   },
-  "include": ["src/engine/**/*.ts"]
+  "include": ["src/engine/**/*.ts", "src/utils/webA11y.ts", "src/utils/__tests__/webA11y.test.ts"]
 }

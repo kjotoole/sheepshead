@@ -71,7 +71,7 @@ RUN sed -i 's/\r$//' /app/start.sh && chmod 755 /app/start.sh
 
 # Copy zero-dependency Auth & Multiplayer API + compiled pure TS engine (read-only owned by root, run as nobody)
 COPY package.json /app/package.json
-COPY server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/roomService.mjs /app/server/
+COPY server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/roomService.mjs server/webSecurity.mjs /app/server/
 COPY --from=server-builder /app/.server-dist /app/.server-dist
 RUN chmod -R a+rX /app/package.json /app/server /app/.server-dist
 

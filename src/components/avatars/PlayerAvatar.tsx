@@ -212,7 +212,7 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
       ]}
     >
       <View style={[styles.clip, { borderRadius: Math.max(6, radius - 2) }]}>
-        <Svg width={size} height={size} viewBox="0 0 64 64">
+        <Svg width={size} height={size} viewBox="0 0 64 64" aria-hidden accessible={false} focusable={false}>
           {/* Backdrop */}
           <Rect x={0} y={0} width={64} height={64} fill={spec.bg} />
           <Circle cx={52} cy={14} r={24} fill={spec.bgAccent} opacity={0.35} />
@@ -455,7 +455,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#4B4845',
   },
   badgeCoach: {
-    backgroundColor: THEME.coachTeal,
+    backgroundColor: '#127A75',
   },
   badgeHuman: {
     backgroundColor: THEME.chessGreenDark,

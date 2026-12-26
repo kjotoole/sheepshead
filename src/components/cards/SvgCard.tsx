@@ -281,7 +281,7 @@ const CardBackSvg = React.memo(function CardBackSvg({
   const meta = getDeckStyleMeta(deckStyle);
   const gradId = useId();
   return (
-    <Svg width={width} height={height} viewBox="0 0 100 140">
+    <Svg width={width} height={height} viewBox="0 0 100 140" aria-hidden accessible={false} focusable={false}>
       <Defs>
         <LinearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
           <Stop offset="0" stopColor={meta.backPrimary} />
@@ -400,8 +400,17 @@ export const SvgCard = React.memo(function SvgCard({
     highlighted && !selected && styles.highlightedCard,
   ];
 
+  const cardLabel =
+    faceDown || !card
+      ? 'Face down card'
+      : `${card.rank} of ${card.suit}${card.isTrump ? ', trump' : ''}${card.points > 0 ? `, ${card.points} points` : ''}`;
+
   if (!interactive) {
-    return <View style={containerStyle}>{cardNode}</View>;
+    return (
+      <View style={containerStyle} role="img" accessibilityLabel={cardLabel}>
+        {cardNode}
+      </View>
+    );
   }
 
   return (
@@ -415,11 +424,7 @@ export const SvgCard = React.memo(function SvgCard({
       ]}
       accessibilityRole="button"
       accessibilityState={{ selected, disabled }}
-      accessibilityLabel={
-        card
-          ? `${card.rank} of ${card.suit}${card.isTrump ? ', trump' : ''}${card.points > 0 ? `, ${card.points} points` : ''}`
-          : 'Face down card'
-      }
+      accessibilityLabel={cardLabel}
       accessibilityHint={disabled && disabledReason ? disabledReason : undefined}
     >
       {cardNode}
@@ -481,7 +486,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   const coachStarY = hasPointBadge ? pointBadgeY - 21 : 123;
 
   return (
-    <Svg width={width} height={height} viewBox="0 0 100 140">
+    <Svg width={width} height={height} viewBox="0 0 100 140" aria-hidden accessible={false} focusable={false}>
       {/* Card stock */}
       <Rect
         x={1.5}

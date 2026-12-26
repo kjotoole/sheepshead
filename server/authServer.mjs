@@ -10,12 +10,24 @@ import {
   validateClientLogBatch,
 } from './logger.mjs';
 import { createRoomService } from './roomService.mjs';
+import {
+  buildBaseSecurityHeaders,
+  buildClearSessionCookies,
+  buildCorsHeaders,
+  buildSessionCookie,
+  CLEAR_SITE_DATA_HEADER_VALUE,
+  HOST_SESSION_COOKIE_NAME,
+  isFetchMetadataAllowed,
+  resolveSessionCookieToken,
+  SESSION_COOKIE_NAME,
+} from './webSecurity.mjs';
+
+export { HOST_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME };
 
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
 export const GOOGLE_PLAY_PLAYER_ME_ENDPOINT = 'https://games.googleapis.com/games/v1/players/me';
 export const ALLOWED_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
-export const SESSION_COOKIE_NAME = 'sheepshead_session';
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'SheepsheadFold';
 
@@ -433,48 +445,33 @@ export function createAuthServer(config = {}) {
     return sessionId;
   }
 
-  function createSessionCookie(token, maxAgeSec) {
-    const parts = [
-      `${SESSION_COOKIE_NAME}=${token}`,
-      `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-    ];
-    if (secureCookie) parts.push('Secure');
-    return parts.join('; ');
+  function createSessionCookie(token, maxAgeSec, cookieName) {
+    return buildSessionCookie(token, maxAgeSec, secureCookie, cookieName);
+  }
+
+  function createClearSessionCookies() {
+    return buildClearSessionCookies(secureCookie);
   }
 
   function sendJson(res, status, payload, extraHeaders = {}) {
     const body = JSON.stringify(payload);
-    res.writeHead(status, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'no-referrer',
-      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'X-Sheepshead-Api-Version': String(apiVersion.CURRENT_API_VERSION),
-      'X-Sheepshead-Min-Api-Version': String(minSupportedApiVersion),
-      'X-Sheepshead-Min-App-Version': minSupportedAppVersion,
-      ...extraHeaders,
-    });
+    res.writeHead(
+      status,
+      buildBaseSecurityHeaders({
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        'X-Sheepshead-Api-Version': String(apiVersion.CURRENT_API_VERSION),
+        'X-Sheepshead-Min-Api-Version': String(minSupportedApiVersion),
+        'X-Sheepshead-Min-App-Version': minSupportedAppVersion,
+        ...extraHeaders,
+      }),
+    );
     res.end(body);
   }
 
   function getCorsHeaders(req) {
-    const origin = req.headers.origin;
-    if (!origin || !allowedOrigins.has(origin)) return {};
-    return {
-      'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': `Content-Type, Authorization, ${CSRF_HEADER_NAME}, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform`,
-      'Access-Control-Expose-Headers': 'X-Sheepshead-Api-Version, X-Sheepshead-Min-Api-Version, X-Sheepshead-Min-App-Version',
-      Vary: 'Origin',
-    };
+    return buildCorsHeaders(req.headers.origin, allowedOrigins, CSRF_HEADER_NAME);
   }
 
   function resolveClientIp(req) {
@@ -599,7 +596,7 @@ export function createAuthServer(config = {}) {
       rawToken = authHeader.slice(7).trim();
     } else {
       const cookies = parseCookies(req.headers.cookie);
-      rawToken = cookies.get(SESSION_COOKIE_NAME) || null;
+      rawToken = resolveSessionCookieToken(cookies);
     }
     if (!rawToken) return null;
     const sessionId = verifySessionToken(rawToken);
@@ -705,8 +702,22 @@ export function createAuthServer(config = {}) {
         sendJson(res, 403, { error: 'Origin not allowed' });
         return;
       }
-      res.writeHead(204, corsHeaders);
+      res.writeHead(204, buildBaseSecurityHeaders(corsHeaders));
       res.end();
+      return;
+    }
+
+    if (!isFetchMetadataAllowed(req.headers, pathname, method, allowedOrigins)) {
+      log.warn('fetch_metadata_rejected', `Fetch Metadata check failed for ${method} ${safePath}`, {
+        ...traceMeta,
+        route: safePath,
+        context: {
+          site: req.headers['sec-fetch-site'] || null,
+          mode: req.headers['sec-fetch-mode'] || null,
+          dest: req.headers['sec-fetch-dest'] || null,
+        },
+      });
+      sendJson(res, 403, { error: 'Cross-site request blocked' }, corsHeaders);
       return;
     }
 
@@ -822,16 +833,14 @@ export function createAuthServer(config = {}) {
       }
       qs.set('state', state);
 
-      res.writeHead(302, {
-        Location: `sheepshead://auth/callback?${qs.toString()}`,
-        'Cache-Control': 'no-store',
-        'Referrer-Policy': 'no-referrer',
-        'X-Content-Type-Options': 'nosniff',
-        'X-Frame-Options': 'DENY',
-        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-        'Cross-Origin-Resource-Policy': 'same-origin',
-      });
+      res.writeHead(
+        302,
+        buildBaseSecurityHeaders({
+          Location: `sheepshead://auth/callback?${qs.toString()}`,
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        }),
+      );
       res.end();
       return;
     }
@@ -909,16 +918,14 @@ export function createAuthServer(config = {}) {
             context: entry.context,
           });
         }
-        res.writeHead(204, {
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-          'X-Frame-Options': 'DENY',
-          'Referrer-Policy': 'no-referrer',
-          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-          'Cross-Origin-Resource-Policy': 'same-origin',
-          ...corsHeaders,
-        });
+        res.writeHead(
+          204,
+          buildBaseSecurityHeaders({
+            'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+            'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+            ...corsHeaders,
+          }),
+        );
         res.end();
         return;
       }
@@ -1059,7 +1066,7 @@ export function createAuthServer(config = {}) {
 
         // Revoke any prior session cookie presented on the exchange request to prevent lingering sessions.
         const priorCookies = parseCookies(req.headers.cookie);
-        const priorSessionId = verifySessionToken(priorCookies.get(SESSION_COOKIE_NAME));
+        const priorSessionId = verifySessionToken(resolveSessionCookieToken(priorCookies));
         if (priorSessionId) {
           await store.deleteSession(priorSessionId).catch(() => {});
         }
@@ -1143,7 +1150,11 @@ export function createAuthServer(config = {}) {
           res,
           200,
           { ok: true },
-          { ...corsHeaders, 'Set-Cookie': createSessionCookie('', 0) },
+          {
+            ...corsHeaders,
+            'Set-Cookie': createClearSessionCookies(),
+            'Clear-Site-Data': CLEAR_SITE_DATA_HEADER_VALUE,
+          },
         );
         return;
       }
@@ -1619,7 +1630,11 @@ export function createAuthServer(config = {}) {
           res,
           200,
           { deleted: true },
-          { ...corsHeaders, 'Set-Cookie': createSessionCookie('', 0) },
+          {
+            ...corsHeaders,
+            'Set-Cookie': createClearSessionCookies(),
+            'Clear-Site-Data': CLEAR_SITE_DATA_HEADER_VALUE,
+          },
         );
         return;
       }

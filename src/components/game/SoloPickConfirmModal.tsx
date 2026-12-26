@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,7 +8,9 @@ import {
 } from 'react-native';
 import { PrePickGoAloneWarning } from '../../engine/rules';
 import { THEME } from '../../theme/colors';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 
 interface SoloPickConfirmModalProps {
   visible: boolean;
@@ -84,7 +85,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <AppModal visible={visible} title={title} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -96,7 +97,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>{kicker}</Text>
-            <Text style={styles.title}>{title}</Text>
+            <Heading level={1} style={styles.title}>{title}</Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -116,6 +117,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
               hitSlop={4}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: dontShowAgain }}
+              aria-checked={dontShowAgain}
               accessibilityLabel="Don't show this confirmation again"
               style={({ pressed }) => [
                 styles.checkboxRow,
@@ -157,7 +159,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 
@@ -246,7 +248,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   checkboxBoxChecked: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreen,
   },
   checkboxMark: {

@@ -40,15 +40,15 @@ export function getSuitColors(
 export const DARK_SUIT_TEXT_COLORS: Record<Suit, string> = {
   spades: '#E2E8F0',
   clubs: '#4ADE80',
-  hearts: '#F87171',
-  diamonds: '#60A5FA',
+  hearts: '#FCA5A5',
+  diamonds: '#93C5FD',
 };
 
 export const DARK_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
   spades: '#E2E8F0',
   clubs: '#E2E8F0',
-  hearts: '#F87171',
-  diamonds: '#F87171',
+  hearts: '#FCA5A5',
+  diamonds: '#FCA5A5',
 };
 
 export function getDarkSurfaceSuitColors(
@@ -247,7 +247,7 @@ const DISPLAY_SUIT_ORDER: Record<EffectiveSuit, number> = {
  * Trumps on the left (Q♣ -> 7♦), then fail suits (Clubs, Spades, Hearts) high to low.
  */
 export function sortHand(hand: readonly Card[]): Card[] {
-  return [...hand].sort((a, b) => {
+  return hand.toSorted((a, b) => {
     const suitDiff = DISPLAY_SUIT_ORDER[a.effectiveSuit] - DISPLAY_SUIT_ORDER[b.effectiveSuit];
     if (suitDiff !== 0) return suitDiff;
     if (a.isTrump && b.isTrump) {

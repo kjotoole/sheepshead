@@ -835,7 +835,7 @@ export function getSuspicionBeforePlay(
     }
   };
 
-  const orderedTricks = [...state.completedTricks].sort((a, b) => a.number - b.number);
+  const orderedTricks = state.completedTricks.toSorted((a, b) => a.number - b.number);
   for (const trick of orderedTricks) {
     const calledSuitLedAtTrickStart = calledSuitLed;
     for (let i = 0; i < trick.plays.length; i++) {

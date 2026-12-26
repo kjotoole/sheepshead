@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import {
   buildInviteUrl,
   formatRoomCodeDisplay,
@@ -33,8 +34,10 @@ import {
 } from '../utils/onlineApi';
 import { copyTextToClipboard, shareRoomInvite } from '../utils/shareInvite';
 import { preloadCardSounds } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
 
 export default function OnlineRoomLobbyScreen() {
+  usePageTitle('Online Room | The Sheepshead Fold');
   const params = useLocalSearchParams<{ code?: string }>();
   const roomCode = normalizeRoomCode(typeof params.code === 'string' ? params.code : '');
   const validCode = isValidRoomCode(roomCode);
@@ -279,7 +282,7 @@ export default function OnlineRoomLobbyScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <View style={styles.header}>
+      <View role="banner" style={styles.header}>
         <Pressable
           onPress={() => router.replace('/multiplayer')}
           style={styles.backBtn}
@@ -288,12 +291,13 @@ export default function OnlineRoomLobbyScreen() {
         >
           <Text style={styles.backText}>← Tables</Text>
         </Pressable>
-        <Text style={styles.headerTitle}>
+        <Heading level={1} style={styles.headerTitle}>
           {room ? `Room ${formatRoomCodeDisplay(room.roomCode)}` : 'Waiting Room'}
-        </Text>
+        </Heading>
         <View style={{ width: 64 }} />
       </View>
 
+      <View role="main" style={{ flex: 1 }}>
       <ScrollView
         bounces={false}
         overScrollMode="never"
@@ -308,7 +312,7 @@ export default function OnlineRoomLobbyScreen() {
           ) : !room ? (
             <View style={styles.card}>
               <Text style={styles.kickerWarn}>TABLE UNAVAILABLE</Text>
-              <Text style={styles.title}>{derivedError || 'Room not found'}</Text>
+              <Heading level={2} style={styles.title}>{derivedError || 'Room not found'}</Heading>
               <ChessButton
                 title="Back to Play Online"
                 variant="primary"
@@ -325,9 +329,9 @@ export default function OnlineRoomLobbyScreen() {
                     <Text style={styles.kicker}>
                       {isHost ? 'HOST LOBBY · INVITE FRIENDS' : 'WAITING FOR HOST'}
                     </Text>
-                    <Text style={styles.title}>
+                    <Heading level={2} style={styles.title}>
                       {room.rules.playerCount}-Player {partnerLabel}
-                    </Text>
+                    </Heading>
                   </View>
                   <View style={styles.codePill}>
                     <Text style={styles.codePillText}>
@@ -365,6 +369,11 @@ export default function OnlineRoomLobbyScreen() {
                         onPress={handleShareInvite}
                       />
                     </View>
+                    {copiedLabel ? (
+                      <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={styles.rotateText}>
+                        {copiedLabel}
+                      </Text>
+                    ) : null}
                     <Pressable onPress={handleRotate} style={styles.rotateBtn}>
                       <Text style={styles.rotateText}>
                         Reset link (old invite link will stop working)
@@ -443,7 +452,7 @@ export default function OnlineRoomLobbyScreen() {
                 </View>
 
                 {error && (
-                  <View style={styles.errorBox}>
+                  <View style={styles.errorBox} accessibilityRole="alert" aria-live="assertive">
                     <Text style={styles.errorText}>{error}</Text>
                   </View>
                 )}
@@ -482,6 +491,7 @@ export default function OnlineRoomLobbyScreen() {
           )}
         </View>
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }

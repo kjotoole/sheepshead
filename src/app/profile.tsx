@@ -3,7 +3,6 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,7 +13,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
+import { AppModal } from '../components/ui/AppModal';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import { getTierForRating } from '../engine/bots';
 import { describeActiveMatch } from '../engine/matchSession';
 import {
@@ -29,6 +30,7 @@ import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
 import { preloadCardSounds } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
 
 function formatSignedScore(score: number): string {
   return score > 0 ? `+${score}` : `${score}`;
@@ -44,6 +46,7 @@ function formatRelativeTime(timestamp: number | null): string {
 }
 
 export default function ProfileScreen() {
+  usePageTitle('Profile | The Sheepshead Fold');
   const { width } = useWindowDimensions();
   const isWide = width >= 760;
   const isMobile = width < 520;
@@ -219,7 +222,7 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Header */}
-      <View style={styles.header}>
+      <View role="banner" style={styles.header}>
         <Pressable
           onPress={() => {
             triggerLightHaptic();
@@ -235,9 +238,9 @@ export default function ProfileScreen() {
         >
           <Text style={styles.backText}>← Back</Text>
         </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
           {isMobile ? 'Account' : 'Player Profile & Accounts'}
-        </Text>
+        </Heading>
         <ChessButton
           title={activeMatch ? 'Resume →' : 'Play Bots →'}
           variant="primary"
@@ -254,6 +257,7 @@ export default function ProfileScreen() {
         />
       </View>
 
+      <View role="main" style={{ flex: 1 }}>
       <ScrollView
         bounces={false}
         overScrollMode="never"
@@ -293,7 +297,7 @@ export default function ProfileScreen() {
           ) : null}
 
           {statusNotice ? (
-            <View style={styles.noticeBanner}>
+            <View style={styles.noticeBanner} role="status" aria-live="polite" accessibilityLiveRegion="polite">
               <Text style={styles.noticeText}>{statusNotice}</Text>
               <Pressable onPress={() => setStatusNotice(null)} style={styles.dismissBtn}>
                 <Text style={styles.dismissBtnText}>OK</Text>
@@ -361,6 +365,8 @@ export default function ProfileScreen() {
                   onChangeText={handleNameChange}
                   onBlur={handleNameBlur}
                   maxLength={16}
+                  autoComplete="nickname"
+                  enterKeyHint="done"
                   style={styles.nameInput}
                   placeholder="Your display name"
                   placeholderTextColor={THEME.textMuted}
@@ -423,7 +429,7 @@ export default function ProfileScreen() {
               {isGuest ? (
                 <View style={styles.card}>
                   <Text style={styles.cardKicker}>SAVE & REMEMBER PROGRESS</Text>
-                  <Text style={styles.cardTitle}>Sign in with Google</Text>
+                  <Heading level={2} style={styles.cardTitle}>Sign in with Google</Heading>
                   <Text style={styles.cardSub}>
                     Sign in with Google to save your rating, bot memory, career stats, deck
                     preferences, and paused games across all your devices.
@@ -482,7 +488,7 @@ export default function ProfileScreen() {
                 /* Signed-In Linked Accounts Card */
                 <View style={styles.card}>
                   <Text style={styles.cardKicker}>CONNECTED ACCOUNTS</Text>
-                  <Text style={styles.cardTitle}>Identity &amp; Linking</Text>
+                  <Heading level={2} style={styles.cardTitle}>Identity &amp; Linking</Heading>
 
                   {/* Google Primary Account */}
                   <View style={styles.providerRow}>
@@ -580,7 +586,7 @@ export default function ProfileScreen() {
                 <View style={styles.cardHeaderRow}>
                   <View>
                     <Text style={styles.cardKicker}>SYNC &amp; PRIVACY</Text>
-                    <Text style={styles.cardTitle}>Sync &amp; Security</Text>
+                    <Heading level={2} style={styles.cardTitle}>Sync &amp; Security</Heading>
                   </View>
                   {isAuthenticated && authConfig.isBackendConfigured ? (
                     <Pressable
@@ -780,7 +786,7 @@ export default function ProfileScreen() {
             <View style={[styles.col, isWide && styles.colFlex]}>
               <View style={styles.card}>
                 <Text style={styles.cardKicker}>LIFETIME RECORD</Text>
-                <Text style={styles.cardTitle}>Career Stats</Text>
+                <Heading level={2} style={styles.cardTitle}>Career Stats</Heading>
                 <Text style={styles.cardSub}>
                   Tracked in Solo vs. Bots matches (Auto-Play excluded) and saved with your active
                   profile.
@@ -850,10 +856,12 @@ export default function ProfileScreen() {
           </View>
         </View>
       </ScrollView>
+      </View>
 
       {/* Guest Progress Import Modal */}
-      <Modal
+      <AppModal
         visible={pendingGuestImport !== null}
+        title="Import Your Guest Progress?"
         transparent
         animationType="fade"
         onRequestClose={() => resolveGuestImport(false)}
@@ -861,7 +869,7 @@ export default function ProfileScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.cardKicker}>WELCOME, {pendingGuestImport?.targetProfileName.toUpperCase()}</Text>
-            <Text style={styles.modalTitle}>Import Your Guest Progress?</Text>
+            <Heading level={1} style={styles.modalTitle}>Import Your Guest Progress?</Heading>
             <Text style={styles.modalBody}>
               {pendingGuestImport && pendingGuestImport.targetHandsPlayed > 0
                 ? 'We found existing progress played as Guest on this device. Importing will add those guest hands to your profile and copy your guest rating and lessons.'
@@ -907,7 +915,7 @@ export default function ProfileScreen() {
             </View>
           </View>
         </View>
-      </Modal>
+      </AppModal>
     </SafeAreaView>
   );
 }
@@ -1153,7 +1161,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 7,
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
   },
   inlineResumeText: {
     color: '#FFFFFF',

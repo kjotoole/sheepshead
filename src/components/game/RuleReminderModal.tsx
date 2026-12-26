@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +9,9 @@ import {
 import { RuleReminderContent } from '../../engine/ruleReminders';
 import { DeckColorMode } from '../../engine/types';
 import { THEME } from '../../theme/colors';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
 
 interface RuleReminderModalProps {
@@ -37,8 +38,9 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
   }
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
+      title={reminder.title}
       transparent
       animationType="fade"
       onRequestClose={() => onDismiss(false)}
@@ -54,11 +56,13 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>{reminder.kicker}</Text>
-            <SuitText
-              text={reminder.title}
-              colorMode={colorMode}
-              style={styles.title}
-            />
+            <Heading level={1} style={styles.title}>
+              <SuitText
+                text={reminder.title}
+                colorMode={colorMode}
+                style={styles.title}
+              />
+            </Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -104,6 +108,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
               hitSlop={4}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: dontShowAgain }}
+              aria-checked={dontShowAgain}
               accessibilityLabel="Don't show this reminder again"
               style={({ pressed }) => [
                 styles.checkboxRow,
@@ -139,7 +144,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
           </View>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 
@@ -260,7 +265,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   checkboxBoxChecked: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreen,
   },
   checkboxMark: {

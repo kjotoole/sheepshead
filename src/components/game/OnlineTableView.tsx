@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   AppState,
   LayoutChangeEvent,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -61,8 +60,11 @@ import {
 } from '../../utils/onlineApi';
 import { copyTextToClipboard } from '../../utils/shareInvite';
 import { playSound } from '../../utils/sounds';
+import { isImeComposingEvent } from '../../utils/webA11y';
 import { DECK_STYLES } from '../cards/deckStyles';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
 import type { RectLayout } from './BotBanterBubble';
 import { HandResultModal } from './HandResultModal';
@@ -1019,6 +1021,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposingEvent(e)) return;
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.key !== 'Escape') return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -1309,7 +1312,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       edges={['top', 'bottom']}
     >
       {/* Top Bar — mirrors Play vs. Bots */}
-      <View testID="play-top-bar" style={[styles.topBar, isMobile && styles.topBarMobile]}>
+      <View testID="play-top-bar" role="banner" style={[styles.topBar, isMobile && styles.topBarMobile]}>
         <View style={[styles.topLeft, isMobile && styles.topLeftMobile]}>
           <Pressable
             onPress={handleOpenLeaveModal}
@@ -1377,6 +1380,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             accessibilityRole="switch"
             accessibilityLabel="Card sound effects"
             accessibilityState={{ checked: settings.soundEnabled }}
+            aria-checked={settings.soundEnabled}
           >
             <Text style={styles.topBtnText}>{settings.soundEnabled ? '🔊' : '🔇'}</Text>
           </Pressable>
@@ -1508,12 +1512,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       {/* Full Tournament Felt Arena — matches Play vs. Bots */}
       <View
         testID="play-arena"
+        role="main"
         style={[
           styles.arena,
           isShort && styles.arenaShort,
           isMobile && styles.arenaMobile,
         ]}
       >
+        <Heading level={1} visuallyHidden>Online Sheepshead Table</Heading>
         {/* Opponents Row */}
         <View style={[styles.opponentsRow, isMobile && styles.opponentsRowMobile]}>
           {opponentSeats.map((seat) => {
@@ -1734,19 +1740,19 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         </View>
 
         {errorBanner && (
-          <View style={styles.errorToast}>
+          <View style={styles.errorToast} accessibilityRole="alert" aria-live="assertive">
             <Text style={styles.errorToastText}>{errorBanner}</Text>
           </View>
         )}
 
         {!errorBanner && !infoNotice && activeTableNotice && (
-          <View style={styles.infoToast}>
+          <View style={styles.infoToast} role="status" aria-live="polite" accessibilityLiveRegion="polite">
             <Text style={styles.infoToastText}>{activeTableNotice.message}</Text>
           </View>
         )}
 
         {!errorBanner && infoNotice && (
-          <View style={styles.infoToast}>
+          <View style={styles.infoToast} role="status" aria-live="polite" accessibilityLiveRegion="polite">
             <Text style={styles.infoToastText}>{infoNotice}</Text>
           </View>
         )}
@@ -1949,8 +1955,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       />
 
       {/* Leave Confirmation Modal */}
-      <Modal
+      <AppModal
         visible={leaveConfirmVisible}
+        title="Leave Online Table?"
         transparent
         animationType="fade"
         onRequestClose={() => setLeaveConfirmVisible(false)}
@@ -1963,7 +1970,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             accessibilityLabel="Dismiss and return to table"
           />
           <View testID="leave-online-modal" style={styles.confirmSheet}>
-            <Text style={styles.resultTitle}>Leave Online Table?</Text>
+            <Heading level={1} style={styles.resultTitle}>Leave Online Table?</Heading>
             <Text style={styles.confirmBody}>
               A bot substitute will seamlessly take your seat so the other players can finish the game.
             </Text>
@@ -1987,7 +1994,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             </View>
           </View>
         </View>
-      </Modal>
+      </AppModal>
 
       <LastTrickModal
         visible={lastTrickVisible}

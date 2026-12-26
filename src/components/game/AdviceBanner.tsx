@@ -361,9 +361,9 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   applyBtn: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderBottomWidth: 2,
-    borderBottomColor: THEME.chessGreenDark,
+    borderBottomColor: '#2C4F24',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,
@@ -375,9 +375,9 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   hintBtn: {
-    backgroundColor: THEME.coachTeal,
+    backgroundColor: '#127A75',
     borderBottomWidth: 2,
-    borderBottomColor: '#127A75',
+    borderBottomColor: '#0B5551',
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,

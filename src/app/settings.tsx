@@ -16,6 +16,7 @@ import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import { TraitSlider } from '../components/ui/TraitSlider';
 import { VersionInfoCard } from '../components/ui/VersionInfoCard';
 import { PERSONALITY_PRESETS } from '../engine/ai';
@@ -47,6 +48,8 @@ import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
+import { createTabListKeyDownHandler } from '../utils/webA11y';
 
 type TabId = 'cpu' | 'decks' | 'rules';
 
@@ -58,6 +61,7 @@ const PREVIEW_CARDS = [
 ];
 
 export default function SettingsScreen() {
+  usePageTitle('Settings | The Sheepshead Fold');
   const params = useLocalSearchParams<{ tab?: string; from?: string }>();
   const { width } = useWindowDimensions();
   const isMobile = width < 520;
@@ -129,7 +133,7 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Header */}
-      <View style={styles.header}>
+      <View role="banner" style={styles.header}>
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
@@ -138,9 +142,9 @@ export default function SettingsScreen() {
         >
           <Text style={styles.backText}>← Back</Text>
         </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
           {isMobile ? 'Settings' : 'Bots, Profile & Rules'}
-        </Text>
+        </Heading>
         <ChessButton
           title={params.from === 'play' || activeMatch ? 'Resume →' : 'Play →'}
           onPress={() => {
@@ -162,7 +166,17 @@ export default function SettingsScreen() {
       </View>
 
       {/* Tabs */}
-      <View style={styles.tabRow} accessibilityRole="tablist">
+      <View
+        style={styles.tabRow}
+        accessibilityRole="tablist"
+        {...({
+          onKeyDown: createTabListKeyDownHandler(
+            ['cpu', 'decks', 'rules'] as const,
+            activeTab,
+            setActiveTab,
+          ),
+        } as Record<string, unknown>)}
+      >
         {(
           [
             { id: 'cpu', label: isMobile ? '🤖 Bots' : '🤖 Bots & Profile' },
@@ -178,6 +192,7 @@ export default function SettingsScreen() {
             }}
             accessibilityRole="tab"
             accessibilityState={{ selected: activeTab === t.id }}
+            aria-selected={activeTab === t.id}
             style={[styles.tabBtn, activeTab === t.id && styles.tabBtnActive]}
           >
             <Text style={[styles.tabText, activeTab === t.id && styles.tabTextActive]}>
@@ -187,6 +202,7 @@ export default function SettingsScreen() {
         ))}
       </View>
 
+      <View role="main" style={{ flex: 1 }}>
       <ScrollView
         bounces={false}
         overScrollMode="never"
@@ -207,7 +223,7 @@ export default function SettingsScreen() {
                   />
                   <View style={{ flex: 1, gap: 6 }}>
                     <View style={styles.profileTitleRow}>
-                      <Text style={styles.cardTitle}>Your Heritage Rank</Text>
+                      <Heading level={2} style={styles.cardTitle}>Your Heritage Rank</Heading>
                       <View style={styles.ratingBadge}>
                         <Text style={styles.ratingBadgeText}>
                           {humanTier.label} · {settings.humanRating}
@@ -227,6 +243,9 @@ export default function SettingsScreen() {
                         updatePlayerName(0, txt);
                         updateProfileDisplayName(txt);
                       }}
+                      autoComplete="nickname"
+                      enterKeyHint="done"
+                      accessibilityLabel="Your display name"
                       style={styles.nameInput}
                       maxLength={16}
                       placeholder="Your Name"
@@ -311,7 +330,7 @@ export default function SettingsScreen() {
 
               {/* Active Bot Table Lineup */}
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Active Table Lineup</Text>
+                <Heading level={2} style={styles.cardTitle}>Active Table Lineup</Heading>
                 <Text style={styles.cardSub}>
                   Tap a seat below, then recruit any bot from Backyard cookouts up to the local Supper Club.
                 </Text>
@@ -352,9 +371,9 @@ export default function SettingsScreen() {
               {/* Tiered Heritage Bot Roster */}
               <View style={styles.card}>
                 <View style={styles.rosterHeader}>
-                  <Text style={styles.cardTitle}>
+                  <Heading level={2} style={styles.cardTitle}>
                     Bot Roster · Assigning Seat {activeSeat + 1}
-                  </Text>
+                  </Heading>
                 </View>
 
                 <View style={styles.tierRow}>
@@ -372,7 +391,9 @@ export default function SettingsScreen() {
                         <Text style={[styles.tierTitle, active && styles.tierTitleActive]}>
                           {tier.label}
                         </Text>
-                        <Text style={styles.tierRange}>{tier.ratingRange}</Text>
+                        <Text style={[styles.tierRange, active && styles.tierRangeActive]}>
+                          {tier.ratingRange}
+                        </Text>
                       </Pressable>
                     );
                   })}
@@ -456,7 +477,7 @@ export default function SettingsScreen() {
               {/* Your Table Reputation (Adaptive Bot Memory) */}
               <View style={styles.card}>
                 <View style={styles.botTitleRow}>
-                  <Text style={styles.cardTitle}>Your Table Reputation</Text>
+                  <Heading level={2} style={styles.cardTitle}>Your Table Reputation</Heading>
                   <View style={styles.adaptivePill}>
                     <Text style={styles.adaptivePillText}>
                       {settings.playerMemory.handsObserved} HANDS
@@ -499,7 +520,7 @@ export default function SettingsScreen() {
 
               {/* Quick-Set All Difficulty & Expandable Fine-Tuning */}
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Quick-Set Table Strength</Text>
+                <Heading level={2} style={styles.cardTitle}>Quick-Set Table Strength</Heading>
                 <Text style={styles.cardSub}>
                   Override every seated bot’s skill level at once, or fine-tune Seat {activeSeat + 1} sliders.
                 </Text>
@@ -547,6 +568,9 @@ export default function SettingsScreen() {
                           id={`cpu-name-${activeCpu.seat}`}
                           value={activeCpu.name}
                           onChangeText={(txt) => updatePlayerName(activeCpu.seat, txt)}
+                          autoComplete="off"
+                          enterKeyHint="done"
+                          accessibilityLabel={`Seat ${activeCpu.seat + 1} bot name`}
                           style={styles.nameInput}
                           maxLength={16}
                           placeholder="Bot Name"
@@ -659,7 +683,7 @@ export default function SettingsScreen() {
           {activeTab === 'decks' && (
             <View style={styles.sectionStack}>
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Suit Colors</Text>
+                <Heading level={2} style={styles.cardTitle}>Suit Colors</Heading>
                 <Text style={styles.cardSub}>
                   {settings.deckColorMode === '4-color'
                     ? '4-Color (Default): Spades (Black), Clubs (Green), Hearts (Red), Diamonds (Blue) — prevents Diamond vs. Heart misreads.'
@@ -758,7 +782,7 @@ export default function SettingsScreen() {
           {activeTab === 'rules' && (
             <View style={styles.sectionStack}>
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Coach Assist Mode</Text>
+                <Heading level={2} style={styles.cardTitle}>Coach Assist Mode</Heading>
                 <Text style={styles.cardSub}>
                   Choose how Coach feedback behaves during a live hand. Post-hand Game Review is always available.
                 </Text>
@@ -816,7 +840,7 @@ export default function SettingsScreen() {
 
               <View style={styles.card}>
                 <View style={styles.reminderHeaderRow}>
-                  <Text style={styles.cardTitle}>Rule Clarification Reminders</Text>
+                  <Heading level={2} style={styles.cardTitle}>Rule Clarification Reminders</Heading>
                   {settings.disabledRuleReminders.length > 0 && (
                     <Pressable
                       onPress={() => {
@@ -851,7 +875,7 @@ export default function SettingsScreen() {
               </View>
 
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Player Count & Variant</Text>
+                <Heading level={2} style={styles.cardTitle}>Player Count & Variant</Heading>
                 {activeSummary && (
                   <View style={styles.activeMatchNotice}>
                     <Text style={styles.activeMatchNoticeTitle}>
@@ -968,7 +992,7 @@ export default function SettingsScreen() {
               </View>
 
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Stakes & Scoring Rules</Text>
+                <Heading level={2} style={styles.cardTitle}>Stakes & Scoring Rules</Heading>
 
                 <ToggleRow
                   label="Allow Cracking & Recracking"
@@ -1009,7 +1033,7 @@ export default function SettingsScreen() {
               </View>
 
               <View style={styles.card}>
-                <Text style={styles.cardTitle}>Sound & Table Pace</Text>
+                <Heading level={2} style={styles.cardTitle}>Sound & Table Pace</Heading>
 
                 <ToggleRow
                   label="Card Sound Effects"
@@ -1126,6 +1150,7 @@ export default function SettingsScreen() {
           <VersionInfoCard />
         </View>
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -1146,6 +1171,7 @@ function ToggleRow({
       onPress={() => onValueChange(!value)}
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
+      aria-checked={value}
       accessibilityLabel={`${label}. ${sub}`}
       style={({ pressed }) => [styles.toggleRow, pressed && { opacity: 0.85 }]}
     >
@@ -1153,20 +1179,38 @@ function ToggleRow({
         <Text style={styles.toggleLabel}>{label}</Text>
         <Text style={styles.toggleSub}>{sub}</Text>
       </View>
-      <View
-        pointerEvents="none"
-        accessible={false}
-        importantForAccessibility="no-hide-descendants"
-      >
-        <Switch
-          value={value}
-          onValueChange={onValueChange}
+      {Platform.OS === 'web' ? (
+        <View
+          aria-hidden
+          pointerEvents="none"
+          style={[
+            styles.webSwitchTrack,
+            value ? styles.webSwitchTrackOn : styles.webSwitchTrackOff,
+          ]}
+        >
+          <View
+            style={[
+              styles.webSwitchThumb,
+              value ? styles.webSwitchThumbOn : styles.webSwitchThumbOff,
+            ]}
+          />
+        </View>
+      ) : (
+        <View
+          pointerEvents="none"
           accessible={false}
-          focusable={false}
-          trackColor={{ false: '#4B4845', true: THEME.chessGreenDark }}
-          thumbColor={value ? THEME.chessGreenLight : '#C8C6C3'}
-        />
-      </View>
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Switch
+            value={value}
+            onValueChange={onValueChange}
+            accessible={false}
+            focusable={false}
+            trackColor={{ false: '#4B4845', true: THEME.chessGreenDark }}
+            thumbColor={value ? THEME.chessGreenLight : '#C8C6C3'}
+          />
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -1441,6 +1485,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 1,
   },
+  tierRangeActive: {
+    color: '#E8F5E3',
+  },
   botList: {
     gap: 9,
   },
@@ -1542,7 +1589,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   assignBadgeActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
   },
   assignBadgeText: {
     color: THEME.textSecondary,
@@ -1597,7 +1644,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   pillBtnActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreen,
   },
   pillBtnText: {
@@ -1630,7 +1677,7 @@ const styles = StyleSheet.create({
   },
   nameInput: {
     color: THEME.textPrimary,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
@@ -1676,7 +1723,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.bgInset,
   },
   radioBadgeActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
   },
   radioText: {
     color: THEME.textSecondary,
@@ -1694,10 +1741,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    minHeight: 48,
     paddingVertical: 11,
     borderTopWidth: 1,
     borderTopColor: THEME.borderSubtle,
     marginTop: 6,
+  },
+  webSwitchTrack: {
+    width: 40,
+    height: 22,
+    borderRadius: 11,
+    padding: 2,
+    justifyContent: 'center',
+  },
+  webSwitchTrackOn: {
+    backgroundColor: THEME.chessGreenDark,
+    borderWidth: 1,
+    borderColor: THEME.chessGreen,
+  },
+  webSwitchTrackOff: {
+    backgroundColor: '#4B4845',
+    borderWidth: 1,
+    borderColor: '#6E6B67',
+  },
+  webSwitchThumb: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+  },
+  webSwitchThumbOn: {
+    backgroundColor: THEME.chessGreenLight,
+    alignSelf: 'flex-end',
+  },
+  webSwitchThumbOff: {
+    backgroundColor: '#E6E4E0',
+    alignSelf: 'flex-start',
   },
   toggleLabel: {
     color: THEME.textPrimary,

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,7 +10,9 @@ import { pluralize } from '../../engine/grammar';
 import { ActiveMatchMode, ActiveMatchSummary } from '../../engine/matchSession';
 import { THEME } from '../../theme/colors';
 import { triggerLightHaptic } from '../../utils/haptics';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 
 interface LeaveMatchModalProps {
   visible: boolean;
@@ -50,8 +51,15 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
   };
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
+      title={
+        confirmingAbandon
+          ? isBetweenHands
+            ? 'End This Match?'
+            : 'Abandon This Match?'
+          : 'Leave the Table?'
+      }
       transparent
       animationType="fade"
       onRequestClose={handleRequestClose}
@@ -92,13 +100,13 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
                   ? 'BETWEEN HANDS · SCORES SAVED'
                   : 'MATCH IN PROGRESS'}
             </Text>
-            <Text style={styles.title}>
+            <Heading level={1} style={styles.title}>
               {confirmingAbandon
                 ? isBetweenHands
                   ? 'End This Match?'
                   : 'Abandon This Match?'
                 : 'Leave the Table?'}
-            </Text>
+            </Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -224,7 +232,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import {
   formatRoomCodeDisplay,
   isValidInviteToken,
@@ -23,8 +24,10 @@ import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
 import { joinOnlineRoom, previewOnlineRoom } from '../utils/onlineApi';
 import { preloadCardSounds } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
 
 export default function JoinRoomScreen() {
+  usePageTitle('Join Table | The Sheepshead Fold');
   const params = useLocalSearchParams<{ code?: string; t?: string }>();
   const roomCode = normalizeRoomCode(typeof params.code === 'string' ? params.code : '');
   const inviteToken = typeof params.t === 'string' ? params.t.trim() : '';
@@ -137,7 +140,7 @@ export default function JoinRoomScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <View style={styles.header}>
+      <View role="banner" style={styles.header}>
         <Pressable
           onPress={() => router.replace('/multiplayer')}
           style={styles.backBtn}
@@ -146,10 +149,11 @@ export default function JoinRoomScreen() {
         >
           <Text style={styles.backText}>← Tables</Text>
         </Pressable>
-        <Text style={styles.headerTitle}>Table Invite</Text>
+        <Heading level={1} style={styles.headerTitle}>Table Invite</Heading>
         <View style={{ width: 64 }} />
       </View>
 
+      <View role="main" style={{ flex: 1 }}>
       <ScrollView
         bounces={false}
         overScrollMode="never"
@@ -164,8 +168,8 @@ export default function JoinRoomScreen() {
           ) : error && !preview ? (
             <View style={styles.card}>
               <Text style={styles.kickerWarn}>INVITE UNAVAILABLE</Text>
-              <Text style={styles.title}>Couldn’t open this table</Text>
-              <Text style={styles.sub}>{error}</Text>
+              <Heading level={2} style={styles.title}>Couldn’t open this table</Heading>
+              <Text accessibilityRole="alert" aria-live="assertive" style={styles.sub}>{error}</Text>
               <View style={styles.actionsRow}>
                 <ChessButton
                   title="Go to Lobby"
@@ -184,7 +188,7 @@ export default function JoinRoomScreen() {
           ) : preview ? (
             <View style={styles.card}>
               <Text style={styles.kicker}>PRIVATE TABLE INVITE</Text>
-              <Text style={styles.title}>{preview.hostName} invited you to play</Text>
+              <Heading level={2} style={styles.title}>{preview.hostName} invited you to play</Heading>
               <Text style={styles.roomBadge}>ROOM {formatRoomCodeDisplay(preview.roomCode)}</Text>
               <Text style={styles.ruleText}>{ruleLine}</Text>
 
@@ -229,7 +233,7 @@ export default function JoinRoomScreen() {
               </View>
 
               {error && (
-                <View style={styles.errorBox}>
+                <View style={styles.errorBox} accessibilityRole="alert" aria-live="assertive">
                   <Text style={styles.errorText}>{error}</Text>
                 </View>
               )}
@@ -276,6 +280,7 @@ export default function JoinRoomScreen() {
           ) : null}
         </View>
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }

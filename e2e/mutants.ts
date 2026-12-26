@@ -63,6 +63,16 @@ export const E2E_MUTANTS: E2EMutantSpec[] = [
     description: 'Forces /api/health to return HTTP 500',
     targetSpecs: ['e2e/lobby-and-navigation.spec.ts'],
   },
+  {
+    id: 'missing-main-landmark',
+    description: 'Removes main landmark semantics from the page',
+    targetSpecs: ['e2e/web-best-practices.spec.ts'],
+  },
+  {
+    id: 'modal-missing-inert',
+    description: 'Forces #root.inert to stay false while a modal dialog is open',
+    targetSpecs: ['e2e/web-best-practices.spec.ts'],
+  },
 ];
 
 export const VALID_E2E_MUTANT_IDS = new Set(E2E_MUTANTS.map((m) => m.id));
@@ -205,6 +215,37 @@ export async function applyE2EMutant(page: Page, mutantId?: string): Promise<voi
         },
         true,
       );
+      return;
+    }
+
+    if (activeMutant === 'missing-main-landmark') {
+      const stripMain = () => {
+        for (const el of Array.from(document.querySelectorAll('main, [role="main"]'))) {
+          el.removeAttribute('role');
+          if (el.tagName.toLowerCase() === 'main') {
+            const replacement = document.createElement('div');
+            replacement.className = el.className;
+            while (el.firstChild) replacement.appendChild(el.firstChild);
+            el.replaceWith(replacement);
+          }
+        }
+      };
+      const obs = new MutationObserver(stripMain);
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+      setInterval(stripMain, 100);
+      return;
+    }
+
+    if (activeMutant === 'modal-missing-inert') {
+      const keepRootInteractive = () => {
+        const root = document.getElementById('root') as (HTMLElement & { inert?: boolean }) | null;
+        if (root && root.inert) {
+          root.inert = false;
+        }
+      };
+      const obs = new MutationObserver(keepRootInteractive);
+      obs.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['inert'] });
+      setInterval(keepRootInteractive, 50);
     }
   }, id);
 }

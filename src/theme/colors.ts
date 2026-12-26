@@ -39,7 +39,7 @@ export const THEME = {
   // Typography
   textPrimary: '#FFFFFF',
   textSecondary: '#C8C6C3',
-  textMuted: '#8B8987',
+  textMuted: '#B3B1AD',
 };
 
 export const MOVE_CLASS_STYLE: Record<
@@ -49,20 +49,20 @@ export const MOVE_CLASS_STYLE: Record<
   best: {
     symbol: '★',
     label: 'Best',
-    bg: '#81B64C',
+    bg: '#45753C',
     text: '#FFFFFF',
   },
   good: {
     symbol: '✓',
     label: 'Good',
-    bg: '#96BC4B',
+    bg: '#507D38',
     text: '#FFFFFF',
   },
   mistake: {
     symbol: '?',
     label: 'Mistake',
     bg: '#E58F2A',
-    text: '#FFFFFF',
+    text: '#1F1E1C',
   },
   blunder: {
     symbol: '??',

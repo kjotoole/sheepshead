@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChessButton } from '../../components/ui/ChessButton';
+import { Heading } from '../../components/ui/Heading';
 import {
   buildNativeOAuthCallbackUrl,
   getSafeReturnRoute,
@@ -11,10 +12,12 @@ import {
 } from '../../engine/profiles';
 import { useAuth } from '../../state/AuthContext';
 import { THEME } from '../../theme/colors';
+import { usePageTitle } from '../../utils/usePageTitle';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function OAuthCallbackScreen() {
+  usePageTitle('Sign In | The Sheepshead Fold');
   const params = useLocalSearchParams<{
     code?: string;
     state?: string;
@@ -78,20 +81,20 @@ export default function OAuthCallbackScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <View style={styles.card}>
+      <View role="main" style={styles.card}>
         {phase === 'verifying' ? (
           <>
             <ActivityIndicator size="large" color={THEME.chessGreenLight} />
-            <Text style={styles.title}>Verifying Google Sign-In…</Text>
-            <Text style={styles.body}>
+            <Heading level={1} style={styles.title}>Verifying Google Sign-In…</Heading>
+            <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={styles.body}>
               Confirming your Google sign-in and loading your saved profile.
             </Text>
           </>
         ) : phase === 'returning' ? (
           <>
             <ActivityIndicator size="large" color={THEME.chessGreenLight} />
-            <Text style={styles.title}>Returning to The Sheepshead Fold…</Text>
-            <Text style={styles.body}>
+            <Heading level={1} style={styles.title}>Returning to The Sheepshead Fold…</Heading>
+            <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={styles.body}>
               Taking you back to the app. If it does not open automatically, tap below.
             </Text>
             {nativeRedirectUrl ? (
@@ -112,8 +115,8 @@ export default function OAuthCallbackScreen() {
         ) : (
           <>
             <Text style={styles.kicker}>SIGN-IN NOT COMPLETED</Text>
-            <Text style={styles.title}>Could Not Sign In</Text>
-            <Text style={styles.body}>{errorMessage}</Text>
+            <Heading level={1} style={styles.title}>Could Not Sign In</Heading>
+            <Text accessibilityRole="alert" aria-live="assertive" style={styles.body}>{errorMessage}</Text>
             <View style={styles.actions}>
               <ChessButton
                 title="Back to Account"

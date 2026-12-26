@@ -1,10 +1,12 @@
 import React from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getCard, getSuitColors, TRUMP_RANKING } from '../../engine/cards';
 import { DeckColorMode, DeckStyleId } from '../../engine/types';
 import { THEME } from '../../theme/colors';
 import { SvgCard } from '../cards/SvgCard';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 
 interface QuickRulesModalProps {
   visible: boolean;
@@ -24,7 +26,13 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
   if (!visible) return null;
   const suitColors = getSuitColors(colorMode);
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <AppModal
+      visible={visible}
+      title="Sheepshead Quick Reference"
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -34,7 +42,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
         />
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <Text style={styles.title}>Sheepshead Quick Reference</Text>
+            <Heading level={1} style={styles.title}>Sheepshead Quick Reference</Heading>
             <ChessButton title="Done" onPress={onClose} size="sm" variant="primary" />
           </View>
           <ScrollView
@@ -120,7 +128,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

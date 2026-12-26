@@ -53,6 +53,8 @@ export function AppLogo({
       width={size}
       height={size}
       viewBox="0 0 120 120"
+      role="img"
+      focusable={false}
       accessibilityLabel="The Sheepshead Fold logo"
     >
       <Defs>

@@ -65,6 +65,16 @@ const MUTANTS = [
     description: 'Forces /api/health to return HTTP 500',
     specs: ['e2e/lobby-and-navigation.spec.ts'],
   },
+  {
+    id: 'missing-main-landmark',
+    description: 'Removes main landmark semantics from the page',
+    specs: ['e2e/web-best-practices.spec.ts'],
+  },
+  {
+    id: 'modal-missing-inert',
+    description: 'Forces #root.inert to stay false while a modal dialog is open',
+    specs: ['e2e/web-best-practices.spec.ts'],
+  },
 ];
 
 function runCommand(cmd, args, options = {}) {

@@ -1,7 +1,12 @@
 {
+  "id": "/",
   "name": "The Sheepshead Fold",
   "short_name": "Sheepshead",
   "description": "Authentic Wisconsin Sheepshead trick-taking card game with online multiplayer, adaptive bots, and Coach Review.",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["games"],
+  "scope": "/",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
@@ -17,7 +22,13 @@
       "src": "/icon.png",
       "sizes": "1024x1024",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

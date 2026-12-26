@@ -764,7 +764,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   trickPillActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreenLight,
   },
   trickPillDot: {

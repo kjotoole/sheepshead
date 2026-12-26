@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,7 +12,9 @@ import { BuryGoAloneWarning } from '../../engine/rules';
 import { Card, DeckColorMode, DeckStyleId } from '../../engine/types';
 import { THEME } from '../../theme/colors';
 import { SvgCard } from '../cards/SvgCard';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
 
 interface SoloBuryConfirmModalProps {
@@ -90,7 +91,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   }
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+    <AppModal visible={visible} title={title} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -102,7 +103,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>GOING IT ALONE · 1 VS. 4 (4x STAKES)</Text>
-            <Text style={styles.title}>{title}</Text>
+            <Heading level={1} style={styles.title}>{title}</Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -158,6 +159,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
               hitSlop={4}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: dontShowAgain }}
+              aria-checked={dontShowAgain}
               accessibilityLabel="Don't show this confirmation again"
               style={({ pressed }) => [
                 styles.checkboxRow,
@@ -199,7 +201,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 
@@ -333,7 +335,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   checkboxBoxChecked: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreen,
   },
   checkboxMark: {

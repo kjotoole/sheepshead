@@ -1,10 +1,12 @@
 import React from 'react';
-import { Linking, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { PLAY_STORE_MARKET_URL } from '../../engine/apiVersion';
 import { useAppCompatibility } from '../../state/AppCompatibilityContext';
 import { THEME } from '../../theme/colors';
 import { triggerLightHaptic } from '../../utils/haptics';
+import { AppModal } from './AppModal';
 import { ChessButton } from './ChessButton';
+import { Heading } from './Heading';
 
 export const UpdatePromptModal = React.memo(function UpdatePromptModal() {
   const {
@@ -36,12 +38,18 @@ export const UpdatePromptModal = React.memo(function UpdatePromptModal() {
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={dismissRequiredForOffline}>
+    <AppModal
+      visible
+      title="Newer version available"
+      transparent
+      animationType="fade"
+      onRequestClose={dismissRequiredForOffline}
+    >
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>ONLINE UPDATE REQUIRED</Text>
-            <Text style={styles.title}>Newer version available</Text>
+            <Heading level={1} style={styles.title}>Newer version available</Heading>
           </View>
           <View style={styles.body}>
             <Text style={styles.text}>
@@ -72,7 +80,7 @@ export const UpdatePromptModal = React.memo(function UpdatePromptModal() {
           </View>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

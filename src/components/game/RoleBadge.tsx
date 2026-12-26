@@ -22,7 +22,7 @@ export const RoleIcon = React.memo(function RoleIcon({
 
   if (role === 'picker') {
     return (
-      <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <Svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden accessible={false} focusable={false}>
         <Path
           d="M2 12L1.2 4.6L5.1 7.8L8 2.8L10.9 7.8L14.8 4.6L14 12H2Z"
           fill={fill}
@@ -34,7 +34,7 @@ export const RoleIcon = React.memo(function RoleIcon({
 
   if (role === 'partner') {
     return (
-      <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <Svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden accessible={false} focusable={false}>
         <Circle cx={5.5} cy={4.6} r={2.2} fill={fill} />
         <Circle cx={11} cy={5.4} r={1.8} fill={fill} />
         <Path
@@ -50,7 +50,7 @@ export const RoleIcon = React.memo(function RoleIcon({
   }
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+    <Svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden accessible={false} focusable={false}>
       <Path
         d="M5.4 5.5C5.4 3.9 6.6 2.8 8.2 2.8C9.8 2.8 10.9 3.8 10.9 5.2C10.9 6.4 10.1 7.1 9.1 7.7C8.4 8.2 8.1 8.7 8.1 9.7V10.1"
         stroke={fill}

@@ -14,6 +14,7 @@ import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { SvgCard } from '../components/cards/SvgCard';
 import { MoveBadge } from '../components/game/MoveBadge';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import { getCard, getSuitColors, TRUMP_RANKING } from '../engine/cards';
 import { CardId } from '../engine/types';
 import { useActiveMatch } from '../state/ActiveMatchContext';
@@ -21,6 +22,8 @@ import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
 import { playDealBurst, playSound } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
+import { createTabListKeyDownHandler } from '../utils/webA11y';
 
 interface TrainingLesson {
   id: string;
@@ -146,6 +149,7 @@ const LESSONS: readonly TrainingLesson[] = [
 ];
 
 export default function TrainingScreen() {
+  usePageTitle('Academy | The Sheepshead Fold');
   const { settings, markLessonCompleted } = useGameSettings();
   const { activeMatch } = useActiveMatch();
   const { width } = useWindowDimensions();
@@ -220,7 +224,7 @@ export default function TrainingScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Top Bar */}
-      <View style={styles.header}>
+      <View role="banner" style={styles.header}>
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
@@ -229,9 +233,9 @@ export default function TrainingScreen() {
         >
           <Text style={styles.backText}>← Lobby</Text>
         </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
           {isMobile ? 'Coach Academy' : 'Coach Training Academy'}
-        </Text>
+        </Heading>
         <ChessButton
           title={activeMatch ? 'Resume →' : 'Play →'}
           onPress={() =>
@@ -271,6 +275,20 @@ export default function TrainingScreen() {
         ]}
         contentContainerStyle={styles.stepperRow}
       >
+        <View
+          accessibilityRole="tablist"
+          style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}
+          {...({
+            onKeyDown: createTabListKeyDownHandler(
+              LESSONS.map((l) => l.id),
+              lesson.id,
+              (id) => {
+                const nextIdx = LESSONS.findIndex((l) => l.id === id);
+                if (nextIdx >= 0) selectLesson(nextIdx);
+              },
+            ),
+          } as Record<string, unknown>)}
+        >
         {LESSONS.map((item, idx) => {
           const active = idx === lessonIndex;
           const done = settings.completedLessons.includes(item.id);
@@ -280,6 +298,7 @@ export default function TrainingScreen() {
               onPress={() => selectLesson(idx)}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
+              aria-selected={active}
               style={[
                 styles.stepPill,
                 active && styles.stepPillActive,
@@ -298,8 +317,10 @@ export default function TrainingScreen() {
             </Pressable>
           );
         })}
+        </View>
       </ScrollView>
 
+      <View role="main" style={{ flex: 1 }}>
       <ScrollView
         bounces={false}
         overScrollMode="never"
@@ -326,7 +347,7 @@ export default function TrainingScreen() {
                 </View>
               )}
             </View>
-            <Text style={styles.title}>{lesson.title}</Text>
+            <Heading level={2} style={styles.title}>{lesson.title}</Heading>
             <Text style={styles.subtitle}>{lesson.subtitle}</Text>
 
             <View style={styles.bulletList}>
@@ -395,7 +416,7 @@ export default function TrainingScreen() {
           {/* Interactive Practice Drill on Tournament Felt */}
           <View style={styles.drillCard}>
             <Text style={styles.drillKicker}>INTERACTIVE PRACTICE</Text>
-            <Text style={styles.drillPrompt}>{lesson.prompt}</Text>
+            <Heading level={3} style={styles.drillPrompt}>{lesson.prompt}</Heading>
 
             <View style={styles.drillCardsRow}>
               {lesson.cards.map((cardId) => {
@@ -418,6 +439,9 @@ export default function TrainingScreen() {
 
             {feedback && (
               <View
+                role="status"
+                aria-live="polite"
+                accessibilityLiveRegion="polite"
                 style={[
                   styles.feedbackBox,
                   feedback.ok ? styles.feedbackOk : styles.feedbackHint,
@@ -468,6 +492,7 @@ export default function TrainingScreen() {
           </View>
         </View>
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -559,7 +584,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   stepPillActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreen,
   },
   stepPillDone: {

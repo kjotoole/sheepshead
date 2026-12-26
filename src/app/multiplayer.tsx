@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import { getOnlineExpertBotProfiles } from '../engine/bots';
 import { describeActiveMatch } from '../engine/matchSession';
 import {
@@ -28,10 +29,12 @@ import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
 import { createOnlineRoom, fetchMyOnlineRooms } from '../utils/onlineApi';
 import { preloadCardSounds } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
 
 const EXPERT_ONLINE_BOTS = getOnlineExpertBotProfiles();
 
 export default function MultiplayerScreen() {
+  usePageTitle('Play Online | The Sheepshead Fold');
   const { settings, setPlayerCount } = useGameSettings();
   const { activeMatch } = useActiveMatch();
   const { isAuthenticated, authBusy, signInWithGoogle } = useAuth();
@@ -93,7 +96,7 @@ export default function MultiplayerScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <View style={styles.header}>
+      <View role="banner" style={styles.header}>
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
           style={styles.backBtn}
@@ -102,12 +105,13 @@ export default function MultiplayerScreen() {
         >
           <Text style={styles.backText}>← Lobby</Text>
         </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
           Play Online
-        </Text>
+        </Heading>
         <View style={{ width: 64 }} />
       </View>
 
+      <View role="main" style={{ flex: 1 }}>
       <ScrollView
         bounces={false}
         overScrollMode="never"
@@ -142,7 +146,7 @@ export default function MultiplayerScreen() {
             <View style={styles.onlineTitleRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.kicker}>ONLINE MULTIPLAYER · INVITE BY LINK</Text>
-                <Text style={styles.cardTitle}>Private Online Table</Text>
+                <Heading level={2} style={styles.cardTitle}>Private Online Table</Heading>
               </View>
               <View style={styles.antiCheatBadge}>
                 <Text style={styles.antiCheatBadgeText}>Fair Play</Text>
@@ -275,12 +279,18 @@ export default function MultiplayerScreen() {
               <Text style={styles.subLabel}>Have an Invite Link?</Text>
               <View style={styles.joinInputRow}>
                 <TextInput
+                  id="join-room-input"
                   value={joinInput}
                   onChangeText={setJoinInput}
                   placeholder="Paste invite link or room code…"
                   placeholderTextColor={THEME.textMuted}
+                  accessibilityLabel="Invite link or room code"
                   autoCapitalize="none"
                   autoCorrect={false}
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="go"
+                  aria-invalid={Boolean(onlineError)}
                   style={styles.joinInput}
                   onSubmitEditing={handleJoinFromInput}
                 />
@@ -294,7 +304,7 @@ export default function MultiplayerScreen() {
             </View>
 
             {onlineError && (
-              <View style={styles.onlineErrorBox}>
+              <View style={styles.onlineErrorBox} accessibilityRole="alert" aria-live="assertive">
                 <Text style={styles.onlineErrorText}>{onlineError}</Text>
               </View>
             )}
@@ -305,7 +315,7 @@ export default function MultiplayerScreen() {
             <View style={styles.onlineTitleRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.kicker}>SUPPER CLUB BOTS · ADAPTIVE</Text>
-                <Text style={styles.cardTitle}>Adaptive Expert Online Bots</Text>
+                <Heading level={2} style={styles.cardTitle}>Adaptive Expert Online Bots</Heading>
               </View>
               <View style={styles.expertBadge}>
                 <Text style={styles.expertBadgeText}>2100–2200</Text>
@@ -339,6 +349,7 @@ export default function MultiplayerScreen() {
           </View>
         </View>
       </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
@@ -434,7 +445,7 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   pillBtnActive: {
-    backgroundColor: THEME.chessGreen,
+    backgroundColor: THEME.chessGreenDark,
     borderColor: THEME.chessGreen,
   },
   pillText: {
@@ -580,7 +591,7 @@ const styles = StyleSheet.create({
   joinInput: {
     flex: 1,
     color: THEME.textPrimary,
-    fontSize: 13,
+    fontSize: 16,
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
     borderColor: THEME.borderStrong,

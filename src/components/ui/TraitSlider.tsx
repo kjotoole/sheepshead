@@ -25,19 +25,20 @@ export function TraitSlider({
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.valueText}>{value}%</Text>
       </View>
-      <View style={styles.barRow}>
+      <View style={styles.barRow} role="group" aria-label={label}>
         {STEPS.map((step) => {
           const active = value >= step - 6;
           return (
             <Pressable
               key={step}
               onPress={() => onChange(step)}
-              hitSlop={{ top: 13, bottom: 13, left: 2, right: 2 }}
-              style={[styles.segment, active ? styles.segmentActive : styles.segmentInactive]}
+              style={styles.segmentTarget}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               accessibilityLabel={`${label} ${step} percent`}
-            />
+            >
+              <View style={[styles.segment, active ? styles.segmentActive : styles.segmentInactive]} />
+            </Pressable>
           );
         })}
       </View>
@@ -73,8 +74,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 5,
   },
-  segment: {
+  segmentTarget: {
     flex: 1,
+    minHeight: 34,
+    paddingVertical: 8,
+    justifyContent: 'center',
+  },
+  segment: {
     height: 18,
     borderRadius: 5,
   },

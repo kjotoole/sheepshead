@@ -1,0 +1,143 @@
+import React, { useEffect, useRef } from 'react';
+import { Modal, Platform, type ModalProps } from 'react-native';
+import { isImeComposingEvent } from '../../utils/webA11y';
+
+export interface AppModalProps extends ModalProps {
+  /** Required accessible dialog name applied to `[role="dialog"]` on web and `accessibilityLabel` natively. */
+  title: string;
+}
+
+let openModalCount = 0;
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [role="button"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])';
+
+function getActiveDialogs(): HTMLElement[] {
+  if (typeof document === 'undefined') return [];
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+}
+
+/**
+ * Accessible cross-platform modal wrapper around React Native `<Modal>`.
+ * On web:
+ * - Disables RNW's 250ms fade delay so `role="dialog"` and focus trap mount immediately.
+ * - Marks `#root` as `inert` (ref-counted) while any modal is open.
+ * - Applies `aria-label={title}` onto the `[role="dialog"]` portal node.
+ * - Moves focus into the dialog on open and restores focus on close.
+ * - Handles `Escape` reliably (ignoring IME composition).
+ */
+export function AppModal({
+  title,
+  visible,
+  animationType = 'fade',
+  onRequestClose,
+  accessibilityLabel,
+  children,
+  ...rest
+}: AppModalProps) {
+  const onRequestCloseRef = useRef(onRequestClose);
+  useEffect(() => {
+    onRequestCloseRef.current = onRequestClose;
+  }, [onRequestClose]);
+
+  const effectiveLabel = accessibilityLabel ?? title;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !visible || typeof document === 'undefined') {
+      return;
+    }
+
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    openModalCount += 1;
+    const root = document.getElementById('root');
+    if (root) {
+      (root as HTMLElement & { inert?: boolean }).inert = true;
+    }
+
+    let cancelled = false;
+    let labeledDialog: HTMLElement | null = null;
+    const prevAriaLabel = new Map<HTMLElement, string | null>();
+
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const dialogs = getActiveDialogs();
+      const targetDialog = dialogs[dialogs.length - 1] ?? null;
+      if (targetDialog) {
+        labeledDialog = targetDialog;
+        prevAriaLabel.set(targetDialog, targetDialog.getAttribute('aria-label'));
+        targetDialog.setAttribute('aria-label', effectiveLabel);
+        targetDialog.setAttribute('aria-modal', 'true');
+
+        if (!targetDialog.contains(document.activeElement)) {
+          const firstFocusable = targetDialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+          if (firstFocusable) {
+            firstFocusable.focus({ preventScroll: true });
+          } else {
+            if (!targetDialog.hasAttribute('tabindex')) {
+              targetDialog.setAttribute('tabindex', '-1');
+            }
+            targetDialog.focus({ preventScroll: true });
+          }
+        }
+      }
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposingEvent(e)) return;
+      if (e.key === 'Escape' && onRequestCloseRef.current) {
+        const dialogs = getActiveDialogs();
+        if (dialogs.length === 0 || dialogs[dialogs.length - 1] === labeledDialog) {
+          e.stopPropagation();
+          onRequestCloseRef.current({ nativeEvent: {} } as never);
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('keydown', handleKeyDown);
+
+      if (labeledDialog && prevAriaLabel.has(labeledDialog)) {
+        const old = prevAriaLabel.get(labeledDialog);
+        if (old === null || old === undefined) {
+          labeledDialog.removeAttribute('aria-label');
+        } else {
+          labeledDialog.setAttribute('aria-label', old);
+        }
+      }
+
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (openModalCount === 0) {
+        const r = document.getElementById('root');
+        if (r) {
+          (r as HTMLElement & { inert?: boolean }).inert = false;
+        }
+      }
+
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        requestAnimationFrame(() => {
+          if (previouslyFocused.isConnected && openModalCount === 0) {
+            previouslyFocused.focus({ preventScroll: true });
+          }
+        });
+      }
+    };
+  }, [visible, effectiveLabel]);
+
+  return (
+    <Modal
+      {...rest}
+      visible={visible}
+      animationType={Platform.OS === 'web' ? 'none' : animationType}
+      accessibilityLabel={effectiveLabel}
+      onRequestClose={onRequestClose}
+    >
+      {children}
+    </Modal>
+  );
+}

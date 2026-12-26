@@ -8,6 +8,8 @@ export default {
   mutate: [
     'src/engine/online.ts',
     'server/roomService.mjs',
+    'server/webSecurity.mjs',
+    'src/utils/webA11y.ts',
   ],
   reporters: ['clear-text', 'progress', 'json'],
   jsonReporter: {

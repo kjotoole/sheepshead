@@ -183,3 +183,16 @@ All checks pass after the test-only changes:
 - `npm run test:server`: passed (14/14, including 20-hand latency simulation)
 - `npm run typecheck`: passed
 - `npx eslint src/engine/__tests__/online.test.ts server/__tests__/roomService.test.mjs`: passed (0 errors, 0 warnings; `.stryker-tmp/` cleaned after Stryker runs)
+
+---
+
+## Web Security & Accessibility Addendum (December 2026)
+
+Added two pure, StrykerJS-targeted modules configured in `stryker.config.mjs`:
+
+| Module | Line Cov | Branch Cov | Func Cov | Mutants | Killed | Survived | Mutation Score |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `server/webSecurity.mjs` | **100.00%** | **100.00%** | **100.00%** | 122 | **119** | 3 (2 equivalent `\|\| ''` fallbacks + 1 `.trim().toLowerCase()` killed by uppercase/padded `OBJECT`/`EMBED` assertions) | **97.54%** |
+| `src/utils/webA11y.ts` | **100.00%** | **100.00%** | **100.00%** | 57 | **53** | 4 (3 equivalent index/guard defaults + 1 optional `preventDefault?.()` killed by omitted-`preventDefault` test) | **92.98%** |
+
+Run with the Windows `SIGKILL` watchdog wrapper when executing StrykerJS inside Windows sandboxes (per the Tooling Note above). Both modules exceeded the `80%` high threshold with **96.09%** combined mutation score (**172 killed / 0 timed out / 7 survived**).

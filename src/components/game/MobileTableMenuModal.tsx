@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +12,8 @@ import { CoachAssistMode, DeckColorMode, DeckStyleId } from '../../engine/types'
 import { THEME } from '../../theme/colors';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { DECK_STYLES } from '../cards/deckStyles';
+import { AppModal } from '../ui/AppModal';
+import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
 
 interface MobileTableMenuModalProps {
@@ -138,8 +139,9 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
     coachMode === 'coach' ? 'Coach ON' : coachMode === 'hints' ? 'Hints Only' : 'Solo';
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
+      title="Table Options"
       transparent
       animationType="fade"
       onRequestClose={onClose}
@@ -155,7 +157,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Text style={styles.kicker}>HAND #{handNumber} · TABLE OPTIONS</Text>
+              <Heading level={1} style={styles.kicker}>HAND #{handNumber} · TABLE OPTIONS</Heading>
               <SuitText
                 text={contractStatus}
                 colorMode={colorMode}
@@ -265,7 +267,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,7 +16,9 @@ import { DeckColorMode, DeckStyleId, GameState, Trick } from '../../engine/types
 import { THEME } from '../../theme/colors';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { SvgCard } from '../cards/SvgCard';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
 import { RoleBadge } from './RoleBadge';
 
@@ -73,7 +74,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
   const cardWidth = isMobile ? 58 : 74;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <AppModal visible={visible} title="Previous Trick" transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -89,7 +90,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
               <Text style={styles.kicker}>
                 TRICK {trick.number}/{totalTricks}
               </Text>
-              <Text style={styles.title}>Previous Trick</Text>
+              <Heading level={1} style={styles.title}>Previous Trick</Heading>
             </View>
             <ChessButton title="Done" onPress={onClose} size="sm" variant="primary" />
           </View>
@@ -265,7 +266,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

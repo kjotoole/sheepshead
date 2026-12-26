@@ -32,6 +32,7 @@ import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
 import { SoloPickConfirmModal } from '../components/game/SoloPickConfirmModal';
 import { FeltPhasePrompt, TableActionDock } from '../components/game/TablePhaseControls';
 import { TrickCardsGrid } from '../components/game/TrickCardsGrid';
+import { Heading } from '../components/ui/Heading';
 import { SuitText } from '../components/ui/SuitText';
 import { getStrategicAdvice } from '../engine/advisor';
 import {
@@ -126,6 +127,8 @@ import {
   playShuffleAndDeal,
   playSound,
 } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
+import { isImeComposingEvent } from '../utils/webA11y';
 
 const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
 
@@ -210,6 +213,7 @@ function PlaySessionResolver({
 }
 
 export default function PlayScreen() {
+  usePageTitle('Play | The Sheepshead Fold');
   const { hydrated: settingsHydrated } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, createMatchId } = useActiveMatch();
   const params = useLocalSearchParams<{
@@ -1634,6 +1638,7 @@ function PlayTable({
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isImeComposingEvent(e)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -2040,6 +2045,7 @@ function PlayTable({
       {/* Top Navigation & Table HUD Bar */}
       <View
         testID="play-top-bar"
+        role="banner"
         style={[
           styles.topBar,
           (isMobile || isLandscapeShort) && styles.topBarMobile,
@@ -2152,6 +2158,7 @@ function PlayTable({
             ]}
             accessibilityRole="switch"
             accessibilityState={{ checked: settings.soundEnabled }}
+            aria-checked={settings.soundEnabled}
             accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
           >
             <Text style={[styles.topBtnText, settings.soundEnabled && styles.topBtnTextActive]}>
@@ -2167,6 +2174,7 @@ function PlayTable({
               ]}
               accessibilityRole="switch"
               accessibilityState={{ checked: settings.showBotBanter }}
+              aria-checked={settings.showBotBanter}
               accessibilityLabel={
                 settings.showBotBanter
                   ? 'Table talk on. Tap to disable bot chat and banter'
@@ -2248,12 +2256,14 @@ function PlayTable({
       {/* Main Tournament Green Felt Arena */}
       <View
         testID="play-arena"
+        role="main"
         style={[
           styles.arena,
           isShort && styles.arenaShort,
           isMobile && styles.arenaMobile,
         ]}
       >
+        <Heading level={1} visuallyHidden>Sheepshead Table</Heading>
         {/* Opponents Row (clockwise from viewerSeat) */}
         <View
           onLayout={(e: LayoutChangeEvent) => {
@@ -2412,6 +2422,7 @@ function PlayTable({
                         hitSlop={6}
                         accessibilityRole="switch"
                         accessibilityState={{ checked: settings.autoAdvanceTricks }}
+                        aria-checked={settings.autoAdvanceTricks}
                         accessibilityLabel={
                           settings.autoAdvanceTricks
                             ? 'Auto-advance tricks is on. Tap to wait until you click.'

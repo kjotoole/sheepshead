@@ -17,6 +17,7 @@ import { SvgCard } from '../components/cards/SvgCard';
 import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
 import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
 import { ChessButton } from '../components/ui/ChessButton';
+import { Heading } from '../components/ui/Heading';
 import { VersionFooter } from '../components/ui/VersionInfoCard';
 import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
@@ -29,6 +30,7 @@ import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playSound, preloadCardSounds } from '../utils/sounds';
+import { usePageTitle } from '../utils/usePageTitle';
 
 const HERO_QUEENS = [
   getCard('Q-clubs'),
@@ -38,6 +40,7 @@ const HERO_QUEENS = [
 ];
 
 export default function HomeScreen() {
+  usePageTitle('The Sheepshead Fold');
   const {
     settings,
     setPlayerCount,
@@ -109,14 +112,15 @@ export default function HomeScreen() {
       >
         <View style={styles.heroWrap}>
           {/* Chess.com-style Top Header Bar */}
-          <View style={styles.topBar}>
+          <View role="banner" style={styles.topBar}>
             <View style={styles.brandWrap}>
               <AppLogo
                 size={isTiny ? 38 : isNarrow ? 42 : 46}
                 colorMode={settings.deckColorMode}
               />
               <View style={styles.brandTextWrap}>
-                <Text
+                <Heading
+                  level={1}
                   style={[
                     styles.brandTitle,
                     isNarrow && styles.brandTitleCompact,
@@ -127,7 +131,7 @@ export default function HomeScreen() {
                   minimumFontScale={0.78}
                 >
                   {APP_NAME}
-                </Text>
+                </Heading>
                 <Text style={[styles.brandSub, isTiny && styles.brandSubTiny]} numberOfLines={1}>
                   {APP_SUBTITLE}
                 </Text>
@@ -173,6 +177,7 @@ export default function HomeScreen() {
           </View>
 
           {/* Optional non-blocking native update banner */}
+          <View role="main" style={{ width: '100%', alignItems: 'center' }}>
           {Platform.OS !== 'web' && updateRecommended && !updateRequired && !recommendedDismissed && (
             <View style={[styles.resumeCard, { borderColor: THEME.gold }]}>
               <View style={styles.resumeBodyRow}>
@@ -392,6 +397,7 @@ export default function HomeScreen() {
               }}
               accessibilityRole="switch"
               accessibilityState={{ checked: settings.soundEnabled }}
+              aria-checked={settings.soundEnabled}
               accessibilityLabel={settings.soundEnabled ? 'Sound on. Tap to mute' : 'Sound off. Tap to enable'}
               style={[styles.quickPill, settings.soundEnabled && styles.quickPillActive]}
             >
@@ -408,6 +414,7 @@ export default function HomeScreen() {
               }}
               accessibilityRole="switch"
               accessibilityState={{ checked: settings.showBotBanter }}
+              aria-checked={settings.showBotBanter}
               accessibilityLabel={
                 settings.showBotBanter
                   ? 'Table talk on. Tap to disable bot chat and banter'
@@ -477,7 +484,7 @@ export default function HomeScreen() {
                   <Text style={styles.badgeGreenText}>Live · Expert Bots</Text>
                 </View>
               </View>
-              <Text style={styles.navTitle}>Online Tables</Text>
+              <Heading level={2} style={styles.navTitle}>Online Tables</Heading>
               <Text style={styles.navDesc}>
                 Create a private invite-link table with fair, private deals and smart bots that adapt to your style.
               </Text>
@@ -498,7 +505,7 @@ export default function HomeScreen() {
                   <Text style={styles.progressBadgeText}>{completedCount}/5 Lessons</Text>
                 </View>
               </View>
-              <Text style={styles.navTitle}>Coach Academy</Text>
+              <Heading level={2} style={styles.navTitle}>Coach Academy</Heading>
               <Text style={styles.navDesc}>
                 Interactive walkthrough of the 14 trumps, point math, void burying, calling Aces, and schmearing.
               </Text>
@@ -525,14 +532,17 @@ export default function HomeScreen() {
                   <Text style={styles.progressBadgeText}>10 Bots · 4 Decks</Text>
                 </View>
               </View>
-              <Text style={styles.navTitle}>Bot Roster & Rules</Text>
+              <Heading level={2} style={styles.navTitle}>Bot Roster & Rules</Heading>
               <Text style={styles.navDesc}>
                 Pick bots from Backyard to Supper Club (450–2200), customize your profile, card decks, and house rules.
               </Text>
             </Pressable>
           </View>
+          </View>
 
-          <VersionFooter />
+          <View role="contentinfo" style={{ width: '100%', alignItems: 'center' }}>
+            <VersionFooter />
+          </View>
         </View>
       </ScrollView>
 
@@ -846,7 +856,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.chessGreen,
   },
   badgeGreenText: {
-    color: THEME.chessGreenLight,
+    color: '#B4DC6A',
     fontSize: 10.5,
     fontWeight: '800',
   },

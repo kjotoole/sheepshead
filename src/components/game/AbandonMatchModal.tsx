@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +9,9 @@ import {
 import { ActiveMatchSummary } from '../../engine/matchSession';
 import { THEME } from '../../theme/colors';
 import { triggerLightHaptic } from '../../utils/haptics';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 
 interface AbandonMatchModalProps {
   visible: boolean;
@@ -37,8 +38,9 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
   const targetLabel = newMatchLabel?.trim() || 'a new match';
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
+      title={isStartNew ? 'Abandon Match & Start New?' : 'Abandon Saved Match?'}
       transparent
       animationType="fade"
       onRequestClose={onCancel}
@@ -54,9 +56,9 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>PERMANENT ACTION · SAVED MATCH IN PROGRESS</Text>
-            <Text style={styles.title}>
+            <Heading level={1} style={styles.title}>
               {isStartNew ? 'Abandon Match & Start New?' : 'Abandon Saved Match?'}
-            </Text>
+            </Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -114,7 +116,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

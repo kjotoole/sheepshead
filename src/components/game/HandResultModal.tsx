@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,9 +19,12 @@ import {
   MoveClassification,
 } from '../../engine/types';
 import { MOVE_CLASS_STYLE, THEME } from '../../theme/colors';
+import { createTabListKeyDownHandler } from '../../utils/webA11y';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { SvgCard } from '../cards/SvgCard';
+import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
+import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
 import { MoveBadge } from './MoveBadge';
 import { ReviewTrickInspector } from './ReviewTrickInspector';
@@ -131,8 +133,9 @@ export const HandResultModal = React.memo(function HandResultModal({
   const hasSecondaryActions = Boolean(secondaryFooterAction || onRequestLeave);
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
+      title={title}
       transparent
       animationType="fade"
       onRequestClose={() => {
@@ -175,7 +178,8 @@ export const HandResultModal = React.memo(function HandResultModal({
             >
               HAND #{state.handNumber} COMPLETE{kickerSuffix ? ` · ${kickerSuffix}` : ''}
             </Text>
-            <Text
+            <Heading
+              level={1}
               style={[
                 styles.title,
                 isCompact && styles.titleCompact,
@@ -183,7 +187,7 @@ export const HandResultModal = React.memo(function HandResultModal({
               ]}
             >
               {title}
-            </Text>
+            </Heading>
             {ratingChange && ratingChange.delta !== 0 && afterTier ? (
               <>
                 <View style={styles.ratingRow}>
@@ -210,7 +214,20 @@ export const HandResultModal = React.memo(function HandResultModal({
 
             {/* Summary / Coach Review Switcher */}
             {reviewSummary && reviewSummary.entries.length > 0 && (
-              <View style={styles.tabRow}>
+              <View
+                style={styles.tabRow}
+                accessibilityRole="tablist"
+                {...({
+                  onKeyDown: createTabListKeyDownHandler(
+                    ['summary', 'review'] as const,
+                    tab,
+                    (nextTab) => {
+                      setTab(nextTab);
+                      if (nextTab === 'summary') setInspectedTrickNumber(null);
+                    },
+                  ),
+                } as Record<string, unknown>)}
+              >
                 <Pressable
                   onPress={() => {
                     setTab('summary');
@@ -218,6 +235,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                   }}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: tab === 'summary' }}
+                  aria-selected={tab === 'summary'}
                   style={[styles.tabBtn, tab === 'summary' && styles.tabBtnActive]}
                 >
                   <Text style={[styles.tabText, tab === 'summary' && styles.tabTextActive]}>
@@ -228,6 +246,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                   onPress={() => setTab('review')}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: tab === 'review' }}
+                  aria-selected={tab === 'review'}
                   style={[styles.tabBtn, tab === 'review' && styles.tabBtnActive]}
                 >
                   <Text style={[styles.tabText, tab === 'review' && styles.tabTextActive]}>
@@ -728,7 +747,7 @@ export const HandResultModal = React.memo(function HandResultModal({
           </View>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 });
 

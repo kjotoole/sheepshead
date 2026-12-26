@@ -22,10 +22,10 @@ const VARIANT_STYLES: Record<
   { bg: string; lip: string; text: string; sub: string }
 > = {
   primary: {
-    bg: THEME.chessGreen,
-    lip: THEME.chessGreenDark,
+    bg: THEME.chessGreenDark,
+    lip: '#2C4F24',
     text: '#FFFFFF',
-    sub: '#E6F5D6',
+    sub: '#EEF8EA',
   },
   secondary: {
     bg: THEME.secondaryBtn,
@@ -34,22 +34,22 @@ const VARIANT_STYLES: Record<
     sub: THEME.textSecondary,
   },
   coach: {
-    bg: THEME.coachTeal,
-    lip: '#127A75',
+    bg: '#127A75',
+    lip: '#0B5551',
     text: '#FFFFFF',
-    sub: '#CCFBF1',
+    sub: '#E6FBF9',
   },
   danger: {
     bg: THEME.crimson,
     lip: THEME.crimsonDark,
     text: '#FFFFFF',
-    sub: '#FEE2E2',
+    sub: '#FFF1F2',
   },
   gold: {
     bg: '#E58F2A',
     lip: '#A66316',
-    text: '#FFFFFF',
-    sub: '#FEF3C7',
+    text: '#1F1E1C',
+    sub: '#262421',
   },
 };
 

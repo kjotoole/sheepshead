@@ -70,7 +70,16 @@ async function run() {
   const homeHtml = await home.text();
   assertCheck('GET / -> 200 HTML', home.status === 200 && homeHtml.includes('The Sheepshead Fold'), `status=${home.status}`);
   assertCheck('Security header CSP', Boolean(home.headers.get('content-security-policy')));
+  assertCheck(
+    "Security header CSP base-uri 'none'",
+    (home.headers.get('content-security-policy') || '').includes("base-uri 'none'"),
+    `csp=${home.headers.get('content-security-policy')}`,
+  );
   assertCheck('Security header HSTS', Boolean(home.headers.get('strict-transport-security')));
+  assertCheck(
+    'GET /health includes HSTS',
+    Boolean(health.headers.get('strict-transport-security')),
+  );
   assertCheck('Security header X-Frame-Options: DENY', home.headers.get('x-frame-options') === 'DENY');
   assertCheck('Security header X-Content-Type-Options: nosniff', home.headers.get('x-content-type-options') === 'nosniff');
 
@@ -104,9 +113,11 @@ async function run() {
   const manifest = await fetch(`${baseUrl}/manifest.json`);
   const manifestText = await manifest.text();
   assertCheck(
-    'GET /manifest.json -> 200',
-    manifest.status === 200 && manifestText.includes('The Sheepshead Fold'),
-    `status=${manifest.status}`,
+    'GET /manifest.json -> 200 application/manifest+json',
+    manifest.status === 200 &&
+      (manifest.headers.get('content-type') || '').includes('application/manifest+json') &&
+      manifestText.includes('The Sheepshead Fold'),
+    `status=${manifest.status} content-type=${manifest.headers.get('content-type')}`,
   );
 
   // 6. API health, versioning & auth config (both legacy /api/* and canonical /api/v1/*)
