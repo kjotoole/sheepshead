@@ -1,6 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page, TestInfo } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { seedHandResultModal } from './handResultFixture';
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -138,6 +139,22 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     await page.getByRole('button', { name: /Abandon Match|End Match/i }).click();
     await expect(page.getByText(/Abandon This Match\?|End This Match\?/i)).toBeVisible();
     await assertNoAxeViolations(page, 'modal-leave-match-confirm-abandon', testInfo, {
+      includeSelector: '[role="dialog"]',
+    });
+  });
+
+  test('HandResultModal Summary and Coach Review tabs pass WCAG 2.2 AA on mobile', async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await seedHandResultModal(page, 'worst-case');
+    await assertNoAxeViolations(page, 'modal-hand-result-summary-mobile', testInfo, {
+      includeSelector: '[role="dialog"]',
+    });
+
+    await page.getByRole('tab', { name: /Coach Review/i }).click();
+    await page.waitForTimeout(200);
+    await assertNoAxeViolations(page, 'modal-hand-result-review-mobile', testInfo, {
       includeSelector: '[role="dialog"]',
     });
   });

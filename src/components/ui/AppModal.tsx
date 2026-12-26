@@ -58,31 +58,51 @@ export function AppModal({
 
     let cancelled = false;
     let labeledDialog: HTMLElement | null = null;
+    let rafId = 0;
+    let attempts = 0;
     const prevAriaLabel = new Map<HTMLElement, string | null>();
+    const prevDialogStyles = new Map<
+      HTMLElement,
+      { overscrollBehavior: string; overflow: string }
+    >();
 
-    const rafId = requestAnimationFrame(() => {
+    const attachDialogAttributes = () => {
       if (cancelled) return;
       const dialogs = getActiveDialogs();
       const targetDialog = dialogs[dialogs.length - 1] ?? null;
-      if (targetDialog) {
-        labeledDialog = targetDialog;
-        prevAriaLabel.set(targetDialog, targetDialog.getAttribute('aria-label'));
-        targetDialog.setAttribute('aria-label', effectiveLabel);
-        targetDialog.setAttribute('aria-modal', 'true');
+      if (!targetDialog) {
+        attempts += 1;
+        if (attempts < 10) {
+          rafId = requestAnimationFrame(attachDialogAttributes);
+        }
+        return;
+      }
 
-        if (!targetDialog.contains(document.activeElement)) {
-          const firstFocusable = targetDialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-          if (firstFocusable) {
-            firstFocusable.focus({ preventScroll: true });
-          } else {
-            if (!targetDialog.hasAttribute('tabindex')) {
-              targetDialog.setAttribute('tabindex', '-1');
-            }
-            targetDialog.focus({ preventScroll: true });
+      labeledDialog = targetDialog;
+      prevAriaLabel.set(targetDialog, targetDialog.getAttribute('aria-label'));
+      prevDialogStyles.set(targetDialog, {
+        overscrollBehavior: targetDialog.style.overscrollBehavior,
+        overflow: targetDialog.style.overflow,
+      });
+      targetDialog.setAttribute('aria-label', effectiveLabel);
+      targetDialog.setAttribute('aria-modal', 'true');
+      targetDialog.style.overscrollBehavior = 'contain';
+      targetDialog.style.overflow = 'hidden';
+
+      if (!targetDialog.contains(document.activeElement)) {
+        const firstFocusable = targetDialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        if (firstFocusable) {
+          firstFocusable.focus({ preventScroll: true });
+        } else {
+          if (!targetDialog.hasAttribute('tabindex')) {
+            targetDialog.setAttribute('tabindex', '-1');
           }
+          targetDialog.focus({ preventScroll: true });
         }
       }
-    });
+    };
+
+    rafId = requestAnimationFrame(attachDialogAttributes);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isImeComposingEvent(e)) return;
@@ -109,6 +129,11 @@ export function AppModal({
         } else {
           labeledDialog.setAttribute('aria-label', old);
         }
+      }
+      if (labeledDialog && prevDialogStyles.has(labeledDialog)) {
+        const oldStyles = prevDialogStyles.get(labeledDialog)!;
+        labeledDialog.style.overscrollBehavior = oldStyles.overscrollBehavior;
+        labeledDialog.style.overflow = oldStyles.overflow;
       }
 
       openModalCount = Math.max(0, openModalCount - 1);

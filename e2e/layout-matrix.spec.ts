@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { seedHandResultModal } from './handResultFixture';
 
 async function assertNoHorizontalOverflow(page: Page) {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
@@ -362,5 +363,178 @@ test.describe('Visual & layout verification matrix', () => {
         `${cfg.playerCount}P ${cfg.coachMode} ${cfg.width}x${cfg.height} (trick)`,
       );
     }
+  });
+
+  test('worst-case hand result modal (review + rating + promotion + 4 reasons + bury) fits with zero scrolling', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const viewports = [
+      { width: 412, height: 846 },
+      { width: 384, height: 735 },
+      { width: 384, height: 680 },
+      { width: 360, height: 640 },
+      { width: 360, height: 580 },
+      { width: 320, height: 568 },
+      { width: 1280, height: 700 },
+      { width: 1280, height: 800 },
+    ];
+
+    for (const scenario of ['worst-case', 'leaster'] as const) {
+      await seedHandResultModal(page, scenario);
+
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(120);
+
+        const label = `${scenario} ${vp.width}x${vp.height}`;
+        const modal = page.getByTestId('hand-result-modal');
+        const footer = page.getByTestId('hand-result-footer');
+        const scroll = page.getByTestId('hand-result-scroll');
+
+        await expect(modal, `${label}: modal visible`).toBeVisible();
+        await expect(footer, `${label}: footer visible`).toBeVisible();
+
+        const modalBox = await modal.boundingBox();
+        const footerBox = await footer.boundingBox();
+        expect(modalBox && footerBox, `${label}: bounding boxes exist`).toBeTruthy();
+        expect(modalBox!.y, `${label}: modal top >= 0`).toBeGreaterThanOrEqual(-1);
+        expect(
+          modalBox!.y + modalBox!.height,
+          `${label}: modal bottom=${Math.round(modalBox!.y + modalBox!.height)} > innerHeight=${vp.height}`,
+        ).toBeLessThanOrEqual(vp.height + 2);
+        expect(
+          footerBox!.y + footerBox!.height,
+          `${label}: footer bottom=${Math.round(footerBox!.y + footerBox!.height)} > innerHeight=${vp.height}`,
+        ).toBeLessThanOrEqual(vp.height + 2);
+
+        const scrollMetrics = await scroll.evaluate((el) => ({
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+          overflowY: getComputedStyle(el).overflowY,
+          scrollTop: el.scrollTop,
+          windowScrollY: window.scrollY,
+        }));
+        expect(
+          scrollMetrics.scrollHeight,
+          `${label}: scrollHeight=${scrollMetrics.scrollHeight} > clientHeight=${scrollMetrics.clientHeight}`,
+        ).toBeLessThanOrEqual(scrollMetrics.clientHeight + 1);
+        expect(scrollMetrics.overflowY, `${label}: Summary overflowY`).toBe('hidden');
+        expect(scrollMetrics.windowScrollY, `${label}: window.scrollY`).toBe(0);
+
+        // Verify pointer drag inside scroll container does not scroll
+        const scrollBox = await scroll.boundingBox();
+        if (scrollBox && scrollBox.height > 40) {
+          const cx = scrollBox.x + scrollBox.width / 2;
+          const cy = scrollBox.y + scrollBox.height / 2;
+          await page.mouse.move(cx, cy);
+          await page.mouse.down();
+          await page.mouse.move(cx, cy - 80, { steps: 5 });
+          await page.mouse.move(cx, cy + 80, { steps: 5 });
+          await page.mouse.up();
+          await page.waitForTimeout(50);
+          const afterDrag = await scroll.evaluate((el) => ({
+            scrollTop: el.scrollTop,
+            windowScrollY: window.scrollY,
+          }));
+          expect(afterDrag.scrollTop, `${label}: scrollTop after drag`).toBe(0);
+          expect(afterDrag.windowScrollY, `${label}: window.scrollY after drag`).toBe(0);
+        }
+
+        // Verify all visible interactive controls inside the modal meet WCAG 2.5.8 >= 24x24px
+        const tinyControls = await modal.evaluate((el) => {
+          const bad: string[] = [];
+          for (const btn of Array.from(
+            el.querySelectorAll('button, [role="button"], [role="tab"]'),
+          )) {
+            const rect = btn.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (rect.width < 23.5 || rect.height < 23.5) {
+              bad.push(
+                `${btn.getAttribute('aria-label') || btn.textContent?.trim().slice(0, 24)} (${Math.round(rect.width)}x${Math.round(rect.height)})`,
+              );
+            }
+          }
+          return bad;
+        });
+        expect(tinyControls, `${label}: targets smaller than 24x24px`).toEqual([]);
+      }
+    }
+
+    // Verify Coach Review tab unlocks scrolling and switching back to Summary re-locks it
+    await page.setViewportSize({ width: 384, height: 680 });
+    await page.waitForTimeout(100);
+    const reviewTab = page.getByRole('tab', { name: /Coach Review/i });
+    await reviewTab.click();
+    await expect
+      .poll(
+        async () =>
+          page.getByTestId('hand-result-scroll').evaluate((el) => getComputedStyle(el).overflowY),
+        { timeout: 3_000 },
+      )
+      .toBe('auto');
+
+    // Inspect a trick if available, then go back to Summary
+    const inspectBtn = page.getByRole('button', { name: /Inspect Trick/i }).first();
+    if (await inspectBtn.isVisible().catch(() => false)) {
+      await inspectBtn.click();
+      await page.waitForTimeout(100);
+    }
+
+    await page.getByRole('tab', { name: /^Summary$/i }).click();
+    await expect
+      .poll(
+        async () =>
+          page.getByTestId('hand-result-scroll').evaluate((el) => ({
+            overflowY: getComputedStyle(el).overflowY,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+          })),
+        { timeout: 3_000 },
+      )
+      .toEqual(
+        expect.objectContaining({
+          overflowY: 'hidden',
+        }),
+      );
+
+    // Verify accessibility overflow fallback: tiny landscape unlocks scrolling instead of clipping
+    await page.setViewportSize({ width: 640, height: 340 });
+    await expect
+      .poll(
+        async () =>
+          page.getByTestId('hand-result-scroll').evaluate((el) => getComputedStyle(el).overflowY),
+        { timeout: 3_000 },
+      )
+      .toBe('auto');
+
+    // Verify Firefox Mobile font inflation (~125% non-compounding) automatically steps down density to stay scroll-free
+    await page.setViewportSize({ width: 384, height: 735 });
+    await page.evaluate(() => {
+      const modal = document.querySelector('[data-testid="hand-result-modal"]');
+      if (!modal) return;
+      for (const el of Array.from(modal.querySelectorAll<HTMLElement>('*'))) {
+        if (el.children.length > 0 && !Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent?.trim())) {
+          continue;
+        }
+        const cs = getComputedStyle(el);
+        const fs = parseFloat(cs.fontSize);
+        const lh = parseFloat(cs.lineHeight);
+        if (Number.isFinite(fs) && fs > 0) {
+          el.style.fontSize = `${Math.round(fs * 1.25)}px`;
+        }
+        if (Number.isFinite(lh) && lh > 0) {
+          el.style.lineHeight = `${Math.round(lh * 1.25)}px`;
+        }
+      }
+    });
+    await page.waitForTimeout(300);
+    const inflated = await page.getByTestId('hand-result-scroll').evaluate((el) => ({
+      overflowY: getComputedStyle(el).overflowY,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }));
+    expect(inflated.scrollHeight).toBeLessThanOrEqual(inflated.clientHeight + 1);
+    expect(inflated.overflowY).toBe('hidden');
   });
 });

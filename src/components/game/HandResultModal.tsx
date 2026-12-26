@@ -1,16 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
+  type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../../engine/bots';
 import { buildTrickReviewSnapshot } from '../../engine/coachReview';
 import { isSecondPerson, pluralize } from '../../engine/grammar';
+import {
+  computeHandResultLayout,
+  formatHandResultReasons,
+} from '../../engine/handResultLayout';
 import {
   DeckColorMode,
   DeckStyleId,
@@ -73,18 +80,59 @@ export const HandResultModal = React.memo(function HandResultModal({
 }: HandResultModalProps) {
   const [tab, setTab] = useState<'summary' | 'review'>('summary');
   const [inspectedTrickNumber, setInspectedTrickNumber] = useState<number | null>(null);
+  const [measuredBackdropHeight, setMeasuredBackdropHeight] = useState(0);
+  const [scrollMetrics, setScrollMetrics] = useState({ viewportH: 0, contentH: 0 });
+  const [densityStepDown, setDensityStepDown] = useState(0);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const isCompact = height < 820 || width < 600;
-  const isVeryCompact = height < 700;
   const result = state.lastHandResult;
+  const effectiveHeight = measuredBackdropHeight > 0 ? measuredBackdropHeight : height;
 
   useEffect(() => {
     if (visible) {
       setTab('summary');
       setInspectedTrickNumber(null);
+      setScrollMetrics({ viewportH: 0, contentH: 0 });
+      setDensityStepDown(0);
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    } else {
+      setMeasuredBackdropHeight(0);
+      setScrollMetrics({ viewportH: 0, contentH: 0 });
+      setDensityStepDown(0);
     }
   }, [visible, state.handNumber]);
+
+  useEffect(() => {
+    setDensityStepDown(0);
+    setScrollMetrics((prev) => (prev.contentH === 0 ? prev : { ...prev, contentH: 0 }));
+  }, [width, effectiveHeight]);
+
+  const handleBackdropLayout = useCallback((e: LayoutChangeEvent) => {
+    const nextH = Math.round(e.nativeEvent.layout.height);
+    if (nextH > 0) {
+      setMeasuredBackdropHeight((prev) => (prev === nextH ? prev : nextH));
+    }
+  }, []);
+
+  const handleScrollLayout = useCallback((e: LayoutChangeEvent) => {
+    const nextH = Math.round(e.nativeEvent.layout.height);
+    setScrollMetrics((prev) => (prev.viewportH === nextH ? prev : { ...prev, viewportH: nextH }));
+  }, []);
+
+  const handleScrollContentSizeChange = useCallback((_w: number, h: number) => {
+    const nextH = Math.round(h);
+    setScrollMetrics((prev) => (prev.contentH === nextH ? prev : { ...prev, contentH: nextH }));
+  }, []);
+
+  const handleSwitchTab = useCallback((nextTab: 'summary' | 'review') => {
+    setTab(nextTab);
+    if (nextTab === 'summary') {
+      setInspectedTrickNumber(null);
+    }
+    setScrollMetrics((prev) => (prev.contentH === 0 ? prev : { ...prev, contentH: 0 }));
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, []);
 
   const trickSnapshotMap = useMemo(() => {
     const map = new Map<number, ReturnType<typeof buildTrickReviewSnapshot>>();
@@ -104,6 +152,55 @@ export const HandResultModal = React.memo(function HandResultModal({
     return map;
   }, [visible, reviewSummary, state, viewerSeat]);
 
+  const beforeTier = ratingChange ? getTierForRating(ratingChange.before) : null;
+  const afterTier = ratingChange ? getTierForRating(ratingChange.after) : null;
+  const hasRatingChange = Boolean(ratingChange && ratingChange.delta !== 0 && afterTier);
+  const promoted = Boolean(
+    hasRatingChange &&
+      beforeTier &&
+      afterTier &&
+      afterTier.id !== beforeTier.id &&
+      ratingChange!.delta > 0,
+  );
+  const hasReviewSummary = Boolean(reviewSummary && reviewSummary.entries.length > 0);
+  const hasScoreSplit = Boolean(result && !result.isDoublerRedeal && !result.isLeaster);
+  const hasBuryCards = Boolean(
+    result && (state.buried.length > 0 || (result.isLeaster && state.blind.length > 0)),
+  );
+  const hasSecondaryActions = Boolean(secondaryFooterAction || onRequestLeave);
+
+  const layout = computeHandResultLayout({
+    availableHeight: effectiveHeight,
+    width,
+    insetTop: insets.top,
+    insetBottom: insets.bottom,
+    playerCount: state.players.length,
+    hasReviewSummary,
+    hasRatingChange,
+    hasPromotion: promoted,
+    hasScoreSplit,
+    hasBuryCards,
+    reasonCount: result ? result.reasons.length : 0,
+    hasSecondaryFooterAction: Boolean(secondaryFooterAction),
+    hasLeaveAction: Boolean(onRequestLeave),
+    densityStepDown,
+  });
+
+  // 3px tolerance avoids Gecko subpixel phantom scrollbars while immediately unlocking
+  // vertical scrolling on genuine overflow (e.g., 200% zoom or tiny landscape viewports).
+  const summaryNeedsScroll =
+    scrollMetrics.viewportH > 0 && scrollMetrics.contentH > scrollMetrics.viewportH + 3;
+
+  // Monotonically step down density when measured content still overflows (e.g. Firefox
+  // Mobile Automatic Font Sizing or OS text scale 110-140%). Clamped at 'ultra', so it
+  // can never loop and still unlocks vertical scrolling if even 'ultra' overflows.
+  useEffect(() => {
+    if (visible && tab === 'summary' && summaryNeedsScroll && layout.density !== 'ultra') {
+      setDensityStepDown((prev) => Math.min(3, prev + 1));
+      setScrollMetrics((prev) => (prev.contentH === 0 ? prev : { ...prev, contentH: 0 }));
+    }
+  }, [visible, tab, summaryNeedsScroll, layout.density]);
+
   if (!visible || !result) return null;
 
   const title = result.isDoublerRedeal
@@ -115,10 +212,6 @@ export const HandResultModal = React.memo(function HandResultModal({
         : 'Defenders Win!';
 
   const viewerDelta = result.seatDeltas[viewerSeat] ?? 0;
-  const beforeTier = ratingChange ? getTierForRating(ratingChange.before) : null;
-  const afterTier = ratingChange ? getTierForRating(ratingChange.after) : null;
-  const promoted =
-    Boolean(ratingChange && beforeTier && afterTier && afterTier.id !== beforeTier.id && ratingChange.delta > 0);
   const headerAccent = result.isDoublerRedeal
     ? THEME.gold
     : viewerDelta > 0
@@ -127,11 +220,39 @@ export const HandResultModal = React.memo(function HandResultModal({
         ? THEME.dangerAction
         : THEME.gold;
 
-  const padTop = isCompact ? Math.max(8, insets.top + 4) : 14;
-  const padBottom = isCompact ? Math.max(8, insets.bottom + 4) : 14;
-  const padHorizontal = isCompact ? 10 : 14;
-  const maxCardHeight = isCompact ? Math.max(320, height - padTop - padBottom) : '92%';
-  const hasSecondaryActions = Boolean(secondaryFooterAction || onRequestLeave);
+  const { density } = layout;
+  const isCompact = density === 'compact';
+  const isTight = density === 'tight';
+  const isUltra = density === 'ultra';
+  const isDense = isCompact || isTight || isUltra;
+
+  const formattedReasons = formatHandResultReasons(result.reasons, layout.inlineReasons);
+  const primaryLabel =
+    primaryActionTitle ?? (result.isDoublerRedeal ? 'Deal Doubler Hand' : 'Deal Next Hand');
+
+  // On web, CSS percentages resolve directly against ModalContent's `position: fixed; inset: 0`,
+  // avoiding Firefox Mobile `visualViewport` vs layout-viewport drift during toolbar animations.
+  const maxCardHeight =
+    Platform.OS === 'web'
+      ? density === 'comfortable'
+        ? '92%'
+        : '100%'
+      : density === 'comfortable'
+        ? '92%'
+        : layout.availableCardHeight;
+
+  const canScroll = tab === 'review' || summaryNeedsScroll;
+
+  const buryLabel = result.isLeaster
+    ? layout.horizontalBury
+      ? `Blind (${pluralize(result.buryPoints, 'pt')})`
+      : `Blind Cards (${pluralize(result.buryPoints, 'pt')} to the last trick winner)`
+    : state.pickerSeat !== null && isSecondPerson(state.players[state.pickerSeat]?.name)
+      ? `Your Buried Cards (${pluralize(result.buryPoints, 'pt')})`
+      : `Picker's Buried Cards (${pluralize(result.buryPoints, 'pt')})`;
+
+  const burySubLabel =
+    result.isLeaster && layout.horizontalBury ? 'To last trick winner' : null;
 
   return (
     <AppModal
@@ -148,12 +269,14 @@ export const HandResultModal = React.memo(function HandResultModal({
       }}
     >
       <View
+        onLayout={handleBackdropLayout}
         style={[
           styles.backdrop,
+          Platform.OS === 'web' ? ({ overscrollBehavior: 'contain' } as object) : null,
           {
-            paddingTop: padTop,
-            paddingBottom: padBottom,
-            paddingHorizontal: padHorizontal,
+            paddingTop: layout.padTop,
+            paddingBottom: layout.padBottom,
+            paddingHorizontal: layout.padHorizontal,
           },
         ]}
       >
@@ -169,14 +292,15 @@ export const HandResultModal = React.memo(function HandResultModal({
             style={[
               styles.banner,
               isCompact && styles.bannerCompact,
-              isVeryCompact && styles.bannerVeryCompact,
+              isTight && styles.bannerTight,
+              isUltra && styles.bannerUltra,
             ]}
           >
             <Text
               style={[
                 styles.kicker,
                 isCompact && styles.kickerCompact,
-                isVeryCompact && styles.kickerVeryCompact,
+                (isTight || isUltra) && styles.kickerTight,
               ]}
             >
               HAND #{state.handNumber} COMPLETE{kickerSuffix ? ` · ${kickerSuffix}` : ''}
@@ -186,19 +310,42 @@ export const HandResultModal = React.memo(function HandResultModal({
               style={[
                 styles.title,
                 isCompact && styles.titleCompact,
-                isVeryCompact && styles.titleVeryCompact,
+                isTight && styles.titleTight,
+                isUltra && styles.titleUltra,
               ]}
             >
               {title}
             </Heading>
-            {ratingChange && ratingChange.delta !== 0 && afterTier ? (
+            {hasRatingChange && ratingChange && afterTier ? (
               <>
-                <View style={styles.ratingRow}>
-                  <Text style={styles.ratingLabel}>{afterTier.label} Rating</Text>
-                  <Text style={styles.ratingNum}>{ratingChange.after}</Text>
+                <View
+                  style={[
+                    styles.ratingRow,
+                    isCompact && styles.ratingRowCompact,
+                    isTight && styles.ratingRowTight,
+                    isUltra && styles.ratingRowUltra,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.ratingLabel,
+                      (isTight || isUltra) && styles.ratingLabelTight,
+                    ]}
+                  >
+                    {afterTier.label} Rating
+                  </Text>
+                  <Text
+                    style={[
+                      styles.ratingNum,
+                      (isTight || isUltra) && styles.ratingNumTight,
+                    ]}
+                  >
+                    {ratingChange.after}
+                  </Text>
                   <View
                     style={[
                       styles.deltaChip,
+                      isDense && styles.deltaChipDense,
                       ratingChange.delta > 0 ? styles.deltaPosBg : styles.deltaNegBg,
                     ]}
                   >
@@ -208,7 +355,13 @@ export const HandResultModal = React.memo(function HandResultModal({
                   </View>
                 </View>
                 {promoted ? (
-                  <Text style={styles.promotedText}>
+                  <Text
+                    style={[
+                      styles.promotedText,
+                      isCompact && styles.promotedTextCompact,
+                      (isTight || isUltra) && styles.promotedTextTight,
+                    ]}
+                  >
                     New Title: {afterTier.heritageTitle}!
                   </Text>
                 ) : null}
@@ -216,43 +369,62 @@ export const HandResultModal = React.memo(function HandResultModal({
             ) : null}
 
             {/* Summary / Coach Review Switcher */}
-            {reviewSummary && reviewSummary.entries.length > 0 && (
+            {hasReviewSummary && reviewSummary && (
               <View
-                style={styles.tabRow}
+                style={[
+                  styles.tabRow,
+                  isCompact && styles.tabRowCompact,
+                  isTight && styles.tabRowTight,
+                  isUltra && styles.tabRowUltra,
+                ]}
                 accessibilityRole="tablist"
                 {...({
                   onKeyDown: createTabListKeyDownHandler(
                     ['summary', 'review'] as const,
                     tab,
-                    (nextTab) => {
-                      setTab(nextTab);
-                      if (nextTab === 'summary') setInspectedTrickNumber(null);
-                    },
+                    handleSwitchTab,
                   ),
                 } as Record<string, unknown>)}
               >
                 <Pressable
-                  onPress={() => {
-                    setTab('summary');
-                    setInspectedTrickNumber(null);
-                  }}
+                  onPress={() => handleSwitchTab('summary')}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: tab === 'summary' }}
                   aria-selected={tab === 'summary'}
-                  style={[styles.tabBtn, tab === 'summary' && styles.tabBtnActive]}
+                  style={[
+                    styles.tabBtn,
+                    isDense && styles.tabBtnDense,
+                    tab === 'summary' && styles.tabBtnActive,
+                  ]}
                 >
-                  <Text style={[styles.tabText, tab === 'summary' && styles.tabTextActive]}>
+                  <Text
+                    style={[
+                      styles.tabText,
+                      isDense && styles.tabTextDense,
+                      tab === 'summary' && styles.tabTextActive,
+                    ]}
+                  >
                     Summary
                   </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => setTab('review')}
+                  onPress={() => handleSwitchTab('review')}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: tab === 'review' }}
                   aria-selected={tab === 'review'}
-                  style={[styles.tabBtn, tab === 'review' && styles.tabBtnActive]}
+                  style={[
+                    styles.tabBtn,
+                    isDense && styles.tabBtnDense,
+                    tab === 'review' && styles.tabBtnActive,
+                  ]}
                 >
-                  <Text style={[styles.tabText, tab === 'review' && styles.tabTextActive]}>
+                  <Text
+                    style={[
+                      styles.tabText,
+                      isDense && styles.tabTextDense,
+                      tab === 'review' && styles.tabTextActive,
+                    ]}
+                  >
                     Coach Review · {reviewSummary.accuracy}%
                   </Text>
                 </Pressable>
@@ -261,38 +433,61 @@ export const HandResultModal = React.memo(function HandResultModal({
           </View>
 
           <ScrollView
+            ref={scrollRef}
             testID="hand-result-scroll"
-            style={styles.scroll}
+            scrollEnabled={canScroll}
+            showsVerticalScrollIndicator={canScroll}
+            bounces={false}
+            overScrollMode="never"
+            onLayout={handleScrollLayout}
+            onContentSizeChange={handleScrollContentSizeChange}
+            style={[
+              styles.scroll,
+              Platform.OS === 'web' ? ({ overscrollBehavior: 'contain' } as object) : null,
+            ]}
             contentContainerStyle={[
               styles.scrollContent,
               isCompact && styles.scrollContentCompact,
-              isVeryCompact && styles.scrollContentVeryCompact,
+              isTight && styles.scrollContentTight,
+              isUltra && styles.scrollContentUltra,
             ]}
           >
             {tab === 'summary' ? (
               <>
-                {!result.isDoublerRedeal && !result.isLeaster && (
+                {hasScoreSplit && (
                   <View
                     style={[
                       styles.scoreSplit,
                       isCompact && styles.scoreSplitCompact,
-                      isVeryCompact && styles.scoreSplitVeryCompact,
+                      isTight && styles.scoreSplitTight,
+                      isUltra && styles.scoreSplitUltra,
                     ]}
                   >
                     <View style={styles.splitBox}>
-                      <Text style={[styles.splitLabel, isCompact && styles.splitLabelCompact]}>
+                      <Text
+                        style={[
+                          styles.splitLabel,
+                          isDense && styles.splitLabelDense,
+                        ]}
+                      >
                         Picker Side
                       </Text>
                       <Text
                         style={[
                           styles.splitValue,
                           isCompact && styles.splitValueCompact,
-                          isVeryCompact && styles.splitValueVeryCompact,
+                          isTight && styles.splitValueTight,
+                          isUltra && styles.splitValueUltra,
                         ]}
                       >
                         {result.pickerPoints} pts
                       </Text>
-                      <Text style={[styles.splitSub, isCompact && styles.splitSubCompact]}>
+                      <Text
+                        style={[
+                          styles.splitSub,
+                          isDense && styles.splitSubDense,
+                        ]}
+                      >
                         {pluralize(result.pickerTricks, 'trick')} (incl. {result.buryPoints} buried)
                       </Text>
                     </View>
@@ -300,44 +495,88 @@ export const HandResultModal = React.memo(function HandResultModal({
                       style={[
                         styles.splitDivider,
                         isCompact && styles.splitDividerCompact,
-                        isVeryCompact && styles.splitDividerVeryCompact,
+                        (isTight || isUltra) && styles.splitDividerTight,
                       ]}
                     />
                     <View style={styles.splitBox}>
-                      <Text style={[styles.splitLabel, isCompact && styles.splitLabelCompact]}>
+                      <Text
+                        style={[
+                          styles.splitLabel,
+                          isDense && styles.splitLabelDense,
+                        ]}
+                      >
                         Defenders
                       </Text>
                       <Text
                         style={[
                           styles.splitValue,
                           isCompact && styles.splitValueCompact,
-                          isVeryCompact && styles.splitValueVeryCompact,
+                          isTight && styles.splitValueTight,
+                          isUltra && styles.splitValueUltra,
                         ]}
                       >
                         {result.defenderPoints} pts
                       </Text>
-                      <Text style={[styles.splitSub, isCompact && styles.splitSubCompact]}>
+                      <Text
+                        style={[
+                          styles.splitSub,
+                          isDense && styles.splitSubDense,
+                        ]}
+                      >
                         {pluralize(result.defenderTricks, 'trick')}
                       </Text>
                     </View>
                   </View>
                 )}
 
-                {/* Chess.com Accuracy Preview Card */}
-                {reviewSummary && reviewSummary.entries.length > 0 && (
-                  <Pressable
-                    onPress={() => setTab('review')}
-                    accessibilityRole="button"
-                    accessibilityLabel="Inspect move-by-move Coach Review"
-                    style={[styles.accuracyPreview, isCompact && styles.accuracyPreviewCompact]}
-                  >
-                    <PlayerAvatar avatarId="coach" size={isCompact ? 32 : 38} />
-                    <View style={styles.accuracyInfo}>
-                      <View style={styles.accuracyTop}>
-                        <Text style={styles.accuracyTitle}>Hand Accuracy</Text>
-                        <Text style={styles.accuracyPct}>{reviewSummary.accuracy}%</Text>
+                {/* Accuracy Preview: full card (desktop), compact strip (mobile), or hidden (ultra — shown in tab) */}
+                {hasReviewSummary &&
+                  reviewSummary &&
+                  layout.accuracyDisplay === 'full' && (
+                    <Pressable
+                      onPress={() => handleSwitchTab('review')}
+                      accessibilityRole="button"
+                      accessibilityLabel="Inspect move-by-move Coach Review"
+                      style={styles.accuracyPreview}
+                    >
+                      <PlayerAvatar avatarId="coach" size={38} />
+                      <View style={styles.accuracyInfo}>
+                        <View style={styles.accuracyTop}>
+                          <Text style={styles.accuracyTitle}>Hand Accuracy</Text>
+                          <Text style={styles.accuracyPct}>{reviewSummary.accuracy}%</Text>
+                        </View>
+                        <View style={styles.progressTrack}>
+                          <View
+                            style={[
+                              styles.progressFill,
+                              { width: `${Math.max(4, reviewSummary.accuracy)}%` },
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.accuracyHint}>
+                          Tap to inspect move-by-move Coach Review →
+                        </Text>
                       </View>
-                      <View style={styles.progressTrack}>
+                    </Pressable>
+                  )}
+
+                {hasReviewSummary &&
+                  reviewSummary &&
+                  layout.accuracyDisplay === 'strip' && (
+                    <Pressable
+                      onPress={() => handleSwitchTab('review')}
+                      accessibilityRole="button"
+                      accessibilityLabel="Inspect move-by-move Coach Review"
+                      style={[
+                        styles.accuracyStrip,
+                        isTight && styles.accuracyStripTight,
+                      ]}
+                    >
+                      {layout.showAccuracyAvatar ? (
+                        <PlayerAvatar avatarId="coach" size={22} />
+                      ) : null}
+                      <Text style={styles.accuracyStripLabel}>Hand Accuracy</Text>
+                      <View style={styles.accuracyStripTrack}>
                         <View
                           style={[
                             styles.progressFill,
@@ -345,65 +584,79 @@ export const HandResultModal = React.memo(function HandResultModal({
                           ]}
                         />
                       </View>
-                      <Text style={styles.accuracyHint}>Tap to inspect move-by-move Coach Review →</Text>
-                    </View>
-                  </Pressable>
-                )}
+                      <Text style={styles.accuracyStripPct}>{reviewSummary.accuracy}%</Text>
+                      <Text style={styles.accuracyStripArrow}>→</Text>
+                    </Pressable>
+                  )}
 
                 {/* Revealed Bury / Blind */}
-                {(state.buried.length > 0 || (result.isLeaster && state.blind.length > 0)) && (
-                  <View
-                    style={[
-                      styles.burySection,
-                      isCompact && styles.burySectionCompact,
-                      isVeryCompact && styles.burySectionVeryCompact,
-                    ]}
-                  >
-                    <Text
+                {hasBuryCards &&
+                  (layout.horizontalBury ? (
+                    <View
                       style={[
-                        styles.sectionLabel,
-                        isCompact && styles.sectionLabelCompact,
-                        isVeryCompact && styles.sectionLabelVeryCompact,
+                        styles.buryRowCard,
+                        isCompact && styles.buryRowCardCompact,
+                        isTight && styles.buryRowCardTight,
+                        isUltra && styles.buryRowCardUltra,
                       ]}
                     >
-                      {result.isLeaster
-                        ? `Blind Cards (${pluralize(result.buryPoints, 'pt')} to the last trick winner)`
-                        : state.pickerSeat !== null && isSecondPerson(state.players[state.pickerSeat]?.name)
-                          ? `Your Buried Cards (${pluralize(result.buryPoints, 'pt')})`
-                          : `Picker's Buried Cards (${pluralize(result.buryPoints, 'pt')})`}
-                    </Text>
-                    <View style={styles.buryCards}>
-                      {(result.isLeaster ? state.blind : state.buried).map((c) => (
-                        <SvgCard
-                          key={c.id}
-                          card={c}
-                          deckStyle={deckStyle}
-                          colorMode={colorMode}
-                          width={isVeryCompact ? 40 : isCompact ? 46 : 58}
-                          showTrumpBadge
-                          showPointBadge={showPointBadges}
-                        />
-                      ))}
+                      <View style={styles.buryRowText}>
+                        <Text style={styles.buryRowLabel}>{buryLabel}</Text>
+                        {burySubLabel ? (
+                          <Text style={styles.buryRowSubLabel}>{burySubLabel}</Text>
+                        ) : null}
+                      </View>
+                      <View style={styles.buryRowCards}>
+                        {(result.isLeaster ? state.blind : state.buried).map((c) => (
+                          <SvgCard
+                            key={c.id}
+                            card={c}
+                            deckStyle={deckStyle}
+                            colorMode={colorMode}
+                            width={layout.buryCardWidth}
+                            showTrumpBadge
+                            showPointBadge={showPointBadges}
+                          />
+                        ))}
+                      </View>
                     </View>
-                  </View>
-                )}
+                  ) : (
+                    <View style={styles.burySection}>
+                      <Text style={styles.sectionLabel}>{buryLabel}</Text>
+                      <View style={styles.buryCards}>
+                        {(result.isLeaster ? state.blind : state.buried).map((c) => (
+                          <SvgCard
+                            key={c.id}
+                            card={c}
+                            deckStyle={deckStyle}
+                            colorMode={colorMode}
+                            width={layout.buryCardWidth}
+                            showTrumpBadge
+                            showPointBadge={showPointBadges}
+                          />
+                        ))}
+                      </View>
+                    </View>
+                  ))}
 
                 <View
                   style={[
                     styles.reasonsBox,
                     isCompact && styles.reasonsBoxCompact,
-                    isVeryCompact && styles.reasonsBoxVeryCompact,
+                    isTight && styles.reasonsBoxTight,
+                    isUltra && styles.reasonsBoxUltra,
                   ]}
                 >
-                  {result.reasons.map((r, i) => (
+                  {formattedReasons.map((r, i) => (
                     <SuitText
                       key={i}
-                      text={`• ${r}`}
+                      text={layout.inlineReasons && formattedReasons.length === 1 ? r : `• ${r}`}
                       colorMode={colorMode}
                       style={[
                         styles.reasonText,
                         isCompact && styles.reasonTextCompact,
-                        isVeryCompact && styles.reasonTextVeryCompact,
+                        isTight && styles.reasonTextTight,
+                        isUltra && styles.reasonTextUltra,
                       ]}
                     />
                   ))}
@@ -415,13 +668,46 @@ export const HandResultModal = React.memo(function HandResultModal({
                     style={[
                       styles.tableHeader,
                       isCompact && styles.tableHeaderCompact,
-                      isVeryCompact && styles.tableHeaderVeryCompact,
+                      isTight && styles.tableHeaderTight,
+                      isUltra && styles.tableHeaderUltra,
                     ]}
                   >
-                    <Text style={[styles.th, { flex: 2.3 }]}>Player</Text>
-                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>Role</Text>
-                    <Text style={[styles.th, { flex: 0.8, textAlign: 'right' }]}>Hand</Text>
-                    <Text style={[styles.th, { flex: 0.8, textAlign: 'right' }]}>Total</Text>
+                    <Text
+                      style={[
+                        styles.th,
+                        (isTight || isUltra) && styles.thTight,
+                        { flex: 2.3 },
+                      ]}
+                    >
+                      Player
+                    </Text>
+                    <Text
+                      style={[
+                        styles.th,
+                        (isTight || isUltra) && styles.thTight,
+                        { flex: 1, textAlign: 'center' },
+                      ]}
+                    >
+                      Role
+                    </Text>
+                    <Text
+                      style={[
+                        styles.th,
+                        (isTight || isUltra) && styles.thTight,
+                        { flex: 0.8, textAlign: 'right' },
+                      ]}
+                    >
+                      Hand
+                    </Text>
+                    <Text
+                      style={[
+                        styles.th,
+                        (isTight || isUltra) && styles.thTight,
+                        { flex: 0.8, textAlign: 'right' },
+                      ]}
+                    >
+                      Total
+                    </Text>
                   </View>
                   {state.players.map((p) => {
                     const delta = result.seatDeltas[p.seat] ?? 0;
@@ -443,30 +729,46 @@ export const HandResultModal = React.memo(function HandResultModal({
                         style={[
                           styles.tableRow,
                           isCompact && styles.tableRowCompact,
-                          isVeryCompact && styles.tableRowVeryCompact,
+                          isTight && styles.tableRowTight,
+                          isUltra && styles.tableRowUltra,
                           p.seat === viewerSeat && styles.tableRowHighlight,
                         ]}
                       >
                         <View style={[styles.playerCell, { flex: 2.3 }]}>
                           <PlayerAvatar
                             avatarId={getPlayerAvatarId(p)}
-                            size={isVeryCompact ? 18 : isCompact ? 20 : 24}
+                            size={layout.avatarSize}
                           />
                           <Text
-                            style={[styles.td, { fontWeight: p.isHuman ? '800' : '600' }]}
+                            style={[
+                              styles.td,
+                              isDense && styles.tdDense,
+                              { fontWeight: p.isHuman ? '800' : '600' },
+                            ]}
                             numberOfLines={1}
                           >
                             {p.name}
                           </Text>
-                          <Text style={styles.tdRating}>({getPlayerRating(p)})</Text>
+                          <Text style={[styles.tdRating, isDense && styles.tdRatingDense]}>
+                            ({getPlayerRating(p)})
+                          </Text>
                           {seatReadyMap?.[p.seat] ? (
                             <Text style={styles.readyTag}>✓</Text>
                           ) : null}
                         </View>
-                        <Text style={[styles.tdMuted, { flex: 1, textAlign: 'center' }]}>{role}</Text>
+                        <Text
+                          style={[
+                            styles.tdMuted,
+                            isDense && styles.tdMutedDense,
+                            { flex: 1, textAlign: 'center' },
+                          ]}
+                        >
+                          {role}
+                        </Text>
                         <Text
                           style={[
                             styles.td,
+                            isDense && styles.tdDense,
                             { flex: 0.8, textAlign: 'right', fontWeight: '800' },
                             delta > 0 ? styles.pos : delta < 0 ? styles.neg : null,
                           ]}
@@ -476,6 +778,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                         <Text
                           style={[
                             styles.td,
+                            isDense && styles.tdDense,
                             { flex: 0.8, textAlign: 'right', fontWeight: '800' },
                             total > 0 ? styles.pos : total < 0 ? styles.neg : null,
                           ]}
@@ -700,7 +1003,6 @@ export const HandResultModal = React.memo(function HandResultModal({
                   );
                 })()
             )}
-
           </ScrollView>
 
           <View
@@ -708,47 +1010,75 @@ export const HandResultModal = React.memo(function HandResultModal({
             style={[
               styles.footer,
               isCompact && styles.footerCompact,
-              isVeryCompact && styles.footerVeryCompact,
+              isTight && styles.footerTight,
+              isUltra && styles.footerUltra,
             ]}
           >
-            <ChessButton
-              title={
-                primaryActionTitle ??
-                (result.isDoublerRedeal ? 'Deal Doubler Hand' : 'Deal Next Hand')
-              }
-              onPress={onNextHand}
-              variant={primaryActionVariant}
-              disabled={primaryActionDisabled}
-              size={isCompact ? 'md' : 'lg'}
-            />
-            {hasSecondaryActions ? (
-              <View
-                style={[
-                  styles.footerSecondaryRow,
-                  isVeryCompact && styles.footerSecondaryRowVeryCompact,
-                ]}
-              >
-                {secondaryFooterAction ? (
-                  <ChessButton
-                    title={secondaryFooterAction.title}
-                    onPress={secondaryFooterAction.onPress}
-                    disabled={secondaryFooterAction.disabled}
-                    variant="secondary"
-                    size="sm"
-                    style={styles.footerSecondaryBtn}
-                  />
-                ) : null}
-                {onRequestLeave ? (
-                  <ChessButton
-                    title="Leave Table"
-                    onPress={onRequestLeave}
-                    variant="secondary"
-                    size="sm"
-                    style={styles.footerSecondaryBtn}
-                  />
-                ) : null}
+            {layout.sideBySideFooter && onRequestLeave ? (
+              <View style={styles.footerSideRow}>
+                <ChessButton
+                  title="Leave Table"
+                  onPress={onRequestLeave}
+                  variant="secondary"
+                  size="sm"
+                  style={styles.footerSideLeave}
+                />
+                <ChessButton
+                  title={primaryLabel}
+                  onPress={onNextHand}
+                  variant={primaryActionVariant}
+                  disabled={primaryActionDisabled}
+                  size="sm"
+                  style={styles.footerSidePrimary}
+                />
               </View>
-            ) : null}
+            ) : (
+              <>
+                <ChessButton
+                  title={primaryLabel}
+                  onPress={onNextHand}
+                  variant={primaryActionVariant}
+                  disabled={primaryActionDisabled}
+                  size={layout.primaryButtonSize}
+                  style={isTight ? styles.primaryBtnTight : undefined}
+                />
+                {hasSecondaryActions ? (
+                  <View
+                    style={[
+                      styles.footerSecondaryRow,
+                      isTight && styles.footerSecondaryRowTight,
+                      isUltra && styles.footerSecondaryRowUltra,
+                    ]}
+                  >
+                    {secondaryFooterAction ? (
+                      <ChessButton
+                        title={secondaryFooterAction.title}
+                        onPress={secondaryFooterAction.onPress}
+                        disabled={secondaryFooterAction.disabled}
+                        variant="secondary"
+                        size="sm"
+                        style={[
+                          styles.footerSecondaryBtn,
+                          (isTight || isUltra) && styles.secondaryBtnTight,
+                        ]}
+                      />
+                    ) : null}
+                    {onRequestLeave ? (
+                      <ChessButton
+                        title="Leave Table"
+                        onPress={onRequestLeave}
+                        variant="secondary"
+                        size="sm"
+                        style={[
+                          styles.footerSecondaryBtn,
+                          (isTight || isUltra) && styles.secondaryBtnTight,
+                        ]}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+              </>
+            )}
           </View>
         </View>
       </View>
@@ -759,6 +1089,8 @@ export const HandResultModal = React.memo(function HandResultModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
+    height: '100%',
+    overflow: 'hidden',
     backgroundColor: THEME.backdrop,
     justifyContent: 'center',
     alignItems: 'center',
@@ -786,41 +1118,59 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   bannerCompact: {
-    paddingTop: 10,
+    paddingTop: 9,
     paddingHorizontal: 14,
-    paddingBottom: 8,
+    paddingBottom: 7,
   },
-  bannerVeryCompact: {
+  bannerTight: {
     paddingTop: 7,
     paddingHorizontal: 12,
     paddingBottom: 6,
   },
+  bannerUltra: {
+    paddingTop: 5,
+    paddingHorizontal: 10,
+    paddingBottom: 4,
+  },
   kicker: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '900',
-    letterSpacing: 1.1,
+    letterSpacing: 1,
   },
   kickerCompact: {
     fontSize: 10,
+    lineHeight: 13,
   },
-  kickerVeryCompact: {
-    fontSize: 9.5,
+  kickerTight: {
+    fontSize: 10,
+    lineHeight: 12,
   },
   title: {
     color: THEME.textPrimary,
     fontFamily: FONT_FAMILY.display,
     fontSize: 22,
+    lineHeight: 28,
     fontWeight: '800',
-    letterSpacing: -0.3,
+    letterSpacing: 0,
     textAlign: 'center',
     marginTop: 2,
   },
   titleCompact: {
     fontSize: 19,
+    lineHeight: 24,
+    marginTop: 1,
   },
-  titleVeryCompact: {
+  titleTight: {
     fontSize: 17,
+    lineHeight: 22,
+    marginTop: 1,
+  },
+  titleUltra: {
+    fontSize: 16,
+    lineHeight: 20,
+    marginTop: 0,
   },
   ratingRow: {
     flexDirection: 'row',
@@ -828,21 +1178,44 @@ const styles = StyleSheet.create({
     gap: 6,
     marginTop: 6,
   },
+  ratingRowCompact: {
+    marginTop: 4,
+  },
+  ratingRowTight: {
+    marginTop: 3,
+  },
+  ratingRowUltra: {
+    marginTop: 2,
+  },
   ratingLabel: {
     color: THEME.textMuted,
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
+  },
+  ratingLabelTight: {
+    fontSize: 11,
+    lineHeight: 14,
   },
   ratingNum: {
     color: THEME.textPrimary,
     fontSize: 14,
+    lineHeight: 18,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  ratingNumTight: {
+    fontSize: 12,
+    lineHeight: 16,
   },
   deltaChip: {
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
+  },
+  deltaChipDense: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
   },
   deltaPosBg: {
     backgroundColor: THEME.actionPrimary,
@@ -853,15 +1226,27 @@ const styles = StyleSheet.create({
   deltaChipText: {
     color: THEME.textOnAccent,
     fontSize: 11,
+    lineHeight: 14,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   promotedText: {
     color: THEME.gold,
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '800',
     marginTop: 4,
     textAlign: 'center',
+  },
+  promotedTextCompact: {
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 2,
+  },
+  promotedTextTight: {
+    fontSize: 11,
+    lineHeight: 14,
+    marginTop: 1,
   },
   tabRow: {
     flexDirection: 'row',
@@ -874,11 +1259,28 @@ const styles = StyleSheet.create({
     width: '100%',
     gap: 4,
   },
+  tabRowCompact: {
+    padding: 2,
+    marginTop: 7,
+  },
+  tabRowTight: {
+    padding: 2,
+    marginTop: 6,
+  },
+  tabRowUltra: {
+    padding: 2,
+    marginTop: 5,
+  },
   tabBtn: {
     flex: 1,
     paddingVertical: 7,
     borderRadius: 7,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabBtnDense: {
+    paddingVertical: 5,
+    minHeight: 26,
   },
   tabBtnActive: {
     backgroundColor: THEME.actionPrimary,
@@ -887,7 +1289,12 @@ const styles = StyleSheet.create({
     color: THEME.textSecondary,
     fontFamily: FONT_FAMILY.display,
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
+  },
+  tabTextDense: {
+    fontSize: 11,
+    lineHeight: 16,
   },
   tabTextActive: {
     color: THEME.textOnAccent,
@@ -900,11 +1307,15 @@ const styles = StyleSheet.create({
   },
   scrollContentCompact: {
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
   },
-  scrollContentVeryCompact: {
+  scrollContentTight: {
     paddingHorizontal: 10,
     paddingVertical: 7,
+  },
+  scrollContentUltra: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
   footer: {
     flexShrink: 0,
@@ -916,19 +1327,42 @@ const styles = StyleSheet.create({
   },
   footerCompact: {
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 8,
   },
-  footerVeryCompact: {
+  footerTight: {
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
+  },
+  footerUltra: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  primaryBtnTight: {
+    paddingVertical: 8,
+  },
+  secondaryBtnTight: {
+    paddingVertical: 6,
+  },
+  footerSideRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  footerSideLeave: {
+    flex: 1,
+  },
+  footerSidePrimary: {
+    flex: 2,
   },
   footerSecondaryRow: {
     flexDirection: 'row',
     gap: 8,
     marginTop: 6,
   },
-  footerSecondaryRowVeryCompact: {
+  footerSecondaryRowTight: {
     marginTop: 5,
+  },
+  footerSecondaryRowUltra: {
+    marginTop: 4,
   },
   footerSecondaryBtn: {
     flex: 1,
@@ -944,14 +1378,19 @@ const styles = StyleSheet.create({
     borderColor: THEME.borderSubtle,
   },
   scoreSplitCompact: {
-    paddingVertical: 8,
+    paddingVertical: 7,
     paddingHorizontal: 10,
-    marginBottom: 8,
+    marginBottom: 7,
   },
-  scoreSplitVeryCompact: {
-    paddingVertical: 6,
+  scoreSplitTight: {
+    paddingVertical: 5,
     paddingHorizontal: 8,
     marginBottom: 6,
+  },
+  scoreSplitUltra: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    marginBottom: 5,
   },
   splitBox: {
     flex: 1,
@@ -963,40 +1402,55 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.borderSubtle,
   },
   splitDividerCompact: {
-    height: 34,
+    height: 36,
   },
-  splitDividerVeryCompact: {
+  splitDividerTight: {
     height: 30,
   },
   splitLabel: {
     color: THEME.textSecondary,
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
   },
-  splitLabelCompact: {
+  splitLabelDense: {
     fontSize: 11,
+    lineHeight: 13,
   },
   splitValue: {
     color: THEME.gold,
     fontFamily: FONT_FAMILY.display,
     fontSize: 22,
+    lineHeight: 28,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     marginTop: 2,
   },
   splitValueCompact: {
     fontSize: 19,
+    lineHeight: 24,
+    marginTop: 1,
   },
-  splitValueVeryCompact: {
+  splitValueTight: {
     fontSize: 17,
+    lineHeight: 22,
+    marginTop: 1,
+  },
+  splitValueUltra: {
+    fontSize: 16,
+    lineHeight: 21,
+    marginTop: 0,
   },
   splitSub: {
     color: THEME.textMuted,
     fontSize: 11,
+    lineHeight: 15,
     marginTop: 2,
   },
-  splitSubCompact: {
-    fontSize: 10.5,
+  splitSubDense: {
+    fontSize: 10,
+    lineHeight: 13,
+    marginTop: 1,
   },
   accuracyPreview: {
     flexDirection: 'row',
@@ -1009,10 +1463,6 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 12,
   },
-  accuracyPreviewCompact: {
-    padding: 8,
-    marginBottom: 8,
-  },
   accuracyInfo: {
     flex: 1,
   },
@@ -1024,12 +1474,14 @@ const styles = StyleSheet.create({
   accuracyTitle: {
     color: THEME.textPrimary,
     fontSize: 13,
+    lineHeight: 18,
     fontWeight: '800',
   },
   accuracyPct: {
     color: THEME.accentEmeraldText,
     fontFamily: FONT_FAMILY.display,
     fontSize: 16,
+    lineHeight: 22,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
@@ -1048,35 +1500,113 @@ const styles = StyleSheet.create({
   accuracyHint: {
     color: THEME.textMuted,
     fontSize: 11,
+    lineHeight: 15,
     marginTop: 4,
     fontWeight: '600',
+  },
+  accuracyStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 34,
+    backgroundColor: THEME.bgCardElevated,
+    borderWidth: 1,
+    borderColor: THEME.borderStrong,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    marginBottom: 7,
+  },
+  accuracyStripTight: {
+    minHeight: 28,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginBottom: 6,
+  },
+  accuracyStripLabel: {
+    color: THEME.textPrimary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '800',
+  },
+  accuracyStripTrack: {
+    flex: 1,
+    height: 6,
+    backgroundColor: THEME.bgInset,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  accuracyStripPct: {
+    color: THEME.accentEmeraldText,
+    fontFamily: FONT_FAMILY.display,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  accuracyStripArrow: {
+    color: THEME.textMuted,
+    fontSize: 13,
+    lineHeight: 16,
+    fontWeight: '800',
   },
   burySection: {
     alignItems: 'center',
     marginBottom: 12,
   },
-  burySectionCompact: {
-    marginBottom: 8,
-  },
-  burySectionVeryCompact: {
-    marginBottom: 6,
-  },
   sectionLabel: {
     color: THEME.textSecondary,
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
     marginBottom: 8,
-  },
-  sectionLabelCompact: {
-    fontSize: 11,
-    marginBottom: 5,
-  },
-  sectionLabelVeryCompact: {
-    marginBottom: 4,
   },
   buryCards: {
     flexDirection: 'row',
     gap: 10,
+  },
+  buryRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: THEME.bgInset,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+  },
+  buryRowCardCompact: {
+    paddingVertical: 5,
+    marginBottom: 7,
+  },
+  buryRowCardTight: {
+    paddingVertical: 4,
+    marginBottom: 6,
+  },
+  buryRowCardUltra: {
+    paddingVertical: 3,
+    marginBottom: 5,
+  },
+  buryRowText: {
+    flex: 1,
+    paddingRight: 8,
+  },
+  buryRowLabel: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+  },
+  buryRowSubLabel: {
+    color: THEME.textMuted,
+    fontSize: 10,
+    lineHeight: 13,
+    marginTop: 1,
+  },
+  buryRowCards: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   reasonsBox: {
     backgroundColor: THEME.bgInset,
@@ -1086,27 +1616,39 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   reasonsBoxCompact: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    marginBottom: 8,
-  },
-  reasonsBoxVeryCompact: {
     paddingVertical: 5,
+    paddingHorizontal: 9,
+    marginBottom: 7,
+    gap: 2,
+  },
+  reasonsBoxTight: {
+    paddingVertical: 4,
     paddingHorizontal: 8,
     marginBottom: 6,
+    gap: 1,
+  },
+  reasonsBoxUltra: {
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    marginBottom: 5,
+    gap: 1,
   },
   reasonText: {
     color: THEME.textSecondary,
     fontSize: 12,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   reasonTextCompact: {
-    fontSize: 11.5,
-    lineHeight: 15.5,
-  },
-  reasonTextVeryCompact: {
     fontSize: 11,
-    lineHeight: 14.5,
+    lineHeight: 16,
+  },
+  reasonTextTight: {
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  reasonTextUltra: {
+    fontSize: 10,
+    lineHeight: 14,
   },
   table: {
     borderWidth: 1,
@@ -1125,14 +1667,22 @@ const styles = StyleSheet.create({
   tableHeaderCompact: {
     paddingVertical: 5,
   },
-  tableHeaderVeryCompact: {
+  tableHeaderTight: {
     paddingVertical: 4,
+  },
+  tableHeaderUltra: {
+    paddingVertical: 3,
   },
   th: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '800',
     textTransform: 'uppercase',
+  },
+  thTight: {
+    fontSize: 10,
+    lineHeight: 12,
   },
   tableRow: {
     flexDirection: 'row',
@@ -1143,10 +1693,13 @@ const styles = StyleSheet.create({
     borderTopColor: THEME.borderSubtle,
   },
   tableRowCompact: {
-    paddingVertical: 5,
+    paddingVertical: 4,
   },
-  tableRowVeryCompact: {
-    paddingVertical: 3.5,
+  tableRowTight: {
+    paddingVertical: 3,
+  },
+  tableRowUltra: {
+    paddingVertical: 2,
   },
   tableRowHighlight: {
     backgroundColor: THEME.accentEmeraldSubtle,
@@ -1159,24 +1712,40 @@ const styles = StyleSheet.create({
   },
   td: {
     color: THEME.textPrimary,
-    fontSize: 12.5,
+    fontSize: 12,
+    lineHeight: 18,
     flexShrink: 1,
     fontVariant: ['tabular-nums'],
   },
+  tdDense: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
   tdRating: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 11,
+    lineHeight: 14,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+  },
+  tdRatingDense: {
+    fontSize: 10,
+    lineHeight: 14,
   },
   readyTag: {
     color: THEME.accentEmeraldText,
     fontSize: 11,
+    lineHeight: 14,
     fontWeight: '900',
   },
   tdMuted: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  tdMutedDense: {
+    fontSize: 11,
+    lineHeight: 14,
   },
   pos: {
     color: THEME.accentEmeraldText,
@@ -1201,6 +1770,7 @@ const styles = StyleSheet.create({
   reviewHeroTitle: {
     color: THEME.textPrimary,
     fontSize: 15,
+    lineHeight: 20,
     fontWeight: '900',
   },
   reviewSummaryText: {
@@ -1236,16 +1806,19 @@ const styles = StyleSheet.create({
   },
   countSymbol: {
     fontSize: 10,
+    lineHeight: 12,
     fontWeight: '900',
   },
   countNum: {
     color: THEME.textPrimary,
     fontSize: 14,
+    lineHeight: 18,
     fontWeight: '900',
   },
   countLabel: {
     color: THEME.textMuted,
     fontSize: 10,
+    lineHeight: 13,
     fontWeight: '700',
   },
   reviewList: {
@@ -1254,6 +1827,7 @@ const styles = StyleSheet.create({
   inspectHint: {
     color: THEME.textMuted,
     fontSize: 11,
+    lineHeight: 15,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1282,11 +1856,13 @@ const styles = StyleSheet.create({
   reviewMoveText: {
     color: THEME.textPrimary,
     fontSize: 13,
+    lineHeight: 18,
     fontWeight: '800',
   },
   reviewPhaseTag: {
     color: THEME.textMuted,
     fontSize: 10,
+    lineHeight: 13,
     fontWeight: '800',
   },
   inspectPill: {
@@ -1300,11 +1876,13 @@ const styles = StyleSheet.create({
   inspectPillText: {
     color: THEME.accentEmeraldText,
     fontSize: 10,
+    lineHeight: 13,
     fontWeight: '800',
   },
   reviewContextLine: {
     color: THEME.textMuted,
     fontSize: 11,
+    lineHeight: 15,
     fontWeight: '600',
     marginTop: 2,
   },
@@ -1326,7 +1904,8 @@ const styles = StyleSheet.create({
     borderColor: THEME.coachBorder,
   },
   suspicionMiniPillText: {
-    fontSize: 10.5,
+    fontSize: 10,
+    lineHeight: 14,
     fontWeight: '800',
   },
   suspicionMiniPillTextWarn: {
@@ -1337,14 +1916,15 @@ const styles = StyleSheet.create({
   },
   reviewBestText: {
     color: THEME.accentEmeraldText,
-    fontSize: 11.5,
+    fontSize: 11,
+    lineHeight: 15,
     fontWeight: '800',
     marginTop: 2,
   },
   reviewComment: {
     color: THEME.textSecondary,
     fontSize: 12,
-    lineHeight: 16.5,
+    lineHeight: 16,
     marginTop: 3,
   },
 });

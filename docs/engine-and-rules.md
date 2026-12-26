@@ -31,6 +31,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/apiVersion.ts` | API & app SemVer compatibility (`CURRENT_API_VERSION`, `canonicalizeApiPath`, `evaluateClientCompatibility`, `sanitizeBuildId`, `sanitizeStoreUrl`, `formatVersionLabel`) |
 | `src/engine/logging.ts` | Shared client/server structured log sanitizer and secret/token redaction (`QUERY_SECRET_RE`, `sanitizeLogText`, `isChunkLoadError`) |
 | `src/engine/tableLayout.ts` | Shared responsive table geometry (`computeTableLayout`), contract status formatters (`formatContractStatus`, `formatCompactContractStatus`), and trailing replay yield helper |
+| `src/engine/handResultLayout.ts` | Pure content-aware 4-tier density budget (`computeHandResultLayout`, `formatHandResultReasons`) for `HandResultModal` Summary so all real-game optional sections fit without scrolling across mobile/desktop viewports (including Gecko safety buffer) |
 | `src/engine/profileSync.ts` | Pure 3-way profile sync reconciliation (`ProfileSyncBaseline`, `validateSyncBaseline`, `mergeCareerStatsThreeWay`, `mergePlayerMemoryThreeWay`, `mergeSettingsThreeWay`, `mergeActiveMatchThreeWay`, `reconcileProfileConflict`, `shouldPushLocalOverEmptyServer`) so concurrent multi-browser/tab edits merge without losing hands or rating |
 
 ---
@@ -76,6 +77,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
   - `online.test.ts`
   - `playerNames.test.ts`
   - `tableLayout.test.ts`
+  - `handResultLayout.test.ts`
 - **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.
 - **RNG & Security**: `cards.ts` provides `createSecureRng` / `secureRandomInt` using `globalThis.crypto.getRandomValues` with rejection sampling (with `Math.random` fallback if Web Crypto is unavailable). `security.test.ts` verifies name sanitization, tampered settings/snapshot validation, prototype-pollution guards, and CSPRNG shuffle invariants.
 
