@@ -157,6 +157,48 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const versionRef = useRef<number | undefined>(undefined);
   const phaseRef = useRef<string | null>(null);
   const isExitingRef = useRef(false);
+  const disablePreventionRef = useRef<() => void>(() => {});
+  const exitNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitPopCleanupRef = useRef<(() => void) | null>(null);
+  const exitToRoute = useCallback(
+    (target: '/multiplayer' | `/room?code=${string}`) => {
+      isExitingRef.current = true;
+      setIsExiting(true);
+      disablePreventionRef.current();
+      const guardKey = `sheepshead-online-guard-${roomCode}`;
+      if (
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        window.history.state &&
+        typeof window.history.state === 'object' &&
+        window.history.state[guardKey]
+      ) {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (exitNavTimerRef.current) {
+            clearTimeout(exitNavTimerRef.current);
+            exitNavTimerRef.current = null;
+          }
+          if (exitPopCleanupRef.current) {
+            exitPopCleanupRef.current();
+            exitPopCleanupRef.current = null;
+          }
+          router.replace(target);
+        };
+        const onPop = () => finish();
+        exitPopCleanupRef.current?.();
+        window.addEventListener('popstate', onPop, { once: true });
+        exitPopCleanupRef.current = () => window.removeEventListener('popstate', onPop);
+        window.history.back();
+        exitNavTimerRef.current = setTimeout(finish, 250);
+        return;
+      }
+      router.replace(target);
+    },
+    [roomCode],
+  );
   const isFocusedRef = useRef(isFocused);
   useEffect(() => {
     isFocusedRef.current = isFocused;
@@ -262,6 +304,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       mountedRef.current = false;
       if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       if (replayTimerRef.current) clearTimeout(replayTimerRef.current);
+      if (exitNavTimerRef.current) clearTimeout(exitNavTimerRef.current);
+      exitPopCleanupRef.current?.();
+      exitPopCleanupRef.current = null;
       pollAbortRef.current?.abort();
     };
   }, []);
@@ -352,7 +397,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
       if (next.status === 'waiting') {
         stopReplay();
-        router.replace(`/room?code=${encodeURIComponent(roomCode)}`);
+        exitToRoute(`/room?code=${encodeURIComponent(roomCode)}`);
         return;
       }
 
@@ -483,7 +528,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         });
       }
     },
-    [roomCode, showReaction, showTableNotice, stopReplay, pumpReplayQueue, recordHumanHandResult, recordProfileHandResult],
+    [roomCode, showReaction, showTableNotice, stopReplay, exitToRoute, pumpReplayQueue, recordHumanHandResult, recordProfileHandResult],
   );
 
   const pollOnceRef = useRef<() => void>(() => {});
@@ -986,6 +1031,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     Platform.OS !== 'web' && !isExiting,
     handlePreventRemove,
   );
+  useEffect(() => {
+    disablePreventionRef.current = disablePrevention;
+  }, [disablePrevention]);
 
   // Web back button (popstate) and Escape key trigger the same leave dialog.
   useEffect(() => {
@@ -1059,7 +1107,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     try {
       await leaveOnlineRoom(roomCode);
     } finally {
-      router.replace('/multiplayer');
+      exitToRoute('/multiplayer');
     }
   };
 
@@ -1182,7 +1230,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             title="Back to Play Online"
             variant="primary"
             size="md"
-            onPress={() => router.replace('/multiplayer')}
+            onPress={() => exitToRoute('/multiplayer')}
           />
         </View>
       </SafeAreaView>

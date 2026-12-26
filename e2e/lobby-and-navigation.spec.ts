@@ -150,4 +150,21 @@ test.describe('Lobby, navigation & API health', () => {
       /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/,
     );
   });
+
+  test('exiting an online table cleans up the history guard so Back does not show Table Unavailable', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play Online/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    await page.goto('/play?mode=online-multiplayer&code=ABCD1234EF');
+    await expect(page.getByText('Table Unavailable')).toBeVisible();
+    await page.getByRole('button', { name: /Back to Play Online/i }).click();
+    await expect(page).toHaveURL(/\/multiplayer/);
+
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/play\?mode=online-multiplayer/);
+    await expect(page.getByText('Table Unavailable')).toHaveCount(0);
+  });
 });
