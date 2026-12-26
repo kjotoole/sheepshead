@@ -43,6 +43,49 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
   });
 
+  test('browser back in a bot game shows leave prompt without remounting', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+
+    // Mark the mounted table DOM node so we can assert it never unmounts/remounts on Back.
+    await page.evaluate(() => {
+      const topBar = document.querySelector('[data-testid="play-top-bar"]');
+      if (topBar instanceof HTMLElement) topBar.dataset.e2eTableInstance = 'original';
+    });
+
+    await page.waitForFunction(() => {
+      const st = window.history.state;
+      return Boolean(
+        st &&
+          typeof st === 'object' &&
+          Object.keys(st).some((k) => k.startsWith('sheepshead-solo-guard-') && st[k]),
+      );
+    });
+
+    await page.goBack();
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(
+      page.locator('[data-testid="play-top-bar"][data-e2e-table-instance="original"]'),
+    ).toBeVisible();
+
+    // Dismissing keeps the player at the table; pressing Back again re-opens the modal.
+    await page.getByRole('button', { name: /Keep Playing/i }).click();
+    await expect(page.getByText('Leave the Table?')).toHaveCount(0);
+
+    await page.goBack();
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+
+    // Saving & returning to lobby unwinds the guard and returns cleanly to /.
+    await page.getByRole('button', { name: /Save & Go to Lobby|Save/i }).first().click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
+  });
+
   test('navigates to online play from lobby hero with no pass & play @smoke', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /Play Online/i }).click();

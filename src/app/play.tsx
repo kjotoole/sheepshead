@@ -384,6 +384,25 @@ function PlayTable({
     initialSnapshot ? initialSnapshot.state.handNumber : null,
   );
   const isExitingRef = useRef(false);
+  const disablePreventionRef = useRef<() => void>(() => {});
+  const exitNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitPopCleanupRef = useRef<(() => void) | null>(null);
+  const isFocusedRef = useRef(isFocused);
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+  }, [isFocused]);
+  useEffect(() => {
+    return () => {
+      if (exitNavTimerRef.current) {
+        clearTimeout(exitNavTimerRef.current);
+        exitNavTimerRef.current = null;
+      }
+      if (exitPopCleanupRef.current) {
+        exitPopCleanupRef.current();
+        exitPopCleanupRef.current = null;
+      }
+    };
+  }, []);
   const banterCounterRef = useRef<number>(1);
   const showBotBanterRef = useRef<boolean>(settings.showBotBanter);
   const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1604,30 +1623,174 @@ function PlayTable({
     handleDismissRuleReminder,
   ]);
 
-  // Only engage usePreventRemove on native iOS/Android; web auto-saves locally so
-  // skipping beforeunload avoids browser console errors & intrusive "Leave site?" dialogs.
+  // Only engage usePreventRemove on native iOS/Android; web uses a history guard
+  // (popstate) so pressing Back opens LeaveMatchModal without triggering intrusive
+  // browser beforeunload "Leave site?" dialogs.
   const disablePrevention = usePreventRemove(
     Platform.OS !== 'web' && !isExiting,
     handlePreventRemove,
   );
+  useEffect(() => {
+    disablePreventionRef.current = disablePrevention;
+  }, [disablePrevention]);
+
+  const modalStateRef = useRef({
+    showMobileMenu,
+    showRulesModal,
+    showLastTrickModal,
+    soloPickModalVisible,
+    soloBuryModalVisible,
+    ruleReminderModalVisible,
+    showLeaveModal,
+    handleDismissRuleReminder,
+  });
+  useEffect(() => {
+    modalStateRef.current = {
+      showMobileMenu,
+      showRulesModal,
+      showLastTrickModal,
+      soloPickModalVisible,
+      soloBuryModalVisible,
+      ruleReminderModalVisible,
+      showLeaveModal,
+      handleDismissRuleReminder,
+    };
+  }, [
+    showMobileMenu,
+    showRulesModal,
+    showLastTrickModal,
+    soloPickModalVisible,
+    soloBuryModalVisible,
+    ruleReminderModalVisible,
+    showLeaveModal,
+    handleDismissRuleReminder,
+  ]);
+
+  // Web back button (popstate) triggers the same leave/dismiss flow as native back.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused || isExiting) return;
+    const guardKey = `sheepshead-solo-guard-${matchId}`;
+    let expectedUrl = `${window.location.origin}/play?mode=solo-bots`;
+    const isAtSoloTableUrl = () => {
+      if (window.location.pathname !== '/play') return false;
+      const params = new URLSearchParams(window.location.search);
+      return params.get('mode') !== 'online-multiplayer';
+    };
+
+    let cancelled = false;
+    let guardTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    const ensureGuard = () => {
+      if (cancelled || isExitingRef.current || !isFocusedRef.current) return;
+      if (!isAtSoloTableUrl()) {
+        if (attempts < 20) {
+          attempts += 1;
+          guardTimer = setTimeout(ensureGuard, 25);
+        }
+        return;
+      }
+      expectedUrl = window.location.href;
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {};
+      if (!currentState[guardKey]) {
+        window.history.pushState({ ...currentState, [guardKey]: true }, '', expectedUrl);
+      }
+    };
+
+    // Defer past Expo Router's queued microtask replaceState so the guard entry
+    // is pushed onto the settled /play entry instead of being overwritten by it.
+    guardTimer = setTimeout(ensureGuard, 0);
+
+    const onPopState = () => {
+      if (isExitingRef.current || !isFocusedRef.current) return;
+      const st =
+        window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {};
+      if (!st[guardKey]) {
+        const targetUrl = isAtSoloTableUrl() ? window.location.href : expectedUrl;
+        window.history.pushState({ ...st, [guardKey]: true }, '', targetUrl);
+      }
+      const modals = modalStateRef.current;
+      if (modals.showMobileMenu) {
+        setShowMobileMenu(false);
+      } else if (modals.showRulesModal) {
+        setShowRulesModal(false);
+      } else if (modals.showLastTrickModal) {
+        setShowLastTrickModal(false);
+      } else if (modals.soloPickModalVisible) {
+        setPendingPickConfirm(false);
+      } else if (modals.soloBuryModalVisible) {
+        setPendingSoloBuryIds(null);
+      } else if (modals.ruleReminderModalVisible) {
+        modals.handleDismissRuleReminder(false);
+      } else if (modals.showLeaveModal) {
+        setShowLeaveModal(false);
+      } else {
+        triggerLightHaptic();
+        setShowLeaveModal(true);
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      cancelled = true;
+      if (guardTimer) clearTimeout(guardTimer);
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [isFocused, isExiting, matchId]);
+
+  const exitToLobby = useCallback(() => {
+    isExitingRef.current = true;
+    setIsExiting(true);
+    setShowLeaveModal(false);
+    disablePreventionRef.current();
+    const guardKey = `sheepshead-solo-guard-${matchId}`;
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      window.history.state &&
+      typeof window.history.state === 'object' &&
+      window.history.state[guardKey]
+    ) {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (exitNavTimerRef.current) {
+          clearTimeout(exitNavTimerRef.current);
+          exitNavTimerRef.current = null;
+        }
+        if (exitPopCleanupRef.current) {
+          exitPopCleanupRef.current();
+          exitPopCleanupRef.current = null;
+        }
+        router.dismissTo('/');
+      };
+      const onPop = () => finish();
+      exitPopCleanupRef.current?.();
+      window.addEventListener('popstate', onPop, { once: true });
+      exitPopCleanupRef.current = () => window.removeEventListener('popstate', onPop);
+      window.history.back();
+      exitNavTimerRef.current = setTimeout(finish, 250);
+      return;
+    }
+    router.dismissTo('/');
+  }, [matchId]);
 
   const handleSaveAndLobby = useCallback(() => {
     saveActiveMatch(buildSnapshot());
-    isExitingRef.current = true;
-    setIsExiting(true);
-    setShowLeaveModal(false);
-    disablePrevention();
-    router.replace('/');
-  }, [saveActiveMatch, buildSnapshot, disablePrevention]);
+    exitToLobby();
+  }, [saveActiveMatch, buildSnapshot, exitToLobby]);
 
   const handleAbandonMatch = useCallback(() => {
     isExitingRef.current = true;
-    setIsExiting(true);
-    setShowLeaveModal(false);
     clearActiveMatch();
-    disablePrevention();
-    router.replace('/');
-  }, [clearActiveMatch, disablePrevention]);
+    exitToLobby();
+  }, [clearActiveMatch, exitToLobby]);
 
   const handSlots = useMemo(
     () => getPlayerHandSlots(state, viewerSeat),
