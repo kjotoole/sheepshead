@@ -328,6 +328,10 @@ test('Firestore checkReady treats 200 and 404 as healthy and fails on auth/serve
     fetchImpl: mock.fetchImpl,
   });
   assert.deepEqual(await okStore.checkReady(), { ok: true, backend: 'firestore' });
+  const probeUrl = mock.seenUrls.find((u) => u.includes('/documents/profiles/'));
+  assert.ok(probeUrl, 'Expected readiness check to query profiles collection');
+  const probeDocId = decodeURIComponent(probeUrl.split('/documents/profiles/')[1]);
+  assert.equal(/^__.*__$/.test(probeDocId), false, 'Readiness probe doc ID must not use reserved __.*__ pattern');
 
   const deniedStore = createFirestoreStore({
     projectId: 'the-sheepshead-fold',

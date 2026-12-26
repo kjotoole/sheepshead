@@ -653,8 +653,9 @@ export function createFirestoreStore(options = {}) {
     backend: 'firestore',
     async checkReady() {
       try {
-        // A document-level 404 on a sentinel doc proves metadata ADC token acquisition, IAM read access, and Firestore reachability.
-        const resp = await authedFetch(docUrl('profiles', '__readiness_probe__'), { method: 'GET' }, 5_000);
+        // Use a non-reserved doc ID (Firestore reserves ^__.*__$). A document-level 404 proves
+        // metadata ADC token acquisition, IAM read access, and Firestore reachability.
+        const resp = await authedFetch(docUrl('profiles', 'readiness-probe'), { method: 'GET' }, 5_000);
         if (resp.status === 200) {
           return { ok: true, backend: 'firestore' };
         }

@@ -377,12 +377,17 @@ export function createAuthServer(config = {}) {
     readinessInFlight = (async () => {
       const engineOk = Boolean(apiVersion && settingsValidation && roomService);
       let storageOk = true;
+      let storageError = null;
       if (typeof store.checkReady === 'function') {
         try {
           const storageRes = await store.checkReady();
           storageOk = Boolean(storageRes?.ok);
-        } catch {
+          if (!storageOk && storageRes?.error) {
+            storageError = String(storageRes.error);
+          }
+        } catch (err) {
           storageOk = false;
+          storageError = err?.message || 'Storage readiness exception';
         }
       }
       const authConfigStatus = authReady
@@ -391,6 +396,17 @@ export function createAuthServer(config = {}) {
           ? 'error'
           : 'unconfigured';
       const ok = engineOk && storageOk && authConfigStatus !== 'error';
+      if (!ok) {
+        log.warn('readiness_check_failed', 'Service readiness check returned not_ready', {
+          context: {
+            engineOk,
+            storageOk,
+            oauthConfigState: authConfigStatus,
+            storageBackend: store.backend || 'custom',
+            ...(storageError ? { storageError } : {}),
+          },
+        });
+      }
       const result = {
         ok,
         status: ok ? 'ready' : 'not_ready',
