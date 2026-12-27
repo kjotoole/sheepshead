@@ -11,10 +11,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
+import { isGeometricDeckStyle, SuitIcon } from '../components/cards/SuitIcon';
 import { SvgCard } from '../components/cards/SvgCard';
 import { MoveBadge } from '../components/game/MoveBadge';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SuitText } from '../components/ui/SuitText';
 import { getCard, getSuitColors, TRUMP_RANKING } from '../engine/cards';
 import { CardId } from '../engine/types';
 import { useActiveMatch } from '../state/ActiveMatchContext';
@@ -331,7 +333,11 @@ export default function TrainingScreen() {
           <View style={styles.coachIntroRow}>
             <PlayerAvatar avatarId="coach" size={46} badge="COACH" />
             <View style={styles.coachIntroBubble}>
-              <Text style={styles.coachIntroText}>{lesson.coachIntro}</Text>
+              <SuitText
+                text={lesson.coachIntro}
+                colorMode={settings.deckColorMode}
+                style={styles.coachIntroText}
+              />
             </View>
           </View>
 
@@ -354,7 +360,11 @@ export default function TrainingScreen() {
               {lesson.keyPoints.map((pt, i) => (
                 <View key={i} style={styles.bulletRow}>
                   <Text style={styles.bulletDot}>•</Text>
-                  <Text style={styles.bulletText}>{pt}</Text>
+                  <SuitText
+                    text={pt}
+                    colorMode={settings.deckColorMode}
+                    style={styles.bulletText}
+                  />
                 </View>
               ))}
             </View>
@@ -367,12 +377,12 @@ export default function TrainingScreen() {
                     key={suit}
                     style={[styles.suitBox, { borderColor: suitColors[suit].primary }]}
                   >
-                    <View
-                      style={[
-                        styles.swatch,
-                        { backgroundColor: suitColors[suit].primary },
-                        suit === 'spades' && { borderWidth: 1, borderColor: THEME.neutralTintBorder },
-                      ]}
+                    <SuitIcon
+                      suit={suit}
+                      size={16}
+                      colorMode={settings.deckColorMode}
+                      geometric={isGeometricDeckStyle(settings.deckStyle)}
+                      decorative
                     />
                     <Text style={styles.suitBoxText}>{suitColors[suit].label}</Text>
                   </View>
@@ -416,7 +426,13 @@ export default function TrainingScreen() {
           {/* Interactive Practice Drill on Tournament Felt */}
           <View style={styles.drillCard}>
             <Text style={styles.drillKicker}>INTERACTIVE PRACTICE</Text>
-            <Heading level={3} style={styles.drillPrompt}>{lesson.prompt}</Heading>
+            <Heading level={3} style={styles.drillPrompt}>
+              <SuitText
+                text={lesson.prompt}
+                colorMode={settings.deckColorMode}
+                style={styles.drillPrompt}
+              />
+            </Heading>
 
             <View style={styles.drillCardsRow}>
               {lesson.cards.map((cardId) => {
@@ -457,7 +473,11 @@ export default function TrainingScreen() {
                     {feedback.ok ? 'Well Played!' : 'Try Another Card'}
                   </Text>
                 </View>
-                <Text style={styles.feedbackText}>{feedback.text}</Text>
+                <SuitText
+                  text={feedback.text}
+                  colorMode={settings.deckColorMode}
+                  style={styles.feedbackText}
+                />
               </View>
             )}
 
@@ -544,7 +564,7 @@ const styles = StyleSheet.create({
   },
   progressLabel: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 0.6,
@@ -644,7 +664,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1.1,
   },
@@ -658,7 +678,7 @@ const styles = StyleSheet.create({
   },
   doneBadgeText: {
     color: THEME.accentEmeraldText,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
   },
   title: {
@@ -744,7 +764,7 @@ const styles = StyleSheet.create({
   },
   drillKicker: {
     color: THEME.goldLight,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1.1,
   },

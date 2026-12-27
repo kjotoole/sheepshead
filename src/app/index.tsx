@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
+import { isGeometricDeckStyle, SuitIcon } from '../components/cards/SuitIcon';
 import { SvgCard } from '../components/cards/SvgCard';
 import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
 import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
@@ -286,12 +287,12 @@ export default function HomeScreen() {
               <View style={styles.legendRow}>
                 {(['clubs', 'spades', 'hearts', 'diamonds'] as const).map((suit) => (
                   <View key={suit} style={[styles.legendChip, isTiny && styles.legendChipTiny]}>
-                    <View
-                      style={[
-                        styles.legendDot,
-                        { backgroundColor: suitColors[suit].primary },
-                        suit === 'spades' && styles.legendDotOutline,
-                      ]}
+                    <SuitIcon
+                      suit={suit}
+                      size={isTiny ? 13 : 15}
+                      colorMode={settings.deckColorMode}
+                      geometric={isGeometricDeckStyle(settings.deckStyle)}
+                      decorative
                     />
                     <Text style={[styles.legendText, isTiny && styles.legendTextTiny]}>
                       {suitColors[suit].label.split(' ')[0]}
@@ -619,12 +620,12 @@ const styles = StyleSheet.create({
   },
   brandSub: {
     color: THEME.textMuted,
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '800',
     letterSpacing: 1.0,
   },
   brandSubTiny: {
-    fontSize: 8.5,
+    fontSize: 10,
     letterSpacing: 0.5,
   },
   profileChip: {
@@ -719,11 +720,11 @@ const styles = StyleSheet.create({
   },
   legendText: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   legendTextTiny: {
-    fontSize: 10.5,
+    fontSize: 11.5,
   },
   lineupBar: {
     padding: 16,
@@ -748,7 +749,7 @@ const styles = StyleSheet.create({
   },
   lineupKicker: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.9,
     marginBottom: 8,
@@ -764,13 +765,13 @@ const styles = StyleSheet.create({
   },
   miniBotName: {
     color: THEME.textPrimary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 3,
   },
   miniBotRating: {
     color: THEME.textMuted,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
   },
   quickBar: {
@@ -846,7 +847,7 @@ const styles = StyleSheet.create({
   },
   progressBadgeText: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   badgeGreen: {
@@ -855,7 +856,7 @@ const styles = StyleSheet.create({
   },
   badgeGreenText: {
     color: THEME.accentEmeraldText,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   navTitle: {
@@ -915,7 +916,7 @@ const styles = StyleSheet.create({
   },
   resumeKicker: {
     color: THEME.accentEmeraldText,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.9,
   },
@@ -929,7 +930,7 @@ const styles = StyleSheet.create({
   },
   resumeRulesText: {
     color: THEME.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   resumeBodyRow: {

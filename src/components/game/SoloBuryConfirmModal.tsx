@@ -11,6 +11,7 @@ import { pluralize } from '../../engine/grammar';
 import { BuryGoAloneWarning } from '../../engine/rules';
 import { Card, DeckColorMode, DeckStyleId } from '../../engine/types';
 import { THEME } from '../../theme/colors';
+import { formatAccessibleSuitText } from '../../utils/suitText';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -91,7 +92,13 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   }
 
   return (
-    <AppModal visible={visible} title={title} transparent animationType="fade" onRequestClose={onCancel}>
+    <AppModal
+      visible={visible}
+      title={formatAccessibleSuitText(title)}
+      transparent
+      animationType="fade"
+      onRequestClose={onCancel}
+    >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -103,7 +110,9 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>GOING IT ALONE · 1 VS. 4 (4x STAKES)</Text>
-            <Heading level={1} style={styles.title}>{title}</Heading>
+            <Heading level={1} style={styles.title}>
+              <SuitText text={title} colorMode={colorMode} style={styles.title} />
+            </Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
@@ -148,9 +157,13 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
               </View>
             </View>
 
-            <Text style={styles.bodyText}>{explanation}</Text>
+            <SuitText
+              text={explanation}
+              colorMode={colorMode}
+              style={styles.bodyText}
+            />
             <View style={styles.tipBox}>
-              <Text style={styles.tipText}>{tip}</Text>
+              <SuitText text={tip} colorMode={colorMode} style={styles.tipText} />
             </View>
 
             {/* Do Not Show Again Checkbox */}
@@ -231,7 +244,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,

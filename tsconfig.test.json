@@ -12,6 +12,8 @@
   },
   "include": [
     "src/engine/**/*.ts",
+    "src/utils/suitText.ts",
+    "src/utils/__tests__/suitText.test.ts",
     "src/utils/webA11y.ts",
     "src/utils/__tests__/webA11y.test.ts",
     "src/utils/soundLogic.ts",

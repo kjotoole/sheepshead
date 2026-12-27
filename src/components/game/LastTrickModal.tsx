@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
   },
   summarySub: {
     color: THEME.textSecondary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
   },
   ptsPill: {
@@ -354,7 +354,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.borderStrong,
   },
   ptsPillText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
   },
   ptsPillTextActive: {
@@ -365,7 +365,7 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -400,7 +400,7 @@ const styles = StyleSheet.create({
   },
   orderText: {
     color: THEME.textMuted,
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
@@ -409,7 +409,7 @@ const styles = StyleSheet.create({
   },
   playerName: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   playerNameWinner: {
@@ -417,7 +417,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   cardPts: {
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '800',
   },
   cardPtsPositive: {
@@ -427,13 +427,13 @@ const styles = StyleSheet.create({
     color: THEME.textMuted,
   },
   roleSlot: {
-    minHeight: 18,
+    minHeight: 20,
     justifyContent: 'center',
     alignItems: 'center',
   },
   footerHint: {
     color: THEME.textMuted,
-    fontSize: 11.5,
+    fontSize: 12.5,
     textAlign: 'center',
     marginTop: 2,
   },

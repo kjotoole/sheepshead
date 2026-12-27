@@ -1400,8 +1400,8 @@ const styles = StyleSheet.create({
   },
   securityBullet: {
     color: THEME.accentEmeraldText,
-    fontSize: 9,
-    marginTop: 4,
+    fontSize: 11,
+    marginTop: 3,
   },
   securityText: {
     flex: 1,
@@ -1421,7 +1421,7 @@ const styles = StyleSheet.create({
   },
   subLabel: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.6,
     textTransform: 'uppercase',
@@ -1451,11 +1451,11 @@ const styles = StyleSheet.create({
   },
   profileRowMeta: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
   activeTag: {
     color: THEME.accentEmeraldText,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.6,
   },
@@ -1503,7 +1503,7 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   profileLinksRow: {

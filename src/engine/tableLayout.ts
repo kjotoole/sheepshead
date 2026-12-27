@@ -70,7 +70,20 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const isLandscapeShort = height < 520;
 
   const handSlotCount = Math.max(1, rawHandSlotCount);
-  const useTwoRowHand = isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
+  const coachSlotHeight = coachSlotHeightOverride ?? (isVeryShort ? 62 : isMobile ? 74 : 84);
+  let useTwoRowHand = isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
+  if (useTwoRowHand) {
+    const cols = Math.ceil(handSlotCount / 2);
+    const available = width - 16 - (cols - 1) * 4;
+    const candidateW = Math.max(56, Math.min(78, Math.floor(available / cols)));
+    const candidateH = Math.round(candidateW * 1.4);
+    const minFeltNeeded = 28 + (48 * 1.4 + 46) + 32 + 18; // ~192px minimum 1-row trick felt height
+    const chromeWithoutHand =
+      insetTop + insetBottom + 44 + 6 + 76 + 4 + 26 + (showCoachSlot ? coachSlotHeight : 0) + 48 + extraChromeHeight;
+    if (height - chromeWithoutHand - (candidateH * 2 + 26) < Math.ceil(minFeltNeeded)) {
+      useTwoRowHand = false;
+    }
+  }
 
   let handCardWidth: number;
   if (isLandscapeShort) {
@@ -154,18 +167,17 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   }
 
   const useLeftAlignedHandIndices = handOverlap < -6;
-  const coachSlotHeight = coachSlotHeightOverride ?? (isVeryShort ? 58 : isMobile ? 68 : 78);
 
   const mobileHandFanChromeH = useTwoRowHand ? 26 : 18;
   let mobileAvailableForFelt = 0;
   if (isMobile && !isLandscapeShort) {
     const topBarH = 44;
     const arenaPadV = 6;
-    const opponentsRowH = 68;
+    const opponentsRowH = 76;
     const feltCenterPadV = 4;
-    const tickerSlotH = 20;
+    const tickerSlotH = 26;
     const coachH = showCoachSlot ? coachSlotHeight : 0;
-    const humanHeaderH = 44;
+    const humanHeaderH = 48;
     const handAreaH = useTwoRowHand
       ? handCardHeight * 2 + mobileHandFanChromeH
       : handCardHeight + mobileHandFanChromeH;
@@ -201,7 +213,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     if (useTwoRowTrick) {
       const gap = 8;
       const maxPerCol = Math.floor((width - 20 - gap * 2) / 3);
-      const feltOverhead = 26 + 30 + 18 + 4 + 42 * 2;
+      const feltOverhead = 28 + 32 + 18 + 4 + 46 * 2;
       const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
       const maxByHeight = Math.floor(maxCardH / 1.4);
       const targetCap = Math.min(104, handCardWidth + 4);
@@ -210,7 +222,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
       const gap = playerCount === 3 ? 6 : 4;
       const maxRowWidth = width - 20;
       const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-      const feltOverhead = 26 + 30 + 18 + 42;
+      const feltOverhead = 28 + 32 + 18 + 46;
       const maxByHeight =
         mobileAvailableForFelt > feltOverhead
           ? Math.floor((mobileAvailableForFelt - feltOverhead) / 1.4)
@@ -241,13 +253,13 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
 
   let trickCardHeight = Math.round(trickCardWidth * 1.4);
   let trickRowHeight =
-    trickCardHeight + (isLandscapeShort ? 34 : isMobile ? 42 : isVeryShort ? 40 : 46);
+    trickCardHeight + (isLandscapeShort ? 36 : isMobile ? 46 : isVeryShort ? 44 : 50);
   const trickRowGap = 4;
   let trickCardsAreaHeight = useTwoRowTrick
     ? trickRowHeight * 2 + trickRowGap
     : trickRowHeight;
-  const trickFooterHeight = isLandscapeShort ? 26 : isMobile ? 30 : 32;
-  const trickHeaderHeight = isLandscapeShort ? 22 : 26;
+  const trickFooterHeight = isLandscapeShort ? 26 : isMobile ? 32 : 34;
+  const trickHeaderHeight = isLandscapeShort ? 24 : 28;
   const chromeH = isLandscapeShort ? 14 : isMobile ? 18 : isShort ? 26 : 34;
   let feltOvalFixedHeight = trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
 
@@ -255,7 +267,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     while (trickCardWidth > 48 && feltOvalFixedHeight > mobileAvailableForFelt) {
       trickCardWidth -= 1;
       trickCardHeight = Math.round(trickCardWidth * 1.4);
-      trickRowHeight = trickCardHeight + 42;
+      trickRowHeight = trickCardHeight + 46;
       trickCardsAreaHeight = useTwoRowTrick
         ? trickRowHeight * 2 + trickRowGap
         : trickRowHeight;

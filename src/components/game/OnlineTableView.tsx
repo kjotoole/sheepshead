@@ -1925,7 +1925,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               <Text style={styles.handHint} numberOfLines={1}>
                 {gs.phase === 'trick-over'
                   ? 'Auto-advancing…'
-                  : 'Trumps left → Fail right'}
+                  : isMobile
+                    ? 'Trumps ← Fail →'
+                    : 'Trumps left → Fail right'}
               </Text>
             )}
           </View>
@@ -2154,7 +2156,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.accentEmeraldSubtleStrong,
     borderColor: THEME.accentEmerald,
   },
-  topBtnText: { color: THEME.textPrimary, fontSize: 12, fontWeight: '700' },
+  topBtnText: { color: THEME.textPrimary, fontSize: 13, fontWeight: '700' },
   handPill: {
     backgroundColor: THEME.bgCard,
     borderColor: THEME.borderStrong,
@@ -2166,7 +2168,7 @@ const styles = StyleSheet.create({
   handPillCompact: { paddingHorizontal: 7, paddingVertical: 4 },
   handPillText: {
     color: THEME.goldLight,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
@@ -2187,7 +2189,7 @@ const styles = StyleSheet.create({
     borderColor: THEME.borderSubtle,
     flexShrink: 1,
   },
-  mobileInlineContractText: { fontSize: 11 },
+  mobileInlineContractText: { fontSize: 12.5 },
   mobileContractStrip: {
     backgroundColor: THEME.bgInset,
     paddingVertical: 4,
@@ -2196,7 +2198,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,
   },
-  contractText: { color: THEME.goldLight, fontSize: 12, fontWeight: '700' },
+  contractText: { color: THEME.goldLight, fontSize: 13, fontWeight: '700' },
   connDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.accentEmerald },
   connDotWarn: { backgroundColor: THEME.gold },
   timerPill: {
@@ -2213,7 +2215,7 @@ const styles = StyleSheet.create({
   },
   timerText: {
     color: THEME.textPrimary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
@@ -2244,7 +2246,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   reactEmoji: { fontSize: 14 },
-  reactLabel: { color: THEME.textPrimary, fontSize: 11.5, fontWeight: '700' },
+  reactLabel: { color: THEME.textPrimary, fontSize: 12.5, fontWeight: '700' },
   arena: {
     flex: 1,
     position: 'relative',
@@ -2324,13 +2326,13 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   soloBuryWarnText: { color: THEME.goldLight, fontSize: 11.5, fontWeight: '800', textAlign: 'center' },
-  feltLabel: { color: THEME.goldLight, fontSize: 11, fontWeight: '900', letterSpacing: 1.0 },
+  feltLabel: { color: THEME.goldLight, fontSize: 12.5, fontWeight: '900', letterSpacing: 1.0 },
   feltSub: {
     color: THEME.textSecondary,
-    fontSize: 13,
+    fontSize: 14,
     textAlign: 'center',
     maxWidth: 460,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   trickBox: {
     flex: 1,
@@ -2340,7 +2342,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   trickHeader: {
-    height: 26,
+    height: 28,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2356,13 +2358,13 @@ const styles = StyleSheet.create({
   },
   trickPtsText: {
     color: THEME.accentEmeraldText,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   roomCodeChip: {
-    color: THEME.textMuted,
-    fontSize: 10,
+    color: THEME.textSecondary,
+    fontSize: 11.5,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
@@ -2374,7 +2376,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2.5,
     borderRadius: 999,
   },
-  lastTrickPillText: { color: THEME.goldLight, fontSize: 10.5, fontWeight: '800' },
+  lastTrickPillText: { color: THEME.goldLight, fontSize: 12, fontWeight: '800' },
   reactionToast: {
     position: 'absolute',
     top: 32,
@@ -2419,10 +2421,10 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
   },
-  tapAdvanceText: { color: THEME.goldLight, fontSize: 11.5, fontWeight: '800' },
-  turnStatusText: { color: THEME.textSecondary, fontSize: 11.5, fontWeight: '800' },
+  tapAdvanceText: { color: THEME.goldLight, fontSize: 13, fontWeight: '800' },
+  turnStatusText: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '800' },
   turnStatusActive: { color: THEME.goldLight },
-  tickerSlot: { height: 26, width: '100%', maxWidth: 740, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
+  tickerSlot: { height: 28, width: '100%', maxWidth: 740, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
   tickerBar: {
     backgroundColor: THEME.overlaySurfaceSoft,
     borderRadius: 999,
@@ -2430,7 +2432,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     maxWidth: '96%',
   },
-  tickerText: { color: THEME.textSecondary, fontSize: 11.5, fontWeight: '700' },
+  tickerText: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '700' },
   tickerHighlight: { color: THEME.goldLight },
   tickerWarn: { color: THEME.dangerText },
   errorToast: {
@@ -2500,8 +2502,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   yourTurnPillMobile: { paddingHorizontal: 8, paddingVertical: 4 },
-  yourTurnText: { color: THEME.textOnGold, fontSize: 11, fontWeight: '900', letterSpacing: 0.4 },
-  handHint: { color: THEME.textMuted, fontSize: 11.5, fontWeight: '700' },
+  yourTurnText: { color: THEME.textOnGold, fontSize: 12.5, fontWeight: '900', letterSpacing: 0.4 },
+  handHint: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '700' },
   handArea: { paddingHorizontal: 6, alignItems: 'center', justifyContent: 'flex-end' },
   handRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' },
   playedHalo: {

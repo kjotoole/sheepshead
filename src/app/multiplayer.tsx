@@ -408,7 +408,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.accentEmeraldText,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 3,
@@ -492,7 +492,7 @@ const styles = StyleSheet.create({
   },
   antiCheatBadgeText: {
     color: THEME.accentEmeraldText,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
   },
   expertBadge: {
@@ -505,7 +505,7 @@ const styles = StyleSheet.create({
   },
   expertBadgeText: {
     color: THEME.goldLight,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
@@ -533,7 +533,7 @@ const styles = StyleSheet.create({
   },
   expertBotMeta: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
@@ -576,7 +576,7 @@ const styles = StyleSheet.create({
   },
   myRoomBadgeText: {
     color: THEME.textPrimary,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
   },
   myRoomBadgeTextTurn: {
@@ -633,7 +633,7 @@ const styles = StyleSheet.create({
   },
   resumeBannerKicker: {
     color: THEME.accentEmeraldText,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.8,
   },

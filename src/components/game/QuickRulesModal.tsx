@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { getCard, getSuitColors, TRUMP_RANKING } from '../../engine/cards';
 import { DeckColorMode, DeckStyleId } from '../../engine/types';
 import { THEME } from '../../theme/colors';
+import { isGeometricDeckStyle, SuitIcon } from '../cards/SuitIcon';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -56,12 +57,12 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
             <View style={styles.suitRow}>
               {(['spades', 'clubs', 'hearts', 'diamonds'] as const).map((s) => (
                 <View key={s} style={[styles.suitChip, { borderColor: suitColors[s].primary }]}>
-                  <View
-                    style={[
-                      styles.swatch,
-                      { backgroundColor: suitColors[s].primary },
-                      s === 'spades' && { borderWidth: 1, borderColor: THEME.neutralTintBorder },
-                    ]}
+                  <SuitIcon
+                    suit={s}
+                    size={16}
+                    colorMode={colorMode}
+                    geometric={isGeometricDeckStyle(deckStyle)}
+                    decorative
                   />
                   <Text style={styles.suitLabel}>{suitColors[s].label}</Text>
                 </View>
@@ -176,8 +177,8 @@ const styles = StyleSheet.create({
   },
   bodyText: {
     color: THEME.textSecondary,
-    fontSize: 13,
-    lineHeight: 20,
+    fontSize: 14,
+    lineHeight: 21,
   },
   suitRow: {
     flexDirection: 'row',
@@ -194,14 +195,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME.neutralTintBg,
     borderWidth: 1.2,
   },
-  swatch: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-  },
   suitLabel: {
     color: THEME.textPrimary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   cardStrip: {

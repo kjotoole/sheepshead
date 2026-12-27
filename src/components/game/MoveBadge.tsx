@@ -65,10 +65,10 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   symbolSm: {
-    fontSize: 10,
+    fontSize: 11,
   },
   symbolMd: {
-    fontSize: 12,
+    fontSize: 12.5,
   },
   pill: {
     flexDirection: 'row',
@@ -79,11 +79,11 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   pillSymbol: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
   },
   pillLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
 });

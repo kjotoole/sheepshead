@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.gold,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,

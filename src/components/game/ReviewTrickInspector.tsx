@@ -702,7 +702,7 @@ const styles = StyleSheet.create({
   },
   backBtnText: {
     color: THEME.textPrimary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   navCenter: {
@@ -712,13 +712,13 @@ const styles = StyleSheet.create({
   },
   navKicker: {
     color: THEME.goldLight,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 0.8,
   },
   navSub: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
     marginTop: 1,
   },
@@ -774,7 +774,7 @@ const styles = StyleSheet.create({
   },
   trickPillText: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   trickPillTextActive: {
@@ -790,7 +790,7 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     color: THEME.textMuted,
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.7,
   },
@@ -806,7 +806,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   timingSlot: {
-    minHeight: 17,
+    minHeight: 19,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -817,18 +817,18 @@ const styles = StyleSheet.create({
     paddingVertical: 1.5,
   },
   timingText: {
-    fontSize: 8.5,
+    fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
   orderTag: {
     color: THEME.textMuted,
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: '800',
   },
   playerTag: {
     color: THEME.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   playerTagWinner: {
@@ -836,7 +836,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   ptsTag: {
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   ptsTagPos: {
@@ -846,19 +846,19 @@ const styles = StyleSheet.create({
     color: THEME.textMuted,
   },
   roleSlot: {
-    minHeight: 24,
+    minHeight: 26,
     alignItems: 'center',
     gap: 2,
   },
   hiddenThenText: {
     color: THEME.textMuted,
-    fontSize: 7.5,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.3,
   },
   revealedHereText: {
     color: THEME.accentEmeraldText,
-    fontSize: 7.5,
+    fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
@@ -870,7 +870,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   tellCardPillText: {
-    fontSize: 7,
+    fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.25,
   },
@@ -891,7 +891,7 @@ const styles = StyleSheet.create({
   },
   suspicionSub: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '600',
   },
   suspicionGroup: {
@@ -899,7 +899,7 @@ const styles = StyleSheet.create({
   },
   suspicionGroupLabel: {
     color: THEME.textMuted,
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -915,16 +915,16 @@ const styles = StyleSheet.create({
     paddingVertical: 1.5,
   },
   suspicionLevelText: {
-    fontSize: 8.5,
+    fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
   suspicionPriorText: {
     flex: 1,
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
-    lineHeight: 16,
+    lineHeight: 17.5,
   },
   tellItemCard: {
     backgroundColor: THEME.bgCardElevated,
@@ -942,14 +942,14 @@ const styles = StyleSheet.create({
   },
   tellTimingTag: {
     color: THEME.textMuted,
-    fontSize: 9,
+    fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.4,
   },
   tellReasonText: {
     color: THEME.textSecondary,
-    fontSize: 12,
-    lineHeight: 16.5,
+    fontSize: 13,
+    lineHeight: 18,
   },
   contextBox: {
     backgroundColor: THEME.bgInset,
@@ -961,7 +961,7 @@ const styles = StyleSheet.create({
   },
   contextLeadText: {
     color: THEME.textSecondary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
   },
   priorList: {
@@ -969,8 +969,8 @@ const styles = StyleSheet.create({
   },
   priorLine: {
     color: THEME.textSecondary,
-    fontSize: 12,
-    lineHeight: 16.5,
+    fontSize: 13,
+    lineHeight: 18,
   },
   priorLineWinning: {
     color: THEME.goldLight,
@@ -978,13 +978,13 @@ const styles = StyleSheet.create({
   },
   priorTotal: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 2,
   },
   hiddenPartnerNote: {
     color: THEME.coachTealText,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   outcomeBar: {
@@ -995,7 +995,7 @@ const styles = StyleSheet.create({
   },
   outcomeText: {
     color: THEME.textPrimary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   coachBox: {
@@ -1044,13 +1044,13 @@ const styles = StyleSheet.create({
   },
   equivChipText: {
     color: THEME.accentEmeraldText,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   coachCommentText: {
     color: THEME.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 13,
+    lineHeight: 18,
   },
   handHeaderRow: {
     flexDirection: 'row',
@@ -1059,7 +1059,7 @@ const styles = StyleSheet.create({
   },
   handLegend: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '600',
   },
   handCardsRow: {
@@ -1074,7 +1074,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   handTagSlot: {
-    minHeight: 15,
+    minHeight: 17,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1091,7 +1091,7 @@ const styles = StyleSheet.create({
   },
   handTagText: {
     color: THEME.textOnAccent,
-    fontSize: 7.5,
+    fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.2,
   },

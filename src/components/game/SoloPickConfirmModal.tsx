@@ -8,9 +8,11 @@ import {
 } from 'react-native';
 import { PrePickGoAloneWarning } from '../../engine/rules';
 import { THEME } from '../../theme/colors';
+import { formatAccessibleSuitText } from '../../utils/suitText';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
+import { SuitText } from '../ui/SuitText';
 
 interface SoloPickConfirmModalProps {
   visible: boolean;
@@ -85,7 +87,13 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
   }
 
   return (
-    <AppModal visible={visible} title={title} transparent animationType="fade" onRequestClose={onCancel}>
+    <AppModal
+      visible={visible}
+      title={formatAccessibleSuitText(title)}
+      transparent
+      animationType="fade"
+      onRequestClose={onCancel}
+    >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -97,11 +105,13 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>{kicker}</Text>
-            <Heading level={1} style={styles.title}>{title}</Heading>
+            <Heading level={1} style={styles.title}>
+              <SuitText text={title} style={styles.title} />
+            </Heading>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} bounces={false}>
-            <Text style={styles.bodyText}>{explanation}</Text>
+            <SuitText text={explanation} style={styles.bodyText} />
 
             {extraNote ? (
               <Text style={styles.noteText}>{extraNote}</Text>
@@ -189,7 +199,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,
@@ -205,13 +215,13 @@ const styles = StyleSheet.create({
   },
   bodyText: {
     color: THEME.textSecondary,
-    fontSize: 13.5,
-    lineHeight: 19.5,
+    fontSize: 14,
+    lineHeight: 20,
   },
   noteText: {
     color: THEME.textMuted,
-    fontSize: 12,
-    lineHeight: 17.5,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   tipBox: {
     backgroundColor: THEME.goldSubtle,
@@ -223,9 +233,9 @@ const styles = StyleSheet.create({
   },
   tipText: {
     color: THEME.goldLight,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 17.5,
+    lineHeight: 18,
   },
   checkboxRow: {
     flexDirection: 'row',

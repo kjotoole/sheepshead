@@ -2842,7 +2842,9 @@ function PlayTable({
                               : isMobile
                                 ? 'Tap felt to continue'
                                 : 'Tap felt anywhere to continue'
-                          : 'Trumps left → Fail right'}
+                          : isMobile
+                            ? 'Trumps ← Fail →'
+                            : 'Trumps left → Fail right'}
                     </Text>
                   )}
                 </View>
@@ -3148,7 +3150,7 @@ const styles = StyleSheet.create({
   },
   topBtnText: {
     color: THEME.textPrimary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   topBtnTextActive: {
@@ -3175,7 +3177,7 @@ const styles = StyleSheet.create({
   },
   handPillText: {
     color: THEME.goldLight,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
@@ -3197,7 +3199,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   mobileInlineContractText: {
-    fontSize: 11,
+    fontSize: 12.5,
   },
   mobileContractStrip: {
     backgroundColor: THEME.bgInset,
@@ -3209,7 +3211,7 @@ const styles = StyleSheet.create({
   },
   contractText: {
     color: THEME.goldLight,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   arena: {
@@ -3382,16 +3384,16 @@ const styles = StyleSheet.create({
   },
   feltLabel: {
     color: THEME.goldLight,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '900',
     letterSpacing: 1.0,
   },
   feltSub: {
     color: THEME.textSecondary,
-    fontSize: 13,
+    fontSize: 14,
     textAlign: 'center',
     maxWidth: 460,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   trickBox: {
     flex: 1,
@@ -3401,7 +3403,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   trickHeader: {
-    height: 26,
+    height: 28,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -3433,7 +3435,7 @@ const styles = StyleSheet.create({
   },
   pacePillText: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '700',
   },
   lastTrickPill: {
@@ -3446,7 +3448,7 @@ const styles = StyleSheet.create({
   },
   lastTrickPillText: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '800',
   },
   autoAdvancePillActive: {
@@ -3455,7 +3457,7 @@ const styles = StyleSheet.create({
   },
   autoAdvanceText: {
     color: THEME.textSecondary,
-    fontSize: 10.5,
+    fontSize: 12,
     fontWeight: '700',
   },
   autoAdvanceTextActive: {
@@ -3505,7 +3507,7 @@ const styles = StyleSheet.create({
   },
   trickPtsText: {
     color: THEME.accentEmeraldText,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
@@ -3563,17 +3565,17 @@ const styles = StyleSheet.create({
   },
   tapAdvanceText: {
     color: THEME.goldLight,
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: '800',
   },
   tickerSlot: {
-    height: 26,
+    height: 28,
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },
   tickerSlotMobile: {
-    height: 20,
+    height: 26,
   },
   ticker: {
     backgroundColor: THEME.overlaySurface,
@@ -3585,15 +3587,15 @@ const styles = StyleSheet.create({
   },
   tickerMobile: {
     paddingHorizontal: 10,
-    paddingVertical: 2,
+    paddingVertical: 2.5,
   },
   tickerText: {
     color: THEME.textSecondary,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
   },
   tickerTextMobile: {
-    fontSize: 10.5,
+    fontSize: 12.5,
   },
   mobileBanterAnchor: {
     position: 'absolute',
@@ -3697,7 +3699,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   humanHeaderRowTight: {
-    height: 44,
+    height: 48,
     marginBottom: 0,
   },
   yourTurnPill: {
@@ -3715,13 +3717,13 @@ const styles = StyleSheet.create({
   },
   yourTurnText: {
     color: THEME.goldLight,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '900',
     letterSpacing: 0.4,
   },
   handHint: {
     color: THEME.textSecondary,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '600',
     flexShrink: 1,
     textAlign: 'right',

@@ -1,7 +1,12 @@
 import React from 'react';
-import { Pressable, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
+import { Pressable, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { getSuitColors } from '../../engine/cards';
+import { useOptionalDeckAppearance } from '../../state/GameSettingsContext';
 import { THEME } from '../../theme/colors';
 import { FONT_FAMILY } from '../../theme/typography';
+import { formatAccessibleSuitText, hasSuitSymbol, parseSuitText } from '../../utils/suitText';
+import { isGeometricDeckStyle, SuitIcon } from '../cards/SuitIcon';
+import { SuitText } from './SuitText';
 
 export type ChessButtonVariant = 'primary' | 'secondary' | 'coach' | 'danger' | 'gold';
 export type ChessButtonSize = 'sm' | 'md' | 'lg';
@@ -75,15 +80,25 @@ export const ChessButton = React.memo(function ChessButton({
   style,
   accessibilityLabel,
 }: ChessButtonProps) {
+  const appearance = useOptionalDeckAppearance();
   const palette = VARIANT_STYLES[variant];
   const lipHeight = size === 'sm' ? 2 : 3;
+  const titleHasSuit = hasSuitSymbol(title);
+  const subtitleHasSuit = hasSuitSymbol(subtitle);
+  const geometric = isGeometricDeckStyle(appearance.deckStyle);
+  const cardPalette = getSuitColors(appearance.deckColorMode);
+  const titleSizeStyle =
+    size === 'sm' ? styles.titleSm : size === 'lg' ? styles.titleLg : styles.titleMd;
+  const miniIconSize = size === 'sm' ? 11 : size === 'lg' ? 14 : 12.5;
+  const computedA11yLabel =
+    accessibilityLabel ?? (titleHasSuit ? formatAccessibleSuitText(title) : title);
 
   return (
     <Pressable
       onPress={disabled ? undefined : onPress}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityLabel={computedA11yLabel}
       accessibilityState={{ disabled }}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         styles.base,
@@ -99,20 +114,95 @@ export const ChessButton = React.memo(function ChessButton({
         style,
       ]}
     >
-      <Text
-        style={[
-          styles.title,
-          size === 'sm' ? styles.titleSm : size === 'lg' ? styles.titleLg : styles.titleMd,
-          { color: palette.text },
-        ]}
-        numberOfLines={numberOfLines}
-      >
-        {title}
-      </Text>
-      {subtitle ? (
-        <Text style={[styles.subtitle, { color: palette.sub }]} numberOfLines={numberOfLines}>
-          {subtitle}
+      {titleHasSuit ? (
+        <View style={styles.titleSuitRow}>
+          {parseSuitText(title).map((seg, idx) => {
+            if (seg.type === 'text') {
+              const trimmed = seg.text.trim();
+              if (!trimmed) return null;
+              return (
+                <Text
+                  key={idx}
+                  style={[styles.title, titleSizeStyle, { color: palette.text }]}
+                  numberOfLines={numberOfLines}
+                >
+                  {trimmed}
+                </Text>
+              );
+            }
+
+            if (seg.rank) {
+              const cardInk = cardPalette[seg.suit].primary;
+              return (
+                <View key={idx} style={styles.miniCardBadge}>
+                  <Text
+                    style={[
+                      styles.miniCardRank,
+                      size === 'sm'
+                        ? styles.miniCardRankSm
+                        : size === 'lg'
+                          ? styles.miniCardRankLg
+                          : styles.miniCardRankMd,
+                      { color: cardInk },
+                    ]}
+                  >
+                    {seg.rank}
+                  </Text>
+                  <SuitIcon
+                    suit={seg.suit}
+                    size={miniIconSize}
+                    color={cardInk}
+                    geometric={geometric}
+                    decorative
+                  />
+                </View>
+              );
+            }
+
+            return (
+              <View key={idx} style={styles.inlineSuitWrap}>
+                <SuitIcon
+                  suit={seg.suit}
+                  size={miniIconSize}
+                  color={palette.text}
+                  geometric={geometric}
+                  decorative
+                />
+                {seg.suitName ? (
+                  <Text
+                    style={[styles.title, titleSizeStyle, { color: palette.text }]}
+                    numberOfLines={numberOfLines}
+                  >
+                    {seg.suitName}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : (
+        <Text
+          style={[styles.title, titleSizeStyle, { color: palette.text }]}
+          numberOfLines={numberOfLines}
+        >
+          {title}
         </Text>
+      )}
+      {subtitle ? (
+        subtitleHasSuit ? (
+          <SuitText
+            text={subtitle}
+            colorMode={appearance.deckColorMode}
+            deckStyle={appearance.deckStyle}
+            surface="inherit"
+            style={[styles.subtitle, { color: palette.sub }]}
+            numberOfLines={numberOfLines}
+          />
+        ) : (
+          <Text style={[styles.subtitle, { color: palette.sub }]} numberOfLines={numberOfLines}>
+            {subtitle}
+          </Text>
+        )
       ) : null}
     </Pressable>
   );
@@ -140,6 +230,47 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderRadius: 12,
   },
+  titleSuitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  inlineSuitWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  miniCardBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    backgroundColor: THEME.surfaceLight,
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderWidth: 1,
+    borderColor: THEME.surfaceLightBorder,
+  },
+  miniCardRank: {
+    fontFamily: FONT_FAMILY.display,
+    fontWeight: '900',
+    lineHeight: 16,
+  },
+  miniCardRankSm: {
+    fontSize: 12,
+    lineHeight: 15,
+  },
+  miniCardRankMd: {
+    fontSize: 14,
+    lineHeight: 17,
+  },
+  miniCardRankLg: {
+    fontSize: 15.5,
+    lineHeight: 19,
+  },
   title: {
     fontFamily: FONT_FAMILY.display,
     fontWeight: '700',
@@ -147,7 +278,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   titleSm: {
-    fontSize: 12.5,
+    fontSize: 13,
   },
   titleMd: {
     fontSize: 15,
@@ -158,7 +289,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontFamily: FONT_FAMILY.sans,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     marginTop: 2,
     textAlign: 'center',

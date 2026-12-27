@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.goldLight,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,
@@ -200,8 +200,8 @@ const styles = StyleSheet.create({
   },
   bodyText: {
     color: THEME.textSecondary,
-    fontSize: 13,
-    lineHeight: 18.5,
+    fontSize: 14,
+    lineHeight: 20,
   },
   rulesCard: {
     backgroundColor: THEME.bgDeep,
@@ -221,14 +221,14 @@ const styles = StyleSheet.create({
   },
   ruleLabel: {
     color: THEME.goldLight,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
   ruleText: {
     color: THEME.textSecondary,
-    fontSize: 12.5,
-    lineHeight: 17,
+    fontSize: 13.5,
+    lineHeight: 18.5,
   },
   tipBox: {
     backgroundColor: THEME.goldSubtle,
@@ -240,9 +240,9 @@ const styles = StyleSheet.create({
   },
   tipText: {
     color: THEME.goldLight,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 16.5,
+    lineHeight: 18,
   },
   checkboxRow: {
     flexDirection: 'row',

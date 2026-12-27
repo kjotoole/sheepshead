@@ -267,7 +267,7 @@ const styles = StyleSheet.create({
   },
   handUnderPillText: {
     color: THEME.bgDeep,
-    fontSize: 8.5,
+    fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.4,
   },

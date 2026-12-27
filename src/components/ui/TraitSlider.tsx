@@ -97,6 +97,6 @@ const styles = StyleSheet.create({
   },
   caption: {
     color: THEME.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
 });

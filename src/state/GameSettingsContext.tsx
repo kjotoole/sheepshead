@@ -738,3 +738,17 @@ export function useGameSettings(): GameSettingsContextValue {
   }
   return ctx;
 }
+
+export function useOptionalDeckAppearance(): {
+  deckStyle: DeckStyleId;
+  deckColorMode: DeckColorMode;
+} {
+  const ctx = useContext(GameSettingsContext);
+  if (!ctx) {
+    return { deckStyle: 'jumbo', deckColorMode: '4-color' };
+  }
+  return {
+    deckStyle: ctx.settings.deckStyle,
+    deckColorMode: ctx.settings.deckColorMode,
+  };
+}

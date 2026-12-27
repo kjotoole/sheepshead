@@ -17,6 +17,7 @@ import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SuitText } from '../components/ui/SuitText';
 import { TraitSlider } from '../components/ui/TraitSlider';
 import { VersionInfoCard } from '../components/ui/VersionInfoCard';
 import { PERSONALITY_PRESETS } from '../engine/ai';
@@ -44,6 +45,7 @@ import { THEME } from '../theme/colors';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
+import { formatAccessibleSuitText } from '../utils/suitText';
 import { usePageTitle } from '../utils/usePageTitle';
 import { createTabListKeyDownHandler } from '../utils/webA11y';
 
@@ -793,21 +795,29 @@ export default function SettingsScreen() {
                       </Pressable>
                       <Pressable
                         onPress={() => updateRules({ partnerRule: 'jack-of-diamonds' })}
+                        accessibilityRole="button"
+                        accessibilityLabel="Jack of Diamonds (J of Diamonds)"
+                        accessibilityState={{ selected: settings.rules.partnerRule === 'jack-of-diamonds' }}
                         style={[
                           styles.pillBtn,
                           settings.rules.partnerRule === 'jack-of-diamonds' &&
                             styles.pillBtnActive,
                         ]}
                       >
-                        <Text
+                        <SuitText
+                          text="Jack of Diamonds (J♦)"
+                          colorMode={settings.deckColorMode}
+                          surface={
+                            settings.rules.partnerRule === 'jack-of-diamonds'
+                              ? 'inherit'
+                              : 'dark'
+                          }
                           style={[
                             styles.pillBtnText,
                             settings.rules.partnerRule === 'jack-of-diamonds' &&
                               styles.pillBtnTextActive,
                           ]}
-                        >
-                          Jack of Diamonds (J♦)
-                        </Text>
+                        />
                       </Pressable>
                     </View>
                   </>
@@ -1031,12 +1041,12 @@ function ToggleRow({
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
       aria-checked={value}
-      accessibilityLabel={`${label}. ${sub}`}
+      accessibilityLabel={formatAccessibleSuitText(`${label}. ${sub}`)}
       style={({ pressed }) => [styles.toggleRow, pressed && { opacity: 0.85 }]}
     >
       <View style={{ flex: 1, paddingRight: 12 }}>
-        <Text style={styles.toggleLabel}>{label}</Text>
-        <Text style={styles.toggleSub}>{sub}</Text>
+        <SuitText text={label} style={styles.toggleLabel} />
+        <SuitText text={sub} style={styles.toggleSub} />
       </View>
       {Platform.OS === 'web' ? (
         <View
@@ -1245,7 +1255,7 @@ const styles = StyleSheet.create({
   },
   avatarOptionLabel: {
     color: THEME.textSecondary,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   seatChipGrid: {
@@ -1272,7 +1282,7 @@ const styles = StyleSheet.create({
   },
   seatChipSeat: {
     color: THEME.textMuted,
-    fontSize: 9.5,
+    fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.6,
   },
@@ -1283,7 +1293,7 @@ const styles = StyleSheet.create({
   },
   seatChipRating: {
     color: THEME.goldLight,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   rosterHeader: {
@@ -1340,7 +1350,7 @@ const styles = StyleSheet.create({
   },
   tierRange: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '700',
     marginTop: 1,
   },
@@ -1383,7 +1393,7 @@ const styles = StyleSheet.create({
   },
   botRatingText: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   regionPill: {
@@ -1394,19 +1404,19 @@ const styles = StyleSheet.create({
   },
   regionText: {
     color: THEME.textSecondary,
-    fontSize: 9.5,
+    fontSize: 10.5,
     fontWeight: '800',
   },
   botStyle: {
     color: THEME.accentEmeraldText,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 1,
   },
   botBio: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontSize: 12.5,
+    lineHeight: 17,
     marginTop: 2,
   },
   assignBadge: {
@@ -1420,7 +1430,7 @@ const styles = StyleSheet.create({
   },
   assignBadgeText: {
     color: THEME.textSecondary,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   assignBadgeTextActive: {

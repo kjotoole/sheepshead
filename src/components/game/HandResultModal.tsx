@@ -1753,8 +1753,8 @@ const styles = StyleSheet.create({
   },
   countLabel: {
     color: THEME.textMuted,
-    fontSize: 10,
-    lineHeight: 13,
+    fontSize: 11.5,
+    lineHeight: 15,
     fontWeight: '700',
   },
   reviewList: {
@@ -1762,8 +1762,8 @@ const styles = StyleSheet.create({
   },
   inspectHint: {
     color: THEME.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '600',
     textAlign: 'center',
   },
@@ -1791,14 +1791,14 @@ const styles = StyleSheet.create({
   },
   reviewMoveText: {
     color: THEME.textPrimary,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
     fontWeight: '800',
   },
   reviewPhaseTag: {
     color: THEME.textMuted,
-    fontSize: 10,
-    lineHeight: 13,
+    fontSize: 11.5,
+    lineHeight: 15,
     fontWeight: '800',
   },
   inspectPill: {
@@ -1811,14 +1811,14 @@ const styles = StyleSheet.create({
   },
   inspectPillText: {
     color: THEME.accentEmeraldText,
-    fontSize: 10,
-    lineHeight: 13,
+    fontSize: 11.5,
+    lineHeight: 15,
     fontWeight: '800',
   },
   reviewContextLine: {
     color: THEME.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '600',
     marginTop: 2,
   },
@@ -1840,8 +1840,8 @@ const styles = StyleSheet.create({
     borderColor: THEME.coachBorder,
   },
   suspicionMiniPillText: {
-    fontSize: 10,
-    lineHeight: 14,
+    fontSize: 11.5,
+    lineHeight: 15,
     fontWeight: '800',
   },
   suspicionMiniPillTextWarn: {
@@ -1852,15 +1852,15 @@ const styles = StyleSheet.create({
   },
   reviewBestText: {
     color: THEME.accentEmeraldText,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '800',
     marginTop: 2,
   },
   reviewComment: {
     color: THEME.textSecondary,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
     marginTop: 3,
   },
 });

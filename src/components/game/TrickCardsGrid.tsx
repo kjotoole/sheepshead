@@ -142,7 +142,7 @@ export const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
         style={[
           styles.trickPlayerTag,
           compact && styles.trickPlayerTagCompact,
-          { maxWidth: Math.max(width + 4, compact ? 66 : 82) },
+          { maxWidth: Math.max(width + 12, compact ? 76 : 92) },
           isWinner && styles.trickWinnerTag,
         ]}
         numberOfLines={1}
@@ -342,10 +342,10 @@ export const TrickCardsGrid = React.memo(function TrickCardsGrid({
 const styles = StyleSheet.create({
   feltSub: {
     color: THEME.textSecondary,
-    fontSize: 13,
+    fontSize: 14,
     textAlign: 'center',
     maxWidth: 460,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   trickTwoRowWrap: {
     width: '100%',
@@ -385,25 +385,25 @@ const styles = StyleSheet.create({
   },
   trickPlayerTag: {
     color: THEME.textSecondary,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '700',
-    maxWidth: 78,
+    maxWidth: 92,
   },
   trickPlayerTagCompact: {
-    fontSize: 11,
-    maxWidth: 66,
+    fontSize: 12.5,
+    maxWidth: 76,
   },
   trickWinnerTag: {
     color: THEME.goldLight,
     fontWeight: '900',
   },
   trickRoleSlot: {
-    minHeight: 20,
+    minHeight: 22,
     justifyContent: 'center',
     alignItems: 'center',
   },
   trickRoleSlotCompact: {
-    minHeight: 19,
+    minHeight: 21,
   },
   cardUnderBadge: {
     backgroundColor: THEME.goldSubtleStrong,
@@ -415,7 +415,7 @@ const styles = StyleSheet.create({
   },
   cardUnderBadgeText: {
     color: THEME.goldLight,
-    fontSize: 9,
+    fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.4,
   },

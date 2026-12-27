@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
   },
   statusText: {
     color: THEME.textMuted,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   statusTextOnline: {
@@ -243,7 +243,7 @@ const styles = StyleSheet.create({
   },
   refreshText: {
     color: THEME.textPrimary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   rowsWrap: {
@@ -288,7 +288,7 @@ const styles = StyleSheet.create({
   },
   footerText: {
     color: THEME.textMuted,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
     textAlign: 'center',

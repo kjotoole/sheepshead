@@ -468,7 +468,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     color: THEME.textOnAccent,
-    fontSize: 7.5,
+    fontSize: 9,
     fontWeight: '900',
     letterSpacing: 0.3,
   },

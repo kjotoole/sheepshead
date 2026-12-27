@@ -16,6 +16,7 @@ import { getSuitColors } from '../../engine/cards';
 import { Card, CardId, DeckColorMode, DeckStyleId, Rank, Suit } from '../../engine/types';
 import { THEME } from '../../theme/colors';
 import { getDeckStyleMeta } from './deckStyles';
+import { getSuitPath } from './SuitIcon';
 
 export interface SvgCardProps {
   card?: Card;
@@ -34,21 +35,6 @@ export interface SvgCardProps {
   onPress?: () => void;
   onPressCard?: (cardId: CardId) => void;
 }
-
-const DIAMOND_GEO_PATH = 'M 0 -10 L 8.2 0 L 0 10 L -8.2 0 Z';
-const DIAMOND_CLASSIC_PATH =
-  'M 0 -10.5 Q 3.5 -3.5 8.5 0 Q 3.5 3.5 0 10.5 Q -3.5 3.5 -8.5 0 Q -3.5 -3.5 0 -10.5 Z';
-const HEART_GEO_PATH = 'M 0 9.5 L -8.8 0.5 A 4.8 4.8 0 0 1 0 -5.2 A 4.8 4.8 0 0 1 8.8 0.5 Z';
-const HEART_CLASSIC_PATH =
-  'M 0 10 C -1.5 7.5 -9.5 3 -9.5 -2.8 C -9.5 -7.2 -6 -9.8 -2.8 -9.8 C -1 -9.8 0 -8.4 0 -7.2 C 0 -8.4 1 -9.8 2.8 -9.8 C 6 -9.8 9.5 -7.2 9.5 -2.8 C 9.5 3 1.5 7.5 0 10 Z';
-const SPADE_PATH =
-  'M 0 -10.5 C 2.2 -6.5 9.2 -2 9.2 2.8 C 9.2 6.2 6.5 7.8 4 7.8 C 2.2 7.8 1.2 6.8 0.6 5.8 C 1 8 2.4 9.5 4.2 10.5 L -4.2 10.5 C -2.4 9.5 -1 8 -0.6 5.8 C -1.2 6.8 -2.2 7.8 -4 7.8 C -6.5 7.8 -9.2 6.2 -9.2 2.8 C -9.2 -2 -2.2 -6.5 0 -10.5 Z';
-// Single-path compound club trefoil + flared stem (replaces 3 Circles + 1 Path -> 75% fewer SVG nodes)
-const CLUB_PATH =
-  'M 0 -9.8 A 4.4 4.4 0 1 1 0 -1.0 A 4.4 4.4 0 1 1 0 -9.8 Z ' +
-  'M -5.1 -2.8 A 4.3 4.3 0 1 1 -5.1 5.8 A 4.3 4.3 0 1 1 -5.1 -2.8 Z ' +
-  'M 5.1 -2.8 A 4.3 4.3 0 1 1 5.1 5.8 A 4.3 4.3 0 1 1 5.1 -2.8 Z ' +
-  'M -2.2 1.2 L 2.2 1.2 L 1.2 6.5 C 1.8 8.5 3 9.7 4.4 10.5 L -4.4 10.5 C -3 9.7 -1.8 8.5 -1.2 6.5 Z';
 
 /**
  * Pure vector SVG suit pip paths centered at (0,0) inside a [-10..10, -10..10] box.
@@ -79,17 +65,7 @@ function SuitPip({
 }) {
   const fill = colorOverride ?? getSuitColors(colorMode)[suit].primary;
   const transform = `translate(${x}, ${y}) rotate(${inverted ? 180 : 0}) scale(${scale})`;
-
-  let d: string;
-  if (suit === 'diamonds') {
-    d = geometric ? DIAMOND_GEO_PATH : DIAMOND_CLASSIC_PATH;
-  } else if (suit === 'hearts') {
-    d = geometric ? HEART_GEO_PATH : HEART_CLASSIC_PATH;
-  } else if (suit === 'spades') {
-    d = SPADE_PATH;
-  } else {
-    d = CLUB_PATH;
-  }
+  const d = getSuitPath(suit, geometric);
 
   return (
     <G transform={transform}>
@@ -481,11 +457,11 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
     card.rank === '7' || card.rank === '8' || card.rank === '9' || card.rank === '10';
   const hasPointBadge = showPointBadge && card.points > 0;
   const isHighPointCard = card.points >= 10;
-  const pointPillW = isHighPointCard ? 30 : isJumbo && isCourt ? 22 : 24;
-  const pointPillH = 18;
-  const pointBadgeX = isJumbo && isCourt ? 15.5 : 4.5 + pointPillW / 2;
+  const pointPillW = isHighPointCard ? 33 : isJumbo && isCourt ? 23.5 : 27;
+  const pointPillH = 20;
+  const pointBadgeX = isJumbo && isCourt ? 15 : 3.5 + pointPillW / 2;
   const pointBadgeY = isJumbo ? 122 : 123;
-  const coachStarY = hasPointBadge ? pointBadgeY - 21 : 123;
+  const coachStarY = hasPointBadge ? pointBadgeY - 22 : 123;
 
   return (
     <Svg width={width} height={height} viewBox="0 0 100 140" aria-hidden accessible={false} focusable={false}>
@@ -539,7 +515,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
             {card.rank}
           </SvgText>
           {leftAlignedIndices ? (
-            <SuitPip suit={card.suit} x={17} y={49} scale={0.74} geometric colorMode={colorMode} />
+            <SuitPip suit={card.suit} x={17} y={49} scale={0.82} geometric colorMode={colorMode} />
           ) : (
             <SuitPip suit={card.suit} x={77} y={22} scale={1.15} geometric colorMode={colorMode} />
           )}
@@ -598,18 +574,18 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
           {isCourt && (
             <G>
               <Rect
-                x={hasPointBadge ? 28.5 : 24}
-                y={114}
-                width={hasPointBadge ? 43 : 52}
-                height={16}
-                rx={8}
+                x={hasPointBadge ? 27.5 : 21}
+                y={113}
+                width={hasPointBadge ? 46.5 : 58}
+                height={18}
+                rx={9}
                 fill={suitColor}
               />
               <SvgText
-                x={50}
-                y={hasPointBadge ? 125 : 125.5}
+                x={hasPointBadge ? 50.75 : 50}
+                y={125.2}
                 textAnchor="middle"
-                fontSize={hasPointBadge ? 9 : 10}
+                fontSize={card.rank === 'Q' && hasPointBadge ? 9.2 : hasPointBadge ? 10 : 11}
                 fontWeight="800"
                 fill="#FFFFFF"
               >
@@ -684,13 +660,20 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
       {/* Optional Trump Badge for Learning / Tips Mode */}
       {showTrumpBadge && card.isTrump && (
         leftAlignedIndices ? (
-          <G transform={isJumbo ? 'translate(17, 70)' : isModern ? 'translate(19, 53)' : 'translate(13.5, 53)'}>
-            <Circle cx={0} cy={0} r={7.0} fill={THEME.gold} stroke={THEME.bgDeep} strokeWidth={1.2} />
+          <G transform={isJumbo ? 'translate(17, 71)' : isModern ? 'translate(19, 53)' : 'translate(13.5, 53)'}>
+            <Circle
+              cx={0}
+              cy={0}
+              r={isJumbo ? 8.2 : 7.6}
+              fill={THEME.gold}
+              stroke={THEME.bgDeep}
+              strokeWidth={1.2}
+            />
             <SvgText
               x={0}
-              y={3}
+              y={isJumbo ? 3.6 : 3.3}
               textAnchor="middle"
-              fontSize={8.5}
+              fontSize={isJumbo ? 10.5 : 9.6}
               fontWeight="900"
               fill={THEME.textOnGold}
             >
@@ -698,13 +681,13 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
             </SvgText>
           </G>
         ) : (
-          <G transform={isJumbo ? 'translate(82, 122)' : 'translate(83, 17)'}>
-            <Circle cx={0} cy={0} r={9} fill={THEME.gold} stroke={THEME.bgDeep} strokeWidth={1.4} />
+          <G transform={isJumbo ? 'translate(82.5, 122)' : 'translate(82.5, 17.5)'}>
+            <Circle cx={0} cy={0} r={9.8} fill={THEME.gold} stroke={THEME.bgDeep} strokeWidth={1.4} />
             <SvgText
               x={0}
-              y={3.5}
+              y={4}
               textAnchor="middle"
-              fontSize={10}
+              fontSize={11.5}
               fontWeight="900"
               fill={THEME.textOnGold}
             >
@@ -729,9 +712,9 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
           />
           <SvgText
             x={0}
-            y={3.7}
+            y={4}
             textAnchor="middle"
-            fontSize={isJumbo && isCourt ? 9.8 : 10.5}
+            fontSize={isJumbo && isCourt ? 10.5 : 12}
             fontWeight="900"
             fill={isHighPointCard ? '#FDE68A' : '#FFFFFF'}
           >

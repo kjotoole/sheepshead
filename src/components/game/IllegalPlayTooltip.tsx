@@ -203,9 +203,9 @@ const styles = StyleSheet.create({
   },
   reasonText: {
     color: THEME.textPrimary,
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 15.5,
+    lineHeight: 18,
     textAlign: 'center',
   },
   caretOutline: {

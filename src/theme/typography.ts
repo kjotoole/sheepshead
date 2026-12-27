@@ -55,9 +55,9 @@ export const TYPOGRAPHY: Record<string, TextStyle> = {
   },
   kicker: {
     fontFamily: FONT_FAMILY.sans,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '800',
-    lineHeight: 14,
+    lineHeight: 15,
     letterSpacing: 0.9,
   },
   body: {
@@ -68,21 +68,21 @@ export const TYPOGRAPHY: Record<string, TextStyle> = {
   },
   bodySmall: {
     fontFamily: FONT_FAMILY.sans,
-    fontSize: 12.5,
+    fontSize: 13.5,
     fontWeight: '500',
-    lineHeight: 18,
+    lineHeight: 19,
   },
   label: {
     fontFamily: FONT_FAMILY.sans,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 16,
+    lineHeight: 17,
   },
   caption: {
     fontFamily: FONT_FAMILY.sans,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    lineHeight: 15,
+    lineHeight: 16,
   },
   tabular: {
     fontVariant: ['tabular-nums'],

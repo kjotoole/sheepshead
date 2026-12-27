@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
   },
   speakerLabel: {
     color: THEME.textMutedOnLight,
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.3,
     textTransform: 'uppercase',
@@ -309,18 +309,18 @@ const styles = StyleSheet.create({
   },
   banterText: {
     color: THEME.textOnGold,
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 15.5,
+    lineHeight: 17.5,
     textAlign: 'center',
   },
   banterTextCompact: {
-    fontSize: 10.5,
-    lineHeight: 13.5,
+    fontSize: 12,
+    lineHeight: 16,
   },
   moreHint: {
     color: THEME.textMutedOnLight,
-    fontSize: 9,
+    fontSize: 10.5,
     fontWeight: '700',
     fontStyle: 'italic',
     textAlign: 'center',

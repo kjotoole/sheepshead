@@ -5,6 +5,7 @@ import { objectName } from '../../engine/grammar';
 import { GameState, PlayerConfig } from '../../engine/types';
 import { THEME } from '../../theme/colors';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
+import { MiniCardIcon } from '../cards/SuitIcon';
 import { RoleBadge, RoleIcon } from './RoleBadge';
 
 interface PlayerSeatBadgeProps {
@@ -243,8 +244,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
       </View>
 
       <View style={styles.stackedStatsRow}>
-        <Text style={styles.statsStacked} numberOfLines={1}>
-          {isThinking ? '…' : `${trickCnt}T·${trickPts}p`}
+        <Text
+          style={[styles.statsStacked, isThinking && styles.thinkingStacked]}
+          numberOfLines={1}
+        >
+          {isThinking ? 'Thinking' : `${trickCnt}T·${trickPts}p`}
         </Text>
         <View style={styles.stackedRightChips}>
           {isDealer && (
@@ -268,9 +272,15 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
             </View>
           )}
           {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
-            <Text style={styles.cardsStacked} numberOfLines={1}>
-              {cardsLeft}🂠
-            </Text>
+            <View
+              style={styles.cardsLeftRow}
+              accessibilityLabel={`${cardsLeft} ${cardsLeft === 1 ? 'card' : 'cards'} left`}
+            >
+              <Text style={styles.cardsStacked} numberOfLines={1}>
+                {cardsLeft}
+              </Text>
+              <MiniCardIcon size={11} color={THEME.textSecondary} />
+            </View>
           )}
         </View>
       </View>
@@ -341,27 +351,35 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
         </View>
 
         <View style={[styles.subRow, slim && styles.subRowSlim]}>
-          {!slim && !player.isHuman && shortStyle ? (
-            <Text style={styles.styleText} numberOfLines={1}>
-              {shortStyle}
-            </Text>
-          ) : null}
           {isThinking && !slim ? (
             <Text style={styles.thinkingText} numberOfLines={1}>
               thinking…
             </Text>
           ) : (
-            <Text
-              style={[styles.metaText, slim && styles.metaTextSlim]}
-              numberOfLines={1}
-            >
-              {slim ? `${trickCnt}T·${trickPts}p` : `${trickCnt}T · ${trickPts}p`}
-            </Text>
+            <>
+              {!slim && !player.isHuman && shortStyle ? (
+                <Text style={styles.styleText} numberOfLines={1}>
+                  {shortStyle}
+                </Text>
+              ) : null}
+              <Text
+                style={[styles.metaText, slim && styles.metaTextSlim]}
+                numberOfLines={1}
+              >
+                {`${trickCnt}T·${trickPts}p`}
+              </Text>
+            </>
           )}
           {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
-            <Text style={[styles.cardsLeft, slim && styles.metaTextSlim]} numberOfLines={1}>
-              {cardsLeft}🂠
-            </Text>
+            <View
+              style={[styles.cardsLeftRow, styles.cardsLeftAlignRight]}
+              accessibilityLabel={`${cardsLeft} ${cardsLeft === 1 ? 'card' : 'cards'} left`}
+            >
+              <Text style={[styles.cardsLeft, slim && styles.metaTextSlim]} numberOfLines={1}>
+                {cardsLeft}
+              </Text>
+              <MiniCardIcon size={slim ? 10.5 : 12} color={THEME.textSecondary} />
+            </View>
           )}
         </View>
 
@@ -410,25 +428,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 6,
     width: 184,
-    height: 70,
+    height: 76,
     justifyContent: 'center',
   },
   badgeCompact: {
     width: 142,
-    height: 62,
+    height: 68,
     paddingHorizontal: 6,
     paddingVertical: 4,
   },
   badgeSlim: {
-    height: 44,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
+    height: 48,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: 10,
   },
   badgeUltraCompact: {
-    height: 68,
-    paddingHorizontal: 4,
-    paddingVertical: 3,
+    height: 76,
+    paddingHorizontal: 5,
+    paddingVertical: 3.5,
     borderRadius: 10,
   },
   activeTurn: {
@@ -470,49 +488,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 3,
-    height: 21,
+    height: 22,
   },
   scoreStacked: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     flexShrink: 0,
     fontVariant: ['tabular-nums'],
   },
   nameStacked: {
     color: THEME.textPrimary,
-    fontSize: 11,
+    fontSize: 12.5,
     fontWeight: '800',
-    lineHeight: 14,
+    lineHeight: 15,
     flex: 1,
     minWidth: 0,
   },
   stackedRightChips: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 2.5,
     flexShrink: 0,
   },
   miniChip: {
-    paddingHorizontal: 3.5,
+    paddingHorizontal: 4,
     paddingVertical: 0.5,
-    borderRadius: 3.5,
-    minWidth: 13,
+    borderRadius: 4,
+    minWidth: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   miniChipTextDark: {
     color: THEME.textOnGold,
-    fontSize: 8.5,
+    fontSize: 10,
     fontWeight: '900',
-    lineHeight: 11,
+    lineHeight: 13,
   },
   miniChipTextLight: {
     color: THEME.textOnAccent,
-    fontSize: 8.5,
+    fontSize: 10,
     fontWeight: '900',
-    lineHeight: 11,
+    lineHeight: 13,
   },
   mobileRoleBanner: {
-    height: 19,
+    height: 22,
     width: '100%',
     borderRadius: 5,
     flexDirection: 'row',
@@ -522,18 +540,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   mobileRoleSpacer: {
-    height: 19,
+    height: 22,
     width: '100%',
   },
   mobileRoleTextDark: {
     color: THEME.textOnGold,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
   mobileRoleTextLight: {
     color: THEME.textOnAccent,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
@@ -549,12 +567,12 @@ const styles = StyleSheet.create({
   },
   mobileRoleTextSuspect: {
     color: THEME.coachTealText,
-    fontSize: 9.5,
+    fontSize: 11,
     fontWeight: '800',
   },
   mobileRoleTextMuted: {
-    color: THEME.textMuted,
-    fontSize: 9,
+    color: THEME.textSecondary,
+    fontSize: 10.5,
     fontWeight: '700',
   },
   pillLg: {
@@ -567,13 +585,13 @@ const styles = StyleSheet.create({
   },
   pillTextDarkLg: {
     color: THEME.textOnGold,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.25,
   },
   pillTextLightLg: {
     color: THEME.textOnAccent,
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.25,
   },
@@ -588,17 +606,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 2,
-    height: 15,
+    height: 18,
   },
   statsStacked: {
     color: THEME.textSecondary,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+  thinkingStacked: {
+    color: THEME.goldLight,
+    fontSize: 10.5,
+    fontStyle: 'italic',
+  },
+  cardsLeftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  cardsLeftAlignRight: {
+    marginLeft: 'auto',
+  },
   cardsStacked: {
-    color: THEME.textMuted,
-    fontSize: 9.5,
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   plateRow: {
@@ -614,32 +646,32 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   topRow: {
-    height: 18,
+    height: 19,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 4,
   },
   topRowSlim: {
-    height: 15,
+    height: 19,
   },
   name: {
     color: THEME.textPrimary,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '800',
     flexShrink: 1,
   },
   nameSlim: {
-    fontSize: 11.5,
+    fontSize: 13.5,
   },
   score: {
     color: THEME.textSecondary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   scoreSlim: {
-    fontSize: 11,
+    fontSize: 13,
   },
   scorePos: {
     color: THEME.accentEmeraldText,
@@ -648,49 +680,49 @@ const styles = StyleSheet.create({
     color: THEME.dangerText,
   },
   subRow: {
-    height: 15,
+    height: 17,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 3,
     marginTop: 1,
     overflow: 'hidden',
   },
   subRowSlim: {
-    height: 13,
+    height: 16,
     marginTop: 1,
     gap: 3,
   },
   styleText: {
     color: THEME.accentEmeraldText,
-    fontSize: 9.5,
+    fontSize: 10.5,
     fontWeight: '700',
     flexShrink: 1,
   },
   thinkingText: {
     color: THEME.goldLight,
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '700',
     fontStyle: 'italic',
     flexShrink: 1,
   },
   metaText: {
     color: THEME.textSecondary,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '600',
     flexShrink: 1,
     fontVariant: ['tabular-nums'],
   },
   metaTextSlim: {
-    fontSize: 9.5,
+    fontSize: 12,
   },
   cardsLeft: {
-    color: THEME.textMuted,
-    fontSize: 10.5,
-    marginLeft: 'auto',
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   pillRow: {
-    height: 17,
+    height: 19,
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'nowrap',
@@ -731,12 +763,12 @@ const styles = StyleSheet.create({
   },
   pillTextDark: {
     color: THEME.textOnGold,
-    fontSize: 8,
+    fontSize: 9.5,
     fontWeight: '900',
   },
   pillTextLight: {
     color: THEME.textOnAccent,
-    fontSize: 8,
+    fontSize: 9.5,
     fontWeight: '900',
   },
 });

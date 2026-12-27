@@ -148,12 +148,12 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   label: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '900',
     letterSpacing: 0.25,
   },
   labelCompact: {
-    fontSize: 9.5,
+    fontSize: 10.5,
     letterSpacing: 0.15,
   },
 });

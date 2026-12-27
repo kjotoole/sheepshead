@@ -146,9 +146,12 @@ export const CoachPanel = React.memo(function CoachPanel({
                       { backgroundColor: badgeStyle.bg, borderColor: badgeStyle.border },
                     ]}
                   >
-                    <Text style={[styles.infoChipText, { color: badgeStyle.text }]}>
-                      {b.label}
-                    </Text>
+                    <SuitText
+                      text={b.label}
+                      colorMode={colorMode}
+                      surface="inherit"
+                      style={[styles.infoChipText, { color: badgeStyle.text }]}
+                    />
                   </View>
                 );
               })}
@@ -287,7 +290,7 @@ const styles = StyleSheet.create({
   },
   promptText: {
     color: THEME.textSecondary,
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     flexShrink: 1,
   },
@@ -315,18 +318,18 @@ const styles = StyleSheet.create({
   },
   tagText: {
     color: THEME.coachTealText,
-    fontSize: 9,
+    fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.4,
   },
   headline: {
     color: THEME.textPrimary,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '800',
     flexShrink: 1,
   },
   headlineTight: {
-    fontSize: 12,
+    fontSize: 12.5,
   },
   badgesRow: {
     flexDirection: 'row',
@@ -341,23 +344,23 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   infoChipText: {
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   detail: {
     color: THEME.textSecondary,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 17.5,
     marginTop: 3,
   },
   detailCompact: {
-    fontSize: 11,
-    lineHeight: 14.5,
+    fontSize: 12,
+    lineHeight: 16,
     marginTop: 2,
   },
   detailTight: {
-    fontSize: 10.5,
-    lineHeight: 13.5,
+    fontSize: 11.5,
+    lineHeight: 15,
     marginTop: 1,
   },
   applyBtn: {
@@ -371,7 +374,7 @@ const styles = StyleSheet.create({
   },
   applyText: {
     color: THEME.textOnAccent,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
   },
   hintBtn: {
@@ -385,7 +388,7 @@ const styles = StyleSheet.create({
   },
   hintBtnText: {
     color: THEME.textOnAccent,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
   },
   btnPressed: {

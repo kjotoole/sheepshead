@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SuitText } from '../components/ui/SuitText';
 import {
   buildInviteUrl,
   formatRoomCodeDisplay,
@@ -331,7 +332,10 @@ export default function OnlineRoomLobbyScreen() {
                       {isHost ? 'HOST LOBBY · INVITE FRIENDS' : 'WAITING FOR HOST'}
                     </Text>
                     <Heading level={2} style={styles.title}>
-                      {room.rules.playerCount}-Player {partnerLabel}
+                      <SuitText
+                        text={`${room.rules.playerCount}-Player ${partnerLabel}`}
+                        style={styles.title}
+                      />
                     </Heading>
                   </View>
                   <View style={styles.codePill}>
@@ -537,11 +541,11 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.accentEmeraldText,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.9,
   },
-  kickerWarn: { color: THEME.gold, fontSize: 11, fontWeight: '900', letterSpacing: 0.9 },
+  kickerWarn: { color: THEME.gold, fontSize: 12, fontWeight: '900', letterSpacing: 0.9 },
   title: { color: THEME.textPrimary, fontSize: 19, fontWeight: '900', marginTop: 2 },
   subCenter: { color: THEME.textSecondary, fontSize: 14, textAlign: 'center' },
   codePill: {
@@ -614,7 +618,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
-  readyBadgeText: { color: THEME.accentEmeraldText, fontSize: 10, fontWeight: '900' },
+  readyBadgeText: { color: THEME.accentEmeraldText, fontSize: 11, fontWeight: '900' },
   kickBtn: {
     paddingHorizontal: 9,
     paddingVertical: 6,

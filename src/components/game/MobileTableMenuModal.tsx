@@ -307,13 +307,13 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.textMuted,
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.9,
   },
   contractTitle: {
     color: THEME.goldLight,
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '800',
     marginTop: 2,
   },
@@ -375,7 +375,7 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     color: THEME.textPrimary,
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '700',
     flexShrink: 1,
   },
@@ -397,7 +397,7 @@ const styles = StyleSheet.create({
   },
   valueText: {
     color: THEME.textSecondary,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   valueTextActive: {

@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.dangerText,
-    fontSize: 10.5,
+    fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 1.0,
     marginBottom: 2,
@@ -191,12 +191,12 @@ const styles = StyleSheet.create({
   },
   handPillText: {
     color: THEME.goldLight,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
   },
   rulesText: {
     color: THEME.textSecondary,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   scoreText: {

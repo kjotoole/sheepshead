@@ -323,13 +323,13 @@ const styles = StyleSheet.create({
   },
   kicker: {
     color: THEME.accentEmeraldText,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1,
   },
   kickerWarn: {
     color: THEME.gold,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1,
   },
