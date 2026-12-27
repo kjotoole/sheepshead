@@ -136,6 +136,7 @@ export interface OnlineSeatSummary {
   rating: number;
   seatType: 'remote-human' | 'bot' | 'empty';
   botId?: string;
+  playStyleLabel?: string;
   isHost: boolean;
   isReady: boolean;
   isYou: boolean;
@@ -494,6 +495,7 @@ function sanitizePlayerConfigForPublic(p: PlayerConfig): PlayerConfig {
     },
     ...(p.seatType ? { seatType: p.seatType } : {}),
     ...(p.botId ? { botId: p.botId } : {}),
+    ...(p.playStyleLabel ? { playStyleLabel: p.playStyleLabel } : {}),
     ...(p.avatarId ? { avatarId: p.avatarId } : {}),
     ...(typeof p.rating === 'number' ? { rating: p.rating } : {}),
     ...(p.connectionStatus ? { connectionStatus: p.connectionStatus } : {}),

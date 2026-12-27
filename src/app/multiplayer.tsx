@@ -155,7 +155,7 @@ export default function MultiplayerScreen() {
               </View>
             </View>
             <Text style={styles.cardSub}>
-              Create a private table and share the invite link with friends. Open seats fill with adaptive expert bots, and every player’s hand stays completely private.
+              Create a private table and share the invite link with friends. Open seats fill with top-level play-style bots, and every player’s hand stays completely private.
             </Text>
 
             {isAuthenticated ? (
@@ -312,19 +312,19 @@ export default function MultiplayerScreen() {
             )}
           </View>
 
-          {/* Adaptive Expert Online Bots Info Card */}
+          {/* Online Table Bots Info Card */}
           <View style={styles.card}>
             <View style={styles.onlineTitleRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.kicker}>SUPPER CLUB BOTS · ADAPTIVE</Text>
-                <Heading level={2} style={styles.cardTitle}>Adaptive Expert Online Bots</Heading>
+                <Text style={styles.kicker}>PLAY-STYLE ROSTER</Text>
+                <Heading level={2} style={styles.cardTitle}>Table Bots</Heading>
               </View>
               <View style={styles.expertBadge}>
-                <Text style={styles.expertBadgeText}>2100–2200</Text>
+                <Text style={styles.expertBadgeText}>7 Styles</Text>
               </View>
             </View>
             <Text style={styles.cardSub}>
-              Empty seats and substitute players are filled by our strongest Supper Club bots, each with their own style. They learn from how you play—your picks, passes, solos, cracks, schmears, and trump leads—to give everyone a sharper match.
+              Empty seats and substitute players are filled by the same 7 strong bots from Solo play—each playing at the highest level with a slight signature style.
             </Text>
 
             <View style={styles.expertGrid}>
@@ -336,7 +336,7 @@ export default function MultiplayerScreen() {
                       {bot.name}
                     </Text>
                     <Text style={styles.expertBotMeta}>
-                      {bot.rating} · {bot.personality.preset === 'bold' ? 'Bold' : 'Balanced'}
+                      {bot.playstyleLabel}
                     </Text>
                   </View>
                 </View>

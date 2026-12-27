@@ -145,7 +145,7 @@ test.describe('Gameplay & match persistence', () => {
 
     await expect(page).toHaveURL(/\/multiplayer/);
     await expect(page.getByText(/Private Online Table/i).first()).toBeVisible();
-    await expect(page.getByText(/Adaptive Expert Online Bots/i).first()).toBeVisible();
+    await expect(page.getByText(/Table Bots/i).first()).toBeVisible();
     await expect(page.getByText(/Pass & Play/i)).toHaveCount(0);
   });
 });

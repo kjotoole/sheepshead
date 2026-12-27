@@ -23,7 +23,10 @@ import { CardId } from '../types';
 
 function makeScreenshotHand() {
   // Seats: 0=You, 1=Danny (Picker), 2=Klara (Partner, holds A♠ called or J♦), 3=Otto (Lead), 4=Greta
-  const players = createDefaultPlayers(5, 'hard');
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Klara', 'Otto', 'Greta'][idx],
+  }));
   const hands: CardId[][] = [
     ['7-hearts', '10-hearts', 'K-spades', '8-spades', '7-clubs', 'K-clubs'], // You (0)
     ['Q-clubs', 'J-hearts', 'A-diamonds', '10-diamonds', '9-clubs', '7-spades'], // Danny (1, Picker)

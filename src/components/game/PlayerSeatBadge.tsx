@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { getPlayerAvatarId, getPlayerRating, getSeatType } from '../../engine/bots';
+import { getBotPlayStyleShort, getPlayerAvatarId, getSeatType } from '../../engine/bots';
 import { objectName } from '../../engine/grammar';
 import { GameState, PlayerConfig } from '../../engine/types';
 import { THEME } from '../../theme/colors';
@@ -104,7 +104,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   const cardsLeft = cardsLeftOverride ?? state.hands[seat]?.length ?? 0;
 
   const avatarId = getPlayerAvatarId(player);
-  const rating = getPlayerRating(player);
+  const shortStyle = !player.isHuman ? getBotPlayStyleShort(player) : '';
   const seatType = getSeatType(player);
   const avatarSize = ultraCompact ? 20 : slim ? (showPillsInSlim ? 26 : 26) : compact ? 32 : 40;
   const isInteractive = Boolean(canToggleSuspect && onToggleSuspect);
@@ -341,11 +341,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
         </View>
 
         <View style={[styles.subRow, slim && styles.subRowSlim]}>
-          {!slim && (
-            <Text style={styles.ratingText} numberOfLines={1}>
-              ({rating})
+          {!slim && !player.isHuman && shortStyle ? (
+            <Text style={styles.styleText} numberOfLines={1}>
+              {shortStyle}
             </Text>
-          )}
+          ) : null}
           {isThinking && !slim ? (
             <Text style={styles.thinkingText} numberOfLines={1}>
               thinking…
@@ -660,11 +660,11 @@ const styles = StyleSheet.create({
     marginTop: 1,
     gap: 3,
   },
-  ratingText: {
-    color: THEME.textMuted,
-    fontSize: 10.5,
+  styleText: {
+    color: THEME.accentEmeraldText,
+    fontSize: 9.5,
     fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   thinkingText: {
     color: THEME.goldLight,

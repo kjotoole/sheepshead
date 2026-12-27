@@ -222,7 +222,7 @@ export default function JoinRoomScreen() {
                         </Text>
                         <Text style={styles.seatSub}>
                           {seat.occupied
-                            ? `Rating ${seat.rating}${seat.hasPlayBadge ? ' · Google Play' : ''}`
+                            ? `${seat.seatType === 'bot' && seat.playStyleLabel ? seat.playStyleLabel : seat.isHost ? 'Host' : 'Seated'}${seat.hasPlayBadge ? ' · Google Play' : ''}`
                             : isSelected
                               ? 'Selected for you ✓'
                               : 'Tap to claim this seat (optional)'}
@@ -262,7 +262,7 @@ export default function JoinRoomScreen() {
                     onPress={handleSignIn}
                   />
                   <Text style={styles.privacyHint}>
-                    Your email is never shared with other players — only your display name and rating.
+                    Your email is never shared with other players — only your display name and portrait.
                   </Text>
                 </View>
               ) : (

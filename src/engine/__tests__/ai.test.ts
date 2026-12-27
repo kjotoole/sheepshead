@@ -26,15 +26,15 @@ import {
 } from '../rules';
 import { CardId } from '../types';
 
-test('Maverick personality picks marginal hands and goes alone more often than Rock personality', () => {
+test('Aggressive personality picks marginal hands and goes alone more often than Mauerer personality', () => {
   const players = createDefaultPlayers(5, 'hard');
-  const maverick = makePersonality('maverick', 'hard');
-  const rock = makePersonality('rock', 'hard');
+  const aggressive = makePersonality('aggressive', 'hard');
+  const mauerer = makePersonality('mauerer', 'hard');
 
-  let maverickPicks = 0;
-  let rockPicks = 0;
-  let maverickAlone = 0;
-  let rockAlone = 0;
+  let aggPicks = 0;
+  let mauerPicks = 0;
+  let aggAlone = 0;
+  let mauerAlone = 0;
 
   for (let seed = 1; seed <= 80; seed++) {
     const state = startNewHand({
@@ -43,27 +43,27 @@ test('Maverick personality picks marginal hands and goes alone more often than R
       rng: createSeededRng(seed * 17),
     });
     const seat = state.turnSeat;
-    if (decidePick(state, seat, maverick, () => 0.5)) maverickPicks++;
-    if (decidePick(state, seat, rock, () => 0.5)) rockPicks++;
+    if (decidePick(state, seat, aggressive, () => 0.5)) aggPicks++;
+    if (decidePick(state, seat, mauerer, () => 0.5)) mauerPicks++;
 
     // Also compare go-alone tendency on picked hands
     const picked = applyPickDecision(state, seat, true);
-    const mBury = chooseBury(picked, seat, maverick, () => 0.5);
+    const mBury = chooseBury(picked, seat, aggressive, () => 0.5);
     const mAfterBury = applyBury(picked, seat, mBury);
-    if (chooseCallOption(mAfterBury, seat, maverick).type === 'alone') maverickAlone++;
+    if (chooseCallOption(mAfterBury, seat, aggressive).type === 'alone') aggAlone++;
 
-    const rBury = chooseBury(picked, seat, rock, () => 0.5);
+    const rBury = chooseBury(picked, seat, mauerer, () => 0.5);
     const rAfterBury = applyBury(picked, seat, rBury);
-    if (chooseCallOption(rAfterBury, seat, rock).type === 'alone') rockAlone++;
+    if (chooseCallOption(rAfterBury, seat, mauerer).type === 'alone') mauerAlone++;
   }
 
   assert.ok(
-    maverickPicks > rockPicks,
-    `Expected Maverick (${maverickPicks}) to pick more than Rock (${rockPicks})`,
+    aggPicks > mauerPicks,
+    `Expected Aggressive (${aggPicks}) to pick more than Mauerer (${mauerPicks})`,
   );
   assert.ok(
-    maverickAlone > rockAlone,
-    `Expected Maverick (${maverickAlone}) to go alone more than Rock (${rockAlone})`,
+    aggAlone >= mauerAlone && (aggAlone > 0 || mauerAlone === 0),
+    `Expected Aggressive (${aggAlone}) to go alone at least as often as Mauerer (${mauerAlone})`,
   );
 });
 

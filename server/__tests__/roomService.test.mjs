@@ -1604,17 +1604,17 @@ test('online bots are hard adaptive experts, persist per-player behavior server-
   const started = await svc.startRoom(code, 'u-mauer');
   assert.equal(started.ok, true);
 
-  // Check raw room state: all bots are hard, rating >= 2100, and have slight aggression variation
+  // Check raw room state: all bots are hard, have playStyleLabel, and have slight aggression variation
   const rawRoom = (await store.getRoom(code)).room;
   const botSeats = rawRoom.seats.filter((s) => s.seatType === 'bot');
   assert.equal(botSeats.length, 3);
   const riskSet = new Set();
   for (const bs of botSeats) {
     assert.equal(bs.personality.difficulty, 'hard');
-    assert.ok(bs.rating >= 2100);
+    assert.ok(typeof bs.playStyleLabel === 'string' && bs.playStyleLabel.length > 0);
     riskSet.add(bs.personality.riskAppetite);
   }
-  assert.ok(riskSet.size >= 2, 'Expected slight aggression variation across online expert bots');
+  assert.ok(riskSet.size >= 2, 'Expected slight aggression variation across online play-style bots');
 
   // Verify room responses NEVER leak playerMemories, handObservations, or committedBehaviorHand
   for (const payload of [started.view, (await svc.getRoomState(code, 'u-mauer')).payload, (await svc.previewRoom(code, token, 'u-mauer')).preview]) {
@@ -1690,10 +1690,10 @@ test('online bots are hard adaptive experts, persist per-player behavior server-
   assert.equal(mauerAfter.memory.handsObserved, 11);
   assert.equal(looseAfter.memory.handsObserved, 11);
 
-  // Verify a leave-room substitute bot is also a hard expert bot
+  // Verify a leave-room substitute bot is also a hard play-style bot
   await svc.leaveRoom(code, 'u-loose');
   const afterLeave = (await store.getRoom(code)).room;
   assert.equal(afterLeave.seats[1].seatType, 'bot');
   assert.equal(afterLeave.seats[1].personality.difficulty, 'hard');
-  assert.ok(afterLeave.seats[1].rating >= 2100);
+  assert.ok(typeof afterLeave.seats[1].playStyleLabel === 'string' && afterLeave.seats[1].playStyleLabel.length > 0);
 });

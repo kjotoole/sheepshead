@@ -15,7 +15,6 @@ import { DECK_STYLES } from '../components/cards/deckStyles';
 import { CoachPanel } from '../components/game/AdviceBanner';
 import {
   BotBanterBubble,
-  getBanterDurationMs,
   RectLayout,
 } from '../components/game/BotBanterBubble';
 import { HandResultModal } from '../components/game/HandResultModal';
@@ -45,14 +44,26 @@ import {
   makePersonality,
 } from '../engine/ai';
 import {
+  BotBanterContext,
   BotBanterEvent,
+  detectBanterCandidate,
+} from '../engine/banter';
+import {
+  BanterQueueState,
+  createInitialBanterQueue,
+  dismissActiveBanter,
+  enqueueBanter,
+  getNextBanterTickDelayMs,
+  tickBanterQueue,
+} from '../engine/banterQueue';
+import {
   getBotBanterLine,
-  getBotById,
-  getPlayerRating,
 } from '../engine/bots';
 import {
-  adaptPersonalityToPlayer,
-  analyzePlayerStyle,
+  enrichHandReviewWithMonteCarlo,
+  ReviewDecisionSnapshot,
+} from '../engine/monteCarlo';
+import {
   createEmptyHandObservation,
   HandStyleObservation,
   PlayerHandHighlight,
@@ -275,7 +286,6 @@ function PlayTable({
     toggleAutoAdvanceTricks,
     setConfirmSoloBury,
     setRuleReminderEnabled,
-    recordHumanHandResult,
     recordHandMemory,
   } = useGameSettings();
   const { saveActiveMatch, clearActiveMatch } = useActiveMatch();
@@ -361,16 +371,10 @@ function PlayTable({
   const [lastMoveReview, setLastMoveReview] = useState<MoveReviewEntry | null>(
     () => initialSnapshot?.lastMoveReview ?? null,
   );
-  const [ratingChange, setRatingChange] = useState<{
-    before: number;
-    after: number;
-    delta: number;
-  } | null>(() => initialSnapshot?.ratingChange ?? null);
-  const [botBanter, setBotBanter] = useState<{
-    seat: number;
-    text: string;
-    key: number;
-  } | null>(null);
+  const [banterQueue, setBanterQueue] = useState<BanterQueueState>(() =>
+    createInitialBanterQueue(),
+  );
+  const botBanter = banterQueue.active;
   const [lastBanterBySeat, setLastBanterBySeat] = useState<Record<number, string>>({});
   const [hoveredBanterSeat, setHoveredBanterSeat] = useState<number | null>(null);
   const [isBanterBubbleHovered, setIsBanterBubbleHovered] = useState(false);
@@ -411,6 +415,8 @@ function PlayTable({
   const banterCounterRef = useRef<number>(1);
   const showBotBanterRef = useRef<boolean>(settings.showBotBanter);
   const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const banterTickAtRef = useRef<number>(0);
+  const reviewSnapshotsRef = useRef<ReviewDecisionSnapshot[]>([]);
   const handStyleObsRef = useRef<HandStyleObservation>(createEmptyHandObservation(0));
   const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
   const hintRequested = hintTurnKey === currentTurnKey;
@@ -459,10 +465,10 @@ function PlayTable({
       handReviewEntries,
       lastMoveReview,
       suspectsState,
-      ratingChange,
+      ratingChange: null,
       savedAt: Date.now(),
     };
-  }, [transport, matchId, mode, localSeats, handReviewEntries, lastMoveReview, suspectsState, ratingChange]);
+  }, [transport, matchId, mode, localSeats, handReviewEntries, lastMoveReview, suspectsState]);
 
   const currentSnapshot = useMemo<ActiveMatchSnapshot>(
     () => ({
@@ -475,7 +481,7 @@ function PlayTable({
       handReviewEntries,
       lastMoveReview,
       suspectsState,
-      ratingChange,
+      ratingChange: null,
       savedAt: 0,
     }),
     [
@@ -487,7 +493,6 @@ function PlayTable({
       handReviewEntries,
       lastMoveReview,
       suspectsState,
-      ratingChange,
     ],
   );
 
@@ -549,7 +554,7 @@ function PlayTable({
       clearTimeout(hoverCloseTimerRef.current);
       hoverCloseTimerRef.current = null;
     }
-    setBotBanter(null);
+    setBanterQueue(createInitialBanterQueue());
     setLastBanterBySeat({});
     setHoveredBanterSeat(null);
     setIsBanterBubbleHovered(false);
@@ -560,7 +565,7 @@ function PlayTable({
   if (prevShowBotBanter !== settings.showBotBanter) {
     setPrevShowBotBanter(settings.showBotBanter);
     if (!settings.showBotBanter) {
-      setBotBanter(null);
+      setBanterQueue(createInitialBanterQueue());
       setLastBanterBySeat({});
       setHoveredBanterSeat(null);
       setIsBanterBubbleHovered(false);
@@ -588,28 +593,40 @@ function PlayTable({
       seat: number,
       event: BotBanterEvent,
       currentState: GameState,
-      highlight?: PlayerHandHighlight | null,
+      context?: BotBanterContext,
     ) => {
       if (!transport.capabilities.supportsBotBanter || !settings.showBotBanter) return;
       const p = currentState.players[seat];
       if (!p || p.isHuman) return;
-      const style = analyzePlayerStyle(settings.playerMemory);
       const line = getBotBanterLine(
         p,
         event,
-        currentState.handNumber * 13 + currentState.completedTricks.length * 5 + banterCounterRef.current,
+        currentState.handNumber * 13 +
+          currentState.completedTricks.length * 5 +
+          banterCounterRef.current,
         {
-          archetype: style.primary,
-          highlight: highlight ?? settings.playerMemory.lastHandHighlight,
+          playerCount: currentState.rules.playerCount,
+          partnerRule: currentState.rules.partnerRule,
+          isLeaster: currentState.isLeaster,
+          ...context,
         },
       );
       if (line) {
         banterCounterRef.current++;
-        setBotBanter({ seat, text: line, key: banterCounterRef.current });
-        setLastBanterBySeat((prev) => ({ ...prev, [seat]: line }));
+        setBanterQueue((prev) =>
+          enqueueBanter(prev, {
+            seat,
+            event,
+            text: line,
+            handNumber: currentState.handNumber,
+            trickNumber: currentState.currentTrick.number,
+            phase: currentState.phase,
+            context,
+          }),
+        );
       }
     },
-    [transport.capabilities.supportsBotBanter, settings.showBotBanter, settings.playerMemory],
+    [transport.capabilities.supportsBotBanter, settings.showBotBanter],
   );
 
   // Shuffle + staggered card deal sound whenever a new hand is dealt
@@ -625,30 +642,34 @@ function PlayTable({
 
     let greetingTimer: ReturnType<typeof setTimeout> | undefined;
     if (transport.capabilities.supportsBotBanter && settings.showBotBanter) {
-      const adaptiveBot = state.players.find(
-        (p) => !p.isHuman && getBotById(p.botId)?.isAdaptive,
-      );
-      const speaker = adaptiveBot ?? state.players.find((p) => !p.isHuman);
+      const bots = state.players.filter((p) => !p.isHuman);
+      const speaker =
+        bots.length > 0 ? bots[(state.handNumber - 1) % bots.length] : null;
       if (speaker) {
-        const style = analyzePlayerStyle(settings.playerMemory);
-        const openingEvent: BotBanterEvent =
-          state.handNumber >= 2 && style.primary !== 'balanced' && state.handNumber % 3 === 0
-            ? 'styleCallout'
-            : state.handNumber >= 2 && state.handNumber % 4 === 0
-              ? 'strategyTip'
-              : 'greeting';
         const line = getBotBanterLine(
           speaker,
-          openingEvent,
+          'greeting',
           state.handNumber * 17 + banterCounterRef.current,
-          { archetype: style.primary, highlight: settings.playerMemory.lastHandHighlight },
+          {
+            playerCount: state.rules.playerCount,
+            partnerRule: state.rules.partnerRule,
+          },
         );
         if (line) {
           greetingTimer = setTimeout(() => {
             if (!showBotBanterRef.current) return;
             banterCounterRef.current++;
-            setBotBanter({ seat: speaker.seat, text: line, key: banterCounterRef.current });
-            setLastBanterBySeat((prev) => ({ ...prev, [speaker.seat]: line }));
+            const cur = transport.getState();
+            setBanterQueue((prev) =>
+              enqueueBanter(prev, {
+                seat: speaker.seat,
+                event: 'greeting',
+                text: line,
+                handNumber: cur.handNumber,
+                trickNumber: cur.currentTrick.number,
+                phase: cur.phase,
+              }),
+            );
           }, 350);
         }
       }
@@ -690,9 +711,9 @@ function PlayTable({
         setPendingSoloBuryIds(null);
         setDismissedReminderKeys([]);
         setHandReviewEntries([]);
+        reviewSnapshotsRef.current = [];
         setLastMoveReview(null);
-        setRatingChange(null);
-        setBotBanter(null);
+        setBanterQueue(createInitialBanterQueue());
         setLastBanterBySeat({});
         setHoveredBanterSeat(null);
         setIsBanterBubbleHovered(false);
@@ -735,6 +756,19 @@ function PlayTable({
       if (recordReview && transport.capabilities.supportsCoachLive && !autoPlay) {
         const entry = evaluateHumanDecision(before, action);
         if (entry) {
+          if (
+            action.type === 'play-card' &&
+            entry.playContext?.bestCardId &&
+            entry.playContext.bestCardId !== action.cardId
+          ) {
+            reviewSnapshotsRef.current.push({
+              entryId: entry.id,
+              stateBefore: before,
+              seat: action.seat,
+              playedCardId: action.cardId,
+              bestCardId: entry.playContext.bestCardId,
+            });
+          }
           setLastMoveReview(entry);
           setHandReviewEntries((prev) => [...prev, entry]);
         }
@@ -750,7 +784,7 @@ function PlayTable({
         setSuspectsState({ handNumber: next.handNumber, byViewer: {} });
       }
 
-      // Update Player Rating & persistent style memory once when hand completes in solo-bots mode
+      // Update persistent style memory, career stats & run Monte Carlo Coach Review enrichment at hand-over
       let handHighlight: PlayerHandHighlight | null = null;
       if (
         mode === 'solo-bots' &&
@@ -761,12 +795,14 @@ function PlayTable({
       ) {
         const viewer = transport.getViewerSeat();
         const delta = next.lastHandResult.seatDeltas[viewer] ?? 0;
-        const bots = next.players.filter((p) => !p.isHuman);
-        const avgOpp = bots.length
-          ? Math.round(bots.reduce((acc, b) => acc + getPlayerRating(b), 0) / bots.length)
-          : 1200;
-        setRatingChange(recordHumanHandResult(delta, avgOpp));
         if (!autoPlay) {
+          if (reviewSnapshotsRef.current.length > 0) {
+            const snaps = reviewSnapshotsRef.current;
+            reviewSnapshotsRef.current = [];
+            setHandReviewEntries((prev) =>
+              enrichHandReviewWithMonteCarlo(prev, snaps, { rollouts: 24 }),
+            );
+          }
           handHighlight = recordHandMemory(handStyleObsRef.current, next);
           recordProfileHandResult(delta, {
             isPicker: next.pickerSeat === viewer,
@@ -777,68 +813,24 @@ function PlayTable({
         }
       }
 
-      // Trigger contextual bot banter on notable events
-      const pickBotSpeaker = (preferredSeat?: number): number | null => {
-        if (preferredSeat !== undefined && !next.players[preferredSeat]?.isHuman) {
-          return preferredSeat;
-        }
-        const adaptive = next.players.find(
-          (pl) => !pl.isHuman && getBotById(pl.botId)?.isAdaptive,
+      // Trigger strictly context-accurate bot banter candidate
+      const banterCandidate = detectBanterCandidate(
+        before,
+        next,
+        action,
+        handHighlight,
+        () => {
+          const bots = next.players.filter((pl) => !pl.isHuman);
+          return bots[(next.handNumber - 1) % Math.max(1, bots.length)]?.seat ?? null;
+        },
+      );
+      if (banterCandidate) {
+        triggerBanter(
+          banterCandidate.seat,
+          banterCandidate.event,
+          next,
+          banterCandidate.context,
         );
-        if (adaptive) return adaptive.seat;
-        const sortedBots = next.players
-          .filter((pl) => !pl.isHuman)
-          .sort((a, b) => getPlayerRating(b) - getPlayerRating(a));
-        return sortedBots[0]?.seat ?? null;
-      };
-
-      if (
-        handHighlight === 'mauer-partner-win' ||
-        handHighlight === 'mauer-defender-win'
-      ) {
-        const speaker = pickBotSpeaker();
-        if (speaker !== null) {
-          triggerBanter(speaker, 'mauerCallout', next, handHighlight);
-        }
-      } else if (action.type === 'pick' && action.pick && !before.players[action.seat]?.isHuman) {
-        triggerBanter(action.seat, 'pick', next);
-      } else if (
-        action.type === 'call' &&
-        action.option.type === 'alone' &&
-        !before.players[action.seat]?.isHuman
-      ) {
-        triggerBanter(action.seat, 'alone', next);
-      } else if (
-        action.type === 'crack' &&
-        action.crack &&
-        !before.players[action.seat]?.isHuman
-      ) {
-        triggerBanter(action.seat, 'crack', next);
-      } else if (
-        action.type === 'play-card' &&
-        !before.partnerRevealed &&
-        next.partnerRevealed &&
-        !before.players[action.seat]?.isHuman
-      ) {
-        triggerBanter(action.seat, 'reveal', next);
-      } else if (
-        action.type === 'play-card' &&
-        !before.players[action.seat]?.isHuman &&
-        before.currentTrick.plays.length > 0 &&
-        getCard(action.cardId).points >= 10 &&
-        !getCard(action.cardId).isTrump &&
-        next.currentTrick.winnerSeat !== action.seat &&
-        next.currentTrick.plays.length > 1
-      ) {
-        triggerBanter(action.seat, 'schmear', next);
-      } else if (
-        action.type === 'play-card' &&
-        next.phase === 'trick-over' &&
-        next.currentTrick.points >= 15 &&
-        next.currentTrick.winnerSeat !== null &&
-        !next.players[next.currentTrick.winnerSeat]?.isHuman
-      ) {
-        triggerBanter(next.currentTrick.winnerSeat, 'winTrick', next);
       }
 
       return next;
@@ -848,7 +840,6 @@ function PlayTable({
       autoPlay,
       triggerBanter,
       mode,
-      recordHumanHandResult,
       recordHandMemory,
       recordProfileHandResult,
     ],
@@ -1011,7 +1002,7 @@ function PlayTable({
       return `hover:${hoveredBanterSeat}:${lastBanterBySeat[hoveredBanterSeat]}`;
     }
     if (botBanter) {
-      return `live:${botBanter.key}`;
+      return `live:${botBanter.id}`;
     }
     return null;
   }, [transport.capabilities.supportsBotBanter, settings.showBotBanter, hoveredBanterSeat, lastBanterBySeat, botBanter]);
@@ -1031,12 +1022,53 @@ function PlayTable({
     soloBuryModalVisible ||
     ruleReminderModalVisible;
 
-  // Auto-clear bot banter bubble after reading-time-adjusted duration (paused while hovering/expanded)
+  // Record each bot's last shown quote when it actually becomes active on screen
+  const [prevActiveBanterKey, setPrevActiveBanterKey] = useState<number | null>(null);
+  if (botBanter && botBanter.id !== prevActiveBanterKey) {
+    setPrevActiveBanterKey(botBanter.id);
+    if (lastBanterBySeat[botBanter.seat] !== botBanter.text) {
+      setLastBanterBySeat((prev) => ({ ...prev, [botBanter.seat]: botBanter.text }));
+    }
+  }
+
+  // Flush elapsed unpaused display time only when transitioning into a paused state
+  const wasBanterPausedRef = useRef(isBanterTimerPaused);
   useEffect(() => {
-    if (!settings.showBotBanter || !botBanter || isBanterTimerPaused) return;
-    const t = setTimeout(() => setBotBanter(null), getBanterDurationMs(botBanter.text));
-    return () => clearTimeout(t);
-  }, [settings.showBotBanter, botBanter, isBanterTimerPaused]);
+    const wasPaused = wasBanterPausedRef.current;
+    wasBanterPausedRef.current = isBanterTimerPaused;
+    if (!wasPaused && isBanterTimerPaused && banterTickAtRef.current > 0) {
+      const elapsed = Math.max(0, Date.now() - banterTickAtRef.current);
+      banterTickAtRef.current = 0;
+      if (elapsed >= 20) {
+        const cur = transport.getState();
+        setBanterQueue((prev) => tickBanterQueue(prev, elapsed, cur));
+      }
+    }
+  }, [isBanterTimerPaused, transport]);
+
+  // Drive non-overtalking banter queue (no setState inside cleanup!)
+  useEffect(() => {
+    if (!settings.showBotBanter || isBanterTimerPaused) {
+      banterTickAtRef.current = 0;
+      return;
+    }
+    const delayMs = getNextBanterTickDelayMs(banterQueue);
+    if (delayMs === null) {
+      banterTickAtRef.current = 0;
+      return;
+    }
+    const startedAt = Date.now();
+    banterTickAtRef.current = startedAt;
+    const t = setTimeout(() => {
+      const elapsed = Math.max(0, Date.now() - startedAt);
+      banterTickAtRef.current = 0;
+      const cur = transport.getState();
+      setBanterQueue((prev) => tickBanterQueue(prev, elapsed, cur));
+    }, delayMs);
+    return () => {
+      clearTimeout(t);
+    };
+  }, [settings.showBotBanter, banterQueue, isBanterTimerPaused, transport]);
 
   const trickPolicy = useMemo(
     () =>
@@ -1153,9 +1185,7 @@ function PlayTable({
 
         const persona = p.isHuman
           ? AUTO_COACH_PERSONALITY
-          : adaptPersonalityToPlayer(p.personality, settings.playerMemory, {
-              isAdaptive: Boolean(getBotById(p.botId)?.isAdaptive),
-            });
+          : { ...p.personality, difficulty: 'hard' as const };
         if (cur.phase === 'picking') {
           const willPick = decidePick(cur, seat, persona);
           if (willPick) {
@@ -1206,7 +1236,6 @@ function PlayTable({
     soloBuryModalVisible,
     shouldPromptRuleReminder,
     settings.animationSpeed,
-    settings.playerMemory,
     trickPolicy.shouldAutoAdvanceTrick,
     trickPolicy.trickDelayMs,
     transport,
@@ -2140,7 +2169,8 @@ function PlayTable({
       hoverCloseTimerRef.current = null;
     }
     if (activeBanter && !activeBanter.isReplay) {
-      setBotBanter(null);
+      banterTickAtRef.current = 0;
+      setBanterQueue((prev) => dismissActiveBanter(prev));
     }
     setExpandedBanterId(null);
     setIsBanterBubbleHovered(false);
@@ -2899,7 +2929,7 @@ function PlayTable({
         onNextHand={handleNextHand}
         onRequestLeave={handleOpenLeaveModal}
         reviewSummary={reviewSummary}
-        ratingChange={mode === 'solo-bots' ? ratingChange : null}
+        ratingChange={null}
         viewerSeat={viewerSeat}
       />
 

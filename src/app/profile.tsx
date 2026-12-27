@@ -16,7 +16,6 @@ import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { AppModal } from '../components/ui/AppModal';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
-import { getTierForRating } from '../engine/bots';
 import { describeActiveMatch } from '../engine/matchSession';
 import {
   getLinkedAccount,
@@ -111,7 +110,6 @@ export default function ProfileScreen() {
 
   const googleAccount = getLinkedAccount(activeProfile, 'google');
   const playAccount = getLinkedAccount(activeProfile, 'google-play');
-  const humanTier = getTierForRating(settings.humanRating);
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
 
   const candidateAvatarUrl = sanitizeGoogleAvatarUrl(activeProfile.avatarUrl);
@@ -379,7 +377,9 @@ export default function ProfileScreen() {
 
                 <View style={styles.metaRow}>
                   <Text style={styles.ratingText}>
-                    {humanTier.label} · {settings.humanRating}
+                    {stats.handsPlayed > 0
+                      ? `${stats.handsPlayed} hands · ${winRate}% win`
+                      : 'Ready for the table'}
                   </Text>
                   {activeProfile.email ? (
                     <Pressable
@@ -436,8 +436,8 @@ export default function ProfileScreen() {
                   <Text style={styles.cardKicker}>SAVE & REMEMBER PROGRESS</Text>
                   <Heading level={2} style={styles.cardTitle}>Sign in with Google</Heading>
                   <Text style={styles.cardSub}>
-                    Sign in with Google to save your rating, bot memory, career stats, deck
-                    preferences, and paused games across all your devices.
+                    Sign in with Google to save your career stats, deck preferences, and paused
+                    games across all your devices.
                   </Text>
 
                   <View style={styles.ctaStack}>
@@ -563,7 +563,7 @@ export default function ProfileScreen() {
                   {confirmUnlinkPlay ? (
                     <View style={styles.inlineConfirmBox}>
                       <Text style={styles.inlineConfirmText}>
-                        Unlink Google Play from this profile? Your Sheepshead ratings and saved games
+                        Unlink Google Play from this profile? Your Sheepshead stats and saved games
                         stay safe with your Google login.
                       </Text>
                       <View style={styles.inlineConfirmActions}>
@@ -643,7 +643,7 @@ export default function ProfileScreen() {
                   <View style={styles.securityItem}>
                     <Text style={styles.securityBullet}>●</Text>
                     <Text style={styles.securityText}>
-                      <Text style={styles.securityBold}>Multi-Device Sync:</Text> Hands, ratings,
+                      <Text style={styles.securityBold}>Multi-Device Sync:</Text> Hands, stats,
                       and lessons automatically stay up to date across your devices.
                     </Text>
                   </View>
@@ -652,7 +652,7 @@ export default function ProfileScreen() {
                 {!isGuest && canImportGuest ? (
                   <View style={styles.inlineConfirmBox}>
                     <Text style={styles.inlineConfirmText}>
-                      Guest progress is saved on this device. You can copy your guest rating,
+                      Guest progress is saved on this device. You can copy your guest stats,
                       lessons, and hands into this Google profile.
                     </Text>
                     <View style={styles.inlineConfirmActions}>
@@ -755,7 +755,7 @@ export default function ProfileScreen() {
                     {confirmDelete ? (
                       <View style={styles.inlineConfirmBox}>
                         <Text style={styles.inlineConfirmText}>
-                          Permanently delete this profile, your Google Play link, rating, and all
+                          Permanently delete this profile, your Google Play link, stats, and all
                           saved game data? This cannot be undone.
                         </Text>
                         <View style={styles.inlineConfirmActions}>
@@ -878,7 +878,7 @@ export default function ProfileScreen() {
             <Heading level={1} style={styles.modalTitle}>Import Your Guest Progress?</Heading>
             <Text style={styles.modalBody}>
               {pendingGuestImport && pendingGuestImport.targetHandsPlayed > 0
-                ? 'We found existing progress played as Guest on this device. Importing will add those guest hands to your profile and copy your guest rating and lessons.'
+                ? 'We found existing progress played as Guest on this device. Importing will add those guest hands to your profile and copy your guest stats and lessons.'
                 : 'We found existing progress played as Guest on this device. Would you like to copy it into your Google profile?'}
             </Text>
 

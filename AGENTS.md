@@ -10,7 +10,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `src/theme/` & `src/utils/` — Unified 2026 design tokens (`colors.ts`, `typography.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
 - `assets/fonts/` & `public/fonts/` — Self-hosted `Inter` and `Plus Jakarta Sans` font assets (static TTFs embedded natively via `expo-font` config plugin; Latin variable WOFF2s served strictly from `'self'` on web).
 - `assets/sounds/`, `public/`, `deploy/`, `.maestro/` — Bundled `expo-audio` SFX, PWA manifest/icons/HTML shell, Cloud Run `cloudbuild.yaml`/`service.yaml`/`nginx.conf.template`, and Maestro native E2E flows.
-- `scripts/` & `e2e/wcag.spec.ts` & `.github/workflows/wcag.yml` — Verification, security, deploy, and 2-layer WCAG 2.2 AA pipeline (`wcag-lib.mjs`, `validate-wcag-tokens.mjs`, `run-wcag.mjs`, `wcag-reporter.mjs`).
+- `scripts/` & `e2e/wcag.spec.ts` & `.github/workflows/wcag.yml` — Verification, security, deploy, Monte Carlo tuning (`monte-carlo-tune.mjs`), and 2-layer WCAG 2.2 AA pipeline (`wcag-lib.mjs`, `validate-wcag-tokens.mjs`, `run-wcag.mjs`, `wcag-reporter.mjs`).
 
 ## Reference Docs (Read As Needed)
 
@@ -48,6 +48,7 @@ npm run typecheck           # tsc --noEmit
 npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)
 npm run build:web           # expo export --platform web (outputs to dist/; set CI=1 EXPO_NO_TELEMETRY=1 if ~/.expo is read-only)
 npm run simulate            # headless game simulation via scripts/simulate-game.mjs
+npm run simulate:mc         # paired Monte Carlo A/B AI optimization, 7-bot tournament & tables (scripts/monte-carlo-tune.mjs)
 npm run simulate:online     # online multiplayer multi-latency + disconnect/reclaim simulation (scripts/simulate-online.mjs)
 npm run test:mutation       # StrykerJS mutation testing on online.ts, roomService.mjs, webSecurity.mjs & webA11y.ts (stryker.config.mjs)
 npm run test:e2e            # Playwright Chromium + Firefox (Gecko) E2E tests against dist/ via scripts/serve-e2e.mjs (or E2E_BASE_URL)

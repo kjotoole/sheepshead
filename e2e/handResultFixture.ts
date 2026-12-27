@@ -168,7 +168,7 @@ function playDeterministicHand(scenario: HandResultScenario): ActiveMatchSnapsho
     handReviewEntries: reviewEntries,
     lastMoveReview: reviewEntries[reviewEntries.length - 1] ?? null,
     suspectsState: { handNumber: state.handNumber, byViewer: {} },
-    ratingChange: { before: 1642, after: 1660, delta: 18 },
+    ratingChange: null,
     savedAt: Date.now(),
   };
 

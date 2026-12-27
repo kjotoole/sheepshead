@@ -98,7 +98,7 @@ test('rules.ts produces grammatically correct logs and score reasons for You and
   ];
   const blind: CardId[] = ['7-diamonds', '7-spades'];
 
-  // Hand where Fritz (seat 1) deals and Klara (seat 2) acts first
+  // Hand where Fritz (seat 1) deals and Tim (seat 2) acts first
   let state = startNewHand({
     players,
     rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
@@ -109,11 +109,11 @@ test('rules.ts produces grammatically correct logs and score reasons for You and
       blind: blind.map(getCard),
     },
   });
-  assert.equal(state.actionLog[0].text, 'Hand #3: Fritz dealt. Klara acts first.');
+  assert.equal(state.actionLog[0].text, 'Hand #3: Fritz dealt. Tim acts first.');
 
-  // Seat 2 (Klara) passes -> third-person
+  // Seat 2 (Tim) passes -> third-person
   state = applyPickDecision(state, 2, false);
-  assert.equal(state.actionLog[state.actionLog.length - 1].text, 'Klara passes.');
+  assert.equal(state.actionLog[state.actionLog.length - 1].text, 'Tim passes.');
 
   // Hand where Fritz (seat 4) deals and You (seat 0) act first
   const playersWithFritzAt4 = players.map((p, idx) =>
@@ -142,7 +142,7 @@ test('rules.ts produces grammatically correct logs and score reasons for You and
       blind: blind.map(getCard),
     },
   });
-  assert.equal(state.actionLog[0].text, 'Hand #3: Greta dealt. You act first.');
+  assert.equal(state.actionLog[0].text, 'Hand #3: Klara dealt. You act first.');
 
   state = applyPickDecision(state, 0, true);
   assert.equal(state.actionLog[state.actionLog.length - 1].text, 'You pick up the blind!');

@@ -396,7 +396,7 @@ export default function OnlineRoomLobbyScreen() {
               <View style={styles.card}>
                 <Text style={styles.kicker}>
                   SEATS · {humanCount}/{room.rules.playerCount} HUMANS
-                  {openSeats > 0 ? ` (${openSeats} will fill with expert adaptive bots)` : ''}
+                  {openSeats > 0 ? ` (${openSeats} will fill with play-style bots)` : ''}
                 </Text>
 
                 <View style={styles.seatsList}>
@@ -418,17 +418,19 @@ export default function OnlineRoomLobbyScreen() {
                       />
                       <View style={styles.seatInfo}>
                         <Text style={styles.seatName}>
-                          {seat.occupied ? seat.displayName : 'Open Seat (Expert Bot)'}
+                          {seat.occupied ? seat.displayName : 'Open Seat (Table Bot)'}
                           {seat.isYou ? ' (You)' : ''}
                         </Text>
                         <Text style={styles.seatMeta}>
                           {seat.occupied
-                            ? `Seat ${seat.seat + 1} · Rating ${seat.rating}${
-                                seat.isHost
-                                  ? ' · Host'
-                                  : seat.isReady
-                                    ? ' · Ready ✓'
-                                    : ' · Waiting…'
+                            ? `Seat ${seat.seat + 1}${
+                                seat.seatType === 'bot' && seat.playStyleLabel
+                                  ? ` · ${seat.playStyleLabel}`
+                                  : seat.isHost
+                                    ? ' · Host'
+                                    : seat.isReady
+                                      ? ' · Ready ✓'
+                                      : ' · Waiting…'
                               }`
                             : `Seat ${seat.seat + 1} · Share link to invite a friend`}
                         </Text>
@@ -465,7 +467,7 @@ export default function OnlineRoomLobbyScreen() {
                         busy
                           ? 'Starting…'
                           : openSeats > 0
-                            ? `Start Game (${humanCount} Human${humanCount === 1 ? '' : 's'} + ${openSeats} Expert Bot${openSeats === 1 ? '' : 's'})`
+                            ? `Start Game (${humanCount} Human${humanCount === 1 ? '' : 's'} + ${openSeats} Bot${openSeats === 1 ? '' : 's'})`
                             : 'Start Game →'
                       }
                       subtitle="Fair shuffles · Private hands for every seat"

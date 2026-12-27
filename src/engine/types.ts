@@ -25,10 +25,19 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
 export type DeckStyleId = 'classic' | 'heritage' | 'modern' | 'jumbo';
 export type DeckColorMode = '4-color' | '2-color';
 
+export type BotPlayStyleId =
+  | 'balanced'
+  | 'aggressive'
+  | 'mauerer'
+  | 'trump-enforcer'
+  | 'schmear-artist'
+  | 'partner-first'
+  | 'sharp-cracker';
+
 export type AIPersonalityPreset =
+  | BotPlayStyleId
   | 'maverick'
   | 'bold'
-  | 'balanced'
   | 'cautious'
   | 'rock'
   | 'custom';
@@ -44,6 +53,8 @@ export interface AIPersonality {
   schmearAggression: number;
   /** 0-100: willingness to lead trump early to bleed opponents */
   trumpAggression: number;
+  /** 0-30: extra picking threshold in early position (Mauerer sandbag tendency) */
+  earlyPassTightness?: number;
 }
 
 export type SeatType = 'local-human' | 'remote-human' | 'bot';
@@ -82,6 +93,7 @@ export interface PlayerConfig {
   botId?: string;
   avatarId?: AvatarId;
   rating?: number;
+  playStyleLabel?: string;
   region?: string;
   bio?: string;
   connectionStatus?: ConnectionStatus;
@@ -267,6 +279,16 @@ export interface MoveReviewPlayContext {
   tacticTag?: string;
 }
 
+export interface MoveReviewMcStats {
+  rollouts: number;
+  playedWinPct: number;
+  bestWinPct: number;
+  playedAvgDelta: number;
+  bestAvgDelta: number;
+  evDiff: number;
+  upgraded?: boolean;
+}
+
 export interface MoveReviewEntry {
   id: string;
   seat: number;
@@ -278,6 +300,7 @@ export interface MoveReviewEntry {
   accuracyScore: number;
   coachComment: string;
   playContext?: MoveReviewPlayContext;
+  mcStats?: MoveReviewMcStats;
 }
 
 export interface HandReviewSummary {

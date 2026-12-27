@@ -19,7 +19,7 @@ import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
 import { VersionFooter } from '../components/ui/VersionInfoCard';
-import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../engine/bots';
+import { getBotPlayStyleShort, getPlayerAvatarId } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
 import { getLinkedAccount } from '../engine/profiles';
@@ -73,11 +73,7 @@ export default function HomeScreen() {
   const cardWidth = isWide ? 84 : Math.max(54, Math.min(74, Math.floor((width - 84) / 4)));
 
   const humanPlayer = settings.players[0];
-  const humanTier = getTierForRating(settings.humanRating);
   const cpuOpponents = settings.players.filter((p) => !p.isHuman);
-  const avgBotRating = cpuOpponents.length
-    ? Math.round(cpuOpponents.reduce((sum, p) => sum + getPlayerRating(p), 0) / cpuOpponents.length)
-    : 1200;
 
   const currentDeck = DECK_STYLES.find((d) => d.id === settings.deckStyle) ?? DECK_STYLES[0];
   const ruleSummary = [
@@ -145,7 +141,7 @@ export default function HomeScreen() {
                 router.push('/profile');
               }}
               accessibilityRole="button"
-              accessibilityLabel={`Account: ${isGuest ? 'Guest Player' : activeProfile.displayName}, ${humanTier.label}, rating ${settings.humanRating}. Tap to manage profile or sign in with Google`}
+              accessibilityLabel={`Account: ${isGuest ? 'Guest Player' : activeProfile.displayName}. Tap to manage profile or sign in with Google`}
               style={({ pressed }) => [styles.profileChip, isNarrow && styles.profileChipCompact, pressed && styles.btnPressed]}
             >
               <PlayerAvatar
@@ -155,9 +151,7 @@ export default function HomeScreen() {
                   isAuthenticated ? (sessionExpired ? 'reconnecting' : 'connected') : undefined
                 }
               />
-              {isNarrow ? (
-                <Text style={styles.profileRatingCompact}>{settings.humanRating}</Text>
-              ) : (
+              {isNarrow ? null : (
                 <View>
                   <Text style={styles.profileName} numberOfLines={1}>
                     {isGuest ? (humanPlayer?.name ?? 'Guest') : activeProfile.displayName}
@@ -169,8 +163,7 @@ export default function HomeScreen() {
                         : playLinked
                           ? 'Google + Play'
                           : 'Google'
-                      : 'Guest'}{' '}
-                    · {settings.humanRating}
+                      : 'Guest'}
                   </Text>
                 </View>
               )}
@@ -311,7 +304,7 @@ export default function HomeScreen() {
             {/* Active Bot Table Lineup */}
             <View style={styles.lineupBar}>
               <View style={styles.lineupLeft}>
-                <Text style={styles.lineupKicker}>ACTIVE BOT TABLE · AVG {avgBotRating}</Text>
+                <Text style={styles.lineupKicker}>ACTIVE BOT TABLE</Text>
                 <View style={styles.avatarRow}>
                   {cpuOpponents.map((bot) => (
                     <View key={bot.seat} style={styles.miniBotItem}>
@@ -319,7 +312,7 @@ export default function HomeScreen() {
                       <Text style={styles.miniBotName} numberOfLines={1}>
                         {bot.name}
                       </Text>
-                      <Text style={styles.miniBotRating}>{getPlayerRating(bot)}</Text>
+                      <Text style={styles.miniBotRating}>{getBotPlayStyleShort(bot)}</Text>
                     </View>
                   ))}
                 </View>
@@ -328,7 +321,7 @@ export default function HomeScreen() {
               <View style={[styles.heroCtaGroup, isWide && styles.heroCtaGroupWide]}>
                 <ChessButton
                   title="Play Online"
-                  subtitle="Private Tables · Adaptive Expert Bots"
+                  subtitle="Private Tables · Top-Level Bots"
                   variant="primary"
                   size="lg"
                   onPress={() => {
@@ -475,21 +468,21 @@ export default function HomeScreen() {
                 router.push('/multiplayer');
               }}
               accessibilityRole="button"
-              accessibilityLabel="Online Tables: Invite friends by link with fair private deals and adaptive expert bots"
+              accessibilityLabel="Online Tables: Invite friends by link with fair private deals and top-level play-style bots"
               style={({ pressed }) => [styles.navCard, styles.onlineNavCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
                 <View style={styles.navIconGroup}>
                   <PlayerAvatar avatarId="human-classic" size={30} />
-                  <PlayerAvatar avatarId="bot-liesl" size={30} />
+                  <PlayerAvatar avatarId="bot-karl" size={30} />
                 </View>
                 <View style={[styles.progressBadge, styles.badgeGreen]}>
-                  <Text style={styles.badgeGreenText}>Live · Expert Bots</Text>
+                  <Text style={styles.badgeGreenText}>Live · Play-Style Bots</Text>
                 </View>
               </View>
               <Heading level={2} style={styles.navTitle}>Online Tables</Heading>
               <Text style={styles.navDesc}>
-                Create a private invite-link table with fair, private deals and smart bots that adapt to your style.
+                Create a private invite-link table with fair, private deals and strong bots with distinct play styles.
               </Text>
             </Pressable>
 
@@ -528,16 +521,16 @@ export default function HomeScreen() {
             >
               <View style={styles.navCardTop}>
                 <View style={styles.navIconGroup}>
-                  <PlayerAvatar avatarId="bot-fritz" size={30} />
+                  <PlayerAvatar avatarId="bot-otto" size={30} />
                   <PlayerAvatar avatarId="bot-karl" size={30} />
                 </View>
                 <View style={styles.progressBadge}>
-                  <Text style={styles.progressBadgeText}>10 Bots · 4 Decks</Text>
+                  <Text style={styles.progressBadgeText}>7 Bots · 4 Decks</Text>
                 </View>
               </View>
               <Heading level={2} style={styles.navTitle}>Bot Roster & Rules</Heading>
               <Text style={styles.navDesc}>
-                Pick bots from Backyard to Supper Club (450–2200), customize your profile, card decks, and house rules.
+                Pick from 7 strong bots with distinct play styles, customize your profile, card decks, and house rules.
               </Text>
             </Pressable>
           </View>

@@ -22,25 +22,20 @@ import { VersionInfoCard } from '../components/ui/VersionInfoCard';
 import { PERSONALITY_PRESETS } from '../engine/ai';
 import {
   BOT_CATALOG,
-  BOT_TIERS,
-  BotTier,
-  getNextTierForRating,
   getPlayerAvatarId,
-  getPlayerRating,
-  getTierForRating,
+  getPlayerPlayStyleLabel,
   HUMAN_AVATAR_OPTIONS,
 } from '../engine/bots';
 import { getCard } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
 import { disambiguateNames } from '../engine/playerNames';
-import { analyzePlayerStyle } from '../engine/playerMemory';
 import { RULE_REMINDER_CATALOG } from '../engine/ruleReminders';
 import {
   ANIMATION_SPEED_ORDER,
   formatAnimationSpeedLabel,
   formatTrickPauseLabel,
 } from '../engine/tablePace';
-import { CoachAssistMode, DeckColorMode, Difficulty } from '../engine/types';
+import { CoachAssistMode, DeckColorMode } from '../engine/types';
 import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
@@ -76,7 +71,6 @@ export default function SettingsScreen() {
     tabState.param === resolvedParamTab ? tabState.active : resolvedParamTab;
   const setActiveTab = (next: TabId) => setTabState({ param: resolvedParamTab, active: next });
   const [selectedSeat, setSelectedSeat] = useState<number>(1);
-  const [selectedTier, setSelectedTier] = useState<BotTier>('garage');
   const [showFineTune, setShowFineTune] = useState(false);
 
   const { activeMatch } = useActiveMatch();
@@ -103,15 +97,11 @@ export default function SettingsScreen() {
     setSoundVolume,
     setAnimationSpeed,
     setAutoAdvanceTricks,
-    setAllCpuDifficulty,
     applyPlayerPreset,
     updatePlayerPersonality,
     updatePlayerName,
-    resetPlayerMemory,
     resetDefaults,
   } = useGameSettings();
-
-  const styleSummary = analyzePlayerStyle(settings.playerMemory);
 
   const humanPlayer = settings.players[0];
   const shownNames = disambiguateNames(settings.players.map((p) => p.name));
@@ -119,9 +109,6 @@ export default function SettingsScreen() {
     const i = settings.players.findIndex((p) => p.seat === seat);
     return i >= 0 && shownNames[i] !== settings.players[i].name ? shownNames[i] : null;
   };
-  const humanTier = getTierForRating(settings.humanRating);
-  const nextHumanTier = getNextTierForRating(settings.humanRating);
-  const activeTierDef = BOT_TIERS.find((t) => t.id === selectedTier) ?? BOT_TIERS[0];
   const [confirmReset, setConfirmReset] = useState(false);
 
   const cpuPlayers = settings.players.filter((p) => !p.isHuman);
@@ -129,7 +116,6 @@ export default function SettingsScreen() {
     ? selectedSeat
     : (cpuPlayers[0]?.seat ?? 1);
   const activeCpu = cpuPlayers.find((c) => c.seat === activeSeat) ?? cpuPlayers[0];
-  const tierBots = BOT_CATALOG.filter((b) => b.tier === selectedTier);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -226,18 +212,10 @@ export default function SettingsScreen() {
                   />
                   <View style={{ flex: 1, gap: 6 }}>
                     <View style={styles.profileTitleRow}>
-                      <Heading level={2} style={styles.cardTitle}>Your Heritage Rank</Heading>
-                      <View style={styles.ratingBadge}>
-                        <Text style={styles.ratingBadgeText}>
-                          {humanTier.label} · {settings.humanRating}
-                        </Text>
-                      </View>
+                      <Heading level={2} style={styles.cardTitle}>Your Player Profile</Heading>
                     </View>
                     <Text style={styles.rankSubline}>
-                      {humanTier.heritageTitle} ·{' '}
-                      {nextHumanTier
-                        ? `Next: ${nextHumanTier.heritageTitle} (${nextHumanTier.minRating})`
-                        : 'Top Table · Reigning Supper Club Royalty'}
+                      Choose your display name and portrait for Solo and Online tables.
                     </Text>
                     <TextInput
                       id="human-player-name"
@@ -319,7 +297,7 @@ export default function SettingsScreen() {
                     </Text>
                     <Text style={{ color: THEME.textSecondary, fontSize: 11.5 }}>
                       {isGuest
-                        ? 'Remember your rating, stats & paused games (guest play always stays open)'
+                        ? 'Save your stats, lessons & paused games (guest play always stays open)'
                         : playLinked
                           ? 'Google Verified · Google Play Games Linked · Career Stats'
                           : 'Google Verified · Tap to link Google Play Games or view Career Stats'}
@@ -335,7 +313,7 @@ export default function SettingsScreen() {
               <View style={styles.card}>
                 <Heading level={2} style={styles.cardTitle}>Active Table Lineup</Heading>
                 <Text style={styles.cardSub}>
-                  Tap a seat below, then recruit any bot from Backyard cookouts up to the local Supper Club.
+                  Tap a seat below, then pick any bot play style from the roster. Every bot plays at the highest level.
                 </Text>
 
                 <View style={styles.seatChipGrid}>
@@ -362,7 +340,7 @@ export default function SettingsScreen() {
                               cpu.name}
                           </Text>
                           <Text style={styles.seatChipRating}>
-                            ({getPlayerRating(cpu)})
+                            {getPlayerPlayStyleLabel(cpu)}
                           </Text>
                         </View>
                       </Pressable>
@@ -371,44 +349,19 @@ export default function SettingsScreen() {
                 </View>
               </View>
 
-              {/* Tiered Heritage Bot Roster */}
+              {/* Unified 7-Bot Play-Style Roster */}
               <View style={styles.card}>
                 <View style={styles.rosterHeader}>
                   <Heading level={2} style={styles.cardTitle}>
                     Bot Roster · Assigning Seat {activeSeat + 1}
                   </Heading>
-                </View>
-
-                <View style={styles.tierRow}>
-                  {BOT_TIERS.map((tier) => {
-                    const active = selectedTier === tier.id;
-                    return (
-                      <Pressable
-                        key={tier.id}
-                        onPress={() => {
-                          triggerLightHaptic();
-                          setSelectedTier(tier.id);
-                        }}
-                        style={[styles.tierTab, active && styles.tierTabActive]}
-                      >
-                        <Text style={[styles.tierTitle, active && styles.tierTitleActive]}>
-                          {tier.label}
-                        </Text>
-                        <Text style={[styles.tierRange, active && styles.tierRangeActive]}>
-                          {tier.ratingRange}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.tierFlavorBanner}>
-                  <Text style={styles.tierFlavorTitle}>{activeTierDef.heritageTitle}</Text>
-                  <Text style={styles.tierFlavorDesc}>{activeTierDef.description}</Text>
+                  <Text style={styles.cardSub}>
+                    All 7 bots play at top strength with a slight, distinct Sheepshead personality. Same roster is used in Solo and Online tables.
+                  </Text>
                 </View>
 
                 <View style={styles.botList}>
-                  {tierBots.map((bot) => {
+                  {BOT_CATALOG.map((bot) => {
                     const isAssignedHere = activeCpu?.botId === bot.id;
                     const assignedElsewhere = cpuPlayers.some(
                       (c) => c.seat !== activeSeat && c.botId === bot.id,
@@ -436,18 +389,12 @@ export default function SettingsScreen() {
                           <View style={styles.botTitleRow}>
                             <Text style={styles.botName}>{bot.fullName}</Text>
                             <View style={styles.botRatingPill}>
-                              <Text style={styles.botRatingText}>{bot.rating}</Text>
+                              <Text style={styles.botRatingText}>{bot.playstyleLabel}</Text>
                             </View>
                             <View style={styles.regionPill}>
                               <Text style={styles.regionText}>{bot.region}</Text>
                             </View>
-                            {bot.isAdaptive && (
-                              <View style={styles.adaptivePill}>
-                                <Text style={styles.adaptivePillText}>ADAPTIVE</Text>
-                              </View>
-                            )}
                           </View>
-                          <Text style={styles.botStyle}>{bot.playstyleLabel}</Text>
                           <Text style={styles.botBio} numberOfLines={2}>
                             {bot.bio}
                           </Text>
@@ -477,76 +424,12 @@ export default function SettingsScreen() {
                 </View>
               </View>
 
-              {/* Your Table Reputation (Adaptive Bot Memory) */}
+              {/* Expandable Play-Style Fine-Tuning */}
               <View style={styles.card}>
-                <View style={styles.botTitleRow}>
-                  <Heading level={2} style={styles.cardTitle}>Your Table Reputation</Heading>
-                  <View style={styles.adaptivePill}>
-                    <Text style={styles.adaptivePillText}>
-                      {settings.playerMemory.handsObserved} HANDS
-                    </Text>
-                  </View>
-                </View>
-                <Text style={styles.cardSub}>{styleSummary.summaryLine}</Text>
-                {styleSummary.archetypes.length > 0 && (
-                  <View style={styles.chipRow}>
-                    {styleSummary.archetypes.slice(0, 4).map((arch) => (
-                      <View key={arch.id} style={styles.memoryChip}>
-                        <Text style={styles.memoryChipText}>
-                          {arch.label} · {arch.confidence}%
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
-                {styleSummary.botAdjustments.length > 0 && (
-                  <View style={{ gap: 3, marginTop: 6 }}>
-                    {styleSummary.botAdjustments.slice(0, 3).map((note, idx) => (
-                      <Text key={idx} style={styles.memoryNote}>
-                        • {note}
-                      </Text>
-                    ))}
-                  </View>
-                )}
-                {settings.playerMemory.handsObserved > 0 && (
-                  <Pressable
-                    onPress={() => {
-                      triggerLightHaptic();
-                      resetPlayerMemory();
-                    }}
-                    style={[styles.pillBtn, { alignSelf: 'flex-start', marginTop: 10 }]}
-                  >
-                    <Text style={styles.pillBtnText}>Reset Bot Memory</Text>
-                  </Pressable>
-                )}
-              </View>
-
-              {/* Quick-Set All Difficulty & Expandable Fine-Tuning */}
-              <View style={styles.card}>
-                <Heading level={2} style={styles.cardTitle}>Quick-Set Table Strength</Heading>
+                <Heading level={2} style={styles.cardTitle}>Fine-Tune Seat {activeSeat + 1}</Heading>
                 <Text style={styles.cardSub}>
-                  Override every seated bot’s skill level at once, or fine-tune Seat {activeSeat + 1} sliders.
+                  Customize the selected bot’s name or slight play-style sliders while keeping top-level card play.
                 </Text>
-                <View style={styles.chipRow}>
-                  {(
-                    [
-                      { id: 'easy', label: 'Backyard (Easy)' },
-                      { id: 'medium', label: 'Garage / Basement (Med)' },
-                      { id: 'hard', label: 'Bar / Supper Club (Hard)' },
-                    ] as { id: Difficulty; label: string }[]
-                  ).map((d) => (
-                    <Pressable
-                      key={d.id}
-                      onPress={() => {
-                        triggerLightHaptic();
-                        setAllCpuDifficulty(d.id);
-                      }}
-                      style={styles.pillBtn}
-                    >
-                      <Text style={styles.pillBtnText}>{d.label}</Text>
-                    </Pressable>
-                  ))}
-                </View>
 
                 <Pressable
                   onPress={() => {
@@ -585,36 +468,9 @@ export default function SettingsScreen() {
                           </Text>
                         ) : null}
                       </View>
-                      <View style={styles.diffGroup}>
-                        {(['easy', 'medium', 'hard'] as Difficulty[]).map((diff) => {
-                          const active = activeCpu.personality.difficulty === diff;
-                          return (
-                            <Pressable
-                              key={diff}
-                              onPress={() => {
-                                triggerLightHaptic();
-                                updatePlayerPersonality(activeCpu.seat, {
-                                  difficulty: diff,
-                                  preset: activeCpu.personality.preset,
-                                });
-                              }}
-                              style={[styles.miniPill, active && styles.miniPillActive]}
-                            >
-                              <Text
-                                style={[
-                                  styles.miniPillText,
-                                  active && styles.miniPillTextActive,
-                                ]}
-                              >
-                                {diff === 'easy' ? 'Easy' : diff === 'hard' ? 'Hard' : 'Med'}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
                     </View>
 
-                    <Text style={styles.subLabel}>Behavior Preset</Text>
+                    <Text style={styles.subLabel}>Play Style Preset</Text>
                     <View style={styles.chipRow}>
                       {PERSONALITY_PRESETS.map((preset) => {
                         const active = activeCpu.personality.preset === preset.id;
@@ -643,7 +499,7 @@ export default function SettingsScreen() {
                     <TraitSlider
                       label="Risk Appetite (Picking & Cracking)"
                       lowLabel="Conservative"
-                      highLabel="Risk-Taker"
+                      highLabel="Aggressive"
                       value={activeCpu.personality.riskAppetite}
                       onChange={(v) =>
                         updatePlayerPersonality(activeCpu.seat, { riskAppetite: v })
@@ -652,7 +508,7 @@ export default function SettingsScreen() {
                     <TraitSlider
                       label="Go-Alone Tendency"
                       lowLabel="Team Partner"
-                      highLabel="Lone Wolf"
+                      highLabel="Solo Push"
                       value={activeCpu.personality.goAloneTendency}
                       onChange={(v) =>
                         updatePlayerPersonality(activeCpu.seat, { goAloneTendency: v })
@@ -670,7 +526,7 @@ export default function SettingsScreen() {
                     <TraitSlider
                       label="Trump Lead Aggression"
                       lowLabel="Hold Back"
-                      highLabel="Bleed Trump Early"
+                      highLabel="Lead Trump Early"
                       value={activeCpu.personality.trumpAggression}
                       onChange={(v) =>
                         updatePlayerPersonality(activeCpu.seat, { trumpAggression: v })
@@ -1116,7 +972,7 @@ export default function SettingsScreen() {
               {confirmReset ? (
                 <View style={{ gap: 8 }}>
                   <Text style={[styles.toggleSub, { color: THEME.dangerText }]}>
-                    This resets house rules, deck preferences, rating (1200), completed lessons, and bot memory. Are you sure?
+                    This resets house rules, deck preferences, bot lineups, and completed lessons. Are you sure?
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <Pressable
@@ -1535,38 +1391,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 1.5,
     borderRadius: 4,
-  },
-  adaptivePill: {
-    backgroundColor: THEME.coachSubtle,
-    borderColor: THEME.coachBorder,
-    borderWidth: 1,
-    borderRadius: 5,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-  },
-  adaptivePillText: {
-    color: THEME.coachTealText,
-    fontSize: 9.5,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  memoryChip: {
-    backgroundColor: THEME.goldSubtle,
-    borderColor: THEME.borderGold,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  memoryChipText: {
-    color: THEME.goldLight,
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
-  memoryNote: {
-    color: THEME.textSecondary,
-    fontSize: 11.5,
-    lineHeight: 16,
   },
   regionText: {
     color: THEME.textSecondary,

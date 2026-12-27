@@ -140,7 +140,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
                 {mode === 'solo-bots' && (
                   <View style={styles.ratingNoteBox}>
                     <Text style={styles.ratingNoteText}>
-                      Any Club Rating updates from previously completed hands are already saved.
+                      Any career stats from previously completed hands are already saved.
                     </Text>
                   </View>
                 )}

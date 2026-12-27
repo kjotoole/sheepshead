@@ -6,6 +6,11 @@ import {
 import { evaluateHandStrength, getPickThreshold } from './ai';
 import { formatCardShort, formatSuitWithSymbol, getCard } from './cards';
 import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
+import {
+  getCrackMonteCarloStats,
+  getPickMonteCarloStats,
+  getSoloMonteCarloStats,
+} from './monteCarlo';
 import { GameAction } from './protocol';
 import {
   compareCardsInTrick,
@@ -421,9 +426,16 @@ function buildPickComparisonComment(
   if (evalRes.trumpCount <= (is3p ? 4 : 2)) weaknesses.push(`only ${evalRes.trumpCount} trump`);
   if (evalRes.failAceCount === 0) weaknesses.push('no fail Aces');
 
+  const mcPick = getPickMonteCarloStats(
+    evalRes.score + Math.round(passesSoFar * 2.2),
+    stateBefore.rules.playerCount,
+    stateBefore.rules.partnerRule,
+  );
+  const mcPickNote = mcPick ? ` (MC: ~${mcPick.winPct}% win)` : '';
+
   if (classification === 'best') {
     return actionPick
-      ? `Strong pick (${evalRes.summary})—${strengths.length > 0 ? strengths.join(', ') : 'solid trump depth'} justifies taking the blind.${posNote}`
+      ? `Strong pick (${evalRes.summary})${mcPickNote}—${strengths.length > 0 ? strengths.join(', ') : 'solid trump depth'} justifies taking the blind.${posNote}`
       : `Disciplined pass (${evalRes.summary})—${weaknesses.length > 0 ? weaknesses.join(', ') : 'not enough control'} makes picking too risky.${bumpNote}`;
   }
 
@@ -468,7 +480,23 @@ function buildCallComparisonComment(
 
   if (chosenOption.type === 'alone' && recOption && recOption.type !== 'alone') {
     const trumpNote = `${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')}`;
-    return `Risky solo call! With ${trumpNote} (${evalRes.summary}), going 1 vs. 4 faces too much resistance—${recOption.label} brings in a partner to help reach 61.`;
+    const mcAlone = getSoloMonteCarloStats(
+      evalRes.queenCount,
+      evalRes.trumpCount,
+      true,
+      stateBefore.rules.partnerRule,
+    );
+    const mcPartner = getSoloMonteCarloStats(
+      evalRes.queenCount,
+      evalRes.trumpCount,
+      false,
+      stateBefore.rules.partnerRule,
+    );
+    const mcCompare =
+      mcAlone && mcPartner
+        ? ` (MC: solo ${mcAlone.winPct}% vs partner ${mcPartner.winPct}%)`
+        : '';
+    return `Risky solo call! With ${trumpNote} (${evalRes.summary})${mcCompare}, going 1 vs. 4 faces too much resistance—${recOption.label} brings in a partner to help reach 61.`;
   }
 
   if (chosenOption.type !== 'alone' && recOption?.type === 'alone') {
@@ -534,15 +562,27 @@ function buildCrackComparisonComment(
   const qcNote = hasQC ? ' (with Q♣)' : '';
   const summary = `${pluralize(evalRes.queenCount, 'Queen')}${qcNote} and ${pluralize(evalRes.trumpCount, 'trump')}`;
 
+  const mcCrack = !isRecrack
+    ? getCrackMonteCarloStats(
+        evalRes.queenCount,
+        evalRes.trumpCount,
+        stateBefore.rules.playerCount,
+        stateBefore.rules.partnerRule,
+      )
+    : null;
+  const mcCrackNote = mcCrack ? ` (MC: ${mcCrack.winPct}% win)` : '';
+
   if (actionCrack) {
     return isRecrack
       ? `Aggressive recrack! With only ${summary}, recracking to 4x against a defender crack usually loses in the long run unless you hold 3+ Queens & 4+ trump (or Q♣ with deep trump). ${bestActionLabel} kept stakes at 2x.`
-      : `Risky crack! With ${summary}, doubling stakes is tough without at least 3 Queens or 2 Queens + 4 trumps. ${bestActionLabel} kept stakes standard.`;
+      : stateBefore.rules.playerCount === 3
+        ? `Risky 3-player crack! With ${summary}${mcCrackNote}, cracking without 2+ Queens and 5+ trumps loses long term. ${bestActionLabel} kept stakes standard.`
+        : `Risky crack! With ${summary}${mcCrackNote}, doubling stakes is tough without at least 3 Queens or 2 Queens + 4 trumps. ${bestActionLabel} kept stakes standard.`;
   }
 
   return isRecrack
     ? `Safe accept at 2x, though with ${summary} you held a true monster strong enough to recrack for 4x stakes.`
-    : `Safe pass on cracking, though with ${summary} your hand was plenty strong to double the stakes—${bestActionLabel} was worth it.`;
+    : `Safe pass on cracking, though with ${summary}${mcCrackNote} your hand was plenty strong to double the stakes—${bestActionLabel} was worth it.`;
 }
 
 function buildPlayComparisonComment(
@@ -1556,13 +1596,13 @@ export function summarizeHandReview(
   if (entries.length === 0) {
     coachSummary = 'Watch the next hand—make a few picks or plays to unlock full Coach Game Review.';
   } else if (accuracy >= 92 && counts.blunder === 0) {
-    coachSummary = `Supper Club Obermeister precision (${accuracy}% accuracy)! Ready for the Friday fish-fry high table.`;
+    coachSummary = `Sharp precision (${accuracy}% accuracy)! Strong play across every trick.`;
   } else if (accuracy >= 80) {
-    coachSummary = `Corner Bar Stammtisch form (${accuracy}% accuracy). Sharp trump timing with only minor edges left on the table.`;
+    coachSummary = `Strong form (${accuracy}% accuracy). Solid trump timing with only minor edges left on the table.`;
   } else if (counts.blunder > 0 || counts.mistake >= 2) {
-    coachSummary = `${accuracy}% accuracy—a little backyard rust! Watch out for feeding 10s/Aces to opposing tricks and protect your Queens.`;
+    coachSummary = `${accuracy}% accuracy—watch out for feeding 10s/Aces to opposing tricks and protect your Queens.`;
   } else {
-    coachSummary = `${accuracy}% accuracy—solid basement-table play with a couple of slips. Review any move below to see the Coach line.`;
+    coachSummary = `${accuracy}% accuracy—solid play with a couple of close spots. Review any move below to see the Coach line.`;
   }
 
   return {

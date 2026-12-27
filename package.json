@@ -49,6 +49,7 @@
     "test:server": "npm run build:server && node --test server/__tests__/*.test.mjs",
     "server": "npm run build:server && node server/index.mjs",
     "simulate": "tsc -p tsconfig.test.json && node scripts/simulate-game.mjs",
+    "simulate:mc": "tsc -p tsconfig.test.json && node scripts/monte-carlo-tune.mjs",
     "simulate:online": "npm run build:server && node scripts/simulate-online.mjs",
     "test:mutation-target": "tsc -p tsconfig.test.json && node --test .test-dist/engine/__tests__/online.test.js .test-dist/utils/__tests__/webA11y.test.js && npm run build:server && node --test server/__tests__/roomService.test.mjs server/__tests__/onlineDisconnectAndRaces.test.mjs server/__tests__/webSecurity.test.mjs",
     "test:mutation": "npx stryker run stryker.config.mjs",

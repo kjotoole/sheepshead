@@ -86,9 +86,15 @@ const VALID_COACH_MODES = new Set<CoachAssistMode>(['coach', 'hints', 'challenge
 const VALID_ANIM_SPEEDS = new Set<AnimationSpeed>(['fast', 'normal', 'relaxed']);
 const VALID_DIFFICULTIES = new Set<Difficulty>(['easy', 'medium', 'hard']);
 const VALID_PRESETS = new Set<AIPersonalityPreset>([
+  'balanced',
+  'aggressive',
+  'mauerer',
+  'trump-enforcer',
+  'schmear-artist',
+  'partner-first',
+  'sharp-cracker',
   'maverick',
   'bold',
-  'balanced',
   'cautious',
   'rock',
   'custom',
@@ -130,16 +136,34 @@ function clampInt(val: unknown, min: number, max: number, fallback: number): num
   return Math.max(min, Math.min(max, Math.round(val)));
 }
 
-export function sanitizePersonality(raw: unknown, fallback: AIPersonality): AIPersonality {
-  if (!isPlainObject(raw)) return { ...fallback };
-  const preset =
+export function sanitizePersonality(
+  raw: unknown,
+  fallback: AIPersonality,
+  forceHardDifficulty = false,
+): AIPersonality {
+  if (!isPlainObject(raw)) return { ...fallback, ...(forceHardDifficulty ? { difficulty: 'hard' } : {}) };
+  const rawPreset =
     typeof raw.preset === 'string' && VALID_PRESETS.has(raw.preset as AIPersonalityPreset)
       ? (raw.preset as AIPersonalityPreset)
       : fallback.preset;
-  const difficulty =
-    typeof raw.difficulty === 'string' && VALID_DIFFICULTIES.has(raw.difficulty as Difficulty)
+  const legacyMap: Partial<Record<AIPersonalityPreset, AIPersonalityPreset>> = {
+    maverick: 'aggressive',
+    bold: 'trump-enforcer',
+    cautious: 'partner-first',
+    rock: 'mauerer',
+  };
+  const preset = legacyMap[rawPreset] ?? rawPreset;
+  const difficulty: Difficulty = forceHardDifficulty
+    ? 'hard'
+    : typeof raw.difficulty === 'string' && VALID_DIFFICULTIES.has(raw.difficulty as Difficulty)
       ? (raw.difficulty as Difficulty)
       : fallback.difficulty;
+  const earlyPassTightness = clampInt(
+    raw.earlyPassTightness,
+    0,
+    30,
+    fallback.earlyPassTightness ?? 0,
+  );
   return {
     preset,
     difficulty,
@@ -147,6 +171,7 @@ export function sanitizePersonality(raw: unknown, fallback: AIPersonality): AIPe
     goAloneTendency: clampInt(raw.goAloneTendency, 0, 100, fallback.goAloneTendency),
     schmearAggression: clampInt(raw.schmearAggression, 0, 100, fallback.schmearAggression),
     trumpAggression: clampInt(raw.trumpAggression, 0, 100, fallback.trumpAggression),
+    earlyPassTightness,
   };
 }
 
@@ -192,8 +217,11 @@ export function sanitizePlayerConfig(
       : fallback.avatarId;
   const rawBotId = typeof raw.botId === 'string' ? raw.botId : undefined;
   const matchedBot = !isHuman && rawBotId ? getBotById(rawBotId) : undefined;
-  const rating = clampInt(raw.rating, 400, 2600, matchedBot?.rating ?? fallback.rating ?? 1200);
+  const rating = clampInt(raw.rating, 400, 2600, fallback.rating ?? 1200);
   const name = sanitizePlayerName(raw.name, matchedBot?.name ?? fallback.name);
+  const playStyleLabel = !isHuman
+    ? (matchedBot?.playstyleLabel ?? fallback.playStyleLabel)
+    : undefined;
   const region =
     typeof raw.region === 'string' ? raw.region.replace(UNSAFE_NAME_CHARS, '').trim().slice(0, 8) : fallback.region;
   const bio =
@@ -218,10 +246,11 @@ export function sanitizePlayerConfig(
     avatar,
     avatarId,
     rating,
+    playStyleLabel,
     region,
     bio,
     connectionStatus: 'connected',
-    personality: sanitizePersonality(raw.personality, fallback.personality),
+    personality: sanitizePersonality(raw.personality, fallback.personality, !isHuman),
   };
 }
 
@@ -234,7 +263,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
 
   const rules = sanitizeHouseRules(raw.rules, DEFAULT_HOUSE_RULES);
   const expectedCount = rules.playerCount;
-  const defaultPlayers = createDefaultPlayers(expectedCount, 'medium');
+  const defaultPlayers = createDefaultPlayers(expectedCount, 'hard');
 
   const humanRating = clampInt(raw.humanRating, 400, 2600, 1200);
   const humanAvatarId: AvatarId =

@@ -90,7 +90,7 @@ test.describe('Lobby, navigation & API health', () => {
     await page.goto('/multiplayer');
     await expect(page.getByText(/Play Online/i).first()).toBeVisible();
     await expect(page.getByText(/Private Online Table/i).first()).toBeVisible();
-    await expect(page.getByText(/Adaptive Expert Online Bots/i).first()).toBeVisible();
+    await expect(page.getByText(/Table Bots/i).first()).toBeVisible();
     await expect(page.getByText(/Pass & Play/i)).toHaveCount(0);
 
     await page.goto('/join');
@@ -225,7 +225,7 @@ test.describe('Lobby, navigation & API health', () => {
         avatarId: bot.avatarId,
         isHuman: false,
         personality: bot.personality,
-        rating: bot.rating,
+        playStyleLabel: bot.playstyleLabel,
       })),
     ];
     const seats = players.map((p, i) => ({

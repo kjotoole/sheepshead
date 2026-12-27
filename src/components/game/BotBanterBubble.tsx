@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import { getBanterDurationMs, getBanterMinReadableMs } from '../../engine/banterQueue';
 import { THEME } from '../../theme/colors';
+
+export { getBanterDurationMs, getBanterMinReadableMs };
 
 export interface RectLayout {
   x: number;
@@ -30,14 +33,6 @@ export function estimateBanterBubbleWidth(text: string, maxBubbleWidth: number):
   const quoteLen = text.length + 2; // surrounding curly quotes
   const roughPx = Math.round(quoteLen * 6.5) + 24;
   return Math.max(Math.min(MIN_BUBBLE_WIDTH, maxBubbleWidth), Math.min(maxBubbleWidth, roughPx));
-}
-
-/**
- * Computes how long a live banter quote should remain visible before auto-clearing.
- * Short quips clear briskly; longer strategy/callout quotes stay readable.
- */
-export function getBanterDurationMs(text: string): number {
-  return Math.min(6000, Math.max(3500, text.length * 42));
 }
 
 /**

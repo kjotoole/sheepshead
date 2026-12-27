@@ -123,7 +123,8 @@ function buildPlayerConfigFromSeat(botsModule, seatRec, roomSeed) {
     return {
       ...generated,
       name: seatRec.displayName || generated.name,
-      rating: typeof seatRec.rating === 'number' ? Math.max(generated.rating, seatRec.rating) : generated.rating,
+      playStyleLabel: seatRec.playStyleLabel || generated.playStyleLabel,
+      rating: typeof seatRec.rating === 'number' ? Math.max(1200, seatRec.rating) : 1200,
       personality:
         seatRec.personality && typeof seatRec.personality === 'object'
           ? { ...generated.personality, ...seatRec.personality, difficulty: 'hard' }
@@ -183,11 +184,12 @@ function toPublicSeats(room, viewerProfileId, now, reconnectingMs, disconnectMs)
       seat: s.seat,
       occupied: s.seatType !== 'empty',
       displayName: s.seatType === 'empty' ? 'Open Seat' : s.displayName,
-      avatarId: s.avatarId || (s.seatType === 'bot' ? 'bot-fritz' : 'human-classic'),
+      avatarId: s.avatarId || (s.seatType === 'bot' ? 'bot-karl' : 'human-classic'),
       ...(s.seatType === 'remote-human' && s.avatarUrl ? { avatarUrl: s.avatarUrl } : {}),
       rating: typeof s.rating === 'number' ? s.rating : 1200,
       seatType: s.seatType,
       ...(s.seatType === 'bot' && s.botId ? { botId: s.botId } : {}),
+      ...(s.seatType === 'bot' && s.playStyleLabel ? { playStyleLabel: s.playStyleLabel } : {}),
       isHost: s.seat === room.hostSeat,
       isReady: Boolean(s.isReady),
       isYou,
@@ -628,10 +630,11 @@ export function createRoomService({
     seatRec.seatType = 'bot';
     seatRec.profileId = undefined;
     seatRec.botId = bot.id;
+    seatRec.playStyleLabel = bot.playstyleLabel;
     seatRec.displayName = `${prevName} (Bot)`.slice(0, 16);
     seatRec.avatarId = bot.avatarId;
     seatRec.avatarUrl = undefined;
-    seatRec.rating = botCfg.rating;
+    seatRec.rating = typeof botCfg.rating === 'number' ? botCfg.rating : 1200;
     seatRec.personality = botCfg.personality;
     seatRec.hasPlayBadge = false;
     seatRec.isReady = true;
@@ -1588,10 +1591,11 @@ export function createRoomService({
             s.seatType = 'bot';
             s.profileId = undefined;
             s.botId = bot.id;
+            s.playStyleLabel = bot.playstyleLabel;
             s.displayName = bot.name;
             s.avatarId = bot.avatarId;
             s.avatarUrl = undefined;
-            s.rating = botCfg.rating;
+            s.rating = typeof botCfg.rating === 'number' ? botCfg.rating : 1200;
             s.personality = botCfg.personality;
             s.hasPlayBadge = false;
             s.isReady = true;
@@ -2087,9 +2091,10 @@ export function createRoomService({
           seat: viewerSeat,
           seatType: 'bot',
           botId: bot.id,
+          playStyleLabel: bot.playstyleLabel,
           displayName: `${prevName} (Bot)`.slice(0, 16),
           avatarId: bot.avatarId,
-          rating: botCfg.rating,
+          rating: typeof botCfg.rating === 'number' ? botCfg.rating : 1200,
           personality: botCfg.personality,
           hasPlayBadge: false,
           isReady: true,
@@ -2165,9 +2170,10 @@ export function createRoomService({
                   seat: s.seat,
                   seatType: 'bot',
                   botId: bot.id,
+                  playStyleLabel: bot.playstyleLabel,
                   displayName: `${bot.name} (Bot)`.slice(0, 16),
                   avatarId: bot.avatarId,
-                  rating: botCfg.rating,
+                  rating: typeof botCfg.rating === 'number' ? botCfg.rating : 1200,
                   personality: botCfg.personality,
                   hasPlayBadge: false,
                   isReady: true,

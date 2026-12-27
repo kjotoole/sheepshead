@@ -11,7 +11,7 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getPlayerAvatarId, getPlayerRating, getTierForRating } from '../../engine/bots';
+import { getPlayerAvatarId } from '../../engine/bots';
 import { buildTrickReviewSnapshot } from '../../engine/coachReview';
 import { isSecondPerson, pluralize } from '../../engine/grammar';
 import {
@@ -69,7 +69,7 @@ export const HandResultModal = React.memo(function HandResultModal({
   onNextHand,
   onRequestLeave,
   reviewSummary = null,
-  ratingChange = null,
+  ratingChange: _ratingChange = null,
   viewerSeat = 0,
   kickerSuffix,
   seatReadyMap,
@@ -152,16 +152,6 @@ export const HandResultModal = React.memo(function HandResultModal({
     return map;
   }, [visible, reviewSummary, state, viewerSeat]);
 
-  const beforeTier = ratingChange ? getTierForRating(ratingChange.before) : null;
-  const afterTier = ratingChange ? getTierForRating(ratingChange.after) : null;
-  const hasRatingChange = Boolean(ratingChange && ratingChange.delta !== 0 && afterTier);
-  const promoted = Boolean(
-    hasRatingChange &&
-      beforeTier &&
-      afterTier &&
-      afterTier.id !== beforeTier.id &&
-      ratingChange!.delta > 0,
-  );
   const hasReviewSummary = Boolean(reviewSummary && reviewSummary.entries.length > 0);
   const hasScoreSplit = Boolean(result && !result.isDoublerRedeal && !result.isLeaster);
   const hasBuryCards = Boolean(
@@ -176,8 +166,8 @@ export const HandResultModal = React.memo(function HandResultModal({
     insetBottom: insets.bottom,
     playerCount: state.players.length,
     hasReviewSummary,
-    hasRatingChange,
-    hasPromotion: promoted,
+    hasRatingChange: false,
+    hasPromotion: false,
     hasScoreSplit,
     hasBuryCards,
     reasonCount: result ? result.reasons.length : 0,
@@ -316,57 +306,6 @@ export const HandResultModal = React.memo(function HandResultModal({
             >
               {title}
             </Heading>
-            {hasRatingChange && ratingChange && afterTier ? (
-              <>
-                <View
-                  style={[
-                    styles.ratingRow,
-                    isCompact && styles.ratingRowCompact,
-                    isTight && styles.ratingRowTight,
-                    isUltra && styles.ratingRowUltra,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.ratingLabel,
-                      (isTight || isUltra) && styles.ratingLabelTight,
-                    ]}
-                  >
-                    {afterTier.label} Rating
-                  </Text>
-                  <Text
-                    style={[
-                      styles.ratingNum,
-                      (isTight || isUltra) && styles.ratingNumTight,
-                    ]}
-                  >
-                    {ratingChange.after}
-                  </Text>
-                  <View
-                    style={[
-                      styles.deltaChip,
-                      isDense && styles.deltaChipDense,
-                      ratingChange.delta > 0 ? styles.deltaPosBg : styles.deltaNegBg,
-                    ]}
-                  >
-                    <Text style={styles.deltaChipText}>
-                      {ratingChange.delta > 0 ? `+${ratingChange.delta}` : ratingChange.delta}
-                    </Text>
-                  </View>
-                </View>
-                {promoted ? (
-                  <Text
-                    style={[
-                      styles.promotedText,
-                      isCompact && styles.promotedTextCompact,
-                      (isTight || isUltra) && styles.promotedTextTight,
-                    ]}
-                  >
-                    New Title: {afterTier.heritageTitle}!
-                  </Text>
-                ) : null}
-              </>
-            ) : null}
 
             {/* Summary / Coach Review Switcher */}
             {hasReviewSummary && reviewSummary && (
@@ -749,9 +688,6 @@ export const HandResultModal = React.memo(function HandResultModal({
                           >
                             {p.name}
                           </Text>
-                          <Text style={[styles.tdRating, isDense && styles.tdRatingDense]}>
-                            ({getPlayerRating(p)})
-                          </Text>
                           {seatReadyMap?.[p.seat] ? (
                             <Text style={styles.readyTag}>✓</Text>
                           ) : null}
@@ -974,6 +910,15 @@ export const HandResultModal = React.memo(function HandResultModal({
                                   colorMode={colorMode}
                                   style={styles.reviewComment}
                                 />
+                                {entry.mcStats ? (
+                                  <View style={styles.mcBadge}>
+                                    <Text style={styles.mcBadgeText}>
+                                      {entry.mcStats.upgraded
+                                        ? `MC ${entry.mcStats.rollouts} deals · Verified (${entry.mcStats.playedWinPct}% vs ${entry.mcStats.bestWinPct}% win)`
+                                        : `MC ${entry.mcStats.rollouts} deals · ${entry.mcStats.playedWinPct}% vs ${entry.mcStats.bestWinPct}% win`}
+                                    </Text>
+                                  </View>
+                                ) : null}
                               </View>
                             </>
                           );
@@ -1926,5 +1871,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     marginTop: 3,
+  },
+  mcBadge: {
+    alignSelf: 'flex-start',
+    marginTop: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+    backgroundColor: THEME.coachSubtle,
+    borderWidth: 1,
+    borderColor: THEME.coachBorder,
+  },
+  mcBadgeText: {
+    color: THEME.coachTealText,
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
 });

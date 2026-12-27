@@ -4,13 +4,10 @@ import { getEquivalentLegalPlays, getStrategicAdvice } from '../advisor';
 import { choosePlayCard, createDefaultPlayers, evaluateHandStrength } from '../ai';
 import {
   BOT_CATALOG,
-  BOT_TIERS,
   createPlayerFromBot,
   getBotBanterLine,
-  getNextTierForRating,
   getPlayerAvatarId,
-  getPlayerRating,
-  getTierForRating,
+  getPlayerPlayStyleLabel,
   normalizePlayerConfig,
 } from '../bots';
 import { getCard, getSuitColors, createSeededRng, SUIT_COLORS, SUIT_COLORS_2 } from '../cards';
@@ -41,19 +38,21 @@ test('Bot catalog has unique ids/avatars, ordered tiers, banter, and valid defau
   assert.equal(avatars.size, BOT_CATALOG.length);
 
   for (const bot of BOT_CATALOG) {
-    assert.ok(bot.rating >= 400 && bot.rating <= 2400);
+    assert.equal(bot.personality.difficulty, 'hard');
+    assert.ok(bot.playstyleLabel.length > 0);
     const p = createPlayerFromBot(1, bot);
     assert.equal(p.botId, bot.id);
     assert.equal(getPlayerAvatarId(p), bot.avatarId);
-    assert.equal(getPlayerRating(p), bot.rating);
+    assert.equal(getPlayerPlayStyleLabel(p), bot.playstyleLabel);
+    assert.equal(p.personality.difficulty, 'hard');
     assert.ok(getBotBanterLine(p, 'greeting', 0));
     assert.ok(getBotBanterLine(p, 'winTrick', 1));
   }
 
-  const defaults = createDefaultPlayers(5, 'medium');
+  const defaults = createDefaultPlayers(5, 'hard');
   assert.deepEqual(
     defaults.map((p) => p.name),
-    ['You', 'Danny', 'Klara', 'Otto', 'Greta'],
+    ['You', 'Karl', 'Tim', 'Otto', 'Klara'],
   );
   assert.equal(defaults[0].seatType, 'local-human');
   assert.equal(defaults[1].seatType, 'bot');
@@ -69,7 +68,7 @@ test('Bot catalog has unique ids/avatars, ordered tiers, banter, and valid defau
   assert.equal(legacy.name, 'Klara');
   assert.equal(legacy.botId, 'klara');
   assert.equal(legacy.avatarId, 'bot-klara');
-  assert.equal(legacy.rating, 1150);
+  assert.equal(legacy.personality.difficulty, 'hard');
 
   const legacyKarl = normalizePlayerConfig({
     seat: 1,
@@ -83,7 +82,20 @@ test('Bot catalog has unique ids/avatars, ordered tiers, banter, and valid defau
   assert.equal(legacyKarl.name, 'Karl');
   assert.equal(legacyKarl.botId, 'karl');
   assert.equal(legacyKarl.avatarId, 'bot-karl');
-  assert.equal(legacyKarl.rating, 2200);
+  assert.equal(legacyKarl.personality.difficulty, 'hard');
+
+  const legacyLiesl = normalizePlayerConfig({
+    seat: 1,
+    name: 'Liesl',
+    isHuman: false,
+    botId: 'liesl',
+    avatar: '♥',
+    avatarId: 'bot-liesl',
+    personality: defaults[1].personality,
+  });
+  assert.equal(legacyLiesl.name, 'Karl');
+  assert.equal(legacyLiesl.botId, 'karl');
+  assert.equal(legacyLiesl.personality.difficulty, 'hard');
 
   const customBotName = normalizePlayerConfig({
     seat: 1,
@@ -426,82 +438,40 @@ test('evaluateHandStrength and picking advice show actual diamond ranks instead 
   assert.ok(!multiAdvice.badges?.some((b) => b.label === '3♦'));
 });
 
-test('Heritage tier ladder orders Backyard through Supper Club with valid bot ranges and no Grandmaster copy', () => {
+test('Unified 7-bot play-style roster has all hard bots with distinct personalities and no ranking/tier copy', () => {
+  assert.equal(BOT_CATALOG.length, 7);
+  const styles = new Set(BOT_CATALOG.map((b) => b.playStyleId));
   assert.deepEqual(
-    BOT_TIERS.map((t) => t.id),
-    ['backyard', 'garage', 'basement', 'bar', 'supper-club'],
+    styles,
+    new Set([
+      'balanced',
+      'aggressive',
+      'mauerer',
+      'trump-enforcer',
+      'schmear-artist',
+      'partner-first',
+      'sharp-cracker',
+    ]),
   );
 
-  for (const tier of BOT_TIERS) {
-    assert.ok(tier.heritageTitle.length > 0);
-    assert.ok(tier.description.length > 0);
-    const tierBots = BOT_CATALOG.filter((b) => b.tier === tier.id);
-    const expectedCount = tier.id === 'bar' ? 3 : 2;
-    assert.equal(tierBots.length, expectedCount, `Expected ${expectedCount} bots in tier ${tier.id}`);
-    for (const bot of tierBots) {
-      assert.ok(
-        bot.rating >= tier.minRating && bot.rating <= tier.maxRating,
-        `Bot ${bot.id} rating ${bot.rating} outside ${tier.minRating}-${tier.maxRating}`,
-      );
-      assert.equal(getTierForRating(bot.rating).id, tier.id);
-    }
-  }
-
-  assert.equal(getTierForRating(400).id, 'backyard');
-  assert.equal(getTierForRating(899).id, 'backyard');
-  assert.equal(getNextTierForRating(899)?.id, 'garage');
-
-  assert.equal(getTierForRating(900).id, 'garage');
-  assert.equal(getTierForRating(1200).id, 'garage');
-  assert.equal(getTierForRating(1299).id, 'garage');
-  assert.equal(getNextTierForRating(1200)?.id, 'basement');
-
-  assert.equal(getTierForRating(1300).id, 'basement');
-  assert.equal(getTierForRating(1649).id, 'basement');
-  assert.equal(getNextTierForRating(1649)?.id, 'bar');
-
-  assert.equal(getTierForRating(1650).id, 'bar');
-  assert.equal(getTierForRating(1999).id, 'bar');
-  assert.equal(getNextTierForRating(1999)?.id, 'supper-club');
-
-  assert.equal(getTierForRating(2000).id, 'supper-club');
-  assert.equal(getTierForRating(2200).id, 'supper-club');
-  assert.equal(getTierForRating(2600).id, 'supper-club');
-  assert.equal(getNextTierForRating(2000), null);
-  assert.equal(getNextTierForRating(2600), null);
-
   for (const bot of BOT_CATALOG) {
+    assert.equal(bot.personality.difficulty, 'hard');
     assert.ok(bot.fullName.trim().length > 0, `Missing fullName for ${bot.id}`);
-    assert.ok(!/grandmaster/i.test(bot.bio), `Unexpected Grandmaster in ${bot.id} bio`);
+    assert.ok(!/grandmaster|adaptive|rating/i.test(bot.bio), `Unexpected copy in ${bot.id} bio: ${bot.bio}`);
     assert.ok(
-      !/grandmaster/i.test(bot.playstyleLabel),
-      `Unexpected Grandmaster in ${bot.id} playstyleLabel`,
+      !/grandmaster|adaptive|rating/i.test(bot.playstyleLabel),
+      `Unexpected copy in ${bot.id} playstyleLabel`,
     );
   }
 
   const expectedFullNames = new Map(BOT_CATALOG.map((b) => [b.name, b.fullName]));
   assert.equal(expectedFullNames.get('Karl'), 'Karl der Große');
   assert.equal(expectedFullNames.get('Tim'), 'Tim Bechwar');
+  assert.equal(expectedFullNames.get('Otto'), 'Otto Krueger');
+  assert.equal(expectedFullNames.get('Greta'), 'Greta Bauer');
+  assert.equal(expectedFullNames.get('Klara'), 'Klara Hoffmann');
   assert.equal(expectedFullNames.get('Loren'), 'Loren Bonlender');
-  assert.equal(expectedFullNames.get('Merlin'), 'Merlin Kienest');
-  assert.equal(expectedFullNames.get('Danny'), 'Danny Schmidt');
-
-  const perfectReview = summarizeHandReview(0, [
-    {
-      id: 'm1',
-      seat: 0,
-      phase: 'picking',
-      trickNumber: 0,
-      playerActionLabel: 'Pick',
-      bestActionLabel: 'Pick',
-      classification: 'best',
-      accuracyScore: 100,
-      coachComment: 'Strong pick.',
-    },
-  ]);
-  assert.equal(perfectReview.accuracy, 100);
-  assert.ok(!/grandmaster/i.test(perfectReview.coachSummary));
-  assert.ok(perfectReview.coachSummary.includes('Supper Club Obermeister'));
+  assert.equal(expectedFullNames.get('Heidi'), 'Heidi Schneider');
 });
 
 test('getPlayerHandSlots keeps card slot positions stable as cards are played through hand-over', () => {

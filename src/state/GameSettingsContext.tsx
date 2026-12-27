@@ -79,7 +79,7 @@ function createInitialSettings(): PersistedSettings {
   return {
     settingsVersion: SETTINGS_SCHEMA_VERSION,
     rules: DEFAULT_HOUSE_RULES,
-    players: createDefaultPlayers(5, 'medium'),
+    players: createDefaultPlayers(5, 'hard'),
     deckStyle: getDefaultDeckStyleForViewport(),
     deckStyleCustomized: false,
     deckColorMode: '4-color',
@@ -169,10 +169,7 @@ function syncHumanMetadata(
 
 function applyPlayerCountChange(prev: PersistedSettings, count: PlayerCount): PersistedSettings {
   if (prev.rules.playerCount === count && prev.players.length === count) return prev;
-  const defaults = createDefaultPlayers(
-    count,
-    prev.players[1]?.personality.difficulty ?? 'medium',
-  );
+  const defaults = createDefaultPlayers(count, 'hard');
   const merged = defaults.map((def, idx) =>
     prev.players[idx] ? { ...prev.players[idx], seat: idx } : def,
   );
@@ -433,35 +430,12 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
   );
 
   const recordHumanHandResult = useCallback(
-    (seatDelta: number, avgOpponentRating: number) => {
-      const before = settingsRef.current.humanRating;
-      if (!Number.isFinite(seatDelta) || seatDelta === 0) {
-        return { before, after: before, delta: 0 };
-      }
-      const safeOpp = Number.isFinite(avgOpponentRating) ? avgOpponentRating : 1200;
-      const expected = 1 / (1 + Math.pow(10, (safeOpp - before) / 400));
-      const actual = seatDelta > 0 ? 1 : 0;
-      const kFactor = 20;
-      const rawDelta = Math.round(kFactor * (actual - expected));
-      const clampedDelta =
-        seatDelta > 0
-          ? Math.max(4, Math.min(18, rawDelta))
-          : -Math.max(4, Math.min(18, Math.abs(rawDelta)));
-      const after = Math.max(400, Math.min(2600, before + clampedDelta));
-      const finalDelta = after - before;
-
-      persist((prev) => {
-        const nextRating = Math.max(400, Math.min(2600, prev.humanRating + clampedDelta));
-        return {
-          ...prev,
-          humanRating: nextRating,
-          players: syncHumanMetadata(prev.players, nextRating, prev.humanAvatarId),
-        };
-      });
-
-      return { before, after, delta: finalDelta };
+    (_seatDelta: number, _avgOpponentRating: number) => {
+      // Ranking scores have been removed from gameplay; keep return shape for compatibility.
+      const current = settingsRef.current.humanRating;
+      return { before: current, after: current, delta: 0 };
     },
-    [persist],
+    [],
   );
 
   const setShowTrumpBadges = useCallback(
@@ -560,21 +534,14 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
   );
 
   const setAllCpuDifficulty = useCallback(
-    (difficulty: Difficulty) =>
+    (_difficulty: Difficulty) =>
       persist((prev) => ({
         ...prev,
         players: prev.players.map((p) => {
           if (p.isHuman) return p;
-          const nextRating =
-            difficulty === 'easy'
-              ? Math.min(p.rating ?? 650, 750)
-              : difficulty === 'hard'
-                ? Math.max(p.rating ?? 1850, 1800)
-                : 1250;
           return {
             ...p,
-            rating: nextRating,
-            personality: { ...p.personality, difficulty },
+            personality: { ...p.personality, difficulty: 'hard' },
           };
         }),
       })),
@@ -587,20 +554,31 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
         ...prev,
         players: prev.players.map((p) => {
           if (p.seat !== seat) return p;
-          const clampTrait = (v: number | undefined, fb: number) =>
+          const clampTrait = (v: number | undefined, fb: number, min = 0, max = 100) =>
             typeof v === 'number' && Number.isFinite(v)
-              ? Math.max(0, Math.min(100, Math.round(v)))
+              ? Math.max(min, Math.min(max, Math.round(v)))
               : fb;
           const nextPers: AIPersonality = {
             ...p.personality,
             ...patch,
+            difficulty: p.isHuman ? p.personality.difficulty : 'hard',
             riskAppetite: clampTrait(patch.riskAppetite, p.personality.riskAppetite),
             goAloneTendency: clampTrait(patch.goAloneTendency, p.personality.goAloneTendency),
             schmearAggression: clampTrait(patch.schmearAggression, p.personality.schmearAggression),
             trumpAggression: clampTrait(patch.trumpAggression, p.personality.trumpAggression),
+            earlyPassTightness: clampTrait(
+              patch.earlyPassTightness,
+              p.personality.earlyPassTightness ?? 0,
+              0,
+              30,
+            ),
             preset: patch.preset ?? 'custom',
           };
-          return { ...p, personality: nextPers };
+          return {
+            ...p,
+            playStyleLabel: !p.isHuman && nextPers.preset === 'custom' ? 'Custom' : p.playStyleLabel,
+            personality: nextPers,
+          };
         }),
       })),
     [persist],
@@ -610,11 +588,14 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     (seat: number, preset: Exclude<AIPersonalityPreset, 'custom'>) =>
       persist((prev) => ({
         ...prev,
-        players: prev.players.map((p) =>
-          p.seat === seat
-            ? { ...p, personality: makePersonality(preset, p.personality.difficulty) }
-            : p,
-        ),
+        players: prev.players.map((p) => {
+          if (p.seat !== seat) return p;
+          const pers = makePersonality(preset, 'hard');
+          return {
+            ...p,
+            personality: pers,
+          };
+        }),
       })),
     [persist],
   );

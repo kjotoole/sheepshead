@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { choosePlayCard, decideCrack, makePersonality } from '../ai';
+import { BotBanterEvent, detectBanterCandidate } from '../banter';
+import { countUniqueBankQuotes, getBankBanterLine } from '../banterBank';
 import {
-  countEventQuotes,
-  countUniqueBankQuotes,
-  ExtendedBanterEvent,
-  getBankBanterLine,
-} from '../banterBank';
+  BANTER_GAP_MS,
+  createInitialBanterQueue,
+  dismissActiveBanter,
+  enqueueBanter,
+  getBanterDurationMs,
+  getBanterMinReadableMs,
+  getNextBanterTickDelayMs,
+  tickBanterQueue,
+} from '../banterQueue';
 import {
   BOT_CATALOG,
   createOnlineExpertPlayer,
   getBotBanterLine,
-  getBotById,
   getOnlineExpertBotProfiles,
   pickOnlineExpertBot,
 } from '../bots';
@@ -31,70 +36,293 @@ import { DEFAULT_HOUSE_RULES, startNewHand } from '../rules';
 import { validatePersistedSettings } from '../settingsValidation';
 import { GameState } from '../types';
 
-test('banter bank generates 7,000+ unique, clean, simulation-grounded quotes', () => {
-  const total = countUniqueBankQuotes();
-  assert.ok(total >= 7000, `Expected >= 7,000 unique quotes, got ${total}`);
+test('banter bank generates clean, concise, context-aware quotes without ratings or adaptive copy', () => {
+  assert.ok(countUniqueBankQuotes() >= 60);
 
-  const events: ExtendedBanterEvent[] = [
+  const events: BotBanterEvent[] = [
     'greeting',
     'pick',
     'pass',
     'alone',
     'crack',
+    'recrack',
     'reveal',
     'winTrick',
+    'leasterOuch',
     'winHand',
     'loseHand',
     'schmear',
     'mauerCallout',
-    'styleCallout',
-    'strategyTip',
   ];
 
   for (const ev of events) {
-    assert.ok(countEventQuotes(ev) >= 350, `Expected >= 350 quotes for ${ev}`);
-    const seen = new Set<string>();
-    for (let i = 0; i < 60; i++) {
-      const line = getBankBanterLine(ev, i, { tier: 'bar', archetype: 'mauerer' });
-      assert.ok(line.length >= 12, `Quote too short: "${line}"`);
+    for (let i = 0; i < 12; i++) {
+      const line = getBankBanterLine(ev, i, {
+        style: BOT_CATALOG[i % BOT_CATALOG.length].playStyleId,
+        context: {
+          playerCount: 5,
+          partnerRule: 'called-ace',
+          speakerRole: i % 2 === 0 ? 'picker' : 'defender',
+          schmearCardPoints: i % 2 === 0 ? 10 : 11,
+        },
+      });
+      assert.ok(line.length >= 12 && line.length <= 95, `Quote length out of range: "${line}"`);
+      assert.ok(!/adaptive|mirroring|rating|supper club|backyard|garage|basement/i.test(line), `Disallowed term in: "${line}"`);
       assert.ok(!line.includes('{') && !line.includes('}'), `Unfilled token in: "${line}"`);
-      assert.ok(!line.includes('  '), `Double space in: "${line}"`);
-      assert.ok(!line.includes('— '), `Space after em-dash in: "${line}"`);
-      seen.add(line);
     }
-    assert.ok(seen.size >= 40, `Expected high diversity for ${ev}, got ${seen.size}/60`);
   }
 
-  const mauerLine = getBankBanterLine('mauerCallout', 0, {
-    highlight: 'mauer-partner-win',
+  // 3P quotes never mention partner or 5-player
+  for (let i = 0; i < 15; i++) {
+    const pick3 = getBankBanterLine('pick', i, {
+      style: BOT_CATALOG[i % BOT_CATALOG.length].playStyleId,
+      context: { playerCount: 3, speakerRole: 'picker' },
+    });
+    assert.ok(!/partner|5-player|four/i.test(pick3), `3P pick quote wrong: "${pick3}"`);
+  }
+
+  // Defender winTrick never says "61" as if Picker side ("our side" / "closer to 61")
+  for (let i = 0; i < 15; i++) {
+    const defWin = getBankBanterLine('winTrick', i, {
+      style: 'trump-enforcer',
+      context: { speakerRole: 'defender' },
+    });
+    assert.ok(!/closer to 61|our side/i.test(defWin), `Defender winTrick wrong: "${defWin}"`);
+  }
+
+  // Reveal in J♦ mode never mentions "Ace"
+  for (let i = 0; i < 10; i++) {
+    const revJ = getBankBanterLine('reveal', i, {
+      style: 'partner-first',
+      context: { partnerRule: 'jack-of-diamonds', calledCardRank: 'J' },
+    });
+    assert.ok(!/ace/i.test(revJ), `J-diamond reveal mentioned Ace: "${revJ}"`);
+  }
+
+  // Reveal in Call-10 mode never mentions "Ace"
+  for (let i = 0; i < 10; i++) {
+    const rev10 = getBankBanterLine('reveal', i, {
+      context: { partnerRule: 'called-ace', calledCardRank: '10' },
+    });
+    assert.ok(!/ace/i.test(rev10), `Call-10 reveal mentioned Ace: "${rev10}"`);
+  }
+});
+
+test('detectBanterCandidate enforces recrack vs crack, confirmed-ally schmear, and Leaster rules', () => {
+  const players = BOT_CATALOG.slice(0, 5).map((b, seat) => ({
+    seat,
+    name: b.name,
+    isHuman: seat === 0,
+    avatar: b.legacySymbol,
+    botId: b.id,
+    personality: b.personality,
+  }));
+  const base = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
+    dealerSeat: 4,
+    handNumber: 1,
+    scores: [0, 0, 0, 0, 0],
   });
-  assert.ok(/mauer|sandbag/i.test(mauerLine), `Expected mauer/sandbag callout, got: "${mauerLine}"`);
-});
 
-test('Liesl adaptive bot is registered in BOT_CATALOG with unique avatar and banter', () => {
-  const liesl = getBotById('liesl');
-  assert.ok(liesl);
-  assert.equal(liesl.isAdaptive, true);
-  assert.equal(liesl.avatarId, 'bot-liesl');
-  assert.ok(BOT_CATALOG.length === 11);
-
-  const line = getBotBanterLine(
-    {
-      seat: 1,
-      name: liesl.name,
-      isHuman: false,
-      avatar: liesl.legacySymbol,
-      botId: liesl.id,
-      personality: liesl.personality,
-    },
-    'mauerCallout',
-    0,
-    { archetype: 'mauerer', highlight: 'mauer-partner-win' },
+  // Defender crack vs Picker recrack
+  const defCrack = detectBanterCandidate(
+    { ...base, phase: 'cracking', pickerSeat: 1, turnSeat: 2 },
+    { ...base, phase: 'cracking', pickerSeat: 1, crackedBySeat: 2, turnSeat: 1 },
+    { type: 'crack', seat: 2, crack: true },
   );
-  assert.ok(line && line.length > 10);
+  assert.equal(defCrack?.event, 'crack');
+  assert.equal(defCrack?.context.speakerRole, 'defender');
+
+  const pickerRecrack = detectBanterCandidate(
+    { ...base, phase: 'cracking', pickerSeat: 1, crackedBySeat: 2, turnSeat: 1 },
+    { ...base, phase: 'playing', pickerSeat: 1, crackedBySeat: 2, recracked: true, turnSeat: 0 },
+    { type: 'crack', seat: 1, crack: true },
+  );
+  assert.equal(pickerRecrack?.event, 'recrack');
+  assert.equal(pickerRecrack?.context.speakerRole, 'picker');
+
+  // Playing a 10 under an ENEMY's Q♣ must NOT trigger schmear
+  const enemyTrickBefore: GameState = {
+    ...base,
+    phase: 'playing',
+    pickerSeat: 1,
+    partnerSeat: 3,
+    partnerRevealed: true,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 1, card: getCard('Q-clubs') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const noEnemySchmear = detectBanterCandidate(
+    enemyTrickBefore,
+    { ...enemyTrickBefore, currentTrick: { ...enemyTrickBefore.currentTrick, plays: [...enemyTrickBefore.currentTrick.plays, { seat: 2, card: getCard('10-hearts') }], points: 13 } },
+    { type: 'play-card', seat: 2, cardId: '10-hearts' },
+  );
+  assert.equal(noEnemySchmear, null);
+
+  // Playing a 10 under a CONFIRMED ALLY's Q♣ DOES trigger schmear
+  const allyTrickBefore: GameState = {
+    ...enemyTrickBefore,
+    partnerSeat: 2,
+    partnerRevealed: true,
+  };
+  const realSchmear = detectBanterCandidate(
+    allyTrickBefore,
+    { ...allyTrickBefore, currentTrick: { ...allyTrickBefore.currentTrick, plays: [...allyTrickBefore.currentTrick.plays, { seat: 2, card: getCard('10-hearts') }], points: 13 } },
+    { type: 'play-card', seat: 2, cardId: '10-hearts' },
+  );
+  assert.equal(realSchmear?.event, 'schmear');
+  assert.equal(realSchmear?.context.schmearCardPoints, 10);
+
+  // Winning a heavy trick in a Leaster emits leasterOuch, NEVER winTrick
+  const leasterBefore: GameState = {
+    ...base,
+    phase: 'playing',
+    isLeaster: true,
+    currentTrick: {
+      number: 2,
+      leadSeat: 1,
+      leadEffectiveSuit: 'hearts',
+      plays: [
+        { seat: 1, card: getCard('A-hearts') },
+        { seat: 2, card: getCard('10-hearts') },
+      ],
+      winnerSeat: null,
+      points: 21,
+    },
+  };
+  const leasterAfter: GameState = {
+    ...leasterBefore,
+    phase: 'trick-over',
+    currentTrick: { ...leasterBefore.currentTrick, winnerSeat: 1, points: 21 },
+  };
+  const leasterBanter = detectBanterCandidate(
+    leasterBefore,
+    leasterAfter,
+    { type: 'play-card', seat: 3, cardId: '7-hearts' },
+  );
+  assert.equal(leasterBanter?.event, 'leasterOuch');
 });
 
-test('playerMemory detects Mauerer partner wins and adapts bot personalities appropriately', () => {
+test('banterQueue guarantees minReadableMs before replacement, prioritizes, and drops stale quotes', () => {
+  const baseState = {
+    handNumber: 1,
+    phase: 'picking' as const,
+    currentTrick: { number: 1 },
+  };
+
+  let q = createInitialBanterQueue();
+  q = enqueueBanter(q, {
+    seat: 1,
+    event: 'pick',
+    text: 'Stepping in! Let’s chase 61.',
+    handNumber: 1,
+    trickNumber: 1,
+    phase: 'picking',
+  });
+  assert.ok(q.active);
+  const firstId = q.active.id;
+  const minRead = getBanterMinReadableMs(q.active.text);
+  assert.ok(minRead >= 2200);
+  assert.ok(getBanterDurationMs(q.active.text) > minRead);
+
+  // Higher-priority crack arrives while pick quote has only been shown 500ms -> MUST NOT overwrite!
+  q = tickBanterQueue(q, 500, baseState);
+  q = enqueueBanter(q, {
+    seat: 2,
+    event: 'crack',
+    text: 'Crack! Double stakes—show us 61.',
+    handNumber: 1,
+    trickNumber: 1,
+    phase: 'cracking',
+  });
+  assert.equal(q.active?.id, firstId, 'Active quote must stay readable until minReadableMs');
+  assert.equal(q.pending?.event, 'crack');
+
+  // Lower-priority winTrick arrives -> crack remains in 1-slot pending buffer
+  q = enqueueBanter(q, {
+    seat: 3,
+    event: 'winTrick',
+    text: 'Scooped!',
+    handNumber: 1,
+    trickNumber: 1,
+    phase: 'trick-over',
+  });
+  assert.equal(q.pending?.event, 'crack');
+
+  // Advance to minReadableMs -> clears active into short breathing gap
+  q = tickBanterQueue(q, minRead - 500, baseState);
+  assert.equal(q.active, null);
+  assert.equal(q.gapRemainingMs, BANTER_GAP_MS);
+  assert.equal(q.pending?.event, 'crack');
+  assert.equal(getNextBanterTickDelayMs(q), BANTER_GAP_MS);
+
+  // Advance past gap -> crack promotes cleanly
+  q = tickBanterQueue(q, BANTER_GAP_MS, baseState);
+  assert.equal(q.active?.event, 'crack');
+  assert.equal(q.pending, null);
+
+  // Stale pending quote dropped when hand advances
+  q = enqueueBanter(q, {
+    seat: 1,
+    event: 'winTrick',
+    text: 'Old trick win',
+    handNumber: 1,
+    trickNumber: 1,
+    phase: 'trick-over',
+  });
+  q = tickBanterQueue(q, 100, { handNumber: 2, phase: 'picking', currentTrick: { number: 1 } });
+  assert.equal(q.pending, null);
+
+  // Manual dismiss clears active cleanly
+  q = dismissActiveBanter(q);
+  assert.equal(q.active, null);
+});
+
+test('unified 7-bot catalog serves both solo and online play at hard difficulty', () => {
+  assert.equal(BOT_CATALOG.length, 7);
+  const experts = getOnlineExpertBotProfiles();
+  assert.equal(experts.length, 7);
+  const risks = new Set<number>();
+  for (const bot of experts) {
+    assert.equal(bot.personality.difficulty, 'hard');
+    risks.add(bot.personality.riskAppetite);
+    const line = getBotBanterLine(
+      {
+        seat: 1,
+        name: bot.name,
+        isHuman: false,
+        avatar: bot.legacySymbol,
+        botId: bot.id,
+        personality: bot.personality,
+      },
+      'greeting',
+      0,
+      { playerCount: 5 },
+    );
+    assert.ok(line && line.length > 8);
+  }
+  assert.ok(risks.size >= 6);
+
+  const usedIds = new Set<string>();
+  const usedNames = new Set<string>();
+  for (let seat = 0; seat < 4; seat++) {
+    const bot = pickOnlineExpertBot(seat, usedIds, usedNames, 'ROOM123456');
+    usedIds.add(bot.id);
+    usedNames.add(bot.name.toLowerCase());
+    const cfg = createOnlineExpertPlayer(seat, bot, 'ROOM123456');
+    assert.equal(cfg.personality.difficulty, 'hard');
+    assert.equal(cfg.playStyleLabel, bot.playstyleLabel);
+  }
+  assert.equal(usedIds.size, 4);
+});
+
+test('legacy playerMemory and sanitizePlayerStyleMemory remain valid for server compatibility', () => {
   const mauerHand = [
     getCard('Q-clubs'),
     getCard('Q-spades'),
@@ -103,8 +331,7 @@ test('playerMemory detects Mauerer partner wins and adapts bot personalities app
     getCard('A-clubs'),
     getCard('7-hearts'),
   ];
-  const check = isStrongMauerHand(mauerHand, 5);
-  assert.equal(check.isMauer, true);
+  assert.equal(isStrongMauerHand(mauerHand, 5).isMauer, true);
 
   const players = Array.from({ length: 5 }, (_, seat) => ({
     seat,
@@ -121,10 +348,8 @@ test('playerMemory detects Mauerer partner wins and adapts bot personalities app
     scores: [0, 0, 0, 0, 0],
   });
   stateBefore.hands[0] = mauerHand;
-
   let obs = createEmptyHandObservation(0);
   obs = recordPickDecisionObservation(obs, stateBefore, false);
-  assert.equal(obs.passedStrongHand, true);
 
   const endState: GameState = {
     ...stateBefore,
@@ -150,54 +375,31 @@ test('playerMemory detects Mauerer partner wins and adapts bot personalities app
       leasterSeatTricks: [],
     },
   };
-
   const { next, highlight } = commitHandToPlayerMemory(createEmptyPlayerMemory(), obs, endState);
   assert.equal(highlight, 'mauer-partner-win');
-  assert.equal(next.mauerWinsAsPartner, 1);
-  assert.equal(next.passStrongCount, 1);
+  assert.equal(analyzePlayerStyle(next).primary, 'mauerer');
 
-  const analysis = analyzePlayerStyle(next);
-  assert.equal(analysis.primary, 'mauerer');
-  assert.ok(analysis.deltas.riskAppetite < 0);
-  assert.ok(analysis.deltas.goAloneTendency < 0);
+  const adapted = adaptPersonalityToPlayer(makePersonality('balanced', 'hard'), next, { isAdaptive: true });
+  assert.ok(adapted.goAloneTendency < makePersonality('balanced', 'hard').goAloneTendency);
 
-  const base = makePersonality('balanced', 'hard');
-  const adaptive = adaptPersonalityToPlayer(base, next, { isAdaptive: true });
-  const regularHard = adaptPersonalityToPlayer(base, next, { isAdaptive: false });
-  const regularEasy = adaptPersonalityToPlayer(
-    makePersonality('balanced', 'easy'),
-    next,
-    { isAdaptive: false },
+  const onlineAdapted = adaptOnlineBotPersonality(
+    makePersonality('balanced', 'hard'),
+    { ...stateBefore, phase: 'cracking', pickerSeat: 0 },
+    2,
+    { 0: next },
   );
+  assert.equal(onlineAdapted.difficulty, 'hard');
 
-  // Adaptive bot adjusts strongest against Mauerer
-  assert.ok(adaptive.goAloneTendency < regularHard.goAloneTendency);
-  assert.ok(regularHard.goAloneTendency <= base.goAloneTendency);
-  assert.ok(adaptive.riskAppetite <= regularHard.riskAppetite);
-  assert.ok(Math.abs(adaptive.goAloneTendency - base.goAloneTendency) > Math.abs(regularEasy.goAloneTendency - base.goAloneTendency));
-});
-
-test('sanitizePlayerStyleMemory and validatePersistedSettings harden tampered memory', () => {
-  const clean = sanitizePlayerStyleMemory({
-    handsObserved: -5,
-    mauerWinsAsPartner: 3.9,
-    passStrongCount: 'bad',
-    lastHandHighlight: 'not-real',
-    cracks: Infinity,
-  });
+  const clean = sanitizePlayerStyleMemory({ handsObserved: -5, mauerWinsAsPartner: 3.9, lastHandHighlight: 'nope' });
   assert.equal(clean.handsObserved, 0);
   assert.equal(clean.mauerWinsAsPartner, 3);
-  assert.equal(clean.passStrongCount, 0);
   assert.equal(clean.lastHandHighlight, null);
-  assert.equal(clean.cracks, 0);
 
   const validated = validatePersistedSettings({
     playerMemory: { handsObserved: 12, mauerWinsAsPartner: 2, lastHandHighlight: 'mauer-partner-win' },
   });
   assert.ok(validated);
   assert.equal(validated.playerMemory.handsObserved, 12);
-  assert.equal(validated.playerMemory.mauerWinsAsPartner, 2);
-  assert.equal(validated.playerMemory.lastHandHighlight, 'mauer-partner-win');
 });
 
 test('simulation-calibrated crack/recrack and opening low-trump picker lead hold', () => {
@@ -216,7 +418,6 @@ test('simulation-calibrated crack/recrack and opening low-trump picker lead hold
     scores: [0, 0, 0, 0, 0],
   });
 
-  // Defender with 2Q + 4T should crack; Picker with 2Q + 4T (no Q♣) should NOT recrack
   const twoQFourT = [
     getCard('Q-spades'),
     getCard('Q-hearts'),
@@ -241,7 +442,6 @@ test('simulation-calibrated crack/recrack and opening low-trump picker lead hold
   };
   assert.equal(decideCrack(recrackState, 0, makePersonality('balanced', 'hard')), false);
 
-  // Picker opening lead on Trick 1 with unrevealed partner leads LOW trump (7♦) instead of Q♣
   const pickerLeadState: GameState = {
     ...base,
     phase: 'playing',
@@ -266,99 +466,4 @@ test('simulation-calibrated crack/recrack and opening low-trump picker lead hold
     ),
   };
   assert.equal(choosePlayCard(pickerLeadState, 0, makePersonality('balanced', 'hard')), '7-diamonds');
-});
-
-test('online expert bot lineup uses hard adaptive profiles with subtle bounded variation', () => {
-  const experts = getOnlineExpertBotProfiles();
-  assert.equal(experts.length, 5);
-  const risks = new Set<number>();
-  for (const bot of experts) {
-    assert.equal(bot.isAdaptive, true);
-    assert.equal(bot.personality.difficulty, 'hard');
-    assert.ok(bot.rating >= 2100);
-    risks.add(bot.personality.riskAppetite);
-  }
-  assert.ok(risks.size >= 4, 'Expected distinct aggression variation across expert online bots');
-
-  const usedIds = new Set<string>();
-  const usedNames = new Set<string>();
-  const picked = [];
-  for (let seat = 0; seat < 4; seat++) {
-    const bot = pickOnlineExpertBot(seat, usedIds, usedNames, 'ROOM123456');
-    usedIds.add(bot.id);
-    usedNames.add(bot.name.toLowerCase());
-    const cfg = createOnlineExpertPlayer(seat, bot, 'ROOM123456');
-    assert.equal(cfg.personality.difficulty, 'hard');
-    assert.ok(cfg.personality.riskAppetite >= 36 && cfg.personality.riskAppetite <= 78);
-    assert.ok(cfg.personality.goAloneTendency >= 26 && cfg.personality.goAloneTendency <= 72);
-    assert.ok(cfg.personality.schmearAggression >= 42 && cfg.personality.schmearAggression <= 80);
-    assert.ok(cfg.personality.trumpAggression >= 44 && cfg.personality.trumpAggression <= 80);
-    picked.push(cfg);
-  }
-  assert.equal(new Set(picked.map((p) => p.botId)).size, 4);
-});
-
-test('adaptOnlineBotPersonality targets the specific human opponent per phase and stays hard', () => {
-  const players = [
-    { seat: 0, name: 'MauerAlice', isHuman: true, avatar: 'H', personality: makePersonality('balanced', 'medium') },
-    { seat: 1, name: 'LooseBob', isHuman: true, avatar: 'H', personality: makePersonality('balanced', 'medium') },
-    { seat: 2, name: 'Bot2', isHuman: false, avatar: 'B', personality: makePersonality('balanced', 'hard') },
-    { seat: 3, name: 'Bot3', isHuman: false, avatar: 'B', personality: makePersonality('balanced', 'hard') },
-    { seat: 4, name: 'Bot4', isHuman: false, avatar: 'B', personality: makePersonality('balanced', 'hard') },
-  ];
-  const baseState = startNewHand({
-    players,
-    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
-    dealerSeat: 4,
-    handNumber: 1,
-    scores: [0, 0, 0, 0, 0],
-  });
-
-  const mauerMemory = {
-    ...createEmptyPlayerMemory(),
-    handsObserved: 8,
-    passStrongCount: 3,
-    mauerWinsAsPartner: 2,
-  };
-  const looseMemory = {
-    ...createEmptyPlayerMemory(),
-    handsObserved: 8,
-    pickOpportunities: 8,
-    picks: 6,
-    thinPicks: 4,
-  };
-
-  const memories = { 0: mauerMemory, 1: looseMemory };
-  const botBase = { ...makePersonality('balanced', 'hard'), riskAppetite: 52, goAloneTendency: 42, schmearAggression: 60, trumpAggression: 60 };
-
-  // During cracking against MauerAlice (seat 0), bot tightens risk/alone/schmear
-  const crackVsMauer = adaptOnlineBotPersonality(
-    botBase,
-    { ...baseState, phase: 'cracking', pickerSeat: 0 },
-    2,
-    memories,
-  );
-  // During cracking against LooseBob (seat 1), bot raises risk/trump to punish thin picks
-  const crackVsLoose = adaptOnlineBotPersonality(
-    botBase,
-    { ...baseState, phase: 'cracking', pickerSeat: 1 },
-    2,
-    memories,
-  );
-  assert.equal(crackVsMauer.difficulty, 'hard');
-  assert.equal(crackVsLoose.difficulty, 'hard');
-  assert.ok(crackVsMauer.riskAppetite < botBase.riskAppetite);
-  assert.ok(crackVsLoose.riskAppetite > botBase.riskAppetite);
-  assert.ok(crackVsLoose.riskAppetite > crackVsMauer.riskAppetite);
-  assert.ok(crackVsLoose.trumpAggression > crackVsMauer.trumpAggression);
-
-  // During picking when MauerAlice already passed, bot respects lurking strength
-  const pickAfterMauerPass = adaptOnlineBotPersonality(
-    botBase,
-    { ...baseState, phase: 'picking', passedSeats: [0] },
-    2,
-    memories,
-  );
-  assert.ok(pickAfterMauerPass.riskAppetite <= botBase.riskAppetite);
-  assert.ok(pickAfterMauerPass.goAloneTendency < botBase.goAloneTendency);
 });

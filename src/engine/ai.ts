@@ -9,6 +9,7 @@ import {
 import {
   AIPersonality,
   AIPersonalityPreset,
+  BotPlayStyleId,
   CallOption,
   Card,
   CardId,
@@ -21,83 +22,130 @@ import {
 } from './types';
 
 export interface PresetDefinition {
-  id: Exclude<AIPersonalityPreset, 'custom'>;
+  id: BotPlayStyleId;
   name: string;
   tagline: string;
   riskAppetite: number;
   goAloneTendency: number;
   schmearAggression: number;
   trumpAggression: number;
+  earlyPassTightness: number;
 }
 
 export const PERSONALITY_PRESETS: readonly PresetDefinition[] = [
   {
-    id: 'maverick',
-    name: 'Maverick',
-    tagline: 'Risk-taker who loves going it alone and cracking.',
-    riskAppetite: 88,
-    goAloneTendency: 86,
-    schmearAggression: 80,
-    trumpAggression: 84,
-  },
-  {
-    id: 'bold',
-    name: 'Bold',
-    tagline: 'Aggressive picker who bleeds trump and pushes advantages.',
-    riskAppetite: 72,
-    goAloneTendency: 60,
-    schmearAggression: 70,
-    trumpAggression: 74,
-  },
-  {
     id: 'balanced',
-    name: 'Tavern Balanced',
-    tagline: 'Textbook Wisconsin tavern strategy with measured risk.',
+    name: 'Balanced',
+    tagline: 'Disciplined all-around Sheepshead tuned for top long-term EV.',
+    riskAppetite: 52,
+    goAloneTendency: 38,
+    schmearAggression: 58,
+    trumpAggression: 58,
+    earlyPassTightness: 0,
+  },
+  {
+    id: 'aggressive',
+    name: 'Aggressive',
+    tagline: 'Slightly looser picking on marginal blinds, sharper cracking & solos.',
+    riskAppetite: 68,
+    goAloneTendency: 58,
+    schmearAggression: 64,
+    trumpAggression: 66,
+    earlyPassTightness: 0,
+  },
+  {
+    id: 'mauerer',
+    name: 'Mauerer',
+    tagline: 'Tighter in early position to ambush picks from partner or defense.',
+    riskAppetite: 44,
+    goAloneTendency: 30,
+    schmearAggression: 52,
+    trumpAggression: 54,
+    earlyPassTightness: 11,
+  },
+  {
+    id: 'trump-enforcer',
+    name: 'Trump Enforcer',
+    tagline: 'Leads trump earlier to drain defenders and dictate the tempo.',
+    riskAppetite: 56,
+    goAloneTendency: 42,
+    schmearAggression: 56,
+    trumpAggression: 76,
+    earlyPassTightness: 0,
+  },
+  {
+    id: 'schmear-artist',
+    name: 'Schmear Artist',
+    tagline: 'Feeds 10s and Aces slightly more eagerly onto promising ally tricks.',
     riskAppetite: 50,
-    goAloneTendency: 35,
-    schmearAggression: 55,
-    trumpAggression: 55,
+    goAloneTendency: 34,
+    schmearAggression: 76,
+    trumpAggression: 54,
+    earlyPassTightness: 0,
   },
   {
-    id: 'cautious',
-    name: 'Cautious',
-    tagline: 'Waits for strong hands and prefers calling a partner.',
-    riskAppetite: 28,
-    goAloneTendency: 16,
-    schmearAggression: 40,
-    trumpAggression: 38,
+    id: 'partner-first',
+    name: 'Partner-First',
+    tagline: 'Prefers calling a partner on close solos and clean singleton holds.',
+    riskAppetite: 48,
+    goAloneTendency: 18,
+    schmearAggression: 60,
+    trumpAggression: 56,
+    earlyPassTightness: 2,
   },
   {
-    id: 'rock',
-    name: 'Safe Rock',
-    tagline: 'Ultra-conservative—only picks monsters, rarely goes alone.',
-    riskAppetite: 12,
-    goAloneTendency: 5,
-    schmearAggression: 25,
-    trumpAggression: 22,
+    id: 'sharp-cracker',
+    name: 'Sharp Cracker',
+    tagline: 'Disciplined picker who cracks hard with strong defensive Queens.',
+    riskAppetite: 62,
+    goAloneTendency: 36,
+    schmearAggression: 56,
+    trumpAggression: 62,
+    earlyPassTightness: 4,
   },
 ];
 
+const LEGACY_PRESET_MAP: Partial<Record<AIPersonalityPreset, BotPlayStyleId>> = {
+  maverick: 'aggressive',
+  bold: 'trump-enforcer',
+  cautious: 'partner-first',
+  rock: 'mauerer',
+};
+
+export function normalizePresetId(
+  preset: AIPersonalityPreset | undefined,
+): BotPlayStyleId | 'custom' {
+  if (!preset) return 'balanced';
+  if (preset === 'custom') return 'custom';
+  if (PERSONALITY_PRESETS.some((p) => p.id === preset)) {
+    return preset as BotPlayStyleId;
+  }
+  return LEGACY_PRESET_MAP[preset] ?? 'balanced';
+}
+
 export function makePersonality(
   preset: Exclude<AIPersonalityPreset, 'custom'>,
-  difficulty: Difficulty = 'medium',
+  difficulty: Difficulty = 'hard',
 ): AIPersonality {
-  const def = PERSONALITY_PRESETS.find((p) => p.id === preset) ?? PERSONALITY_PRESETS[2];
+  const normalized = normalizePresetId(preset);
+  const def =
+    PERSONALITY_PRESETS.find((p) => p.id === normalized) ?? PERSONALITY_PRESETS[0];
   return {
-    preset,
+    preset: def.id,
     difficulty,
     riskAppetite: def.riskAppetite,
     goAloneTendency: def.goAloneTendency,
     schmearAggression: def.schmearAggression,
     trumpAggression: def.trumpAggression,
+    earlyPassTightness: def.earlyPassTightness,
   };
 }
 
 export function createDefaultPlayers(
   playerCount: PlayerCount,
-  difficulty: Difficulty = 'medium',
+  difficulty: Difficulty = 'hard',
 ): PlayerConfig[] {
-  const seatBotIds = ['danny', 'klara', 'otto', 'greta'] as const;
+  const seatBotIds = ['karl', 'tim', 'otto', 'klara'] as const;
   const botProfiles = seatBotIds.map(
     (id) => BOT_CATALOG.find((b) => b.id === id) ?? BOT_CATALOG[0],
   );
@@ -111,7 +159,6 @@ export function createDefaultPlayers(
       seatType: 'local-human',
       avatar: '★',
       avatarId: 'human-classic',
-      rating: 1200,
       region: 'WI',
       connectionStatus: 'connected',
       personality: makePersonality('balanced', difficulty),
@@ -332,7 +379,10 @@ export function getPickThreshold(
   const bumpAdj = state.rules.doubleOnTheBump
     ? (is3p ? 4.5 : 3.5) + (50 - personality.riskAppetite) * 0.04
     : 0;
-  return baseThreshold + doublerAdj + bumpAdj;
+  // Mauerer early-position sandbagging: tighter only when 0 or 1 seats have passed
+  const earlyMauerAdj =
+    state.passedSeats.length <= 1 ? (personality.earlyPassTightness ?? 0) : 0;
+  return baseThreshold + doublerAdj + bumpAdj + earlyMauerAdj;
 }
 
 export function decidePick(
@@ -425,18 +475,24 @@ export function chooseBury(
       const remAceBySuit = [remAceC, remAceS, remAceH];
 
       // 1. Score each buried card individually
-      // 20,000-hand paired simulation audit:
+      // Paired Monte Carlo simulation audit (20,000+ hands):
       // - 5-player (4 opponents, 6 cards/fail suit): fail Aces routinely get trumped, so banking
-      //   raw safe points (2.5x point value + 16 void bonus) outperforms keeping Aces (+2.44% win,
-      //   +0.161 EV combined with lead calibration).
+      //   raw safe points (2.5x point value + 16 void bonus) outperforms keeping Aces.
+      // - 5-player forced trump bury (7+ trumps): banking A♦/10♦ adds +0.0067 EV/hand (z=3.41).
       // - 3-player (2 opponents, 10 tricks): fail Aces walk far more often, so protecting an Ace
-      //   with remaining suit losers (-18) beats burying it (+1.24% win vs. flattening).
+      //   with remaining suit losers (-18) beats burying it.
       const is5p = state.rules.playerCount === 5;
+      const forcedTrumpBury =
+        is5p && suitCounts[0] + suitCounts[1] + suitCounts[2] < 2;
       for (let t = 0; t < 2; t++) {
         const c = t === 0 ? a : b;
         const si = t === 0 ? aSi : bSi;
         if (c.isTrump) {
-          score -= 22 + c.trumpOrder * 3.5;
+          if (forcedTrumpBury && c.suit === 'diamonds' && c.points >= 10) {
+            score += c.points * 2.2 - 14;
+          } else {
+            score -= 22 + c.trumpOrder * 3.5;
+          }
           if (is5pJD && c.id === 'J-diamonds') {
             score -= 65;
           }
@@ -575,7 +631,7 @@ export function chooseCallOption(
     m.trumpCount >= 6 && (m.queenCount >= 3 || (m.queenCount >= 2 && (m.hasQueenClubs || m.jackCount >= 2)));
   const isStrongJDSolo =
     state.rules.partnerRule === 'jack-of-diamonds' &&
-    m.trumpCount >= 5 &&
+    m.trumpCount >= 6 &&
     m.queenCount >= 2 &&
     (m.queenCount >= 3 || m.hasQueenClubs);
 
@@ -660,11 +716,18 @@ export function decideCrack(
     return false;
   }
 
-  // 25,000-hand paired audit: Defender cracking with (Q>=3) or (Q>=2 && T>=4)
-  // jumps from +75 EV to +198 EV over never cracking (68.4% win rate!).
+  // 25,000-hand MC empirical audit:
+  // - 5P Defender cracking with (Q>=3) or (Q>=2 && T>=4) wins 60.9%-98.7% (+0.53 to +2.96 EV).
+  // - 3P Defender (10 cards!) cracking with only 2Q+4T wins just 42.2% (-0.45 EV), so require T>=5!
   if (personality.difficulty === 'easy') {
     const threshold = 94 - personality.riskAppetite * 0.25;
     return m.score >= threshold && m.queenCount >= 2 && m.trumpCount >= 3;
+  }
+
+  if (state.rules.playerCount === 3) {
+    if (m.queenCount >= 3 && m.trumpCount >= 5) return true;
+    if (m.queenCount >= 2 && m.trumpCount >= 5 && personality.riskAppetite >= 35) return true;
+    return false;
   }
 
   if (m.queenCount >= 3 && m.trumpCount >= 3) return true;
@@ -1221,6 +1284,26 @@ export function choosePlayCard(
 
   // Case A: Confirmed ally is currently winning the trick -> schmear or duck cheaply
   if (relation === 'confirmed-ally') {
+    // MC-verified (+0.0004 EV/hand): on Trick 1 in 5P when Picker leads low trump unrevealed,
+    // secret partner holding Q♣ or Q♠ steps up to protect the trick from threats behind.
+    if (
+      state.rules.playerCount === 5 &&
+      !state.goingAlone &&
+      !state.partnerRevealed &&
+      seat === state.partnerSeat &&
+      state.completedTricks.length === 0 &&
+      trick.leadSeat === state.pickerSeat &&
+      leadSuit === 'trump' &&
+      !isLastToAct &&
+      currentBest.seat === state.pickerSeat &&
+      currentBest.card.isTrump &&
+      currentBest.card.trumpOrder <= 8 &&
+      personality.difficulty === 'hard'
+    ) {
+      const topQueen = legal.find((c) => c.id === 'Q-clubs' || c.id === 'Q-spades');
+      if (topQueen) return topQueen.id;
+    }
+
     const safety = assessAllyTrickSafetyWithTracker(state, seat, personality, tracker);
 
     if (safety.canSchmearFail) {
@@ -1292,6 +1375,35 @@ export function choosePlayCard(
       (losingCards.length > 0 && losingCards.every((c) => c.points >= 10));
 
     if (shouldTake) {
+      // MC-verified (+0.0017 EV/hand 3P, z=2.18): on late tricks when winning clinches 61+
+      // for Picker side, take with the strongest winning card to prevent overtake behind.
+      if (
+        !isLastToAct &&
+        isPickerSide &&
+        personality.difficulty === 'hard' &&
+        sortedWinners.length > 1 &&
+        state.pickerSeat !== null &&
+        state.completedTricks.length >= (state.rules.playerCount === 5 ? 4 : 7) &&
+        tracker.enemyTrumpsRemaining > 0
+      ) {
+        let knownPickerPts = state.trickPoints[state.pickerSeat] ?? 0;
+        if (
+          !state.goingAlone &&
+          state.partnerSeat !== null &&
+          (state.partnerRevealed || seat === state.partnerSeat)
+        ) {
+          knownPickerPts += state.trickPoints[state.partnerSeat] ?? 0;
+        }
+        if (seat === state.pickerSeat) {
+          for (let bi = 0; bi < state.buried.length; bi++) {
+            knownPickerPts += state.buried[bi].points;
+          }
+        }
+        const topWin = sortedWinners[sortedWinners.length - 1];
+        if (knownPickerPts < 61 && knownPickerPts + trick.points + topWin.points >= 61) {
+          return topWin.id;
+        }
+      }
       if (
         !isLastToAct &&
         trick.points >= 14 &&

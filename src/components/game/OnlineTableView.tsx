@@ -99,7 +99,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
 
-  const { settings, toggleSound, setDeckStyle, recordHumanHandResult } = useGameSettings();
+  const { settings, toggleSound, setDeckStyle } = useGameSettings();
   const { isAuthenticated, recordProfileHandResult } = useAuth();
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
@@ -512,14 +512,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       if (gs.phase === 'hand-over' && gs.lastHandResult && recordedHandRef.current !== gs.handNumber) {
         recordedHandRef.current = gs.handNumber;
         const delta = gs.lastHandResult.seatDeltas[next.viewerSeat] ?? 0;
-        const oppRatings = gs.players
-          .filter((p) => p.seat !== next.viewerSeat)
-          .map((p) => p.rating ?? 1200);
-        const avgOpp =
-          oppRatings.length > 0
-            ? Math.round(oppRatings.reduce((a, b) => a + b, 0) / oppRatings.length)
-            : 1200;
-        recordHumanHandResult(delta, avgOpp);
         recordProfileHandResult(delta, {
           isPicker: gs.pickerSeat === next.viewerSeat,
           isSolo: gs.pickerSeat === next.viewerSeat && gs.goingAlone,
@@ -528,7 +520,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         });
       }
     },
-    [roomCode, showReaction, showTableNotice, stopReplay, exitToRoute, pumpReplayQueue, recordHumanHandResult, recordProfileHandResult],
+    [roomCode, showReaction, showTableNotice, stopReplay, exitToRoute, pumpReplayQueue, recordProfileHandResult],
   );
 
   const pollOnceRef = useRef<() => void>(() => {});
