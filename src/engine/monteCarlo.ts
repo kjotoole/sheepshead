@@ -206,13 +206,45 @@ export function sampleDeterminizedHands(
     { length: count },
     () => new Set<EffectiveSuit>(),
   );
+  const confirmedNotPartner = Array<boolean>(count).fill(false);
+  if (state.pickerSeat !== null) confirmedNotPartner[state.pickerSeat] = true;
+  if (state.crackedBySeat !== null) confirmedNotPartner[state.crackedBySeat] = true;
+
+  let calledSuitLedBefore = false;
   for (let ti = 0; ti <= state.completedTricks.length; ti++) {
     const t = ti < state.completedTricks.length ? state.completedTricks[ti] : state.currentTrick;
     const lead = t.leadEffectiveSuit;
+    let calledCardSeenInTrick = false;
+    const isFirstCalledSuitTrick =
+      state.calledCard !== null && !calledSuitLedBefore && lead === state.calledCard.suit;
+
     for (const pl of t.plays) {
       knownIds.add(pl.card.id);
       if (lead && pl.card.effectiveSuit !== lead) {
         voidSuits[pl.seat].add(lead);
+      }
+      if (isFirstCalledSuitTrick && !calledCardSeenInTrick) {
+        if (pl.card.id === state.calledCard!.cardId) {
+          calledCardSeenInTrick = true;
+        } else if (pl.seat !== state.pickerSeat) {
+          confirmedNotPartner[pl.seat] = true;
+        }
+      }
+    }
+    if (
+      ti < state.completedTricks.length &&
+      state.calledCard !== null &&
+      !calledSuitLedBefore &&
+      (lead === state.calledCard.suit || calledCardSeenInTrick)
+    ) {
+      calledSuitLedBefore = true;
+    }
+  }
+
+  if (state.calledCard !== null) {
+    for (let s = 0; s < count; s++) {
+      if (voidSuits[s].has(state.calledCard.suit)) {
+        confirmedNotPartner[s] = true;
       }
     }
   }
@@ -225,26 +257,88 @@ export function sampleDeterminizedHands(
   const pool = MASTER_DECK.filter((c) => !knownIds.has(c.id));
   const targetCounts = state.hands.map((h) => h.length);
   const needBuried = viewerKnowsBuried ? 0 : state.buried.length;
+  const partnerCardId =
+    !state.goingAlone &&
+    !state.isLeaster &&
+    !state.partnerRevealed &&
+    state.rules.playerCount === 5
+      ? (state.calledPartnerCardId ?? state.calledCard?.cardId ?? null)
+      : null;
 
-  // Attempt up to 6 shuffles to respect observed opponent voids strictly
+  // Attempt up to 6 shuffles respecting observed voids + forced called-card/hold-card constraints
   let bestHands: Card[][] = state.hands.map((h) => [...h]);
   let bestBuried: Card[] = [...state.buried];
   let bestViolations = Infinity;
 
   for (let attempt = 0; attempt < 6; attempt++) {
-    const shuffled = [...pool];
-    shuffleInPlace(shuffled, rng);
+    const fixedAssignments: Card[][] = Array.from({ length: count }, () => []);
+    const assignedIds = new Set<CardId>();
+
+    // 1. Place unrevealed called/partner card strictly in an eligible non-Picker, non-cleared, non-buried seat
+    if (partnerCardId && !knownIds.has(partnerCardId) && viewerSeat !== state.partnerSeat) {
+      const partnerCard = pool.find((c) => c.id === partnerCardId);
+      const eligibleSeats: number[] = [];
+      for (let s = 0; s < count; s++) {
+        if (
+          s !== viewerSeat &&
+          s !== state.pickerSeat &&
+          !confirmedNotPartner[s] &&
+          targetCounts[s] > 0 &&
+          !(state.calledCard && voidSuits[s].has(state.calledCard.suit))
+        ) {
+          eligibleSeats.push(s);
+        }
+      }
+      if (partnerCard && eligibleSeats.length > 0) {
+        const chosenSeat = eligibleSeats[Math.floor(rng() * eligibleSeats.length)];
+        fixedAssignments[chosenSeat].push(partnerCard);
+        assignedIds.add(partnerCard.id);
+      }
+    }
+
+    // 2. Preserve Picker's hold-card rule in Called Ace mode when called suit hasn't been led yet
+    if (
+      state.calledCard &&
+      !state.calledCard.isUnknown &&
+      !state.calledSuitLed &&
+      state.pickerSeat !== null &&
+      state.pickerSeat !== viewerSeat &&
+      targetCounts[state.pickerSeat] - fixedAssignments[state.pickerSeat].length > 0
+    ) {
+      const pickerAlreadyPlayedCalledSuit =
+        state.currentTrick.leadEffectiveSuit === state.calledCard.suit &&
+        state.currentTrick.plays.some((p) => p.seat === state.pickerSeat);
+      if (!pickerAlreadyPlayedCalledSuit) {
+        const holdCandidates = pool.filter(
+          (c) =>
+            !assignedIds.has(c.id) &&
+            c.id !== partnerCardId &&
+            c.effectiveSuit === state.calledCard!.suit,
+        );
+        if (holdCandidates.length > 0) {
+          const holdCard = holdCandidates[Math.floor(rng() * holdCandidates.length)];
+          fixedAssignments[state.pickerSeat].push(holdCard);
+          assignedIds.add(holdCard.id);
+        }
+      }
+    }
+
+    const remainingPool =
+      assignedIds.size > 0 ? pool.filter((c) => !assignedIds.has(c.id)) : [...pool];
+    shuffleInPlace(remainingPool, rng);
+
     let cursor = 0;
     const buried = viewerKnowsBuried
       ? [...state.buried]
-      : shuffled.slice(cursor, (cursor += needBuried));
+      : remainingPool.slice(cursor, (cursor += needBuried));
 
     const hands: Card[][] = Array.from({ length: count }, (_, s) => {
       if (s === viewerSeat) return [...viewerHand];
-      return shuffled.slice(cursor, (cursor += targetCounts[s]));
+      const need = targetCounts[s] - fixedAssignments[s].length;
+      const drawn = remainingPool.slice(cursor, (cursor += need));
+      return fixedAssignments[s].length > 0 ? [...fixedAssignments[s], ...drawn] : drawn;
     });
 
-    // If partner card is known and unrevealed, keep partner consistent with where card landed
     let violations = 0;
     for (let s = 0; s < count; s++) {
       if (s === viewerSeat || voidSuits[s].size === 0) continue;
@@ -263,19 +357,10 @@ export function sampleDeterminizedHands(
 
   // Recompute secret partnerSeat consistently with the sampled deal
   let partnerSeat = state.partnerSeat;
-  if (
-    !state.goingAlone &&
-    !state.isLeaster &&
-    !state.partnerRevealed &&
-    viewerSeat !== state.partnerSeat &&
-    state.rules.playerCount === 5
-  ) {
-    const partnerCardId = state.calledPartnerCardId ?? state.calledCard?.cardId ?? null;
-    if (partnerCardId) {
-      const found = bestHands.findIndex((h) => h.some((c) => c.id === partnerCardId));
-      if (found >= 0 && found !== state.pickerSeat) {
-        partnerSeat = found;
-      }
+  if (partnerCardId && viewerSeat !== state.partnerSeat) {
+    const found = bestHands.findIndex((h) => h.some((c) => c.id === partnerCardId));
+    if (found >= 0 && found !== state.pickerSeat) {
+      partnerSeat = found;
     }
   }
 
@@ -416,39 +501,63 @@ export function enrichHandReviewWithMonteCarlo(
 
     let classification: MoveClassification = entry.classification;
     let accuracyScore = entry.accuracyScore;
+    let bestActionLabel = entry.bestActionLabel;
+    let coachComment = entry.coachComment;
+    let playContext = entry.playContext;
     let upgraded = false;
-    let mcNote = '';
 
     const playedShort = formatCardShort(snap.playedCardId);
     const bestShort = formatCardShort(snap.bestCardId);
 
-    if (entry.classification !== 'best' && mc.evDiff >= 0.0) {
-      // MC rollouts confirm player's line matched or beat Coach's heuristic!
-      if (entry.classification === 'good') {
-        classification = 'best';
-        accuracyScore = 100;
-        upgraded = true;
-        mcNote = ` MC (${mc.rollouts} deals): ${playedShort} matched or beat ${bestShort} (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
-      } else if (entry.classification === 'mistake' && mc.evDiff >= 0.15) {
-        classification = 'good';
-        accuracyScore = 86;
-        upgraded = true;
-        mcNote = ` MC (${mc.rollouts} deals): ${playedShort} actually scored well here (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
-      } else if (entry.classification === 'blunder' && mc.evDiff >= 0.25) {
-        classification = 'mistake';
-        accuracyScore = 52;
-        upgraded = true;
-        mcNote = ` MC (${mc.rollouts} deals): less costly than heuristic expected (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
+    if (
+      entry.classification !== 'best' &&
+      mc.evDiff >= 0.45 &&
+      mc.playedWinPct >= mc.bestWinPct + 8
+    ) {
+      classification = 'best';
+      accuracyScore = 100;
+      bestActionLabel = entry.playerActionLabel;
+      upgraded = true;
+      if (playContext) {
+        playContext = { ...playContext, bestCardId: snap.playedCardId };
       }
+      coachComment = `Strong play! MC (${mc.rollouts} deals) confirms ${playedShort} outperformed ${bestShort} here (${mc.playedWinPct}% vs ${mc.bestWinPct}% win, +${mc.evDiff.toFixed(2)} pts/hand).`;
+    } else if (entry.classification === 'good' && mc.evDiff >= 0.0) {
+      classification = 'best';
+      accuracyScore = 100;
+      bestActionLabel = entry.playerActionLabel;
+      upgraded = true;
+      if (playContext) {
+        const prevEquiv = playContext.equivalentBestCardIds ?? [];
+        const equivalentBestCardIds = prevEquiv.includes(snap.playedCardId)
+          ? prevEquiv
+          : [...prevEquiv, snap.playedCardId];
+        playContext = { ...playContext, equivalentBestCardIds };
+      }
+      const rewritten = coachComment.replace(/^Playable choice—/, 'Strong play—');
+      coachComment = `${rewritten} MC (${mc.rollouts} deals): ${playedShort} matched or beat ${bestShort} (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
+    } else if (entry.classification === 'mistake' && mc.evDiff >= 0.15) {
+      classification = 'good';
+      accuracyScore = 86;
+      upgraded = true;
+      const rewritten = coachComment.replace(/^Suboptimal play—/, 'Close spot—');
+      coachComment = `${rewritten} MC (${mc.rollouts} deals): ${playedShort} actually scored well here (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
+    } else if (entry.classification === 'blunder' && mc.evDiff >= 0.25) {
+      classification = 'mistake';
+      accuracyScore = 52;
+      upgraded = true;
+      coachComment = `${coachComment} MC (${mc.rollouts} deals): less costly than heuristic expected (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
     } else if (entry.classification !== 'best' && mc.evDiff <= -0.25) {
-      mcNote = ` MC (${mc.rollouts} deals): ${bestShort} won ${mc.bestWinPct}% vs ${mc.playedWinPct}% (${Math.abs(mc.evDiff).toFixed(2)} pts/hand edge).`;
+      coachComment = `${coachComment} MC (${mc.rollouts} deals): ${bestShort} won ${mc.bestWinPct}% vs ${mc.playedWinPct}% (${Math.abs(mc.evDiff).toFixed(2)} pts/hand edge).`;
     }
 
     return {
       ...entry,
       classification,
       accuracyScore,
-      coachComment: mcNote ? `${entry.coachComment}${mcNote}` : entry.coachComment,
+      bestActionLabel,
+      coachComment,
+      ...(playContext ? { playContext } : {}),
       mcStats: {
         ...mc,
         ...(upgraded ? { upgraded: true } : {}),

@@ -766,6 +766,7 @@ function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker
   }
 
   let knownOutTrumps = 0;
+  let calledSuitLedBeforeTrick = false;
   const trickCount = state.completedTricks.length;
 
   for (let ti = 0; ti <= trickCount; ti++) {
@@ -773,6 +774,11 @@ function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker
     const leadSuit = trick.leadEffectiveSuit;
     let pickerWinningSoFar = false;
     let bestSoFar = trick.plays[0];
+    let calledCardSeenInTrick = false;
+    const isFirstCalledSuitTrick =
+      state.calledCard !== null &&
+      !calledSuitLedBeforeTrick &&
+      leadSuit === state.calledCard.suit;
 
     for (let pi = 0; pi < trick.plays.length; pi++) {
       const play = trick.plays[pi];
@@ -781,6 +787,16 @@ function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker
 
       if (leadSuit && play.card.effectiveSuit !== leadSuit) {
         voidSuits[play.seat].add(leadSuit);
+      }
+
+      if (isFirstCalledSuitTrick && !calledCardSeenInTrick) {
+        if (play.card.id === state.calledCard!.cardId) {
+          calledCardSeenInTrick = true;
+        } else if (play.seat !== state.pickerSeat) {
+          // Rules forbid the Partner from leading, following with, or sloughing a non-called card
+          // on the first lead of the called suit before the called card appears.
+          confirmedNotPartner[play.seat] = true;
+        }
       }
 
       if (pi === 0) {
@@ -805,6 +821,15 @@ function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker
         bestSoFar = play;
         pickerWinningSoFar = play.seat === state.pickerSeat;
       }
+    }
+
+    if (
+      ti < trickCount &&
+      state.calledCard !== null &&
+      !calledSuitLedBeforeTrick &&
+      (leadSuit === state.calledCard.suit || calledCardSeenInTrick)
+    ) {
+      calledSuitLedBeforeTrick = true;
     }
   }
 
@@ -966,6 +991,97 @@ function wasSuitPlayedInPriorTricks(state: GameState, suit: EffectiveSuit): bool
   return false;
 }
 
+export interface FirstCalledSuitTrickInfo {
+  calledCardId: CardId;
+  calledSuit: FailSuit;
+  calledRank: 'A' | '10';
+  calledPoints: number;
+  calledCardPlayed: boolean;
+  seatHoldsCalledCard: boolean;
+  remainingSeatsBehind: number;
+  calledCardPendingBehind: boolean;
+  trumpAlreadyPlayed: boolean;
+  isDefender: boolean;
+  pickerSideCannotTrumpBehind: boolean;
+  pickerSideWillWinIfUntrumped: boolean;
+  guaranteedTrickPoints: number;
+  pickerPartnerGuaranteedBehind: boolean;
+}
+
+/**
+ * Analyzes forced called-card certainty on the FIRST lead of the called suit
+ * (Called Ace, Call-10, or Unknown/Card Under) strictly from public state + `seat`'s own hand.
+ * Never reads hidden opponent hands or another seat's `partnerSeat`.
+ */
+export function analyzeFirstCalledSuitTrick(
+  state: GameState,
+  seat: number,
+): FirstCalledSuitTrickInfo | null {
+  if (
+    state.goingAlone ||
+    state.isLeaster ||
+    state.calledCard === null ||
+    state.calledSuitLed ||
+    state.currentTrick.plays.length === 0 ||
+    state.currentTrick.leadEffectiveSuit !== state.calledCard.suit
+  ) {
+    return null;
+  }
+
+  const called = state.calledCard;
+  const trick = state.currentTrick;
+  const calledPoints = called.rank === 'A' ? 11 : 10;
+  const calledCardPlayed = trick.plays.some((p) => p.card.id === called.cardId);
+  const hand = state.hands[seat] ?? [];
+  const seatHoldsCalledCard = hand.some((c) => c.id === called.cardId);
+  const remainingSeatsBehind = state.rules.playerCount - 1 - trick.plays.length;
+  const calledCardPendingBehind =
+    !calledCardPlayed && !seatHoldsCalledCard && remainingSeatsBehind > 0;
+  const trumpAlreadyPlayed = trick.plays.some((p) => !p.isCardUnder && p.card.isTrump);
+  const isDefender =
+    seat !== state.pickerSeat &&
+    !seatHoldsCalledCard &&
+    (!state.partnerRevealed || seat !== state.partnerSeat);
+  // On the first lead of the called suit:
+  // - Partner already played or MUST play the fail called card (cannot trump).
+  // - Picker already played, MUST follow the fail called suit, or MUST play face-down Card Under.
+  const pickerSideCannotTrumpBehind = isDefender;
+  const pickerSideWillWinIfUntrumped = !trumpAlreadyPlayed;
+  const guaranteedTrickPoints = trick.points + (calledCardPendingBehind ? calledPoints : 0);
+  const pickerPartnerGuaranteedBehind =
+    seat === state.pickerSeat &&
+    !trumpAlreadyPlayed &&
+    calledCardPendingBehind &&
+    remainingSeatsBehind === 1;
+
+  return {
+    calledCardId: called.cardId,
+    calledSuit: called.suit,
+    calledRank: called.rank,
+    calledPoints,
+    calledCardPlayed,
+    seatHoldsCalledCard,
+    remainingSeatsBehind,
+    calledCardPendingBehind,
+    trumpAlreadyPlayed,
+    isDefender,
+    pickerSideCannotTrumpBehind,
+    pickerSideWillWinIfUntrumped,
+    guaranteedTrickPoints,
+    pickerPartnerGuaranteedBehind,
+  };
+}
+
+function pickGuaranteedTrumpWinner(winningTrumps: readonly Card[]): Card {
+  const diamondPointers = winningTrumps
+    .filter((c) => c.suit === 'diamonds' && c.points >= 4)
+    .sort((a, b) => b.points - a.points || a.trumpOrder - b.trumpOrder);
+  if (diamondPointers.length > 0) {
+    return diamondPointers[0];
+  }
+  return sortWinningCards(winningTrumps)[0];
+}
+
 export type SchmearBlockReason =
   | 'solo-picker-behind'
   | 'picker-behind'
@@ -1014,6 +1130,27 @@ function assessAllyTrickSafetyWithTracker(
   const leadSuit = trick.leadEffectiveSuit!;
   const currentBest = getTrickWinningPlay(trick)!;
   const viewerHand = state.hands[seat] ?? [];
+
+  // On the first lead of the called suit, neither Picker nor Partner can trump behind a Defender.
+  const calledInfo = analyzeFirstCalledSuitTrick(state, seat);
+  if (
+    calledInfo?.pickerSideCannotTrumpBehind &&
+    currentBest.card.isTrump &&
+    currentBest.seat !== state.pickerSeat
+  ) {
+    return {
+      safeWin: true,
+      canSchmearFail: true,
+      canSchmearDiamond: true,
+      blockReason: null,
+      threatsBehind: [],
+      pickerBehind: false,
+      soloPickerBehind: false,
+      anyThreatKnownVoid: false,
+      unseenInLeadSuit: 0,
+      suitPlayedEarlier: false,
+    };
+  }
 
   const higherTrumpsOut = currentBest.card.isTrump
     ? countHigherTrumpsOut(currentBest.card, tracker.knownOutIds, viewerHand)
@@ -1265,6 +1402,30 @@ export function choosePlayCard(
     return chooseLeadCard(state, seat, legal, personality, isPickerSide, tracker);
   }
 
+  // First lead of called suit: forced called-card certainty for Defenders and Picker
+  const calledInfo = analyzeFirstCalledSuitTrick(state, seat);
+  if (calledInfo && calledInfo.pickerSideCannotTrumpBehind && !calledInfo.trumpAlreadyPlayed) {
+    const winningTrumps = legal.filter((c) => c.isTrump);
+    if (winningTrumps.length > 0) {
+      return pickGuaranteedTrumpWinner(winningTrumps).id;
+    }
+    return pickCheapestDuck(legal, state.hands[seat]);
+  }
+  if (calledInfo && seat === state.pickerSeat) {
+    if (calledInfo.trumpAlreadyPlayed) {
+      return pickCheapestDuck(legal, state.hands[seat]);
+    }
+    if (calledInfo.calledCardPendingBehind) {
+      if (calledInfo.pickerPartnerGuaranteedBehind || tracker.enemyTrumpsRemaining === 0) {
+        const highestPts = legal.toSorted(
+          (a, b) => b.points - a.points || b.failOrder - a.failOrder,
+        );
+        return highestPts[0].id;
+      }
+      return pickCheapestDuck(legal, state.hands[seat]);
+    }
+  }
+
   const leadSuit = trick.leadEffectiveSuit!;
   const currentBest = getTrickWinningPlay(trick)!;
   const relation = getTeamRelation(
@@ -1403,6 +1564,14 @@ export function choosePlayCard(
         if (knownPickerPts < 61 && knownPickerPts + trick.points + topWin.points >= 61) {
           return topWin.id;
         }
+      }
+      if (
+        !currentBest.card.isTrump &&
+        (isLastToAct || tracker.enemyTrumpsRemaining === 0) &&
+        cheapestWin.isTrump &&
+        personality.difficulty === 'hard'
+      ) {
+        return pickGuaranteedTrumpWinner(sortedWinners).id;
       }
       if (
         !isLastToAct &&

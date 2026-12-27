@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  analyzeFirstCalledSuitTrick,
   assessAllyTrickSafety,
   chooseBury,
   chooseCallOption,
@@ -24,7 +25,7 @@ import {
   getCallableOptions,
   startNewHand,
 } from '../rules';
-import { CardId } from '../types';
+import { CardId, GameState } from '../types';
 
 test('Aggressive personality picks marginal hands and goes alone more often than Mauerer personality', () => {
   const players = createDefaultPlayers(5, 'hard');
@@ -756,4 +757,191 @@ test('Simulation-calibrated chooseBury and chooseLeadCard (5P safe points vs 3P 
   )!;
   t1PickerState = applyCallDecision(t1PickerState, 0, callClubs);
   assert.equal(choosePlayCard(t1PickerState, 0, balanced5, () => 0.5), '7-diamonds');
+});
+
+test('Screenshot regression: Called A♥ Trick 1 — void Defender guarantees win with A♦', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Greta', 'Klara', 'Otto'][idx],
+  }));
+  // Clockwise order from dealer 2 (Klara at 3 leads): 3=Klara (7♥) -> 4=Otto (K♥) -> 0=You (void ♥) -> 1=Danny (Picker) -> 2=Greta (Partner w/ A♥)
+  const hands: CardId[][] = [
+    ['A-diamonds', '9-diamonds', 'K-clubs', '9-clubs', '7-clubs', '7-spades'], // You (0, void ♥)
+    ['Q-clubs', 'J-hearts', '10-diamonds', '8-diamonds', '9-spades', '8-hearts'], // Danny (1, Picker, 8♥ hold)
+    ['A-hearts', '9-hearts', 'Q-diamonds', 'J-diamonds', '10-spades', 'A-spades'], // Greta (2, Partner)
+    ['7-hearts', 'Q-spades', 'K-spades', '8-spades', '8-clubs', '7-diamonds'], // Klara (3, Lead)
+    ['K-hearts', 'Q-hearts', 'J-clubs', 'J-spades', '10-clubs', 'K-diamonds'], // Otto (4, follows K♥)
+  ];
+  const blind: CardId[] = ['A-clubs', '10-hearts'];
+
+  const { state: initial } = setup5pCustomHand(
+    hands,
+    blind,
+    2, // Klara (3) leads Trick 1
+    1, // Danny (1) picks
+    ['A-clubs', '10-hearts'],
+    (opts) => opts.find((o) => o.type === 'call' && o.cardId === 'A-hearts')!,
+  );
+  // Rename seats to match screenshot
+  const namedState = { ...initial, players };
+  let state = applyPlayCard(namedState, 3, '7-hearts');
+  state = applyPlayCard(state, 4, 'K-hearts');
+  assert.equal(state.turnSeat, 0);
+
+  const calledInfo = analyzeFirstCalledSuitTrick(state, 0);
+  assert.ok(calledInfo);
+  assert.equal(calledInfo.pickerSideCannotTrumpBehind, true);
+  assert.equal(calledInfo.calledCardPendingBehind, true);
+  assert.equal(calledInfo.trumpAlreadyPlayed, false);
+  assert.equal(calledInfo.guaranteedTrickPoints, 15); // K♥(4) + A♥(11)
+
+  // AI chooses A♦ (banks vulnerable 11-pt diamond into guaranteed trick!)
+  assert.equal(choosePlayCard(state, 0, players[0].personality, () => 0.5), 'A-diamonds');
+
+  // Advisor recommends A♦ with explicit forced called-card explanation
+  const advice = getStrategicAdvice(state, 0);
+  assert.ok(advice && advice.recommendedAction?.type === 'play');
+  assert.equal(advice.recommendedAction.cardId, 'A-diamonds');
+  assert.equal(advice.tacticTag, 'Trump Called Ace');
+  assert.ok(advice.detail.includes('A♥'), advice.detail);
+  assert.ok(advice.detail.includes('neither the Picker nor Partner can trump'), advice.detail);
+
+  // Coach Review grades A♦ best, 9♦ good, 7♣ mistake
+  const revAceD = evaluateHumanDecision(state, { type: 'play-card', seat: 0, cardId: 'A-diamonds' });
+  const rev9D = evaluateHumanDecision(state, { type: 'play-card', seat: 0, cardId: '9-diamonds' });
+  const rev7C = evaluateHumanDecision(state, { type: 'play-card', seat: 0, cardId: '7-clubs' });
+  assert.equal(revAceD?.classification, 'best');
+  assert.equal(revAceD?.accuracyScore, 100);
+  assert.equal(rev9D?.classification, 'good');
+  assert.equal(rev7C?.classification, 'mistake');
+  assert.ok(rev7C?.coachComment.includes('A♥'), rev7C?.coachComment);
+
+  // Variant hand holding Q♣ alongside A♦: burning Q♣ is graded mistake (overkill)
+  const variantState = {
+    ...state,
+    hands: state.hands.map((h, i) =>
+      i === 0 ? [getCard('Q-clubs'), ...h.filter((c) => c.id !== '7-spades')] : h,
+    ),
+  };
+  const revQC = evaluateHumanDecision(variantState, { type: 'play-card', seat: 0, cardId: 'Q-clubs' });
+  assert.equal(revQC?.classification, 'mistake');
+  assert.ok(revQC?.coachComment.includes('Overkill'), revQC?.coachComment);
+});
+
+test('First lead of called suit: Defender following ducks 10♥, schmears on ally trump; Picker 4th-seat schmears', () => {
+  // 1. Defender following ♥ holding 10♥, 7♥ with A♥ pending behind -> must duck 7♥; 10♥ is blunder
+  // Clockwise from dealer 2: 3=Klara (9♥) -> 4=Otto (K♥) -> 0=You -> 1=Danny (Picker) -> 2=Greta (Partner w/ A♥)
+  const followHands: CardId[][] = [
+    ['10-hearts', '7-hearts', 'K-clubs', '9-clubs', '7-clubs', '7-spades'], // You (0, follows ♥)
+    ['Q-clubs', 'J-hearts', '10-diamonds', '8-diamonds', '9-spades', '8-hearts'], // Danny (1, Picker)
+    ['A-hearts', '9-diamonds', 'Q-diamonds', 'J-diamonds', '10-spades', 'A-spades'], // Greta (2, Partner)
+    ['9-hearts', 'Q-spades', 'K-spades', '8-spades', '8-clubs', '7-diamonds'], // Klara (3, Lead)
+    ['K-hearts', 'Q-hearts', 'J-clubs', 'J-spades', '10-clubs', 'K-diamonds'], // Otto (4)
+  ];
+  const { players, state: followInit } = setup5pCustomHand(
+    followHands,
+    ['A-clubs', 'A-diamonds'],
+    2,
+    1,
+    ['A-clubs', 'A-diamonds'],
+    (opts) => opts.find((o) => o.type === 'call' && o.cardId === 'A-hearts')!,
+  );
+  let fState = applyPlayCard(followInit, 3, '9-hearts');
+  fState = applyPlayCard(fState, 4, 'K-hearts');
+  assert.equal(fState.turnSeat, 0);
+
+  assert.equal(choosePlayCard(fState, 0, players[0].personality, () => 0.5), '7-hearts');
+  const fAdvice = getStrategicAdvice(fState, 0);
+  assert.equal(fAdvice?.tacticTag, 'Duck Called Ace');
+  assert.equal(
+    evaluateHumanDecision(fState, { type: 'play-card', seat: 0, cardId: '10-hearts' })?.classification,
+    'blunder',
+  );
+
+  // 2. When another Defender (seat 4) already trumped the first called-suit lead -> Defender schmears 10♥!
+  let trumpedState = applyPlayCard(followInit, 3, '9-hearts');
+  // Give seat 4 a void in hearts with K-diamonds to trump
+  trumpedState = {
+    ...trumpedState,
+    hands: trumpedState.hands.map((h, i) =>
+      i === 4 ? h.filter((c) => c.id !== 'K-hearts').concat(getCard('9-clubs')) : h,
+    ),
+  };
+  trumpedState = applyPlayCard(trumpedState, 4, 'K-diamonds');
+  assert.equal(trumpedState.turnSeat, 0);
+  const safety = assessAllyTrickSafety(trumpedState, 0, players[0].personality);
+  assert.ok(safety);
+  assert.equal(safety.safeWin, true);
+  assert.equal(safety.canSchmearFail, true);
+  assert.equal(choosePlayCard(trumpedState, 0, players[0].personality, () => 0.5), '10-hearts');
+
+  // 3. Call-10: void Defender trumping with A♦ is guaranteed win
+  const call10Hands: CardId[][] = [
+    ['A-diamonds', '9-diamonds', 'K-clubs', '9-clubs', '7-clubs', '7-spades'], // seat 0 (void ♥)
+    ['Q-clubs', 'A-clubs', 'A-spades', 'A-hearts', 'K-hearts', '8-hearts'], // seat 1 (Picker, holds all 3 Aces)
+    ['10-hearts', 'J-hearts', 'Q-diamonds', 'J-diamonds', '10-spades', '10-diamonds'], // seat 2 (Partner w/ 10♥)
+    ['7-hearts', 'Q-spades', 'K-spades', '8-spades', '8-clubs', '7-diamonds'], // seat 3 (Lead)
+    ['9-hearts', 'Q-hearts', 'J-clubs', 'J-spades', '10-clubs', 'K-diamonds'], // seat 4
+  ];
+  const { state: c10Init } = setup5pCustomHand(
+    call10Hands,
+    ['8-diamonds', '9-spades'],
+    2,
+    1,
+    ['8-diamonds', '9-spades'],
+    (opts) => opts.find((o) => o.type === 'call' && o.cardId === '10-hearts')!,
+  );
+  let c10State = applyPlayCard(c10Init, 3, '7-hearts');
+  c10State = applyPlayCard(c10State, 4, '9-hearts');
+  assert.equal(c10State.turnSeat, 0);
+  assert.equal(choosePlayCard(c10State, 0, players[0].personality, () => 0.5), 'A-diamonds');
+  const c10Advice = getStrategicAdvice(c10State, 0);
+  assert.equal(c10Advice?.tacticTag, 'Trump Called 10');
+
+  // 4. Picker holding 10♥, 7♥ on first lead of called suit:
+  // - 4th seat (only Partner behind) -> schmears 10♥
+  // - 2nd seat (Defenders still act behind) -> ducks 7♥
+  const pPartnerLastHands: CardId[][] = [
+    ['10-hearts', '7-hearts', 'Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds'], // seat 0 (Picker)
+    ['A-hearts', 'Q-diamonds', 'J-hearts', 'J-diamonds', '10-spades', '10-diamonds'], // seat 1 (Partner)
+    ['8-hearts', 'K-clubs', '9-clubs', '7-clubs', 'K-spades', '9-spades'], // seat 2 (Lead)
+    ['9-hearts', 'J-spades', 'Q-hearts', 'K-hearts', '8-clubs', '7-diamonds'], // seat 3
+    ['9-diamonds', '8-diamonds', 'K-diamonds', '8-spades', '7-spades', 'A-spades'], // seat 4
+  ];
+  const { state: pLastInit } = setup5pCustomHand(
+    pPartnerLastHands,
+    ['A-clubs', '10-clubs'],
+    1,
+    0,
+    ['A-clubs', '10-clubs'],
+    (opts) => opts.find((o) => o.type === 'call' && o.cardId === 'A-hearts')!,
+  );
+  // Give seat 4 a heart so no Defender trumps before Picker acts:
+  let pLastState: GameState = {
+    ...pLastInit,
+    hands: pLastInit.hands.map((h, i) => {
+      if (i === 4) return (['K-hearts', '9-diamonds', '8-diamonds', 'K-diamonds', '8-spades', '7-spades'] as CardId[]).map(getCard);
+      if (i === 3) return (['9-hearts', 'J-spades', 'Q-hearts', 'A-spades', '8-clubs', '7-diamonds'] as CardId[]).map(getCard);
+      return h;
+    }),
+  };
+  pLastState = applyPlayCard(pLastState, 2, '8-hearts');
+  pLastState = applyPlayCard(pLastState, 3, '9-hearts');
+  pLastState = applyPlayCard(pLastState, 4, 'K-hearts');
+  // Now seat 0 (Picker) is 4th to act with ONLY Partner (seat 1) holding A♥ behind!
+  assert.equal(choosePlayCard(pLastState, 0, players[0].personality, () => 0.5), '10-hearts');
+
+  // Seat 0 acting 2nd (with Defenders 3 & 4 still behind) -> ducks 7♥!
+  let pEarly: GameState = {
+    ...pLastInit,
+    hands: pLastInit.hands.map((h, i) => {
+      if (i === 4) return (['K-hearts', '9-diamonds', '8-diamonds', 'K-diamonds', '8-spades', '7-spades'] as CardId[]).map(getCard);
+      if (i === 3) return (['9-hearts', 'J-spades', 'Q-hearts', 'A-spades', '8-clubs', '7-diamonds'] as CardId[]).map(getCard);
+      return h;
+    }),
+    turnSeat: 4,
+    currentTrick: { number: 1, leadSeat: 4, leadEffectiveSuit: null, plays: [], winnerSeat: null, points: 0 },
+  };
+  pEarly = applyPlayCard(pEarly, 4, 'K-hearts');
+  assert.equal(choosePlayCard(pEarly, 0, players[0].personality, () => 0.5), '7-hearts');
 });

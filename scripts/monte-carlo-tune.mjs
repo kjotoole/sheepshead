@@ -16,6 +16,7 @@ const {
   startNewHand,
 } = require('../.test-dist/engine/rules.js');
 const {
+  analyzeFirstCalledSuitTrick,
   chooseBury,
   chooseCallOption,
   choosePlayCard,
@@ -397,11 +398,65 @@ function runPairedAB({ label, numHands, rules, testHooks, testSeatMode = 'single
   return { label, mean, se, z, diffs, winsTest, winsBase };
 }
 
+function makeCalledSuitCheapestTrump(baseFn) {
+  return (state, seat, personality, rng) => {
+    const info = analyzeFirstCalledSuitTrick(state, seat);
+    if (info && info.pickerSideCannotTrumpBehind && !info.trumpAlreadyPlayed) {
+      const legal = getLegalPlays(state, seat);
+      const trumps = legal
+        .filter((c) => c.isTrump)
+        .sort((a, b) => a.trumpOrder - b.trumpOrder);
+      if (trumps.length > 0) return trumps[0].id;
+    }
+    return baseFn(state, seat, personality, rng);
+  };
+}
+
+function makeGeneralLastSeatDiamondBank(baseFn) {
+  return (state, seat, personality, rng) => {
+    const trick = state.currentTrick;
+    if (
+      !state.isLeaster &&
+      trick.plays.length === state.rules.playerCount - 1 &&
+      trick.leadEffectiveSuit &&
+      trick.leadEffectiveSuit !== 'trump'
+    ) {
+      const best = getTrickWinningPlay(trick);
+      if (best && !best.card.isTrump) {
+        const chosenId = baseFn(state, seat, personality, rng);
+        const legal = getLegalPlays(state, seat);
+        const chosen = legal.find((c) => c.id === chosenId);
+        if (chosen && chosen.isTrump) {
+          const diamondPointers = legal
+            .filter((c) => c.isTrump && c.suit === 'diamonds' && c.points >= 4)
+            .sort((a, b) => b.points - a.points || a.trumpOrder - b.trumpOrder);
+          if (diamondPointers.length > 0) return diamondPointers[0].id;
+        }
+        return chosenId;
+      }
+    }
+    return baseFn(state, seat, personality, rng);
+  };
+}
+
 function runABSuite() {
   console.log('\n=== Paired-Deal Monte Carlo A/B AI Optimization (20,000 hands each) ===\n');
   const rules5 = { ...DEFAULT_HOUSE_RULES, playerCount: 5, allowCracking: true };
   const rules3 = { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: true };
   const rules5Leaster = { ...DEFAULT_HOUSE_RULES, playerCount: 5, allPassRule: 'leasters', allowCracking: true };
+
+  runPairedAB({
+    label: '5P Called-suit cheapest vs A♦/10♦/K♦',
+    numHands: 20000,
+    rules: rules5,
+    testHooks: { choosePlayCard: makeCalledSuitCheapestTrump(choosePlayCard) },
+  });
+  runPairedAB({
+    label: '5P General last-seat diamond bank',
+    numHands: 20000,
+    rules: rules5,
+    testHooks: { choosePlayCard: makeGeneralLastSeatDiamondBank(choosePlayCard) },
+  });
 
   runPairedAB({
     label: '5P Partner step-up Q♣/Q♠ on T1 low lead',

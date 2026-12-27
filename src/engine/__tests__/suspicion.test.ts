@@ -511,12 +511,13 @@ test('Elimination upgrades to high when both defenders are cleared, and warns as
         number: 1,
         leadSeat: 3,
         leadEffectiveSuit: 'spades',
+        // Synthetic Trick-2 fixture: omit Klara's play on Trick 1 so she stays un-cleared
+        // (rules forbid playing a non-called spade before A♠ appears) and exercises Check A0.
         plays: [
           { seat: 3, card: getCard('8-spades') },
           { seat: 4, card: getCard('8-diamonds') },
           { seat: 0, card: getCard('K-spades') },
           { seat: 1, card: getCard('7-spades') },
-          { seat: 2, card: getCard('9-spades') },
         ],
         winnerSeat: 4,
         points: 4,
@@ -740,4 +741,52 @@ test('Direct high schmear stays primaryTell when elimination also applies to the
   );
   assert.equal(t1.afterBySeat[2].level, 'high');
   assert.equal(t1.afterBySeat[2].primaryTell?.kind, 'schmear-big-offsuit-to-picker');
+});
+
+test('Clears Defender who follows the called suit with a non-called card before called card appears', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Klara', 'Otto', 'Greta'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['A-diamonds', '9-diamonds', 'K-clubs', '9-clubs', '7-clubs', '7-spades'], // You (0, void ♥)
+    ['Q-clubs', 'J-hearts', '10-diamonds', '8-diamonds', '9-spades', '8-hearts'], // Danny (1, Picker)
+    ['7-hearts', 'Q-spades', 'K-spades', '8-spades', '8-clubs', '7-diamonds'], // Klara (2, Lead)
+    ['K-hearts', 'Q-hearts', 'J-clubs', 'J-spades', '10-clubs', 'K-diamonds'], // Otto (3, follows K♥)
+    ['A-hearts', '9-hearts', 'Q-diamonds', 'J-diamonds', '10-spades', 'A-spades'], // Greta (4, Partner)
+  ];
+  const blind: CardId[] = ['A-clubs', '10-hearts'];
+
+  let state = startNewHand({
+    players,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 1, // Klara (2) leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 2, false);
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, false);
+  state = applyPickDecision(state, 0, false);
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['A-clubs', '10-hearts']);
+  const callHearts = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts',
+  )!;
+  state = applyCallDecision(state, 1, callHearts);
+
+  state = applyPlayCard(state, 2, '7-hearts');
+  state = applyPlayCard(state, 3, 'K-hearts');
+
+  const beforeMap = getSuspicionBeforePlay(state, 0);
+  assert.ok(beforeMap);
+  assert.equal(beforeMap[2].isCleared, true);
+  assert.equal(beforeMap[2].primaryTell?.kind, 'led-called-suit-non-card');
+  assert.equal(beforeMap[3].isCleared, true);
+  assert.equal(beforeMap[3].primaryTell?.kind, 'followed-called-suit-non-card');
+  assert.equal(beforeMap[3].level, 'cleared');
+  assert.ok(beforeMap[3].primaryTell?.shortLabel.includes('K♥'));
+  assert.ok(beforeMap[3].primaryTell?.reason.includes('A♥'));
 });

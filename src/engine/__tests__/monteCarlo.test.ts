@@ -188,3 +188,148 @@ test('evaluatePlayWithMonteCarlo is deterministic and detects winning vs losing 
   // Sanity check that unused import stays clean
   assert.equal(makePersonality('balanced').difficulty, 'hard');
 });
+
+test('sampleDeterminizedHands enforces called-card seat eligibility and Picker hold card', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['A-diamonds', '9-diamonds', 'K-clubs', '9-clubs', '7-clubs', '7-spades'], // You (0, void ♥)
+    ['Q-clubs', 'J-hearts', '10-diamonds', '8-diamonds', '9-spades', '8-hearts'], // Picker (1, holds 8♥)
+    ['7-hearts', 'Q-spades', 'K-spades', '8-spades', '8-clubs', '7-diamonds'], // Seat 2 (leads 7♥)
+    ['K-hearts', 'Q-hearts', 'J-clubs', 'J-spades', '10-clubs', 'K-diamonds'], // Seat 3 (follows K♥)
+    ['A-hearts', '9-hearts', 'Q-diamonds', 'J-diamonds', '10-spades', 'A-spades'], // Seat 4 (real Partner)
+  ];
+  const blind: CardId[] = ['A-clubs', '10-hearts'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+    dealerSeat: 1,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 2, false);
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, false);
+  state = applyPickDecision(state, 0, false);
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['A-clubs', '10-hearts']);
+  const callHearts = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-hearts',
+  )!;
+  state = applyCallDecision(state, 1, callHearts);
+
+  state = applyPlayCard(state, 2, '7-hearts');
+  state = applyPlayCard(state, 3, 'K-hearts');
+
+  for (let seed = 1; seed <= 30; seed++) {
+    const det = sampleDeterminizedHands(state, 0, createSeededRng(seed * 101));
+    // All 32 cards conserved
+    const seen = new Set<string>();
+    for (const h of det.hands) for (const c of h) seen.add(c.id);
+    for (const c of det.buried) seen.add(c.id);
+    for (const pl of state.currentTrick.plays) seen.add(pl.card.id);
+    assert.equal(seen.size, 32);
+
+    // Seats 2 & 3 are cleared, Seat 1 is Picker, Seat 0 is You -> A♥ MUST land on Seat 4!
+    assert.equal(det.buried.some((c) => c.id === 'A-hearts'), false);
+    assert.equal(det.hands[4].some((c) => c.id === 'A-hearts'), true);
+    assert.equal(det.partnerSeat, 4);
+
+    // Picker (Seat 1) MUST hold at least one heart (non-A♥)
+    assert.ok(det.hands[1].some((c) => c.effectiveSuit === 'hearts' && c.id !== 'A-hearts'));
+  }
+});
+
+test('enrichHandReviewWithMonteCarlo rewrites contradictory labels and updates bestCardId on decisive wins', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-clubs', '7-diamonds', '10-hearts', '8-hearts', '7-hearts', '9-clubs'],
+    ['Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds'],
+    ['Q-hearts', 'Q-diamonds', 'J-spades', 'J-hearts', 'J-diamonds', '8-diamonds'],
+    ['A-clubs', '10-clubs', 'K-clubs', '8-clubs', 'A-spades', '10-spades'],
+    ['A-hearts', 'K-hearts', '9-hearts', 'K-spades', '9-spades', '8-spades'],
+  ];
+  const blind: CardId[] = ['7-clubs', '7-spades'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+    dealerSeat: 0,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['7-clubs', '7-spades']);
+  state = applyCallDecision(state, 1, getCallableOptions(state.hands[1], state.rules, state.buried)[0]);
+
+  const sLead: GameState = {
+    ...state,
+    turnSeat: 0,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 1, card: getCard('Q-spades') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+
+  const entries: MoveReviewEntry[] = [
+    {
+      id: 'rev-mistake-upgrade',
+      seat: 0,
+      phase: 'playing',
+      trickNumber: 1,
+      playerActionLabel: 'Play Q♣',
+      bestActionLabel: 'Play 7♦',
+      classification: 'mistake',
+      accuracyScore: 55,
+      coachComment: 'Suboptimal play—heuristic favored 7♦.',
+      playContext: {
+        playedCardId: 'Q-clubs',
+        bestCardId: '7-diamonds',
+        leadSeat: 1,
+        leadEffectiveSuit: 'trump',
+        playsBefore: [{ seat: 1, cardId: 'Q-spades' }],
+        winningPlayBefore: { seat: 1, cardId: 'Q-spades' },
+        trickPointsBefore: 3,
+        handBeforeIds: hands[0],
+        legalPlayIds: ['Q-clubs', '7-diamonds'],
+        partnerRevealedBefore: false,
+        pickerSeat: 1,
+        partnerSeat: null,
+        goingAlone: false,
+        isLeaster: false,
+      },
+    },
+  ];
+
+  const enriched = enrichHandReviewWithMonteCarlo(
+    entries,
+    [
+      {
+        entryId: 'rev-mistake-upgrade',
+        stateBefore: sLead,
+        seat: 0,
+        playedCardId: 'Q-clubs',
+        bestCardId: '7-diamonds',
+      },
+    ],
+    { rollouts: 16 },
+  );
+  assert.ok(enriched[0].mcStats);
+  assert.equal(enriched[0].mcStats?.upgraded, true);
+  assert.ok(!enriched[0].coachComment.startsWith('Suboptimal play—'), enriched[0].coachComment);
+  if (enriched[0].classification === 'best') {
+    assert.equal(enriched[0].bestActionLabel, 'Play Q♣');
+    assert.equal(enriched[0].playContext?.bestCardId, 'Q-clubs');
+  } else {
+    assert.equal(enriched[0].classification, 'good');
+    assert.ok(enriched[0].coachComment.startsWith('Close spot—'), enriched[0].coachComment);
+  }
+});

@@ -3,7 +3,11 @@ import {
   getInterveningAccountedCards,
   getStrategicAdvice,
 } from './advisor';
-import { evaluateHandStrength, getPickThreshold } from './ai';
+import {
+  analyzeFirstCalledSuitTrick,
+  evaluateHandStrength,
+  getPickThreshold,
+} from './ai';
 import { formatCardShort, formatSuitWithSymbol, getCard } from './cards';
 import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
 import {
@@ -719,13 +723,21 @@ function buildPlayComparisonComment(
     (!stateBefore.goingAlone &&
       stateBefore.partnerRevealed &&
       currentBest.seat === stateBefore.partnerSeat);
+  const suspicionBefore =
+    !stateBefore.isLeaster &&
+    !stateBefore.goingAlone &&
+    stateBefore.rules.playerCount === 5 &&
+    !stateBefore.partnerRevealed
+      ? getSuspicionBeforePlay(stateBefore, seat)
+      : null;
   const isAmbiguousDefender =
     !isPickerSide &&
     !stateBefore.goingAlone &&
     stateBefore.rules.playerCount === 5 &&
     !stateBefore.partnerRevealed &&
     currentBest.seat !== stateBefore.pickerSeat &&
-    currentBest.seat !== stateBefore.crackedBySeat;
+    currentBest.seat !== stateBefore.crackedBySeat &&
+    !suspicionBefore?.[currentBest.seat]?.isCleared;
   const friendlyWinning =
     !isAmbiguousDefender &&
     ((isPickerSide && bestIsPickerSide) || (!isPickerSide && !bestIsPickerSide));
@@ -1284,7 +1296,8 @@ export function evaluateHumanDecision(
       stateBefore.rules.playerCount === 5 &&
       !stateBefore.partnerRevealed &&
       currentBest.seat !== stateBefore.pickerSeat &&
-      currentBest.seat !== stateBefore.crackedBySeat;
+      currentBest.seat !== stateBefore.crackedBySeat &&
+      !winnerSuspicion?.isCleared;
     const bestIsKnownPickerSide =
       currentBest.seat === stateBefore.pickerSeat ||
       (!stateBefore.goingAlone &&
@@ -1295,10 +1308,174 @@ export function evaluateHumanDecision(
       (stateBefore.goingAlone ||
         stateBefore.partnerRevealed ||
         currentBest.seat === stateBefore.crackedBySeat ||
+        winnerSuspicion?.isCleared === true ||
         (!stateBefore.goingAlone && seat === stateBefore.partnerSeat && currentBest.seat !== stateBefore.partnerSeat));
     const confirmedEnemyWinning = isPickerSide ? bestIsKnownDefender : bestIsKnownPickerSide;
     const confirmedAllyWinning = isPickerSide ? bestIsKnownPickerSide : bestIsKnownDefender;
     const enemyWinning = confirmedEnemyWinning;
+
+    // First lead of called suit: forced called-card certainty review rules
+    const calledInfo = analyzeFirstCalledSuitTrick(stateBefore, seat);
+    if (calledInfo) {
+      const calledShort = formatCardShort(calledInfo.calledCardId);
+      const calledSuitLabel = formatSuitWithSymbol(calledInfo.calledSuit);
+      const playedShort = formatCardShort(playedCard);
+      const currentBestName = subjectName(
+        stateBefore.players[currentBest.seat]?.name,
+        `Seat ${currentBest.seat + 1}`,
+      );
+
+      if (calledInfo.pickerSideCannotTrumpBehind && !calledInfo.trumpAlreadyPlayed) {
+        if (recCard.isTrump && !playedCard.isTrump) {
+          const calledClause = calledInfo.calledCardPendingBehind
+            ? `${calledShort} still had to be played on this trick`
+            : `${calledShort} was already on the table`;
+          const totalGuar = calledInfo.guaranteedTrickPoints + recCard.points;
+          return {
+            id,
+            seat,
+            phase: stateBefore.phase,
+            trickNumber,
+            playerActionLabel,
+            bestActionLabel,
+            classification: 'mistake',
+            accuracyScore: 42,
+            coachComment: `Missed guaranteed trump! ${calledClause} and neither the Picker nor Partner could trump ${calledSuitLabel}—${bestActionLabel} guaranteed the trick for Defenders (${pluralize(totalGuar, 'pt')}+), while ${playedShort} hands it to the Picker side.`,
+            playContext,
+          };
+        }
+        if (recCard.isTrump && playedCard.isTrump) {
+          if (
+            recCard.suit === 'diamonds' &&
+            recCard.points >= 4 &&
+            playedCard.suit === 'diamonds' &&
+            playedCard.points < recCard.points
+          ) {
+            return {
+              id,
+              seat,
+              phase: stateBefore.phase,
+              trickNumber,
+              playerActionLabel,
+              bestActionLabel,
+              classification: 'good',
+              accuracyScore: 88,
+              coachComment: `Solid trump! ${playedShort} still guarantees the trick and captures ${calledShort}, while ${bestActionLabel} (+${recCard.points} pts) also safely banks your vulnerable diamond pointer since neither the Picker nor Partner could overtrump.`,
+              playContext,
+            };
+          }
+          if (playedCard.trumpOrder >= 7 && recCard.trumpOrder < playedCard.trumpOrder) {
+            const classification: MoveClassification =
+              playedCard.trumpOrder >= 11 || recCard.trumpOrder <= 6 ? 'mistake' : 'good';
+            const accuracyScore =
+              playedCard.trumpOrder >= 11 ? 45 : recCard.trumpOrder <= 6 ? 55 : 84;
+            return {
+              id,
+              seat,
+              phase: stateBefore.phase,
+              trickNumber,
+              playerActionLabel,
+              bestActionLabel,
+              classification,
+              accuracyScore,
+              coachComment: `Overkill! Neither the Picker nor Partner could trump ${calledSuitLabel}, so ${bestActionLabel} guaranteed the trick while saving ${playedShort} for a tougher spot.`,
+              playContext,
+            };
+          }
+        }
+        if (
+          !recCard.isTrump &&
+          !playedCard.isTrump &&
+          calledInfo.calledCardPendingBehind &&
+          playedCard.points > recCard.points
+        ) {
+          if (playedCard.points >= 10 && recCard.points <= 4) {
+            return {
+              id,
+              seat,
+              phase: stateBefore.phase,
+              trickNumber,
+              playerActionLabel,
+              bestActionLabel,
+              classification: 'blunder',
+              accuracyScore: 10,
+              coachComment: `Blunder! Called ${calledShort} was still out and had to be played behind you, so ${playedShort} (+${playedCard.points} pts) feeds free points straight into ${calledShort}. ${bestActionLabel} ducked safely.`,
+              playContext,
+            };
+          }
+          if (playedCard.points >= 4 && recCard.points === 0) {
+            return {
+              id,
+              seat,
+              phase: stateBefore.phase,
+              trickNumber,
+              playerActionLabel,
+              bestActionLabel,
+              classification: 'mistake',
+              accuracyScore: 50,
+              coachComment: `Called ${calledShort} still had to be played behind you—${playedShort} (+${playedCard.points} pts) feeds extra points into it, while ${bestActionLabel} ducked safely.`,
+              playContext,
+            };
+          }
+        }
+      } else if (calledInfo.pickerSideCannotTrumpBehind && calledInfo.trumpAlreadyPlayed) {
+        if (!playedBeats && recCard.points > playedCard.points) {
+          const gap = recCard.points - playedCard.points;
+          const classification: MoveClassification = gap >= 6 ? 'mistake' : 'good';
+          return {
+            id,
+            seat,
+            phase: stateBefore.phase,
+            trickNumber,
+            playerActionLabel,
+            bestActionLabel,
+            classification,
+            accuracyScore: gap >= 6 ? 52 : 84,
+            coachComment: `${currentBestName} already trumped and neither the Picker nor Partner could overtrump ${calledSuitLabel}, so ${bestActionLabel} (+${recCard.points} pts) was a 100% safe schmear instead of ${playedShort}.`,
+            playContext,
+          };
+        }
+      } else if (
+        seat === stateBefore.pickerSeat &&
+        calledInfo.calledCardPendingBehind &&
+        !calledInfo.trumpAlreadyPlayed
+      ) {
+        if (calledInfo.pickerPartnerGuaranteedBehind && recCard.points > playedCard.points) {
+          const gap = recCard.points - playedCard.points;
+          const classification: MoveClassification = gap >= 6 ? 'mistake' : 'good';
+          return {
+            id,
+            seat,
+            phase: stateBefore.phase,
+            trickNumber,
+            playerActionLabel,
+            bestActionLabel,
+            classification,
+            accuracyScore: gap >= 6 ? 55 : 86,
+            coachComment: `Missed safe schmear—your partner had to play ${calledShort} right behind you with no Defenders left, so ${bestActionLabel} (+${recCard.points} pts) banked more points than ${playedShort}.`,
+            playContext,
+          };
+        }
+        if (
+          !calledInfo.pickerPartnerGuaranteedBehind &&
+          playedCard.points >= 10 &&
+          recCard.points <= 4
+        ) {
+          return {
+            id,
+            seat,
+            phase: stateBefore.phase,
+            trickNumber,
+            playerActionLabel,
+            bestActionLabel,
+            classification: 'mistake',
+            accuracyScore: 50,
+            coachComment: `Your partner's ${calledShort} already covers fail cards—throwing ${playedShort} (+${playedCard.points} pts) risks getting trumped by a void Defender behind. ${bestActionLabel} protected those points.`,
+            playContext,
+          };
+        }
+      }
+    }
 
     // Check A0: Feeding a 10 or Ace onto a seat that is already highly/moderately suspicious
     // of being the secret partner (even before reveal)

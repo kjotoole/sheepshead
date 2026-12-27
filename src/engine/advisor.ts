@@ -6,6 +6,7 @@ import {
   TRUMP_CARDS_DESC,
 } from './cards';
 import {
+  analyzeFirstCalledSuitTrick,
   assessAllyTrickSafety,
   chooseBury,
   chooseCallOption,
@@ -21,6 +22,7 @@ import {
   getSoloMonteCarloStats,
 } from './monteCarlo';
 import { compareCardsInTrick, getLegalPlays, getTrickWinningPlay } from './rules';
+import { getSuspicionBeforePlay } from './suspicion';
 import { pluralize } from './grammar';
 import {
   AdviceBadge,
@@ -528,13 +530,21 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       const beatsCurrent = compareCardsInTrick(card, best.card, leadSuit) > 0;
       const isPickerSide =
         seat === state.pickerSeat || (!state.goingAlone && seat === state.partnerSeat);
+      const suspicionBefore =
+        !state.isLeaster &&
+        !state.goingAlone &&
+        state.rules.playerCount === 5 &&
+        !state.partnerRevealed
+          ? getSuspicionBeforePlay(state, seat)
+          : null;
       const isAmbiguousDefender =
         !isPickerSide &&
         !state.goingAlone &&
         state.rules.playerCount === 5 &&
         !state.partnerRevealed &&
         best.seat !== state.pickerSeat &&
-        best.seat !== state.crackedBySeat;
+        best.seat !== state.crackedBySeat &&
+        !suspicionBefore?.[best.seat]?.isCleared;
       const bestIsPickerSide =
         best.seat === state.pickerSeat ||
         (!state.goingAlone && state.partnerRevealed && best.seat === state.partnerSeat);
@@ -542,14 +552,69 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         !isAmbiguousDefender &&
         ((isPickerSide && bestIsPickerSide) || (!isPickerSide && !bestIsPickerSide));
 
+      const calledInfo = analyzeFirstCalledSuitTrick(state, seat);
+      const calledShort = calledInfo ? formatCardShort(calledInfo.calledCardId) : '';
+      const calledSuitLabel = calledInfo ? formatSuitWithSymbol(calledInfo.calledSuit) : '';
       const canBeatAny = legal.some((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
       const minLegalPoints = Math.min(...legal.map((c) => c.points));
+      const hasLowerLegal = legal.some((c) => c.points < card.points);
       const forcedHighPointPlay = card.points >= 10 && minLegalPoints >= 10;
       const higherPointLegal = legal
         .filter((c) => c.points > card.points)
         .sort((a, b) => b.points - a.points);
 
-      if (friendlyWinning && beatsCurrent && !card.isTrump && card.rank === 'A') {
+      if (
+        calledInfo &&
+        calledInfo.pickerSideCannotTrumpBehind &&
+        !calledInfo.trumpAlreadyPlayed &&
+        card.isTrump
+      ) {
+        tacticTag = calledInfo.calledRank === '10' ? 'Trump Called 10' : 'Trump Called Ace';
+        coachMood = 'excited';
+        const calledClause = calledInfo.calledCardPendingBehind
+          ? `${calledShort} is still out and must be played on this trick`
+          : `${calledShort} is already on the table`;
+        const totalGuar = calledInfo.guaranteedTrickPoints + card.points;
+        const bankClause =
+          card.suit === 'diamonds' && card.points >= 4
+            ? `, banking your vulnerable ${formatCardShort(card)} (+${card.points} pts) for ${pluralize(totalGuar, 'guaranteed pt')}`
+            : ` to lock up ${pluralize(totalGuar, 'guaranteed pt')}`;
+        detail = `${calledClause} and neither the Picker nor Partner can trump ${calledSuitLabel}—${formatCardShort(card)} is 100% guaranteed to win this trick for Defenders${bankClause}.`;
+      } else if (
+        calledInfo &&
+        calledInfo.pickerSideCannotTrumpBehind &&
+        !calledInfo.trumpAlreadyPlayed &&
+        calledInfo.calledCardPendingBehind
+      ) {
+        tacticTag = calledInfo.calledRank === '10' ? 'Duck Called 10' : 'Duck Called Ace';
+        coachMood = 'encouraging';
+        detail = `Called ${calledShort} is still out and must be played behind you—duck with ${formatCardShort(card)} rather than feeding points into it.`;
+      } else if (
+        calledInfo &&
+        calledInfo.pickerSideCannotTrumpBehind &&
+        calledInfo.trumpAlreadyPlayed &&
+        card.points >= 4
+      ) {
+        const bestName = state.players[best.seat]?.name ?? `Seat ${best.seat + 1}`;
+        tacticTag = 'Schmear';
+        coachMood = 'excited';
+        detail = `Schmear ${formatCardShort(card)} (+${card.points} pts)! ${bestName} already trumped and neither the Picker nor Partner can trump ${calledSuitLabel}, guaranteeing this trick for Defenders.`;
+      } else if (
+        calledInfo &&
+        seat === state.pickerSeat &&
+        calledInfo.calledCardPendingBehind &&
+        !calledInfo.trumpAlreadyPlayed
+      ) {
+        if ((calledInfo.pickerPartnerGuaranteedBehind || hasLowerLegal) && card.points >= 4) {
+          tacticTag = 'Schmear';
+          coachMood = 'excited';
+          detail = `Schmear ${formatCardShort(card)} (+${card.points} pts)! Your partner must play ${calledShort} behind you with no trump threat.`;
+        } else {
+          tacticTag = 'Protect Points';
+          coachMood = 'encouraging';
+          detail = `Your partner must play ${calledShort} behind you—play ${formatCardShort(card)} safely in case a Defender behind is void in ${calledSuitLabel} and trumps.`;
+        }
+      } else if (friendlyWinning && beatsCurrent && !card.isTrump && card.rank === 'A') {
         tacticTag = 'Win Trick';
         coachMood = 'excited';
         detail = `Take control with ${formatCardShort(card)} (+11 pts) so an opponent behind you can't steal your side's ${formatCardShort(best.card)}.`;

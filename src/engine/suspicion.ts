@@ -27,6 +27,7 @@ export type SuspicionTellKind =
   | 'schmear-king-offsuit-to-picker'
   | 'cracked-hand'
   | 'led-called-suit-non-card'
+  | 'followed-called-suit-non-card'
   | 'void-called-suit'
   | 'overtook-picker-trump'
   | 'schmeared-to-cleared-defender'
@@ -444,6 +445,34 @@ function evaluatePlayTell(ctx: PlayEvaluationContext): SuspicionTell | null {
         reason: actorIsYou
           ? `You led ${cardLabel} before ${formatCardShort(state.calledCard.cardId)} was out—rules forbid the partner from doing that, proving you're a Defender.`
           : `${playerName} led ${cardLabel} before ${formatCardShort(state.calledCard.cardId)} was out—rules forbid the partner from doing that, confirming a Defender.`,
+      };
+    }
+
+    if (
+      !isLeading &&
+      leadSuit === state.calledCard.suit &&
+      !isOffSuit &&
+      card.id !== state.calledCard.cardId
+    ) {
+      const calledShort = formatCardShort(state.calledCard.cardId);
+      const suitLabel = formatSuitWithSymbol(state.calledCard.suit);
+      return {
+        seat,
+        playerName,
+        trickNumber: trick.number,
+        orderIndex: playIndex,
+        kind: 'followed-called-suit-non-card',
+        polarity: 'cleared',
+        level: 'cleared',
+        scoreDelta: -100,
+        cardId: card.id,
+        points: card.points,
+        isOffSuit: false,
+        isLastToAct,
+        shortLabel: `Followed w/ ${cardLabel} (Defender)`,
+        reason: actorIsYou
+          ? `You followed ${suitLabel} with ${cardLabel} before ${calledShort} appeared—rules force the partner to play ${calledShort}, proving you're a Defender.`
+          : `${playerName} followed ${suitLabel} with ${cardLabel} before ${calledShort} appeared—rules force the partner to play ${calledShort}, confirming a Defender.`,
       };
     }
 
