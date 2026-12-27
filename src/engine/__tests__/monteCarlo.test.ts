@@ -183,7 +183,10 @@ test('evaluatePlayWithMonteCarlo is deterministic and detects winning vs losing 
   assert.ok(enriched[0].mcStats);
   assert.equal(enriched[0].mcStats?.upgraded, true);
   assert.equal(enriched[0].classification, 'best');
-  assert.ok(enriched[0].coachComment.includes('MC (16 deals)'));
+  assert.ok(!enriched[0].coachComment.includes('MC ('), enriched[0].coachComment);
+  assert.ok(!enriched[0].coachComment.includes('%'), enriched[0].coachComment);
+  assert.ok(!enriched[0].coachComment.includes('deals'), enriched[0].coachComment);
+  assert.ok(!enriched[0].coachComment.includes('Heuristic favored'), enriched[0].coachComment);
 
   // Sanity check that unused import stays clean
   assert.equal(makePersonality('balanced').difficulty, 'hard');
@@ -324,13 +327,16 @@ test('enrichHandReviewWithMonteCarlo rewrites contradictory labels and updates b
   );
   assert.ok(enriched[0].mcStats);
   assert.equal(enriched[0].mcStats?.upgraded, true);
+  assert.ok(!enriched[0].coachComment.includes('MC ('), enriched[0].coachComment);
+  assert.ok(!enriched[0].coachComment.includes('%'), enriched[0].coachComment);
+  assert.ok(!enriched[0].coachComment.includes('deals'), enriched[0].coachComment);
   assert.ok(!enriched[0].coachComment.startsWith('Suboptimal play—'), enriched[0].coachComment);
   if (enriched[0].classification === 'best') {
     assert.equal(enriched[0].bestActionLabel, 'Play Q♣');
     assert.equal(enriched[0].playContext?.bestCardId, 'Q-clubs');
   } else {
     assert.equal(enriched[0].classification, 'good');
-    assert.ok(enriched[0].coachComment.startsWith('Close spot—'), enriched[0].coachComment);
+    assert.ok(enriched[0].coachComment.startsWith('Close call—'), enriched[0].coachComment);
   }
 });
 

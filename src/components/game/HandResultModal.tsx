@@ -910,15 +910,6 @@ export const HandResultModal = React.memo(function HandResultModal({
                                   colorMode={colorMode}
                                   style={styles.reviewComment}
                                 />
-                                {entry.mcStats ? (
-                                  <View style={styles.mcBadge}>
-                                    <Text style={styles.mcBadgeText}>
-                                      {entry.mcStats.upgraded
-                                        ? `MC ${entry.mcStats.rollouts} deals · Verified (${entry.mcStats.playedWinPct}% vs ${entry.mcStats.bestWinPct}% win)`
-                                        : `MC ${entry.mcStats.rollouts} deals · ${entry.mcStats.playedWinPct}% vs ${entry.mcStats.bestWinPct}% win`}
-                                    </Text>
-                                  </View>
-                                ) : null}
                               </View>
                             </>
                           );
@@ -1871,21 +1862,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     marginTop: 3,
-  },
-  mcBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-    backgroundColor: THEME.coachSubtle,
-    borderWidth: 1,
-    borderColor: THEME.coachBorder,
-  },
-  mcBadgeText: {
-    color: THEME.coachTealText,
-    fontSize: 10,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
 });

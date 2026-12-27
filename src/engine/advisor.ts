@@ -22,11 +22,6 @@ import {
   isBossTrump,
   makePersonality,
 } from './ai';
-import {
-  getCrackMonteCarloStats,
-  getPickMonteCarloStats,
-  getSoloMonteCarloStats,
-} from './monteCarlo';
 import { compareCardsInTrick, getLegalPlays, getTrickWinningPlay } from './rules';
 import { getSuspicionBeforePlay } from './suspicion';
 import { pluralize } from './grammar';
@@ -283,16 +278,10 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
 
     if (shouldPick) {
       const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
-      const mcPick = getPickMonteCarloStats(
-        evalResult.score + Math.round(state.passedSeats.length * 2.2),
-        state.rules.playerCount,
-        state.rules.partnerRule,
-      );
-      const mcNote = mcPick ? ` (MC: ~${mcPick.winPct}% win)` : '';
       const detail =
         (state.rules.playerCount === 3
-          ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—picking only about 1 in 6 hands pays off best${mcNote}.`
-          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—taking playable blinds pays off in 5-player${mcNote}.`) +
+          ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—picking only about 1 in 6 hands pays off best.`
+          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—taking playable blinds pays off in 5-player.`) +
         bumpNote;
       return {
         headline: 'Recommended: Pick Up the Blind',
@@ -362,17 +351,9 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
   if (state.phase === 'calling') {
     const opt = chooseCallOption(state, seat, COACH_PERSONALITY);
     if (opt.type === 'alone') {
-      const ev = evaluateHandStrength(hand, state.rules.playerCount);
-      const mcSolo = getSoloMonteCarloStats(
-        ev.queenCount,
-        ev.trumpCount,
-        true,
-        state.rules.partnerRule,
-      );
-      const mcNote = mcSolo ? ` (MC: ${mcSolo.winPct}% win)` : '';
       return {
         headline: 'Suggested Call: Go It Alone!',
-        detail: `Strong solo hand${mcNote}. Challenge the table 1 vs. 4 for 4x stakes.`,
+        detail: 'Strong solo hand. Challenge the table 1 vs. 4 for 4x stakes.',
         recommendedAction: { type: 'call', option: opt },
         highlightedCardIds: [],
         confidence: 'moderate',
@@ -426,16 +407,6 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     }
     const shouldCrack = decideCrack(state, seat, COACH_PERSONALITY);
     const isRecrack = seat === state.pickerSeat;
-    const ev = evaluateHandStrength(hand, state.rules.playerCount);
-    const mcCrack = !isRecrack
-      ? getCrackMonteCarloStats(
-          ev.queenCount,
-          ev.trumpCount,
-          state.rules.playerCount,
-          state.rules.partnerRule,
-        )
-      : null;
-    const mcCrackNote = mcCrack ? ` (MC: ${mcCrack.winPct}% win)` : '';
     return {
       headline: shouldCrack
         ? isRecrack
@@ -448,13 +419,13 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         ? isRecrack
           ? 'You hold a true monster (3+ Queens & trump control)—recrack for 4x stakes!'
           : state.rules.playerCount === 3
-            ? `Strong 3-player defense${mcCrackNote}—cracking with 2+ Queens and 5+ trumps beats the Picker long term.`
-            : `Strong defense${mcCrackNote}—with 3+ Queens or 2 Queens + 4+ trumps, cracking pays off.`
+            ? 'Strong 3-player defense—cracking with 2+ Queens and 5+ trumps beats the Picker long term.'
+            : 'Strong defense—with 3+ Queens or 2 Queens + 4+ trumps, cracking pays off.'
         : isRecrack
           ? 'Accept 2x—against a defender crack, recracking with only 2 Queens usually loses unless you hold Q♣ and deep trump.'
           : state.rules.playerCount === 3
-            ? `Keep stakes standard—in 3-player, wait for 2+ Queens and 5+ trumps before cracking${mcCrackNote}.`
-            : `Keep stakes standard—only crack with 3+ Queens or 2 Queens backed by 4+ trumps${mcCrackNote}.`,
+            ? 'Keep stakes standard—in 3-player, wait for 2+ Queens and 5+ trumps before cracking.'
+            : 'Keep stakes standard—only crack with 3+ Queens or 2 Queens backed by 4+ trumps.',
       recommendedAction: { type: shouldCrack ? 'crack' : 'no-crack' },
       highlightedCardIds: [],
       confidence: 'moderate',

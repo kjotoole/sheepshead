@@ -574,7 +574,7 @@ export function enrichHandReviewWithMonteCarlo(
       if (playContext) {
         playContext = { ...playContext, bestCardId: snap.playedCardId };
       }
-      coachComment = `Strong play! MC (${mc.rollouts} deals) confirms ${playedShort} outperformed ${bestShort} here (${mc.playedWinPct}% vs ${mc.bestWinPct}% win, +${mc.evDiff.toFixed(2)} pts/hand).`;
+      coachComment = `Strong play—${playedShort} plays out better than ${bestShort} in this spot.`;
     } else if (entry.classification === 'good' && mc.evDiff >= 0.0) {
       classification = 'best';
       accuracyScore = 100;
@@ -587,21 +587,20 @@ export function enrichHandReviewWithMonteCarlo(
           : [...prevEquiv, snap.playedCardId];
         playContext = { ...playContext, equivalentBestCardIds };
       }
-      const rewritten = coachComment.replace(/^Playable choice—/, 'Strong play—');
-      coachComment = `${rewritten} MC (${mc.rollouts} deals): ${playedShort} matched or beat ${bestShort} (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
+      coachComment =
+        mc.evDiff >= 0.15
+          ? `Strong play—${playedShort} holds up just as well as ${bestShort} in this spot.`
+          : `Strong play—${playedShort} and ${bestShort} work equally well in this spot.`;
     } else if (entry.classification === 'mistake' && mc.evDiff >= 0.15) {
       classification = 'good';
       accuracyScore = 86;
       upgraded = true;
-      const rewritten = coachComment.replace(/^Suboptimal play—/, 'Close spot—');
-      coachComment = `${rewritten} MC (${mc.rollouts} deals): ${playedShort} actually scored well here (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
+      coachComment = `Close call—${bestShort} is the textbook play, though ${playedShort} holds up well here too.`;
     } else if (entry.classification === 'blunder' && mc.evDiff >= 0.25) {
       classification = 'mistake';
       accuracyScore = 52;
       upgraded = true;
-      coachComment = `${coachComment} MC (${mc.rollouts} deals): less costly than heuristic expected (${mc.playedWinPct}% vs ${mc.bestWinPct}% win).`;
-    } else if (entry.classification !== 'best' && mc.evDiff <= -0.25) {
-      coachComment = `${coachComment} MC (${mc.rollouts} deals): ${bestShort} won ${mc.bestWinPct}% vs ${mc.playedWinPct}% (${Math.abs(mc.evDiff).toFixed(2)} pts/hand edge).`;
+      coachComment = coachComment.replace(/^Blunder!\s*/, 'Suboptimal play—');
     }
 
     return {
