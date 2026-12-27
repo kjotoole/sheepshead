@@ -59,11 +59,7 @@ test.describe('Gameplay & match persistence', () => {
 
     await page.waitForFunction(() => {
       const st = window.history.state;
-      return Boolean(
-        st &&
-          typeof st === 'object' &&
-          Object.keys(st).some((k) => k.startsWith('sheepshead-solo-guard-') && st[k]),
-      );
+      return Boolean(st && typeof st === 'object' && st['sheepshead-solo-guard']);
     });
 
     await page.goBack();
@@ -96,11 +92,7 @@ test.describe('Gameplay & match persistence', () => {
 
     await page.waitForFunction(() => {
       const st = window.history.state;
-      return Boolean(
-        st &&
-          typeof st === 'object' &&
-          Object.keys(st).some((k) => k.startsWith('sheepshead-solo-guard-') && st[k]),
-      );
+      return Boolean(st && typeof st === 'object' && st['sheepshead-solo-guard']);
     });
 
     await page.getByRole('button', { name: /Settings/i }).click();
@@ -126,11 +118,7 @@ test.describe('Gameplay & match persistence', () => {
 
     await page.waitForFunction(() => {
       const st = window.history.state;
-      return Boolean(
-        st &&
-          typeof st === 'object' &&
-          Object.keys(st).some((k) => k.startsWith('sheepshead-solo-guard-') && st[k]),
-      );
+      return Boolean(st && typeof st === 'object' && st['sheepshead-solo-guard']);
     });
 
     await page.evaluate(() => {

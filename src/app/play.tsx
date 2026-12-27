@@ -129,6 +129,11 @@ import {
 } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
 import { isImeComposingEvent } from '../utils/webA11y';
+import {
+  disarmSoloBackGuard,
+  hasSoloGuardHistoryState,
+  registerSoloBackHandler,
+} from '../utils/soloBackGuard';
 
 const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
 
@@ -1667,55 +1672,13 @@ function PlayTable({
   ]);
 
   // Web back button (popstate) triggers the same leave/dismiss flow as native back.
+  // Uses the module-level soloBackGuard so Back presses fired while the lazy /play
+  // chunk is still loading/hydrating (e.g. Firefox mobile) are intercepted immediately
+  // and replayed as soon as PlayTable mounts.
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !isFocused || isExiting) return;
-    const guardKey = `sheepshead-solo-guard-${matchId}`;
-    let expectedUrl = `${window.location.origin}/play?mode=solo-bots`;
-    const isAtSoloTableUrl = () => {
-      if (window.location.pathname !== '/play') return false;
-      const params = new URLSearchParams(window.location.search);
-      return params.get('mode') !== 'online-multiplayer';
-    };
-
-    let cancelled = false;
-    let guardTimer: ReturnType<typeof setTimeout> | null = null;
-    let attempts = 0;
-
-    const ensureGuard = () => {
-      if (cancelled || isExitingRef.current || !isFocusedRef.current) return;
-      if (!isAtSoloTableUrl()) {
-        if (attempts < 20) {
-          attempts += 1;
-          guardTimer = setTimeout(ensureGuard, 25);
-        }
-        return;
-      }
-      expectedUrl = window.location.href;
-      const currentState =
-        window.history.state && typeof window.history.state === 'object'
-          ? window.history.state
-          : {};
-      if (!currentState[guardKey]) {
-        window.history.pushState({ ...currentState, [guardKey]: true }, '', expectedUrl);
-      }
-    };
-
-    // Defer past Expo Router's queued microtask replaceState so the guard entry
-    // is pushed onto the settled /play entry instead of being overwritten by it.
-    guardTimer = setTimeout(ensureGuard, 0);
-
-    const onPopState = () => {
+    return registerSoloBackHandler(() => {
       if (isExitingRef.current || !isFocusedRef.current) return;
-      const st =
-        window.history.state && typeof window.history.state === 'object'
-          ? window.history.state
-          : {};
-      // Returning forward/back onto the guard entry (e.g. closing /settings via router.back())
-      // should not be treated as pressing Back to leave the table.
-      if (st[guardKey]) return;
-      // History already popped past /play (e.g. rapid double-back); do not overwrite the new URL.
-      if (!isAtSoloTableUrl()) return;
-      window.history.pushState({ ...st, [guardKey]: true }, '', window.location.href);
       const modals = modalStateRef.current;
       if (modals.showMobileMenu) {
         setShowMobileMenu(false);
@@ -1735,29 +1698,16 @@ function PlayTable({
         triggerLightHaptic();
         setShowLeaveModal(true);
       }
-    };
-
-    window.addEventListener('popstate', onPopState);
-    return () => {
-      cancelled = true;
-      if (guardTimer) clearTimeout(guardTimer);
-      window.removeEventListener('popstate', onPopState);
-    };
-  }, [isFocused, isExiting, matchId]);
+    });
+  }, [isFocused, isExiting]);
 
   const exitToLobby = useCallback(() => {
     isExitingRef.current = true;
     setIsExiting(true);
     setShowLeaveModal(false);
+    disarmSoloBackGuard();
     disablePreventionRef.current();
-    const guardKey = `sheepshead-solo-guard-${matchId}`;
-    if (
-      Platform.OS === 'web' &&
-      typeof window !== 'undefined' &&
-      window.history.state &&
-      typeof window.history.state === 'object' &&
-      window.history.state[guardKey]
-    ) {
+    if (hasSoloGuardHistoryState()) {
       let done = false;
       const finish = () => {
         if (done) return;
@@ -1781,7 +1731,7 @@ function PlayTable({
       return;
     }
     router.dismissTo('/');
-  }, [matchId]);
+  }, []);
 
   const handleSaveAndLobby = useCallback(() => {
     saveActiveMatch(buildSnapshot());

@@ -28,6 +28,7 @@ import { useAppCompatibility } from '../state/AppCompatibilityContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
+import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playSound, preloadCardSounds } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
@@ -234,6 +235,7 @@ export default function HomeScreen() {
                       triggerLightHaptic();
                       preloadCardSounds();
                       router.push(`/play?mode=${activeMatch.mode}&resume=1`);
+                      if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
                     }}
                   />
                   <Pressable
@@ -348,6 +350,7 @@ export default function HomeScreen() {
                     }
                     preloadCardSounds();
                     router.push('/play?mode=solo-bots');
+                    armSoloBackGuard();
                   }}
                   style={isWide ? { minWidth: 220 } : { width: '100%' }}
                 />
@@ -557,6 +560,7 @@ export default function HomeScreen() {
           setAbandonIntent(null);
           preloadCardSounds();
           router.push(`/play?mode=${activeMatch.mode}&resume=1`);
+          if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
         }}
         onConfirmAbandon={() => {
           const intent = abandonIntent;
@@ -565,6 +569,7 @@ export default function HomeScreen() {
           if (intent === 'start-new') {
             preloadCardSounds();
             router.push(`/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`);
+            armSoloBackGuard();
           }
         }}
       />

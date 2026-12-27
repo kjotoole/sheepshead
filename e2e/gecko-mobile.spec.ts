@@ -416,4 +416,25 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
       expect(verifiedDrag, `${label}: completed drag check within a stable UI state`).toBe(true);
     }
   });
+
+  test('quickly pressing Back after tapping Play vs. Bots opens LeaveMatchModal on Firefox mobile', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+    // Wait for the route URL change (before the lazy /play chunk finishes mounting)
+    // and immediately press Back to simulate a fast user Back tap on mobile.
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await page.waitForTimeout(25);
+    await page.goBack();
+
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+
+    // Confirming Save & Go to Lobby unwinds the guard cleanly back to /.
+    await page.getByRole('button', { name: /Save & Go to Lobby|Save/i }).first().click();
+    await expect(page).toHaveURL(/\/$/);
+  });
 });

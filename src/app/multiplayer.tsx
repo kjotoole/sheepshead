@@ -26,6 +26,7 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
+import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { createOnlineRoom, fetchMyOnlineRooms } from '../utils/onlineApi';
 import { preloadCardSounds } from '../utils/sounds';
@@ -136,6 +137,7 @@ export default function MultiplayerScreen() {
                   triggerLightHaptic();
                   preloadCardSounds();
                   router.push(`/play?mode=${activeMatch.mode}&resume=1`);
+                  if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
                 }}
               />
             </View>

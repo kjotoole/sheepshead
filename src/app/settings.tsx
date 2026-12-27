@@ -46,6 +46,7 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
+import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
@@ -156,8 +157,10 @@ export default function SettingsScreen() {
               }
             } else if (activeMatch) {
               router.push(`/play?mode=${activeMatch.mode}&resume=1`);
+              if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
             } else {
               router.push('/play?mode=solo-bots');
+              armSoloBackGuard();
             }
           }}
           size="sm"
