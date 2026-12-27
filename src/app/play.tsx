@@ -758,6 +758,7 @@ function PlayTable({
         if (entry) {
           if (
             action.type === 'play-card' &&
+            entry.classification !== 'best' &&
             entry.playContext?.bestCardId &&
             entry.playContext.bestCardId !== action.cardId
           ) {

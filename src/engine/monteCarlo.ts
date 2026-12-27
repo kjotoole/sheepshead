@@ -339,11 +339,64 @@ export function sampleDeterminizedHands(
       return fixedAssignments[s].length > 0 ? [...fixedAssignments[s], ...drawn] : drawn;
     });
 
-    let violations = 0;
-    for (let s = 0; s < count; s++) {
-      if (s === viewerSeat || voidSuits[s].size === 0) continue;
-      for (const c of hands[s]) {
-        if (voidSuits[s].has(c.effectiveSuit)) violations++;
+    const countVoidViolations = (): number => {
+      let v = 0;
+      for (let s = 0; s < count; s++) {
+        if (s === viewerSeat || voidSuits[s].size === 0) continue;
+        for (const c of hands[s]) {
+          if (voidSuits[s].has(c.effectiveSuit)) v++;
+        }
+      }
+      return v;
+    };
+
+    let violations = countVoidViolations();
+    // Greedy swap repair pass for late tricks with multiple observed voids
+    if (violations > 0) {
+      const fixedCounts = fixedAssignments.map((arr) => arr.length);
+      for (let iter = 0; iter < 16 && violations > 0; iter++) {
+        let swapped = false;
+        for (let s1 = 0; s1 < count && !swapped; s1++) {
+          if (s1 === viewerSeat || voidSuits[s1].size === 0) continue;
+          for (let i1 = fixedCounts[s1]; i1 < hands[s1].length && !swapped; i1++) {
+            const c1 = hands[s1][i1];
+            if (!voidSuits[s1].has(c1.effectiveSuit)) continue;
+
+            // Try swapping with another opponent seat
+            for (let s2 = 0; s2 < count && !swapped; s2++) {
+              if (s2 === viewerSeat || s2 === s1) continue;
+              for (let i2 = fixedCounts[s2]; i2 < hands[s2].length; i2++) {
+                const c2 = hands[s2][i2];
+                const beforePair = 1 + (voidSuits[s2].has(c2.effectiveSuit) ? 1 : 0);
+                const afterPair =
+                  (voidSuits[s1].has(c2.effectiveSuit) ? 1 : 0) +
+                  (voidSuits[s2].has(c1.effectiveSuit) ? 1 : 0);
+                if (afterPair < beforePair) {
+                  hands[s1][i1] = c2;
+                  hands[s2][i2] = c1;
+                  violations -= beforePair - afterPair;
+                  swapped = true;
+                  break;
+                }
+              }
+            }
+
+            // Or swap with buried cards if hidden from viewer
+            if (!swapped && !viewerKnowsBuried && buried.length > 0) {
+              for (let bi = 0; bi < buried.length; bi++) {
+                const cb = buried[bi];
+                if (!voidSuits[s1].has(cb.effectiveSuit)) {
+                  hands[s1][i1] = cb;
+                  buried[bi] = c1;
+                  violations -= 1;
+                  swapped = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (!swapped) break;
       }
     }
 

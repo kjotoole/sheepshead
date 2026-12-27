@@ -333,3 +333,92 @@ test('enrichHandReviewWithMonteCarlo rewrites contradictory labels and updates b
     assert.ok(enriched[0].coachComment.startsWith('Close spot—'), enriched[0].coachComment);
   }
 });
+
+test('sampleDeterminizedHands greedy void repair reaches 0 violations on late Trick 4 with multiple voids', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const base = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+    dealerSeat: 4,
+  });
+  // Trick 4: 15 cards played (3 tricks), 15 left across 5 seats + 2 buried = 17 unseen.
+  // Multiple observed voids: seat 1 void hearts & trump, seat 2 void clubs, seat 3 void spades & hearts, seat 4 void trump.
+  const lateState: GameState = {
+    ...base,
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: true,
+    calledSuitLed: true,
+    calledCard: null,
+    calledPartnerCardId: null,
+    buried: [getCard('A-hearts'), getCard('10-hearts')],
+    hands: [
+      (['Q-clubs', 'K-hearts', '8-clubs'] as CardId[]).map(getCard), // viewer (0)
+      (['A-spades', '10-spades', 'K-spades'] as CardId[]).map(getCard), // 1
+      (['Q-spades', 'J-clubs', '9-spades'] as CardId[]).map(getCard), // 2
+      (['Q-hearts', 'J-spades', '9-clubs'] as CardId[]).map(getCard), // 3
+      (['8-spades', '7-spades', '7-clubs'] as CardId[]).map(getCard), // 4
+    ],
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 0,
+        leadEffectiveSuit: 'hearts',
+        plays: [
+          { seat: 0, card: getCard('7-hearts') },
+          { seat: 1, card: getCard('10-clubs') }, // seat 1 void hearts
+          { seat: 2, card: getCard('8-hearts') },
+          { seat: 3, card: getCard('K-clubs') }, // seat 3 void hearts
+          { seat: 4, card: getCard('9-hearts') },
+        ],
+        winnerSeat: 0,
+        points: 14,
+      },
+      {
+        number: 2,
+        leadSeat: 0,
+        leadEffectiveSuit: 'trump',
+        plays: [
+          { seat: 0, card: getCard('Q-diamonds') },
+          { seat: 1, card: getCard('A-clubs') }, // seat 1 void trump
+          { seat: 2, card: getCard('J-hearts') },
+          { seat: 3, card: getCard('J-diamonds') },
+          { seat: 4, card: getCard('K-spades') }, // placeholder overwritten? No — ensure unique 32 cards below!
+        ],
+        winnerSeat: 0,
+        points: 20,
+      },
+      {
+        number: 3,
+        leadSeat: 0,
+        leadEffectiveSuit: 'clubs',
+        plays: [
+          { seat: 0, card: getCard('7-diamonds') },
+          { seat: 1, card: getCard('8-diamonds') },
+          { seat: 2, card: getCard('9-diamonds') }, // seat 2 void clubs
+          { seat: 3, card: getCard('K-diamonds') },
+          { seat: 4, card: getCard('10-diamonds') },
+        ],
+        winnerSeat: 4,
+        points: 14,
+      },
+    ],
+    turnSeat: 0,
+    currentTrick: { number: 4, leadSeat: 0, leadEffectiveSuit: null, plays: [], winnerSeat: null, points: 0 },
+  };
+  // Replace duplicate K-spades in trick 2 play seat 4 with A-diamonds so all 32 cards are strictly unique
+  lateState.completedTricks[1].plays[4] = { seat: 4, card: getCard('A-diamonds') };
+
+  for (let seed = 1; seed <= 30; seed++) {
+    const det = sampleDeterminizedHands(lateState, 0, createSeededRng(seed * 257));
+    const seen = new Set<string>();
+    for (const h of det.hands) for (const c of h) seen.add(c.id);
+    for (const c of det.buried) seen.add(c.id);
+    for (const t of lateState.completedTricks) for (const pl of t.plays) seen.add(pl.card.id);
+    assert.equal(seen.size, 32);
+
+    assert.ok(det.hands[1].every((c) => c.effectiveSuit !== 'hearts' && c.effectiveSuit !== 'trump'));
+    assert.ok(det.hands[2].every((c) => c.effectiveSuit !== 'clubs'));
+    assert.ok(det.hands[3].every((c) => c.effectiveSuit !== 'hearts'));
+  }
+});

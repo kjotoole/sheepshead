@@ -5,8 +5,18 @@ import {
 } from './advisor';
 import {
   analyzeFirstCalledSuitTrick,
+  assessAllyTrickSafety,
+  countHigherTrumpsOut,
+  countUnseenFailCards,
   evaluateHandStrength,
+  getHigherAccountedCardsInSuit,
+  getHigherUnseenCardsInSuit,
+  getKnownVoidThreatSeats,
   getPickThreshold,
+  getPlayedCardKnowledge,
+  isBossFailCard,
+  isBossTrump,
+  makePersonality,
 } from './ai';
 import { formatCardShort, formatSuitWithSymbol, getCard } from './cards';
 import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
@@ -41,6 +51,8 @@ import {
   MoveReviewPriorPlay,
   Trick,
 } from './types';
+
+const REVIEW_COACH_PERSONALITY = makePersonality('balanced', 'hard');
 
 function formatActionLabel(action: GameAction): string {
   switch (action.type) {
@@ -634,8 +646,12 @@ function buildPlayComparisonComment(
     const isPickerSide =
       seat === stateBefore.pickerSeat ||
       (!stateBefore.goingAlone && seat === stateBefore.partnerSeat);
+    const knowledge = getPlayedCardKnowledge(stateBefore, seat, 'hard');
 
     if (recCard.isTrump && playedCard.isTrump) {
+      if (knowledge.enemyTrumpsRemaining === 0) {
+        return `${leadLabel}—all opposing trumps are already out, so ${bestActionLabel} wins unconditionally while saving ${formatCardShort(playedCard)} (${playedCard.points} pts).`;
+      }
       if (
         stateBefore.completedTricks.length === 0 &&
         seat === stateBefore.pickerSeat &&
@@ -646,44 +662,60 @@ function buildPlayComparisonComment(
         return `${leadLabel}—leading low trump (${formatCardShort(recCard)}) on Trick 1 forces defenders to spend big trumps and invites your secret partner to step up instead of opening with ${formatCardShort(playedCard)}.`;
       }
       if (recCard.trumpOrder > playedCard.trumpOrder) {
-        return `${leadLabel}—leading stronger trump (${formatCardShort(recCard)}) pulls out high enemy trumps immediately instead of letting ${formatCardShort(playedCard)} be overtaken cheaply.`;
+        const higherOut = getHigherAccountedCardsInSuit(recCard, knowledge.knownOutIds, hand);
+        const bossNote =
+          isBossTrump(recCard, knowledge.knownOutIds, hand) && higherOut.length > 0
+            ? ` (with ${higherOut.map(formatCardShort).join(', ')} already out, it is the highest trump left)`
+            : '';
+        return `${leadLabel}—leading stronger trump (${formatCardShort(recCard)})${bossNote} pulls out high enemy trumps immediately instead of letting ${formatCardShort(playedCard)} be overtaken cheaply.`;
       }
       return `${leadLabel}—leading lower trump (${formatCardShort(recCard)}) saves your higher ${formatCardShort(playedCard)} to capture points or regain the lead later.`;
     }
 
-    if (!recCard.isTrump && recCard.rank === 'A') {
+    if (!recCard.isTrump && isBossFailCard(recCard, knowledge.knownOutIds, hand)) {
+      const higherOut = getHigherAccountedCardsInSuit(recCard, knowledge.knownOutIds, hand);
+      const suitLabel = getSuitLabel(recCard.effectiveSuit as FailSuit);
+      const bossPhrase =
+        recCard.rank === 'A'
+          ? 'fail Ace'
+          : higherOut.length > 0
+            ? `boss ${formatCardShort(recCard)} (with ${higherOut.map(formatCardShort).join(', ')} already out)`
+            : `boss ${formatCardShort(recCard)}`;
+      if (knowledge.enemyTrumpsRemaining === 0) {
+        return `${leadLabel}—with all opposing trumps already out, ${bestActionLabel} (+${recCard.points} pts) cashes ${bossPhrase} as a guaranteed winner instead of leading ${formatCardShort(playedCard)}.`;
+      }
       if (playedCard.isTrump) {
-        return `${leadLabel}—${bestActionLabel} (+11 pts) cashes a safe fail Ace before opponents become void and trump it, rather than spending ${formatCardShort(playedCard)} first.`;
+        return `${leadLabel}—${bestActionLabel} (+${recCard.points} pts) cashes ${bossPhrase} before opponents become void and trump it, rather than spending ${formatCardShort(playedCard)} first.`;
       }
       if (playedCard.effectiveSuit === recCard.effectiveSuit && playedCard.points >= 4) {
-        return `${leadLabel}—leading ${formatCardShort(playedCard)} risks losing ${playedCard.points} pts to ${formatCardShort(recCard)} or an opponent's trump, whereas ${bestActionLabel} leads the boss card of the suit.`;
+        return `${leadLabel}—leading ${formatCardShort(playedCard)} risks losing ${playedCard.points} pts to ${formatCardShort(recCard)} or an opponent's trump, whereas ${bestActionLabel} leads the boss card of ${suitLabel}.`;
       }
-      return `${leadLabel}—${bestActionLabel} (+11 pts) cashes your fail Ace while opponents still have to follow suit, instead of leading ${formatCardShort(playedCard)}.`;
+      return `${leadLabel}—${bestActionLabel} (+${recCard.points} pts) cashes ${bossPhrase} while opponents still have to follow suit, instead of leading ${formatCardShort(playedCard)}.`;
     }
 
     if (recCard.isTrump && !playedCard.isTrump) {
+      if (knowledge.enemyTrumpsRemaining === 0) {
+        return `${leadLabel}—all opposing trumps are already out, so ${bestActionLabel} wins the trick directly without risking ${formatCardShort(playedCard)} (${playedCard.points} pts).`;
+      }
       if (playedCard.points >= 4) {
         let voidRiskNote = '';
-        if (playedCard.rank === 'A') {
-          const suit = playedCard.effectiveSuit as FailSuit;
-          const suitSym = playedCard.suit === 'clubs' ? '♣' : playedCard.suit === 'spades' ? '♠' : '♥';
-          const outIds = new Set<CardId>();
-          for (const t of stateBefore.completedTricks) {
-            for (const p of t.plays) outIds.add(p.card.id);
-          }
-          if (seat === stateBefore.pickerSeat) {
-            for (const bc of stateBefore.buried) outIds.add(bc.id);
-          }
-          for (const hc of hand) outIds.add(hc.id);
-          const remainingRanks = (['A', '10', 'K', '9', '8', '7'] as const).filter(
-            (r) => !outIds.has(`${r}-${suit}` as CardId),
-          );
-          const otherPlayers = stateBefore.rules.playerCount - 1;
-          if (remainingRanks.length === 0) {
-            voidRiskNote = ` (all other ${getSuitLabel(suit)} are out, so every opponent can trump it)`;
-          } else if (remainingRanks.length < otherPlayers) {
-            voidRiskNote = ` (only ${pluralize(remainingRanks.length, `${suitSym} card`)} left among ${otherPlayers} other players, so at least one opponent is void)`;
-          }
+        const suit = playedCard.effectiveSuit as FailSuit;
+        const suitSym = playedCard.suit === 'clubs' ? '♣' : playedCard.suit === 'spades' ? '♠' : '♥';
+        const unseenCount = countUnseenFailCards(suit, knowledge.knownOutIds, hand);
+        const otherPlayers = stateBefore.rules.playerCount - 1;
+        const voidSeats = getKnownVoidThreatSeats(stateBefore, seat, suit, knowledge, false);
+        const higherUnseen = getHigherUnseenCardsInSuit(playedCard, knowledge.knownOutIds, hand);
+        if (unseenCount === 0) {
+          voidRiskNote = ` (all other ${getSuitLabel(suit)} are out, so every opponent can trump it)`;
+        } else if (voidSeats.length > 0) {
+          const voidNames = voidSeats
+            .map((s) => subjectName(stateBefore.players[s]?.name, `Seat ${s + 1}`))
+            .join(' & ');
+          voidRiskNote = ` (${voidNames} already showed void in ${getSuitLabel(suit)})`;
+        } else if (playedCard.rank === 'A' && unseenCount < otherPlayers) {
+          voidRiskNote = ` (only ${pluralize(unseenCount, `${suitSym} card`)} left among ${otherPlayers} other players, so at least one opponent is void)`;
+        } else if (higherUnseen.length > 0) {
+          voidRiskNote = ` (${higherUnseen.map(formatCardShort).join('/')} still unplayed)`;
         }
         return `${leadLabel}—leading ${formatCardShort(playedCard)} (${playedCard.points} pts) risks getting trumped${voidRiskNote}, whereas ${formatCardShort(recCard)} bleeds opponents' trumps${isPickerSide ? ' to build control for your side' : ''}.`;
       }
@@ -700,7 +732,19 @@ function buildPlayComparisonComment(
     }
 
     if (!recCard.isTrump && !playedCard.isTrump && playedCard.points > recCard.points) {
-      return `${leadLabel}—leading ${formatCardShort(playedCard)} (${playedCard.points} pts) puts ${pluralize(playedCard.points - recCard.points, 'extra pt')} at risk compared to the safer low lead ${formatCardShort(recCard)} (${recCard.points} pts).`;
+      const suit = playedCard.effectiveSuit as FailSuit;
+      const voidSeats =
+        knowledge.enemyTrumpsRemaining > 0
+          ? getKnownVoidThreatSeats(stateBefore, seat, suit, knowledge, false)
+          : [];
+      const higherUnseen = getHigherUnseenCardsInSuit(playedCard, knowledge.knownOutIds, hand);
+      const extraNote =
+        voidSeats.length > 0
+          ? ` (${voidSeats.map((s) => subjectName(stateBefore.players[s]?.name, `Seat ${s + 1}`)).join(' & ')} already showed void in ${getSuitLabel(suit)})`
+          : higherUnseen.length > 0
+            ? ` (${higherUnseen.map(formatCardShort).join('/')} still out)`
+            : '';
+      return `${leadLabel}—leading ${formatCardShort(playedCard)} (${playedCard.points} pts) puts ${pluralize(playedCard.points - recCard.points, 'extra pt')} at risk${extraNote} compared to the safer low lead ${formatCardShort(recCard)} (${recCard.points} pts).`;
     }
 
     return adviceDetail ?? `${bestActionLabel} puts less at risk than leading ${formatCardShort(playedCard)}.`;
@@ -713,6 +757,7 @@ function buildPlayComparisonComment(
     stateBefore.players[currentBest.seat]?.name,
     `Seat ${currentBest.seat + 1}`,
   );
+  const knowledge = getPlayedCardKnowledge(stateBefore, seat, 'hard');
   const playedBeats = compareCardsInTrick(playedCard, currentBest.card, leadSuit) > 0;
   const recBeats = compareCardsInTrick(recCard, currentBest.card, leadSuit) > 0;
   const isPickerSide =
@@ -745,10 +790,42 @@ function buildPlayComparisonComment(
   // Both cards win the trick
   if (playedBeats && recBeats) {
     if (playedCard.isTrump && recCard.isTrump) {
+      const guaranteedWin =
+        knowledge.isLastToAct ||
+        knowledge.threatsBehind.length === 0 ||
+        knowledge.noThreatBehindHasTrump;
       if (recCard.trumpOrder < playedCard.trumpOrder) {
-        return `${leadLabel}—${bestActionLabel} also wins ${currentBestName}'s ${formatCardShort(currentBest.card)}, while saving your stronger ${formatCardShort(playedCard)} for a tougher trick.`;
+        const higherOut = getHigherAccountedCardsInSuit(recCard, knowledge.knownOutIds, hand);
+        const unbeatableClause = knowledge.isLastToAct
+          ? 'as last to act'
+          : knowledge.threatsBehind.length === 0
+            ? 'with only your side left behind'
+            : knowledge.noThreatBehindHasTrump
+              ? 'with no opposing trumps left behind'
+              : isBossTrump(recCard, knowledge.knownOutIds, hand) && higherOut.length > 0
+                ? `with ${higherOut.map(formatCardShort).join(', ')} already out`
+                : '';
+        return unbeatableClause
+          ? `${leadLabel}—${bestActionLabel} also wins ${currentBestName}'s ${formatCardShort(currentBest.card)} (${unbeatableClause}), while saving your stronger ${formatCardShort(playedCard)} for a tougher trick.`
+          : `${leadLabel}—${bestActionLabel} also wins ${currentBestName}'s ${formatCardShort(currentBest.card)}, while saving your stronger ${formatCardShort(playedCard)} for a tougher trick.`;
       }
-      return `${leadLabel}—with ${pluralize(trick.points, 'pt')} already on the table, ${bestActionLabel} locks down the trick more safely against higher trumps behind you than ${formatCardShort(playedCard)}.`;
+      if (guaranteedWin) {
+        const reasonClause = knowledge.isLastToAct
+          ? 'as last to act'
+          : knowledge.threatsBehind.length === 0
+            ? 'with only your side left behind'
+            : 'with no opposing trumps left behind';
+        if (recCard.suit === 'diamonds' && recCard.points > playedCard.points) {
+          return `${leadLabel}—${formatCardShort(playedCard)} also wins, but ${bestActionLabel} (+${recCard.points} pts) safely banks your vulnerable diamond ${reasonClause}.`;
+        }
+        return `${leadLabel}—both cards guarantee the trick ${reasonClause}; ${bestActionLabel} protects ${formatCardShort(playedCard)} for a later trick.`;
+      }
+      const higherOut = getHigherAccountedCardsInSuit(recCard, knowledge.knownOutIds, hand);
+      const bossNote =
+        isBossTrump(recCard, knowledge.knownOutIds, hand) && higherOut.length > 0
+          ? `With ${higherOut.map(formatCardShort).join(', ')} already out, ${bestActionLabel} is the highest trump left and locks down`
+          : `${bestActionLabel} locks down`;
+      return `${leadLabel}—with ${pluralize(trick.points, 'pt')} already on the table, ${bossNote} the trick more safely against higher trumps behind you than ${formatCardShort(playedCard)}.`;
     }
     if (playedCard.isTrump && !recCard.isTrump) {
       return `${leadLabel}—${bestActionLabel} wins without burning trump (${formatCardShort(playedCard)}).`;
@@ -1283,6 +1360,8 @@ export function evaluateHumanDecision(
   if (!stateBefore.isLeaster && trick.plays.length > 0 && recCard) {
     const leadSuit = trick.leadEffectiveSuit!;
     const currentBest = getTrickWinningPlay(trick)!;
+    const knowledge = getPlayedCardKnowledge(stateBefore, seat, 'hard');
+    const hand = stateBefore.hands[seat] ?? [];
     const playedBeats = compareCardsInTrick(playedCard, currentBest.card, leadSuit) > 0;
     const recBeats = compareCardsInTrick(recCard, currentBest.card, leadSuit) > 0;
 
@@ -1507,6 +1586,150 @@ export function evaluateHumanDecision(
         coachComment: `Risky feed! Even though the partner wasn't revealed, ${winnerSuspicion.playerName} was already ${suspReason}. Dropping ${formatCardShort(playedCard)} (+${playedCard.points} pts) risks feeding the Picker side—${bestActionLabel} kept those points safe.`,
         playContext,
       };
+    }
+
+    // Guaranteed diamond banking (last to act / only allies behind / no opposing trumps left behind)
+    if (
+      playedBeats &&
+      recBeats &&
+      playedCard.isTrump &&
+      recCard.isTrump &&
+      !currentBest.card.isTrump &&
+      recCard.suit === 'diamonds' &&
+      recCard.points > playedCard.points &&
+      (knowledge.isLastToAct ||
+        knowledge.threatsBehind.length === 0 ||
+        knowledge.noThreatBehindHasTrump)
+    ) {
+      const reasonClause = knowledge.isLastToAct
+        ? 'you were last to act'
+        : knowledge.threatsBehind.length === 0
+          ? 'only your side remained behind'
+          : 'no opposing trumps remained behind';
+      return {
+        id,
+        seat,
+        phase: stateBefore.phase,
+        trickNumber,
+        playerActionLabel,
+        bestActionLabel,
+        classification: 'good',
+        accuracyScore: 88,
+        coachComment: `Solid win! ${formatCardShort(playedCard)} also wins, while ${bestActionLabel} (+${recCard.points} pts) safely banks your vulnerable diamond since ${reasonClause}.`,
+        playContext,
+      };
+    }
+
+    // Unsafe ally schmear: surface exact played-card blockReason from assessAllyTrickSafety
+    if (
+      !playedBeats &&
+      !recBeats &&
+      confirmedAllyWinning &&
+      playedCard.points >= 4 &&
+      recCard.points < playedCard.points
+    ) {
+      const allySafety = assessAllyTrickSafety(stateBefore, seat, REVIEW_COACH_PERSONALITY);
+      if (allySafety && !allySafety.safeWin && !allySafety.canSchmearFail) {
+        const suitLabel =
+          leadSuit === 'trump' ? 'trump' : getSuitLabel(leadSuit as FailSuit);
+        const winnerName = subjectName(
+          stateBefore.players[currentBest.seat]?.name,
+          `Seat ${currentBest.seat + 1}`,
+        );
+        let reasonClause = '';
+        if (allySafety.blockReason === 'threat-void-in-suit') {
+          const voidNames = getKnownVoidThreatSeats(
+            stateBefore,
+            seat,
+            leadSuit,
+            knowledge,
+            true,
+          )
+            .map((s) => subjectName(stateBefore.players[s]?.name, `Seat ${s + 1}`))
+            .join(' & ');
+          reasonClause = `${voidNames || 'an opponent behind you'} already showed void in ${suitLabel} and can trump`;
+        } else if (allySafety.blockReason === 'suit-exhausted') {
+          reasonClause = `all other ${suitLabel} are already played, so opponents behind are void and can trump`;
+        } else if (allySafety.blockReason === 'repeat-fail-lead') {
+          reasonClause = `${suitLabel} was already played earlier, so an opponent behind is likely void to trump`;
+        } else if (allySafety.blockReason === 'non-boss-fail') {
+          const higherUnseen = getHigherUnseenCardsInSuit(
+            currentBest.card,
+            knowledge.knownOutIds,
+            hand,
+          );
+          reasonClause =
+            higherUnseen.length > 0
+              ? `${higherUnseen.map(formatCardShort).join('/')} ${higherUnseen.length === 1 ? 'is' : 'are'} still unplayed in ${suitLabel}`
+              : `a higher ${suitLabel} card is still out with opponents behind`;
+        } else if (allySafety.blockReason === 'solo-picker-behind') {
+          reasonClause = currentBest.card.isTrump
+            ? `the solo Picker acts behind you and could hold a higher trump`
+            : `the solo Picker acts behind you and is likely void in ${suitLabel} to trump`;
+        } else if (allySafety.blockReason === 'picker-behind') {
+          reasonClause = currentBest.card.isTrump
+            ? `the Picker acts behind you and could hold a higher trump`
+            : `the Picker acts behind you and may be void in ${suitLabel} to trump`;
+        } else if (allySafety.blockReason === 'weak-trump-with-threats') {
+          reasonClause = `higher trumps are still unplayed with opponents acting behind`;
+        } else {
+          reasonClause = `opponents behind could still beat ${winnerName}'s ${formatCardShort(currentBest.card)}`;
+        }
+        const gap = playedCard.points - recCard.points;
+        const classification: MoveClassification = gap >= 6 ? 'mistake' : 'good';
+        return {
+          id,
+          seat,
+          phase: stateBefore.phase,
+          trickNumber,
+          playerActionLabel,
+          bestActionLabel,
+          classification,
+          accuracyScore: gap >= 6 ? 52 : 84,
+          coachComment: `Risky schmear—${reasonClause}. Dropping ${formatCardShort(playedCard)} (+${playedCard.points} pts) puts extra points in danger; ${bestActionLabel} kept those safe.`,
+          playContext,
+        };
+      }
+    }
+
+    // Missed safe schmear onto a guaranteed ally trick
+    if (
+      !playedBeats &&
+      !recBeats &&
+      confirmedAllyWinning &&
+      recCard.points > playedCard.points
+    ) {
+      const allySafety = assessAllyTrickSafety(stateBefore, seat, REVIEW_COACH_PERSONALITY);
+      if (allySafety?.safeWin) {
+        const winnerName = subjectName(
+          stateBefore.players[currentBest.seat]?.name,
+          `Seat ${currentBest.seat + 1}`,
+        );
+        const safeClause = knowledge.isLastToAct
+          ? 'as last to act'
+          : knowledge.threatsBehind.length === 0
+            ? 'with only your side left behind'
+            : currentBest.card.isTrump &&
+                countHigherTrumpsOut(currentBest.card, knowledge.knownOutIds, hand) === 0
+              ? 'with all higher trumps already played'
+              : knowledge.noThreatBehindHasTrump
+                ? 'with no opposing trumps left behind'
+                : 'with the trick locked up';
+        const gap = recCard.points - playedCard.points;
+        const classification: MoveClassification = gap >= 6 ? 'mistake' : 'good';
+        return {
+          id,
+          seat,
+          phase: stateBefore.phase,
+          trickNumber,
+          playerActionLabel,
+          bestActionLabel,
+          classification,
+          accuracyScore: gap >= 6 ? 52 : 84,
+          coachComment: `Missed safe schmear—${winnerName}'s ${formatCardShort(currentBest.card)} was guaranteed ${safeClause}, so ${bestActionLabel} (+${recCard.points} pts) fed ${pluralize(gap, 'more safe pt')} than ${formatCardShort(playedCard)}.`,
+          playContext,
+        };
+      }
     }
 
     // Check A: Blunder feeding a 10 or Ace onto a losing trick when a low card was legal

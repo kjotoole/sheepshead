@@ -11,9 +11,15 @@ import {
   chooseBury,
   chooseCallOption,
   choosePlayCard,
+  countUnseenFailCards,
   decideCrack,
   decidePick,
   evaluateHandStrength,
+  getHigherAccountedCardsInSuit,
+  getKnownVoidThreatSeats,
+  getPlayedCardKnowledge,
+  isBossFailCard,
+  isBossTrump,
   makePersonality,
 } from './ai';
 import {
@@ -482,6 +488,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     }
 
     const trick = state.currentTrick;
+    const knowledge = getPlayedCardKnowledge(state, seat, 'hard');
     const equivalentCards = getEquivalentLegalPlays(state, seat, card, legal);
     const equivalentIdSet = new Set(equivalentCards.map((c) => c.id));
     let detail = '';
@@ -502,17 +509,55 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           !state.goingAlone &&
           !state.partnerRevealed &&
           card.trumpOrder <= 8;
-        tacticTag = isPickerOpeningLowTrump ? 'Invite Partner' : 'Trump Lead';
-        coachMood = seat === state.pickerSeat || seat === state.partnerSeat ? 'excited' : 'encouraging';
-        detail = isPickerOpeningLowTrump
-          ? `Lead low trump (${formatCardShort(card)}) on trick 1—forces defenders to spend big trumps and lets your secret partner step up.`
-          : seat === state.pickerSeat || seat === state.partnerSeat
-            ? `Lead ${formatCardShort(card)} to bleed opponents' trumps and secure control of the hand.`
-            : `Lead ${formatCardShort(card)} to test trump strength safely.`;
-      } else if (card.rank === 'A') {
-        tacticTag = 'Cash Ace';
-        coachMood = 'excited';
-        detail = `Cash your ${formatCardShort(card)} (+11 pts) early before opponents become void and trump it.`;
+        const higherOut = getHigherAccountedCardsInSuit(card, knowledge.knownOutIds, hand);
+        const cardIsBossTrump = isBossTrump(card, knowledge.knownOutIds, hand);
+        if (knowledge.enemyTrumpsRemaining === 0) {
+          tacticTag = 'Unbeatable Trump';
+          coachMood = 'excited';
+          detail = `All opposing trumps are already out—lead ${formatCardShort(card)} as an unbeatable winner.`;
+        } else if (isPickerOpeningLowTrump) {
+          tacticTag = 'Invite Partner';
+          coachMood = 'excited';
+          detail = `Lead low trump (${formatCardShort(card)}) on trick 1—forces defenders to spend big trumps and lets your secret partner step up.`;
+        } else if (cardIsBossTrump && higherOut.length > 0) {
+          tacticTag = 'Trump Lead';
+          coachMood = seat === state.pickerSeat || seat === state.partnerSeat ? 'excited' : 'encouraging';
+          detail = `With ${higherOut.map(formatCardShort).join(', ')} already out, ${formatCardShort(card)} is the highest trump left—lead it to bleed opponents' trumps and keep control.`;
+        } else {
+          tacticTag = 'Trump Lead';
+          coachMood = seat === state.pickerSeat || seat === state.partnerSeat ? 'excited' : 'encouraging';
+          detail =
+            seat === state.pickerSeat || seat === state.partnerSeat
+              ? `Lead ${formatCardShort(card)} to bleed opponents' trumps and secure control of the hand.`
+              : `Lead ${formatCardShort(card)} to test trump strength safely.`;
+        }
+      } else if (isBossFailCard(card, knowledge.knownOutIds, hand)) {
+        const higherOut = getHigherAccountedCardsInSuit(card, knowledge.knownOutIds, hand);
+        const suitLabel = formatSuitWithSymbol(card.effectiveSuit as FailSuit);
+        if (knowledge.enemyTrumpsRemaining === 0) {
+          tacticTag = card.rank === 'A' ? 'Cash Ace' : 'Cash Boss';
+          coachMood = 'excited';
+          detail =
+            higherOut.length > 0
+              ? `With ${higherOut.map(formatCardShort).join(', ')} and all opposing trumps already out, ${formatCardShort(card)} (+${card.points} pts) is a guaranteed winner.`
+              : `Cash ${formatCardShort(card)} (+${card.points} pts)—all opposing trumps are already out, so nobody can trump it.`;
+        } else if (card.rank === 'A') {
+          const voidSeats = getKnownVoidThreatSeats(state, seat, card.effectiveSuit, knowledge, false);
+          const unseen = countUnseenFailCards(card.effectiveSuit as FailSuit, knowledge.knownOutIds, hand);
+          tacticTag = 'Cash Ace';
+          coachMood = voidSeats.length > 0 || unseen === 0 ? 'warning' : 'excited';
+          detail =
+            voidSeats.length > 0 || unseen === 0
+              ? `Lead ${formatCardShort(card)}—your strongest available lead despite ${suitLabel} void risk.`
+              : `Cash your ${formatCardShort(card)} (+11 pts) early before opponents become void and trump it.`;
+        } else {
+          tacticTag = 'Cash Boss';
+          coachMood = 'excited';
+          detail =
+            higherOut.length > 0
+              ? `With ${higherOut.map(formatCardShort).join(', ')} already out, ${formatCardShort(card)} (+${card.points} pts) is the highest ${suitLabel} left.`
+              : `Lead ${formatCardShort(card)} (+${card.points} pts)—the highest ${suitLabel} left.`;
+        }
       } else if (
         state.calledCard &&
         !state.calledSuitLed &&
@@ -522,7 +567,12 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         detail = `Lead ${formatCardShort(card)} to bring out the called ${formatCardShort(state.calledCard.cardId)} and reveal the partner.`;
       } else {
         tacticTag = 'Low Lead';
-        detail = `Lead low fail (${formatCardShort(card)}) to force opponents to spend trump without risking pointers.`;
+        detail =
+          card.points >= 4
+            ? `Lead ${formatCardShort(card)} (${card.points} pts)—your least risky fail lead here.`
+            : knowledge.enemyTrumpsRemaining === 0
+              ? `Lead ${formatCardShort(card)} safely—all opposing trumps are already out.`
+              : `Lead low fail (${formatCardShort(card)}) to force opponents to spend trump without risking pointers.`;
       }
     } else {
       const leadSuit = trick.leadEffectiveSuit!;
@@ -614,10 +664,20 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           coachMood = 'encouraging';
           detail = `Your partner must play ${calledShort} behind you—play ${formatCardShort(card)} safely in case a Defender behind is void in ${calledSuitLabel} and trumps.`;
         }
-      } else if (friendlyWinning && beatsCurrent && !card.isTrump && card.rank === 'A') {
+      } else if (
+        friendlyWinning &&
+        beatsCurrent &&
+        !card.isTrump &&
+        isBossFailCard(card, knowledge.knownOutIds, hand)
+      ) {
+        const higherOut = getHigherAccountedCardsInSuit(card, knowledge.knownOutIds, hand);
+        const bossClause =
+          card.rank !== 'A' && higherOut.length > 0
+            ? ` (with ${higherOut.map(formatCardShort).join(', ')} already out)`
+            : '';
         tacticTag = 'Win Trick';
         coachMood = 'excited';
-        detail = `Take control with ${formatCardShort(card)} (+11 pts) so an opponent behind you can't steal your side's ${formatCardShort(best.card)}.`;
+        detail = `Take control with ${formatCardShort(card)} (+${card.points} pts)${bossClause} so an opponent behind you can't steal your side's ${formatCardShort(best.card)}.`;
       } else if (friendlyWinning && card.points >= 10) {
         tacticTag = 'Schmear';
         coachMood = 'excited';
@@ -700,21 +760,47 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         }
       } else if (beatsCurrent) {
         const capturePts = trick.points + card.points;
-        const hasStrictlyCheaperNonEquivWinner = legal.some(
-          (c) =>
-            !equivalentIdSet.has(c.id) &&
-            compareCardsInTrick(c, best.card, leadSuit) > 0 &&
-            compareCardsInTrick(card, c, leadSuit) > 0,
-        );
-        const winDescriptor = hasStrictlyCheaperNonEquivWinner
-          ? 'a strong trump'
-          : 'the cheapest winning card';
-        tacticTag = 'Win Trick';
-        coachMood = capturePts >= 15 ? 'excited' : 'encouraging';
-        detail =
-          capturePts > 0
-            ? `Take the trick with ${formatCardShort(card)}—${winDescriptor} to capture ${pluralize(capturePts, 'point')}.`
-            : `Take the trick with ${formatCardShort(card)}—${winDescriptor} to secure the lead.`;
+        if (
+          card.isTrump &&
+          !best.card.isTrump &&
+          card.suit === 'diamonds' &&
+          card.points >= 4 &&
+          (knowledge.isLastToAct ||
+            knowledge.threatsBehind.length === 0 ||
+            knowledge.noThreatBehindHasTrump)
+        ) {
+          const reasonClause = knowledge.isLastToAct
+            ? 'as last to act'
+            : knowledge.threatsBehind.length === 0
+              ? 'with only your side left behind'
+              : 'with no opposing trumps left behind';
+          tacticTag = 'Bank Diamond';
+          coachMood = 'excited';
+          detail = `Win with ${formatCardShort(card)} (${reasonClause})—it safely banks +${card.points} pts for ${pluralize(capturePts, 'point')} total.`;
+        } else {
+          const higherOut =
+            card.isTrump && !knowledge.isLastToAct && isBossTrump(card, knowledge.knownOutIds, hand)
+              ? getHigherAccountedCardsInSuit(card, knowledge.knownOutIds, hand)
+              : [];
+          const hasStrictlyCheaperNonEquivWinner = legal.some(
+            (c) =>
+              !equivalentIdSet.has(c.id) &&
+              compareCardsInTrick(c, best.card, leadSuit) > 0 &&
+              compareCardsInTrick(card, c, leadSuit) > 0,
+          );
+          const winDescriptor =
+            higherOut.length > 0
+              ? `with ${higherOut.map(formatCardShort).join(', ')} already out, ${formatCardShort(card)} is the highest trump left`
+              : hasStrictlyCheaperNonEquivWinner
+                ? 'a strong trump'
+                : 'the cheapest winning card';
+          tacticTag = 'Win Trick';
+          coachMood = capturePts >= 15 ? 'excited' : 'encouraging';
+          detail =
+            capturePts > 0
+              ? `Take the trick with ${formatCardShort(card)}—${winDescriptor} to capture ${pluralize(capturePts, 'point')}.`
+              : `Take the trick with ${formatCardShort(card)}—${winDescriptor} to secure the lead.`;
+        }
       } else if (card.points >= 4) {
         tacticTag = 'Minimize Loss';
         detail = `Play ${formatCardShort(card)} (${card.points} pts)—your cheapest legal card here to protect stronger cards for later.`;

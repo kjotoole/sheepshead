@@ -9,6 +9,8 @@ import {
   createDefaultPlayers,
   decideCrack,
   decidePick,
+  getPlayedCardKnowledge,
+  isBossTrump,
   makePersonality,
 } from '../ai';
 import { getStrategicAdvice } from '../advisor';
@@ -944,4 +946,314 @@ test('First lead of called suit: Defender following ducks 10♥, schmears on all
   };
   pEarly = applyPlayCard(pEarly, 4, 'K-hearts');
   assert.equal(choosePlayCard(pEarly, 0, players[0].personality, () => 0.5), '7-hearts');
+});
+
+test('Played-card awareness: boss 10, void-aware Ace lead, isBossTrump with hand, trump-void threats, and exact review comments', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Greta', 'Klara', 'Otto'][idx],
+  }));
+
+  // 1. isBossTrump respects both knownOutIds AND cards held in hand (Q♣ + Q♠ -> Q♠ is boss!)
+  assert.equal(isBossTrump(getCard('Q-spades'), new Set(), [getCard('Q-clubs'), getCard('Q-spades')]), true);
+  assert.equal(isBossTrump(getCard('Q-spades'), new Set(['Q-clubs']), [getCard('Q-spades')]), true);
+  assert.equal(isBossTrump(getCard('Q-spades'), new Set(), [getCard('Q-spades')]), false);
+
+  // 2. Promoted boss 10♣ (with A♣ already played & all 14 trumps out):
+  //    - AI leads 10♣ when on lead; Advisor tags 'Cash Boss' and NEVER says 'bleeds opponents' or 'risks getting trumped'
+  //    - Overtaking ally's 8♣ with boss 10♣ is advised as 'Win Trick' (not 'Schmear')
+  const all14Trumps: CardId[] = [
+    'Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds',
+    'J-clubs', 'J-spades', 'J-hearts', 'J-diamonds',
+    'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds',
+  ];
+  const baseInit: GameState = {
+    ...startNewHand({
+      players,
+      rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+      dealerSeat: 4,
+    }),
+    phase: 'playing',
+  };
+  const bossTenLeadState: GameState = {
+    ...baseInit,
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: true,
+    calledSuitLed: true,
+    calledCard: null,
+    calledPartnerCardId: null,
+    buried: [getCard('A-hearts'), getCard('K-hearts')],
+    hands: [
+      (['10-clubs', '7-spades'] as CardId[]).map(getCard), // You (0, Defender)
+      (['9-clubs', '8-spades'] as CardId[]).map(getCard), // Danny (1, Picker)
+      (['K-clubs', '9-spades'] as CardId[]).map(getCard), // Greta (2, Partner)
+      (['8-clubs', '7-hearts'] as CardId[]).map(getCard), // Klara (3, Defender)
+      (['7-clubs', '8-hearts'] as CardId[]).map(getCard), // Otto (4, Defender)
+    ],
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 0,
+        leadEffectiveSuit: 'trump',
+        plays: all14Trumps.slice(0, 5).map((id, i) => ({ seat: i, card: getCard(id) })),
+        winnerSeat: 0,
+        points: 10,
+      },
+      {
+        number: 2,
+        leadSeat: 0,
+        leadEffectiveSuit: 'trump',
+        plays: all14Trumps.slice(5, 10).map((id, i) => ({ seat: i, card: getCard(id) })),
+        winnerSeat: 0,
+        points: 10,
+      },
+      {
+        number: 3,
+        leadSeat: 0,
+        leadEffectiveSuit: 'trump',
+        plays: [
+          ...all14Trumps.slice(10, 14).map((id, i) => ({ seat: i, card: getCard(id) })),
+          { seat: 4, card: getCard('A-clubs') },
+        ],
+        winnerSeat: 0,
+        points: 25,
+      },
+    ],
+    turnSeat: 0,
+    currentTrick: { number: 4, leadSeat: 0, leadEffectiveSuit: null, plays: [], winnerSeat: null, points: 0 },
+  };
+  const bossKnowledge = getPlayedCardKnowledge(bossTenLeadState, 0);
+  assert.equal(bossKnowledge.enemyTrumpsRemaining, 0);
+  assert.equal(choosePlayCard(bossTenLeadState, 0, players[0].personality, () => 0.5), '10-clubs');
+  const bossAdvice = getStrategicAdvice(bossTenLeadState, 0);
+  assert.equal(bossAdvice?.tacticTag, 'Cash Boss');
+  assert.ok(bossAdvice?.detail.includes('A♣'), bossAdvice?.detail);
+  assert.ok(bossAdvice?.detail.includes('all opposing trumps already out'), bossAdvice?.detail);
+  const lead7sRev = evaluateHumanDecision(bossTenLeadState, { type: 'play-card', seat: 0, cardId: '7-spades' });
+  assert.ok(lead7sRev?.coachComment.includes('A♣'), lead7sRev?.coachComment);
+  assert.ok(lead7sRev?.coachComment.includes('all opposing trumps already out'), lead7sRev?.coachComment);
+
+  // Overtaking ally Klara's 8♣ with promoted boss 10♣ -> 'Win Trick' (not 'Schmear') when opponent Danny acts behind
+  const overtakeBossState: GameState = {
+    ...bossTenLeadState,
+    hands: [
+      (['10-clubs', '7-clubs'] as CardId[]).map(getCard), // You (0, Defender)
+      (['9-clubs', '8-spades'] as CardId[]).map(getCard), // Danny (1, Picker behind!)
+      (['K-clubs', '9-spades'] as CardId[]).map(getCard), // Greta (2, Partner behind!)
+      (['8-clubs', '7-hearts'] as CardId[]).map(getCard), // Klara (3, ally led 8♣)
+      (['A-spades', '8-hearts'] as CardId[]).map(getCard), // Otto (4, Defender)
+    ],
+    turnSeat: 0,
+    currentTrick: {
+      number: 4,
+      leadSeat: 3,
+      leadEffectiveSuit: 'clubs',
+      plays: [
+        { seat: 3, card: getCard('8-clubs') },
+        { seat: 4, card: getCard('8-hearts') },
+      ],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  const overtakeAdvice = getStrategicAdvice(overtakeBossState, 0);
+  assert.equal(overtakeAdvice?.tacticTag, 'Win Trick');
+  assert.ok(overtakeAdvice?.detail.includes('A♣'), overtakeAdvice?.detail);
+
+  // 3. Void-aware Ace lead when trumps.length === 0:
+  //    AI holding { A♣, 7♠ } when Picker (Danny) already showed void in Clubs leads 7♠, NOT A♣!
+  const voidAceLeadState: GameState = {
+    ...baseInit,
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: true,
+    calledSuitLed: true,
+    calledCard: null,
+    calledPartnerCardId: null,
+    buried: [getCard('8-hearts'), getCard('9-hearts')],
+    hands: [
+      (['A-clubs', '7-spades'] as CardId[]).map(getCard), // You (0, Defender, 0 trumps)
+      (['Q-clubs', '10-hearts'] as CardId[]).map(getCard), // Danny (1, Picker, void clubs)
+      (['K-clubs', '8-spades'] as CardId[]).map(getCard), // Greta (2)
+      (['9-clubs', '9-spades'] as CardId[]).map(getCard), // Klara (3)
+      (['8-clubs', '10-spades'] as CardId[]).map(getCard), // Otto (4)
+    ],
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 3,
+        leadEffectiveSuit: 'clubs',
+        plays: [
+          { seat: 3, card: getCard('7-clubs') },
+          { seat: 4, card: getCard('10-clubs') },
+          { seat: 0, card: getCard('Q-spades') },
+          { seat: 1, card: getCard('7-diamonds') }, // Danny showed VOID in clubs!
+          { seat: 2, card: getCard('8-diamonds') },
+        ],
+        winnerSeat: 0,
+        points: 13,
+      },
+    ],
+    turnSeat: 0,
+    currentTrick: { number: 2, leadSeat: 0, leadEffectiveSuit: null, plays: [], winnerSeat: null, points: 0 },
+  };
+  assert.equal(choosePlayCard(voidAceLeadState, 0, players[0].personality, () => 0.5), '7-spades');
+  const aceVoidRev = evaluateHumanDecision(voidAceLeadState, { type: 'play-card', seat: 0, cardId: 'A-clubs' });
+  assert.ok(aceVoidRev?.coachComment.includes('Danny'), aceVoidRev?.coachComment);
+  assert.ok(aceVoidRev?.coachComment.includes('void in ♣ Clubs'), aceVoidRev?.coachComment);
+
+  // 4. Known trump void of threats behind (noThreatBehindHasTrump):
+  //    Ally Klara leads A♠; Picker (Danny) already showed void in trump; only Danny acts behind -> safeWin = true!
+  const noTrumpBehindState: GameState = {
+    ...baseInit,
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: true,
+    calledSuitLed: true,
+    calledCard: null,
+    calledPartnerCardId: null,
+    buried: [getCard('8-hearts'), getCard('9-hearts')],
+    hands: [
+      (['10-spades', '7-spades'] as CardId[]).map(getCard), // You (0, Defender)
+      (['Q-clubs', '8-spades'] as CardId[]).map(getCard), // Danny (1, Picker behind, void trump!)
+      (['9-spades', 'K-spades'] as CardId[]).map(getCard), // Greta (2, already played)
+      (['A-spades', '7-clubs'] as CardId[]).map(getCard), // Klara (3, ally led A♠)
+      (['8-clubs', '9-clubs'] as CardId[]).map(getCard), // Otto (4, already played)
+    ],
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 3,
+        leadEffectiveSuit: 'trump',
+        plays: [
+          { seat: 3, card: getCard('Q-spades') },
+          { seat: 4, card: getCard('7-diamonds') },
+          { seat: 0, card: getCard('8-diamonds') },
+          { seat: 1, card: getCard('7-hearts') }, // Danny showed VOID in trump!
+          { seat: 2, card: getCard('9-diamonds') },
+        ],
+        winnerSeat: 3,
+        points: 3,
+      },
+    ],
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 2,
+      leadEffectiveSuit: 'spades',
+      plays: [
+        { seat: 2, card: getCard('9-spades') },
+        { seat: 3, card: getCard('A-spades') },
+        { seat: 4, card: getCard('8-clubs') },
+      ],
+      winnerSeat: null,
+      points: 11,
+    },
+  };
+  const noTrumpSafety = assessAllyTrickSafety(noTrumpBehindState, 0, players[0].personality);
+  assert.ok(noTrumpSafety);
+  assert.equal(noTrumpSafety.safeWin, true);
+  assert.equal(choosePlayCard(noTrumpBehindState, 0, players[0].personality, () => 0.5), '10-spades');
+  const missedSchmearRev = evaluateHumanDecision(noTrumpBehindState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '7-spades',
+  });
+  assert.ok(missedSchmearRev?.coachComment.includes('no opposing trumps left behind'), missedSchmearRev?.coachComment);
+
+  // 5. Last-seat guaranteed diamond banking: Coach Review grades 9♦ vs A♦ as 'good' (88)
+  //    and NEVER says "higher trumps behind you"!
+  const lastSeatBankState: GameState = {
+    ...baseInit,
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: true,
+    calledSuitLed: true,
+    calledCard: null,
+    calledPartnerCardId: null,
+    hands: [
+      (['A-diamonds', '9-diamonds'] as CardId[]).map(getCard), // You (0, last to act)
+      (['7-spades', '8-spades'] as CardId[]).map(getCard),
+      (['9-spades', 'K-spades'] as CardId[]).map(getCard),
+      (['10-spades', 'A-spades'] as CardId[]).map(getCard),
+      (['7-clubs', '8-clubs'] as CardId[]).map(getCard),
+    ],
+    turnSeat: 0,
+    currentTrick: {
+      number: 3,
+      leadSeat: 1,
+      leadEffectiveSuit: 'spades',
+      plays: [
+        { seat: 1, card: getCard('7-spades') },
+        { seat: 2, card: getCard('A-spades') },
+        { seat: 3, card: getCard('10-spades') },
+        { seat: 4, card: getCard('7-clubs') },
+      ],
+      winnerSeat: null,
+      points: 21,
+    },
+  };
+  assert.equal(choosePlayCard(lastSeatBankState, 0, players[0].personality, () => 0.5), 'A-diamonds');
+  const bankAdvice = getStrategicAdvice(lastSeatBankState, 0);
+  assert.equal(bankAdvice?.tacticTag, 'Bank Diamond');
+  const bankRev = evaluateHumanDecision(lastSeatBankState, { type: 'play-card', seat: 0, cardId: '9-diamonds' });
+  assert.equal(bankRev?.classification, 'good');
+  assert.equal(bankRev?.accuracyScore, 88);
+  assert.ok(bankRev?.coachComment.includes('last to act'), bankRev?.coachComment);
+  assert.ok(!/higher trumps behind you/i.test(bankRev?.coachComment ?? ''), bankRev?.coachComment);
+
+  // 6. Unsafe ally schmear surfaces exact played-card void evidence (Klara already void in ♣ Clubs)
+  const riskySchmearState: GameState = {
+    ...baseInit,
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: true,
+    calledSuitLed: true,
+    calledCard: null,
+    calledPartnerCardId: null,
+    hands: [
+      (['10-clubs', '7-clubs'] as CardId[]).map(getCard), // You (0, Defender)
+      (['Q-clubs', '8-spades'] as CardId[]).map(getCard), // Danny (1, Picker behind, void clubs!)
+      (['9-clubs', 'K-spades'] as CardId[]).map(getCard), // Greta (2, Partner)
+      (['A-clubs', '7-hearts'] as CardId[]).map(getCard), // Klara (3, ally winning w/ A♣)
+      (['8-clubs', '9-hearts'] as CardId[]).map(getCard), // Otto (4, Defender)
+    ],
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 3,
+        leadEffectiveSuit: 'clubs',
+        plays: [
+          { seat: 3, card: getCard('K-clubs') },
+          { seat: 4, card: getCard('9-spades') },
+          { seat: 0, card: getCard('7-spades') },
+          { seat: 1, card: getCard('7-diamonds') }, // Danny showed VOID in clubs!
+          { seat: 2, card: getCard('8-diamonds') },
+        ],
+        winnerSeat: 1,
+        points: 4,
+      },
+    ],
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 3,
+      leadEffectiveSuit: 'clubs',
+      plays: [
+        { seat: 3, card: getCard('A-clubs') },
+        { seat: 4, card: getCard('8-clubs') },
+      ],
+      winnerSeat: null,
+      points: 11,
+    },
+  };
+  const riskyRev = evaluateHumanDecision(riskySchmearState, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '10-clubs',
+  });
+  assert.equal(riskyRev?.classification, 'mistake');
+  assert.ok(riskyRev?.coachComment.includes('Danny'), riskyRev?.coachComment);
+  assert.ok(riskyRev?.coachComment.includes('void in ♣ Clubs'), riskyRev?.coachComment);
 });

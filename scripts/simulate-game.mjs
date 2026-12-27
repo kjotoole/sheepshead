@@ -164,7 +164,7 @@ function simulateCohort({ label, numHands, rules, players, seedOffset = 0, seat0
   };
 }
 
-console.log('\n=== The Sheepshead Fold 15,000-Hand Monte-Carlo Simulation ===\n');
+console.log('\n=== The Sheepshead Fold 20,000-Hand Monte-Carlo Simulation ===\n');
 
 // 1. 5-Player Called Ace + Cracking (3,000 hands)
 const sim5CalledAce = simulateCohort({
@@ -225,12 +225,15 @@ assert.ok(
   `Skill ladder inverted: Hard=${hardAvg}, Med=${medAvg}, Easy=${easyAvg}`,
 );
 
-// 5. Coach Advisor Live Simulation (3,000 hands)
+// 5. Coach Advisor Live Simulation (8,000 hands)
 const simAdvisor = simulateCohort({
   label: '5P Coach Advisor vs Club CPUs',
-  numHands: 3000,
+  numHands: 8000,
   rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
-  players: createDefaultPlayers(5, 'medium'),
+  players: createDefaultPlayers(5, 'medium').map((p) => ({
+    ...p,
+    personality: { ...p.personality, difficulty: 'medium' },
+  })),
   seedOffset: 900000,
   seat0Advisor: true,
 });
@@ -250,5 +253,5 @@ for (const c of cohorts) {
 console.log(
   `\nSkill Ladder Avg Score -> Master (Hard): ${hardAvg.toFixed(1)} | Club (Med): ${medAvg.toFixed(1)} | Beginner (Easy): ${easyAvg.toFixed(1)}`,
 );
-console.log(`Coach Advisor Seat 0 Net Score (3,000 hands): +${simAdvisor.scores[0]}\n`);
-console.log('ALL 15,000 SIMULATED HANDS PASSED ZERO-SUM, RULE & SKILL-LADDER ASSERTIONS.');
+console.log(`Coach Advisor Seat 0 Net Score (${simAdvisor.numHands.toLocaleString()} hands): +${simAdvisor.scores[0]}\n`);
+console.log('ALL 20,000 SIMULATED HANDS PASSED ZERO-SUM, RULE & SKILL-LADDER ASSERTIONS.');

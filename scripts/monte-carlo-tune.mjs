@@ -23,6 +23,9 @@ const {
   decideCrack,
   decidePick,
   evaluateHandStrength,
+  getKnownVoidThreatSeats,
+  getPlayedCardKnowledge,
+  isBossFailCard,
   makePersonality,
 } = require('../.test-dist/engine/ai.js');
 const { createSeededRng } = require('../.test-dist/engine/cards.js');
@@ -439,12 +442,68 @@ function makeGeneralLastSeatDiamondBank(baseFn) {
   };
 }
 
+function makeOldZeroEnemyTrumpAceOnlyLead(baseFn) {
+  return (state, seat, personality, rng) => {
+    if (
+      !state.isLeaster &&
+      state.currentTrick.plays.length === 0 &&
+      personality.difficulty === 'hard'
+    ) {
+      const k = getPlayedCardKnowledge(state, seat, 'hard');
+      if (k.enemyTrumpsRemaining === 0) {
+        const legal = getLegalPlays(state, seat);
+        const chosenId = baseFn(state, seat, personality, rng);
+        const chosen = legal.find((c) => c.id === chosenId);
+        // Old behavior didn't cash promoted boss 10/K when 0 enemy trumps left
+        if (chosen && !chosen.isTrump && chosen.rank !== 'A' && isBossFailCard(chosen, k.knownOutIds, state.hands[seat])) {
+          const nonBoss = legal.find((c) => c.id !== chosenId && !isBossFailCard(c, k.knownOutIds, state.hands[seat]));
+          if (nonBoss) return nonBoss.id;
+        }
+        return chosenId;
+      }
+    }
+    return baseFn(state, seat, personality, rng);
+  };
+}
+
+function makeOldUnsafeAceWhenNoTrumpLead(baseFn) {
+  return (state, seat, personality, rng) => {
+    if (!state.isLeaster && state.currentTrick.plays.length === 0) {
+      const legal = getLegalPlays(state, seat);
+      const hasTrump = legal.some((c) => c.isTrump);
+      const failAces = legal.filter((c) => !c.isTrump && c.rank === 'A');
+      if (!hasTrump && failAces.length > 0 && legal.some((c) => !c.isTrump && c.points === 0)) {
+        const k = getPlayedCardKnowledge(state, seat, 'hard');
+        if (k.enemyTrumpsRemaining > 0) {
+          const unsafeAce = failAces.find(
+            (a) => getKnownVoidThreatSeats(state, seat, a.effectiveSuit, k, false).length > 0,
+          );
+          if (unsafeAce) return unsafeAce.id;
+        }
+      }
+    }
+    return baseFn(state, seat, personality, rng);
+  };
+}
+
 function runABSuite() {
   console.log('\n=== Paired-Deal Monte Carlo A/B AI Optimization (20,000 hands each) ===\n');
   const rules5 = { ...DEFAULT_HOUSE_RULES, playerCount: 5, allowCracking: true };
   const rules3 = { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: true };
   const rules5Leaster = { ...DEFAULT_HOUSE_RULES, playerCount: 5, allPassRule: 'leasters', allowCracking: true };
 
+  runPairedAB({
+    label: '5P Old non-boss lead vs cash boss 10/K',
+    numHands: 20000,
+    rules: rules5,
+    testHooks: { choosePlayCard: makeOldZeroEnemyTrumpAceOnlyLead(choosePlayCard) },
+  });
+  runPairedAB({
+    label: '5P Old unsafe Ace lead vs low fail',
+    numHands: 20000,
+    rules: rules5,
+    testHooks: { choosePlayCard: makeOldUnsafeAceWhenNoTrumpLead(choosePlayCard) },
+  });
   runPairedAB({
     label: '5P Called-suit cheapest vs A♦/10♦/K♦',
     numHands: 20000,
