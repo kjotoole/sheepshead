@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { seedHandResultModal } from './handResultFixture';
 
 test.describe('Gameplay & match persistence', () => {
   test('launches solo match, saves to lobby, persists across reload, resumes, and abandons', async ({
@@ -137,6 +138,33 @@ test.describe('Gameplay & match persistence', () => {
         return `desync:${path}:table=${onTable}:leave=${leaveVisible}`;
       })
       .toMatch(/^(clean-lobby|guarded-table)$/);
+  });
+
+  test('pressing Back on Coach Review keeps table mounted even if browser skips guard entry', async ({
+    page,
+  }) => {
+    await seedHandResultModal(page, 'worst-case');
+    await page.getByRole('button', { name: /Leave Table/i }).click();
+    await page.getByRole('button', { name: /Save & Go to Lobby/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.getByRole('button', { name: /Resume Match/i }).last().click();
+    await expect(page.getByTestId('hand-result-modal')).toBeVisible();
+    await page.getByRole('tab', { name: /Coach Review/i }).click();
+
+    await page.waitForFunction(() => {
+      const st = window.history.state;
+      return Boolean(st && typeof st === 'object' && st['sheepshead-solo-guard']);
+    });
+
+    // Simulate a browser History Manipulation Intervention skipping past the guard entry straight to /.
+    await page.evaluate(() => {
+      window.history.go(-2);
+    });
+
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
   });
 
   test('navigates to online play from lobby hero with no pass & play @smoke', async ({ page }) => {

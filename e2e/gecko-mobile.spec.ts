@@ -437,4 +437,31 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     await page.getByRole('button', { name: /Save & Go to Lobby|Save/i }).first().click();
     await expect(page).toHaveURL(/\/$/);
   });
+
+  test('pressing Back on Coach Review and trick inspector opens LeaveMatchModal on Firefox mobile', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await seedHandResultModal(page, 'worst-case');
+
+    // Open Coach Review tab and press Back -> must open LeaveMatchModal, not return to /.
+    await page.getByRole('tab', { name: /Coach Review/i }).click();
+    const trickBtn = page.getByRole('button', { name: /Inspect Trick/i }).first();
+    if (await trickBtn.isVisible().catch(() => false)) {
+      await trickBtn.click();
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+
+    // Save to lobby, resume back into HandResultModal, open Coach Review, press Back again.
+    await page.getByRole('button', { name: /Save & Go to Lobby/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await page.getByRole('button', { name: /Resume Match/i }).last().click();
+    await expect(page.getByTestId('hand-result-modal')).toBeVisible();
+    await page.getByRole('tab', { name: /Coach Review/i }).click();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
+  });
 });

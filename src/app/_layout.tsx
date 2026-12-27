@@ -16,6 +16,7 @@ import {
   installGlobalErrorHandlers,
   logger,
 } from '../utils/logger';
+import '../utils/soloBackGuard';
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const chunkError = isChunkLoadError(error);
