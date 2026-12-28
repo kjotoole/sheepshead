@@ -6,6 +6,7 @@ import {
   applyCrackDecision,
   applyPickDecision,
   applyPlayCard,
+  canSeatSeeGoingAlone,
   getIllegalPlayReasons,
   getLegalPlays,
   startNewHand,
@@ -104,7 +105,7 @@ export function createPlayerView(state: GameState, viewerSeat: number): PlayerGa
   const viewerHand = state.hands[safeViewer] ?? [];
   const handCounts = state.hands.map((h) => h.length);
   const canSeePartner =
-    state.goingAlone ||
+    canSeatSeeGoingAlone(state, safeViewer) ||
     state.partnerRevealed ||
     state.partnerSeat === safeViewer ||
     state.phase === 'hand-over';

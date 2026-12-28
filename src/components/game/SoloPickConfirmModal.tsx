@@ -41,7 +41,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
     return null;
   }
 
-  const isBothJacks = warning.reason === 'holding-both-jacks';
+  const isBothJacks = warning.reason === 'holding-jack-diamonds';
   const isNoFail = warning.reason === 'no-fail-cards';
 
   const kicker = warning.isCertain
@@ -49,7 +49,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
     : 'GOING IT ALONE RISK · 1 VS. 4 (4× STAKES)';
 
   const title = isBothJacks
-    ? 'You Hold Both J♦ and J♥'
+    ? 'You Hold J♦ — Going Alone'
     : isNoFail
       ? 'No Fail Cards in Hand'
       : 'No Callable Partner Right Now';
@@ -60,7 +60,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
 
   if (isBothJacks) {
     explanation =
-      'In Jack of Diamonds mode, holding both J♦ and J♥ means there is no partner to call up—even after taking the blind. Picking commits you to Going It Alone (1 vs. 4) for 4× stakes.';
+      'In Jack of Diamonds mode, holding (or burying) J♦ means you automatically play alone against all 4 defenders (1 vs. 4, 4× stakes). Nobody else knows until J♦ is played—or until the final trick ends if you bury it.';
     tip = 'Are you sure your hand is strong enough to play alone against 4 defenders?';
   } else if (isNoFail) {
     explanation =

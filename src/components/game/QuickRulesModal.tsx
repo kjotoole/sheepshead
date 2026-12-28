@@ -112,6 +112,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
             <Text style={styles.sectionTitle}>4. Winning a Hand</Text>
             <Text style={styles.bodyText}>
               • The Picker side needs 61+ points (tricks + 2 buried cards) to win.{'\n'}
+              • Jack of Diamonds (J♦ mode): the J♦ holder is automatically the secret partner—no call or announcement. If the Picker holds or buries J♦, they play alone secretly until J♦ is played or the hand ends.{'\n'}
               • Call-10 fallback (optional): only when the Picker holds all 3 fail Aces.{'\n'}
               • Unknown / Card Under (optional): in Called Ace mode when void in an unheld Ace suit (and not holding all 3 fail Aces), call that Ace with 1 face-down Card Under that cannot win when that suit is led.{'\n'}
               • Schneider (losing side &lt; 31 pts) doubles the stakes (2x).{'\n'}

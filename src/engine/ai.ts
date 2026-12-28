@@ -1,6 +1,7 @@
 import { BOT_CATALOG, createPlayerFromBot } from './bots';
 import { formatCardShort, formatSuitWithSymbol, MASTER_DECK, TRUMP_CARDS_DESC } from './cards';
 import {
+  canSeatSeeGoingAlone,
   compareCardsInTrick,
   comparePlayAgainstBest,
   getCallableOptions,
@@ -399,8 +400,16 @@ export function decidePick(
   const positionBonus = passesSoFar * 2.2;
   // Simulation-calibrated thresholds:
   // - 5P Called Ace: aggressive picking (+EV blind + void creation + partner) outperforms tight passing.
+  // - 5P Jack of Diamonds: holding J♦ guarantees Going Alone (1 vs 4), so require stronger hands.
   // - 3P Sheepshead (1v2): peak EV occurs at ~16% pick rate (~69% win), much tighter than 5P.
-  const threshold = getPickThreshold(state, personality);
+  const holdingJDInJDMode =
+    state.rules.playerCount === 5 &&
+    state.rules.partnerRule === 'jack-of-diamonds' &&
+    hand.some((c) => c.id === 'J-diamonds');
+  const jdSoloPenalty = holdingJDInJDMode
+    ? 22 - personality.goAloneTendency * 0.14
+    : 0;
+  const threshold = getPickThreshold(state, personality) + jdSoloPenalty;
 
   const noise =
     personality.difficulty === 'easy'
@@ -432,8 +441,6 @@ export function chooseBury(
   const wantsAlone = personality.goAloneTendency >= 70;
   const is5pCalledAce =
     state.rules.playerCount === 5 && state.rules.partnerRule === 'called-ace';
-  const is5pJD =
-    state.rules.playerCount === 5 && state.rules.partnerRule === 'jack-of-diamonds';
 
   // Precompute fail suit counts, Aces, 10s, and clean low-hold counts in O(n)
   const suitCounts = [0, 0, 0];
@@ -493,9 +500,6 @@ export function chooseBury(
             score += c.points * 2.2 - 14;
           } else {
             score -= 22 + c.trumpOrder * 3.5;
-          }
-          if (is5pJD && c.id === 'J-diamonds') {
-            score -= 65;
           }
         } else if (is5p) {
           score += c.points > 0 ? c.points * 2.5 : 1;
@@ -658,9 +662,6 @@ export function chooseCallOption(
   let bestScore = -Infinity;
   for (let i = 0; i < partnerOpts.length; i++) {
     const opt = partnerOpts[i];
-    if (opt.type === 'call-jack-hearts' || opt.type === 'call-jack-diamonds') {
-      return opt;
-    }
     if (opt.type !== 'call') continue;
     let inSuitCount = 0;
     let maxPts = 0;
@@ -879,7 +880,7 @@ function getTeamRelation(
   const picker = state.pickerSeat;
   const partner = state.partnerSeat;
 
-  if (state.goingAlone || state.rules.playerCount === 3) {
+  if (canSeatSeeGoingAlone(state, mySeat) || state.rules.playerCount === 3) {
     return mySeat !== picker && otherSeat !== picker ? 'confirmed-ally' : 'confirmed-enemy';
   }
 
@@ -1249,7 +1250,7 @@ function assessAllyTrickSafetyWithTracker(
 
   const hasNoThreatBehind = threatsBehind.length === 0;
   const pickerBehind = state.pickerSeat !== null && threatsBehind.includes(state.pickerSeat);
-  const soloPickerBehind = pickerBehind && (state.goingAlone || playerCount === 3);
+  const soloPickerBehind = pickerBehind && (canSeatSeeGoingAlone(state, seat) || playerCount === 3);
 
   const leadSuit = trick.leadEffectiveSuit!;
   const currentBest = getTrickWinningPlay(trick)!;

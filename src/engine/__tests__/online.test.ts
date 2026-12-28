@@ -33,11 +33,12 @@ import {
   applyBury,
   applyCallDecision,
   applyPickDecision,
+  applyPlayCard,
   DEFAULT_HOUSE_RULES,
   getLegalPlays,
   startNewHand,
 } from '../rules';
-import { Card, GameState } from '../types';
+import { Card, CardId, GameState } from '../types';
 
 function makeDeterministicState(): GameState {
   const players = createDefaultPlayers(5);
@@ -352,18 +353,8 @@ test('validateClientGameAction enforces strict schema, seat, depth, and call val
       },
     },
   });
-  assert.deepEqual(validateClientGameAction({ type: 'call', option: { type: 'call-jack-hearts' } }, 0), {
-    ok: true,
-    action: {
-      type: 'call',
-      option: {
-        type: 'call-jack-hearts',
-        cardId: 'J-hearts',
-        label: 'Call J♥',
-        description: 'Call the holder of the Jack of Hearts.',
-      },
-    },
-  });
+  assert.equal(validateClientGameAction({ type: 'call', option: { type: 'call-jack-hearts' } }, 0).ok, false);
+  assert.equal(validateClientGameAction({ type: 'call', option: { type: 'call-jack-diamonds' } }, 0).ok, false);
 
   // call: invalid suit/rank/cardId/underCardId
   assert.deepEqual(validateClientGameAction({ type: 'call', option: { type: 'call', suit: 123, rank: 'A' } }, 0), {
@@ -1492,4 +1483,50 @@ test('sanitizeOnlineErrorForUi hides protocol jargon and keeps friendly messages
     sanitizeOnlineErrorForUi('You are not seated at this table', fb),
     'You are not seated at this table',
   );
+});
+
+test('sanitizeOnlineGameState hides silent J♦ solo from defenders until revealed or hand-over', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-diamonds'],
+    ['A-hearts', '9-hearts', '10-spades', '9-clubs', '8-clubs', '7-spades'],
+    ['A-spades', 'K-clubs', '7-clubs', '9-diamonds', '8-diamonds', '7-hearts'],
+    ['8-hearts', 'A-clubs', 'J-hearts', '9-spades', 'J-spades', 'K-spades'],
+    ['K-hearts', '10-clubs', '10-diamonds', 'K-diamonds', '8-spades', 'A-diamonds'],
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', '10-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-hearts']);
+  assert.equal(state.goingAlone, true);
+  assert.equal(state.partnerRevealed, false);
+
+  // Picker sees goingAlone: true; Defenders see goingAlone: false
+  assert.equal(sanitizeOnlineGameState(state, 0).goingAlone, true);
+  for (let s = 1; s < 5; s++) {
+    const view = sanitizeOnlineGameState(state, s);
+    assert.equal(view.goingAlone, false);
+    assert.equal(view.partnerSeat, null);
+    assert.equal(view.calledPartnerCardId, 'J-diamonds');
+  }
+
+  // Once Picker plays J♦, everyone sees goingAlone: true
+  const revealed = applyPlayCard(state, 0, 'J-diamonds');
+  for (let s = 0; s < 5; s++) {
+    assert.equal(sanitizeOnlineGameState(revealed, s).goingAlone, true);
+    assert.equal(sanitizeOnlineGameState(revealed, s).partnerRevealed, true);
+  }
+
+  // At hand-over (even if unrevealed/buried), everyone sees goingAlone: true
+  const handOverState: GameState = { ...state, phase: 'hand-over', partnerRevealed: true };
+  for (let s = 0; s < 5; s++) {
+    assert.equal(sanitizeOnlineGameState(handOverState, s).goingAlone, true);
+  }
 });

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { objectName } from '../../engine/grammar';
+import { canSeatSeeGoingAlone } from '../../engine/rules';
 import {
   canMarkSeatAsSuspect,
   getSeatRoleIndicator,
@@ -301,7 +302,7 @@ export const TrickCardsGrid = React.memo(function TrickCardsGrid({
         compact={isMobile}
         seat={play.seat}
         roleIndicator={roleIndicator}
-        goingAlone={state.goingAlone}
+        goingAlone={canSeatSeeGoingAlone(state, viewerSeat)}
         partnerRevealed={state.partnerRevealed}
         isCardUnder={Boolean(play.isCardUnder)}
         canToggleSuspect={canToggleCardSuspect}

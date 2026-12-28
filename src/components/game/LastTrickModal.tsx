@@ -10,7 +10,7 @@ import {
 import { getPlayerAvatarId } from '../../engine/bots';
 import { formatCardShort, formatSuitWithSymbol } from '../../engine/cards';
 import { objectName, subjectName } from '../../engine/grammar';
-import { getTrickWinningPlay } from '../../engine/rules';
+import { canSeatSeeGoingAlone, getTrickWinningPlay } from '../../engine/rules';
 import { canMarkSeatAsSuspect, getSeatRoleIndicator } from '../../engine/tableRoles';
 import { DeckColorMode, DeckStyleId, GameState, Trick } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
@@ -165,7 +165,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                   roleIndicator === 'picker' ? (
                     <RoleBadge
                       role="picker"
-                      label={state.goingAlone ? 'SOLO' : 'PICK'}
+                      label={canSeatSeeGoingAlone(state, viewerSeat) ? 'SOLO' : 'PICK'}
                       compact={isMobile}
                     />
                   ) : roleIndicator === 'partner' ? (

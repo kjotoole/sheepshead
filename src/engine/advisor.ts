@@ -22,7 +22,7 @@ import {
   isBossTrump,
   makePersonality,
 } from './ai';
-import { compareCardsInTrick, comparePlayAgainstBest, getLegalPlays, getTrickWinningPlay } from './rules';
+import { canSeatSeeGoingAlone, compareCardsInTrick, comparePlayAgainstBest, getLegalPlays, getTrickWinningPlay } from './rules';
 import { getSuspicionBeforePlay } from './suspicion';
 import { pluralize } from './grammar';
 import {
@@ -244,9 +244,16 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     const evalResult = evaluateHandStrength(hand, state.rules.playerCount);
     const shouldPick = decidePick(state, seat, COACH_PERSONALITY, () => 0.5);
     const trumpIds = hand.filter((c) => c.isTrump).map((c) => c.id);
+    const holdingJDInJDMode =
+      state.rules.playerCount === 5 &&
+      state.rules.partnerRule === 'jack-of-diamonds' &&
+      hand.some((c) => c.id === 'J-diamonds');
 
     const badges: AdviceBadge[] = [
       { label: `${evalResult.trumpCount} Trump`, tone: 'trump' },
+      ...(holdingJDInJDMode
+        ? [{ label: 'Alone (Hold J♦)', tone: 'diamonds' as const }]
+        : []),
       ...evalResult.queens.map((id) => ({
         label: formatCardShort(id),
         tone: getCard(id).suit,
@@ -275,13 +282,19 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     const bumpNote = state.rules.doubleOnTheBump
       ? ' Double on the Bump is on, so losing as picker costs 2x.'
       : '';
+    const jdSoloNote = holdingJDInJDMode
+      ? ' You hold J♦, so picking commits you to Going It Alone (1 vs. 4, 4x stakes) secretly until J♦ is played or the hand ends.'
+      : '';
 
     if (shouldPick) {
       const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
       const detail =
         (state.rules.playerCount === 3
           ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—picking only about 1 in 6 hands pays off best.`
-          : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—taking playable blinds pays off in 5-player.`) +
+          : holdingJDInJDMode
+            ? `${evalResult.summary}. Picking lets you bury 2 cards and take the blind against 4 defenders.`
+            : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—taking playable blinds pays off in 5-player.`) +
+        jdSoloNote +
         bumpNote;
       return {
         headline: 'Recommended: Pick Up the Blind',
@@ -290,7 +303,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         recommendedAction: { type: 'pick' },
         highlightedCardIds: trumpIds,
         confidence,
-        tacticTag: 'Pick Evaluation',
+        tacticTag: holdingJDInJDMode ? 'Solo Pick (J♦)' : 'Pick Evaluation',
         coachMood: confidence === 'strong' ? 'excited' : 'encouraging',
       };
     }
@@ -301,14 +314,17 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       detail:
         (state.rules.playerCount === 3
           ? `${evalResult.summary}. In 3-player, over-picking gets punished hard—wait for stronger Queen/trump control.`
-          : `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`) +
+          : holdingJDInJDMode
+            ? `${evalResult.summary}. With J♦ in hand, you have no partner—only pick when strong enough to play 1 vs. 4.`
+            : `${evalResult.summary}. Passing avoids getting caught with too few trumps against the table.`) +
+        jdSoloNote +
         bumpNote,
       badges,
       recommendedAction: { type: 'pass' },
       highlightedCardIds: [],
       confidence,
-      tacticTag: 'Pick Evaluation',
-      coachMood: confidence === 'close' ? 'warning' : 'neutral',
+      tacticTag: holdingJDInJDMode ? 'Solo Risk (J♦)' : 'Pick Evaluation',
+      coachMood: holdingJDInJDMode ? 'warning' : confidence === 'close' ? 'warning' : 'neutral',
     };
   }
 
@@ -336,9 +352,17 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       })),
     ];
 
+    const isJDMode = state.rules.playerCount === 5 && state.rules.partnerRule === 'jack-of-diamonds';
+    const holdsJD = isJDMode && hand.some((c) => c.id === 'J-diamonds');
+    const buryNote = isJDMode
+      ? holdsJD
+        ? 'You hold J♦, so you are secretly Going It Alone (1 vs. 4) — keep strong trumps intact.'
+        : 'while keeping your trumps strong while J♦ plays as your secret partner.'
+      : 'while keeping your trumps and a callable hold card intact.';
+
     return {
       headline: `Suggested Bury: ${formatCardShort(c1)} & ${formatCardShort(c2)}`,
-      detail: `Banks ${pts} safe point${pts === 1 ? '' : 's'} toward your 61-point goal${voidMsg}, while keeping your trumps and a callable hold card intact.`,
+      detail: `Banks ${pts} safe point${pts === 1 ? '' : 's'} toward your 61-point goal${voidMsg}, ${buryNote}`,
       badges,
       recommendedAction: { type: 'bury', cardIds: pair },
       highlightedCardIds: [pair[0], pair[1]],
@@ -368,7 +392,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           ? opt.isUnknown
             ? `Void in ${formatSuitWithSymbol(opt.suit)}—call ${formatCardShort(opt.cardId)} (Unknown) and put ${opt.underCardId ? formatCardShort(opt.underCardId) : 'a low card'} face-down as your Card Under.`
             : `Calling ${formatCardShort(opt.cardId)} pairs you with a strong fail ${opt.rank === '10' ? '10' : 'Ace'} and helps clear your ${formatSuitWithSymbol(opt.suit)} hold card cleanly.`
-          : 'Calling up J♥ gives you a high-trump partner.',
+          : 'Go It Alone for 4x stakes.',
       badges:
         opt.type === 'call'
           ? [
@@ -377,7 +401,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
                 ? [{ label: `Under: ${formatCardShort(opt.underCardId)}`, tone: 'neutral' as const }]
                 : []),
             ]
-          : [{ label: 'J♥', tone: 'hearts' }],
+          : [],
       recommendedAction: { type: 'call', option: opt },
       highlightedCardIds:
         opt.type === 'call'
@@ -589,16 +613,17 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       const beatsCurrent = comparePlayAgainstBest(card, best, leadSuit) > 0;
       const isPickerSide =
         seat === state.pickerSeat || (!state.goingAlone && seat === state.partnerSeat);
+      const seatSeesGoingAlone = canSeatSeeGoingAlone(state, seat);
       const suspicionBefore =
         !state.isLeaster &&
-        !state.goingAlone &&
+        !seatSeesGoingAlone &&
         state.rules.playerCount === 5 &&
         !state.partnerRevealed
           ? getSuspicionBeforePlay(state, seat)
           : null;
       const isAmbiguousDefender =
         !isPickerSide &&
-        !state.goingAlone &&
+        !seatSeesGoingAlone &&
         state.rules.playerCount === 5 &&
         !state.partnerRevealed &&
         best.seat !== state.pickerSeat &&

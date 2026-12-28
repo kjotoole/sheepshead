@@ -6,6 +6,7 @@ import {
   pluralize,
   possessiveName,
 } from './grammar';
+import { canSeatSeeGoingAlone } from './rules';
 import { GameState } from './types';
 
 export const RULE_REMINDER_IDS = [
@@ -16,7 +17,6 @@ export const RULE_REMINDER_IDS = [
   'going-alone',
   'call-ten',
   'call-unknown',
-  'call-jack-hearts',
 ] as const;
 
 export type RuleReminderId = (typeof RULE_REMINDER_IDS)[number];
@@ -64,11 +64,6 @@ export const RULE_REMINDER_CATALOG: readonly RuleReminderMeta[] = [
     id: 'call-unknown',
     label: 'Unknown Call (Card Under)',
     description: 'Explain calling a void-suit Ace with a face-down Card Under that cannot win that trick.',
-  },
-  {
-    id: 'call-jack-hearts',
-    label: 'Call Up: J♥ (J♦ Mode)',
-    description: 'Explain calling up the Jack of Hearts when the Picker holds J♦ in Jack of Diamonds mode.',
   },
 ];
 
@@ -176,7 +171,7 @@ export function resolveActiveRuleReminder({
     }
     if (
       state.rules.playerCount === 5 &&
-      state.goingAlone &&
+      canSeatSeeGoingAlone(state, viewerSeat) &&
       isAvailable('going-alone')
     ) {
       return 'going-alone';
@@ -194,14 +189,6 @@ export function resolveActiveRuleReminder({
       isAvailable('call-unknown')
     ) {
       return 'call-unknown';
-    }
-    if (
-      state.rules.playerCount === 5 &&
-      state.rules.partnerRule === 'jack-of-diamonds' &&
-      state.calledPartnerCardId === 'J-hearts' &&
-      isAvailable('call-jack-hearts')
-    ) {
-      return 'call-jack-hearts';
     }
   }
 
@@ -395,12 +382,18 @@ export function getRuleReminderContent(
       };
     }
 
-    case 'going-alone':
+    case 'going-alone': {
+      const isSecretJDSolo =
+        state.rules.partnerRule === 'jack-of-diamonds' && !state.partnerRevealed;
       return {
         id: 'going-alone',
-        kicker: `GOING IT ALONE · 1 VS. 4`,
-        title: 'Going Alone Rules',
-        intro: `${formatSubjectVerb(pickerName, 'are', 'is')} playing alone against all 4 Defenders—there is no secret partner.`,
+        kicker: isSecretJDSolo
+          ? 'SECRET SOLO · 1 VS. 4 (J♦ MODE)'
+          : 'GOING IT ALONE · 1 VS. 4',
+        title: isSecretJDSolo ? 'Secretly Going Alone' : 'Going Alone Rules',
+        intro: isSecretJDSolo
+          ? 'In Jack of Diamonds mode, holding or burying J♦ puts you alone against all 4 Defenders—nobody else knows until J♦ is played or the hand ends.'
+          : `${formatSubjectVerb(pickerName, 'are', 'is')} playing alone against all 4 Defenders—there is no secret partner.`,
         rules: [
           {
             label: '1 vs. 4 Goal',
@@ -415,13 +408,18 @@ export function getRuleReminderContent(
             text: 'Schneider, Schwarz, Cracking, Recracking, Bump, and Doublers multiply that payout.',
           },
           {
-            label: 'Open Teams',
-            text: 'Every other seat is a Defender—allies can schmear points freely to each other.',
+            label: isSecretJDSolo ? 'Hidden Solo' : 'Open Teams',
+            text: isSecretJDSolo
+              ? 'Other players think a J♦ partner may exist until you play J♦ (or until the final trick ends if you buried it).'
+              : 'Every other seat is a Defender—allies can schmear points freely to each other.',
           },
         ],
-        tip: `Tip: Defenders win by holding ${objectName(pickerName)} under 61 points—schmear carefully only when a Defender holds the trick.`,
+        tip: isSecretJDSolo
+          ? 'Tip: Keep defenders guessing—only you know you are playing 1 vs. 4!'
+          : `Tip: Defenders win by holding ${objectName(pickerName)} under 61 points—schmear carefully only when a Defender holds the trick.`,
         ctaLabel: 'Got It — Play Hand',
       };
+    }
 
     case 'call-ten': {
       const calledLabel = state.calledCard ? formatCardShort(state.calledCard.cardId) : 'a 10';
@@ -483,29 +481,5 @@ export function getRuleReminderContent(
         ctaLabel: 'Got It — Play Hand',
       };
     }
-
-    case 'call-jack-hearts':
-      return {
-        id: 'call-jack-hearts',
-        kicker: 'JACK OF DIAMONDS · CALL UP',
-        title: 'Call Up: Jack of Hearts (J♥)',
-        intro: `In J♦ mode, ${formatSubjectVerb(pickerName, 'hold', 'holds')} J♦ and called up J♥ as the secret partner.`,
-        rules: [
-          {
-            label: 'Why J♥?',
-            text: 'Normally the J♦ holder is partner—when the Picker holds J♦, they may call up J♥ instead of going alone.',
-          },
-          {
-            label: 'Secret Identity',
-            text: 'The J♥ holder stays hidden until J♥ is played (or the hand ends).',
-          },
-          {
-            label: 'Trump Partner Card',
-            text: 'Because J♥ is trump, there is no fail-suit hold-card rule like in Called Ace mode.',
-          },
-        ],
-        tip: 'Tip: Watch who plays trump cautiously or schmears early to the Picker—they may be holding J♥.',
-        ctaLabel: 'Got It — Play Hand',
-      };
   }
 }

@@ -847,3 +847,40 @@ test('Leading a trump Card Under flips calledSuitLed using leadEffectiveSuit and
   );
   assert.equal(t1.afterBySeat[3].isRevealed, true);
 });
+
+test('suspicion stays active during silent J♦ solo and keeps Picker level as picker on J♦ play', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-diamonds'], // You (0, Picker holding J♦)
+    ['K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts', '7-hearts'],
+    ['A-spades', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'],
+    ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'],
+    ['J-hearts', '10-clubs', '10-diamonds', 'K-diamonds', '8-diamonds', 'A-diamonds'],
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', '10-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-hearts']);
+  assert.equal(state.goingAlone, true);
+  assert.equal(isSuspicionApplicable(state), true);
+
+  // Picker plays J♦ on trick 1 -> reveals solo, Picker stays level='picker' (not 'revealed')
+  state = applyPlayCard(state, 0, 'J-diamonds');
+  state = applyPlayCard(state, 1, '7-hearts');
+  state = applyPlayCard(state, 2, '9-diamonds');
+  state = applyPlayCard(state, 3, '7-clubs');
+  state = applyPlayCard(state, 4, '8-diamonds');
+  state = advanceAfterTrick(state);
+
+  const t1 = analyzeSuspicionThroughTrick(state, 1, 1)!;
+  assert.equal(t1.partnerRevealedInTrick, true);
+  assert.equal(t1.afterBySeat[0].level, 'picker');
+  assert.equal(t1.afterBySeat[0].isRevealed, false);
+});

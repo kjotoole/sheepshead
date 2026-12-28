@@ -1,7 +1,12 @@
 import { getCard } from './cards';
 import type { PlayerHandHighlight } from './playerMemory';
 import type { GameAction } from './protocol';
-import { comparePlayAgainstBest, getCallableOptions, getTrickWinningPlay } from './rules';
+import {
+  canSeatSeeGoingAlone,
+  comparePlayAgainstBest,
+  getCallableOptions,
+  getTrickWinningPlay,
+} from './rules';
 import type { GameState, PartnerRule, PlayerCount } from './types';
 
 export type BotBanterEvent =
@@ -52,7 +57,7 @@ function isConfirmedAllyForSeat(
   otherSeat: number,
 ): boolean {
   if (mySeat === otherSeat || state.isLeaster) return false;
-  if (state.goingAlone || state.rules.playerCount === 3) {
+  if (canSeatSeeGoingAlone(state, mySeat) || state.rules.playerCount === 3) {
     return mySeat !== state.pickerSeat && otherSeat !== state.pickerSeat;
   }
   if (mySeat === state.partnerSeat) {
@@ -163,8 +168,19 @@ export function detectBanterCandidate(
   if (action.type === 'play-card') {
     const card = getCard(action.cardId);
 
-    // 5a. Partner reveal
+    // 5a. Partner reveal (or secret J♦ solo revealed when Picker plays J♦)
     if (!before.partnerRevealed && next.partnerRevealed) {
+      if (next.goingAlone && action.seat === next.pickerSeat) {
+        return {
+          seat: action.seat,
+          event: 'alone',
+          context: {
+            ...baseContext(action.seat),
+            speakerRole: 'picker',
+            isForcedAlone: true,
+          },
+        };
+      }
       const calledCardRank: 'A' | '10' | 'J' =
         before.rules.partnerRule === 'jack-of-diamonds'
           ? 'J'

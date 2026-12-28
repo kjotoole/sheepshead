@@ -22,6 +22,7 @@ import { formatCardShort, formatSuitWithSymbol, getCard } from './cards';
 import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
 import { GameAction } from './protocol';
 import {
+  canSeatSeeGoingAlone,
   compareCardsInTrick,
   comparePlayAgainstBest,
   getCallableOptions,
@@ -208,7 +209,7 @@ function buildBuryComparisonComment(
   }
   if (pBuriedJD.length > 0) {
     reasons.push(
-      `burying J♦ gives up both a high trump and the partner-calling card in J♦ mode`,
+      `burying J♦ gives up a high trump while still committing you to Going It Alone (stealth solo until the hand ends)`,
     );
   }
   if (pBuriedOtherTrumps.length > 0 && pBuriedOtherTrumps.length >= rBuriedTrumps.length) {
@@ -750,16 +751,17 @@ function buildPlayComparisonComment(
       (!stateBefore.goingAlone &&
         stateBefore.partnerRevealed &&
         currentBest.seat === stateBefore.partnerSeat));
+  const seatSeesGoingAlone = canSeatSeeGoingAlone(stateBefore, seat);
   const suspicionBefore =
     !stateBefore.isLeaster &&
-    !stateBefore.goingAlone &&
+    !seatSeesGoingAlone &&
     stateBefore.rules.playerCount === 5 &&
     !stateBefore.partnerRevealed
       ? getSuspicionBeforePlay(stateBefore, seat)
       : null;
   const isAmbiguousDefender =
     !isPickerSide &&
-    !stateBefore.goingAlone &&
+    !seatSeesGoingAlone &&
     stateBefore.rules.playerCount === 5 &&
     !stateBefore.partnerRevealed &&
     currentBest.seat !== stateBefore.pickerSeat &&
@@ -963,7 +965,7 @@ function buildPlayContext(
       stateBefore.partnerRevealed || stateBefore.goingAlone || seat === stateBefore.partnerSeat
         ? stateBefore.partnerSeat
         : null,
-    goingAlone: stateBefore.goingAlone,
+    goingAlone: canSeatSeeGoingAlone(stateBefore, seat),
     isLeaster: stateBefore.isLeaster,
     tacticTag,
   };
@@ -1180,9 +1182,7 @@ export function evaluateHumanDecision(
         coachComment:
           action.option.type === 'alone'
             ? `Bold solo call—${pluralize(evalRes.queenCount, 'Queen')} and ${pluralize(evalRes.trumpCount, 'trump')} justify playing 1 vs. 4 for the full payout!`
-            : action.option.type === 'call'
-              ? `Great call—${action.option.label} pairs cleanly with your ${getSuitLabel(action.option.suit)} hold card.`
-              : `Great call—${action.option.label} pairs you with a strong partner.`,
+            : `Great call—${action.option.label} pairs cleanly with your ${getSuitLabel(action.option.suit)} hold card.`,
       };
     }
     const isAloneMismatch =
@@ -1332,9 +1332,10 @@ export function evaluateHumanDecision(
   }
 
   // Compare playedCard against Coach's choice
+  const seatSeesGoingAlone = canSeatSeeGoingAlone(stateBefore, seat);
   const suspicionBefore =
     !stateBefore.isLeaster &&
-    !stateBefore.goingAlone &&
+    !seatSeesGoingAlone &&
     stateBefore.rules.playerCount === 5 &&
     !stateBefore.partnerRevealed &&
     trick.plays.length > 0
@@ -1355,7 +1356,7 @@ export function evaluateHumanDecision(
     const winnerSuspicion = suspicionBefore?.[currentBest.seat] ?? null;
     const isAmbiguousDefender =
       !isPickerSide &&
-      !stateBefore.goingAlone &&
+      !seatSeesGoingAlone &&
       stateBefore.rules.playerCount === 5 &&
       !stateBefore.partnerRevealed &&
       currentBest.seat !== stateBefore.pickerSeat &&
@@ -1370,7 +1371,7 @@ export function evaluateHumanDecision(
     const bestIsKnownDefender =
       !currentBest.isCardUnder &&
       currentBest.seat !== stateBefore.pickerSeat &&
-      (stateBefore.goingAlone ||
+      (seatSeesGoingAlone ||
         stateBefore.partnerRevealed ||
         currentBest.seat === stateBefore.crackedBySeat ||
         winnerSuspicion?.isCleared === true ||

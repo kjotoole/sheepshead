@@ -467,3 +467,81 @@ test('simulation-calibrated crack/recrack and opening low-trump picker lead hold
   };
   assert.equal(choosePlayCard(pickerLeadState, 0, makePersonality('balanced', 'hard')), '7-diamonds');
 });
+
+test('detectBanterCandidate emits alone (not reveal/partner) when bot Picker reveals silent J♦ solo', () => {
+  const players = Array.from({ length: 5 }, (_, seat) => ({
+    seat,
+    name: seat === 0 ? 'You' : `Bot ${seat}`,
+    isHuman: seat === 0,
+    avatar: '',
+    personality: makePersonality('balanced', 'hard'),
+  }));
+  const before: GameState = {
+    handNumber: 1,
+    dealerSeat: 4,
+    doublerMultiplier: 1,
+    rules: {
+      playerCount: 5,
+      partnerRule: 'jack-of-diamonds',
+      allPassRule: 'leasters',
+      allowCracking: false,
+      allowCallTen: true,
+      allowUnknown: false,
+      schneiderBonus: true,
+      noTrickerBonus: true,
+      doubleOnTheBump: false,
+    },
+    players,
+    hands: [
+      [getCard('7-hearts')],
+      [getCard('J-diamonds')],
+      [getCard('8-hearts')],
+      [getCard('9-hearts')],
+      [getCard('K-hearts')],
+    ],
+    blind: [],
+    buried: [getCard('7-diamonds'), getCard('10-hearts')],
+    phase: 'playing',
+    turnSeat: 1,
+    passedSeats: [],
+    pickerSeat: 1,
+    partnerSeat: null,
+    partnerRevealed: false,
+    goingAlone: true,
+    isLeaster: false,
+    calledCard: null,
+    calledPartnerCardId: 'J-diamonds',
+    calledSuitLed: false,
+    crackingQueue: [],
+    crackedBySeat: null,
+    recracked: false,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+    completedTricks: [],
+    trickPoints: [0, 0, 0, 0, 0],
+    trickCounts: [0, 0, 0, 0, 0],
+    scores: [0, 0, 0, 0, 0],
+    lastHandResult: null,
+    actionLog: [],
+  };
+  const next: GameState = {
+    ...before,
+    partnerRevealed: true,
+  };
+  const candidate = detectBanterCandidate(before, next, {
+    type: 'play-card',
+    seat: 1,
+    cardId: 'J-diamonds',
+  });
+  assert.ok(candidate);
+  assert.equal(candidate.seat, 1);
+  assert.equal(candidate.event, 'alone');
+  assert.equal(candidate.context.speakerRole, 'picker');
+  assert.equal(candidate.context.isForcedAlone, true);
+});

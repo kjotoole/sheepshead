@@ -820,7 +820,7 @@ test('createRoomService unit coverage: gameplay, phases, disconnect bank, fallba
   const callRoom = (await store.getRoom(code)).room;
   if (callRoom.gameState.phase === 'calling' && callRoom.gameState.turnSeat === 0) {
     const illegalCall = await svc.submitAction(code, 'gp-alice', {
-      action: { type: 'call', option: { type: 'call-jack-hearts' } },
+      action: { type: 'call', option: { type: 'call', suit: 'diamonds', rank: 'A' } },
     });
     assert.equal(illegalCall.status, 400);
     const legalOpts = engine.rules.getCallableOptions(
@@ -835,7 +835,7 @@ test('createRoomService unit coverage: gameplay, phases, disconnect bank, fallba
     assert.equal(okCall.ok, true);
   }
 
-  // Test unknown call matching & illegal call-jack-hearts in a J-hearts room
+  // Test unknown call matching
   const origGetCallable = engine.rules.getCallableOptions;
   const origDispatch = engine.protocol.dispatchGameAction;
   const origChoosePlay = engine.ai.choosePlayCard;
@@ -847,7 +847,6 @@ test('createRoomService unit coverage: gameplay, phases, disconnect bank, fallba
     await store.putRoom(code, rCall);
     engine.rules.getCallableOptions = () => [
       { type: 'call', suit: 'clubs', rank: 'A', cardId: 'A-clubs', isUnknown: true, label: 'Unknown A♣', description: '' },
-      { type: 'call-jack-hearts', cardId: 'J-hearts', label: 'Call J♥', description: '' },
     ];
     engine.protocol.dispatchGameAction = (gs) => ({ ...gs, phase: 'cracking', turnSeat: 0 });
     const unkCall = await svc.submitAction(code, 'gp-alice', {

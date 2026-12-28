@@ -130,8 +130,8 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
           <View style={styles.soloBuryWarnPill}>
             <SuitText
               text={
-                selectedBuryWarning.reason === 'holding-both-jacks'
-                  ? '⚠️ Hold J♦ & J♥ — Going It Alone (4x)'
+                selectedBuryWarning.reason === 'holding-jack-diamonds'
+                  ? '⚠️ Hold J♦ — Secretly Going Alone (4x)'
                   : selectedBuryWarning.reason === 'no-fail-cards'
                     ? '⚠️ No fail cards left — Going It Alone (4x)'
                     : '⚠️ No callable partner — Going It Alone (4x)'
@@ -149,9 +149,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
               : phase === 'calling'
                 ? activePendingUnknownOption
                   ? `Tap 1 card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknownOption.cardId)} (loses when ${SUIT_NAMES[activePendingUnknownOption.suit]} is led).`
-                  : callOptions.some((o) => o.type === 'call-jack-hearts')
-                    ? 'Call up the Jack of Hearts (J♥) as your secret partner, or Go It Alone!'
-                    : callOptions.some((o) => o.type === 'call' && o.rank === '10')
+                  : callOptions.some((o) => o.type === 'call' && o.rank === '10')
                       ? 'You hold all 3 fail Aces — call a fail 10 as your secret partner, or Go It Alone!'
                       : callOptions.some((o) => o.type === 'call' && o.isUnknown)
                         ? 'Void in an unheld fail Ace — call an Unknown Ace (Card Under), or Go It Alone!'

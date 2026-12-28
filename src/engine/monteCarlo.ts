@@ -196,7 +196,7 @@ export function sampleDeterminizedHands(
   state: GameState,
   viewerSeat: number,
   rng: () => number,
-): { hands: Card[][]; buried: Card[]; partnerSeat: number | null; underCardId?: CardId } {
+): { hands: Card[][]; buried: Card[]; partnerSeat: number | null; goingAlone: boolean; underCardId?: CardId } {
   const count = state.rules.playerCount;
   const knownIds = new Set<CardId>();
   const viewerHand = state.hands[viewerSeat] ?? [];
@@ -257,11 +257,18 @@ export function sampleDeterminizedHands(
   const pool = MASTER_DECK.filter((c) => !knownIds.has(c.id));
   const targetCounts = state.hands.map((h) => h.length);
   const needBuried = viewerKnowsBuried ? 0 : state.buried.length;
-  const partnerCardId =
-    !state.goingAlone &&
+  const isUnrevealedJD =
+    state.rules.playerCount === 5 &&
+    state.rules.partnerRule === 'jack-of-diamonds' &&
     !state.isLeaster &&
     !state.partnerRevealed &&
-    state.rules.playerCount === 5
+    viewerSeat !== state.pickerSeat &&
+    viewerSeat !== state.partnerSeat;
+  const partnerCardId =
+    !state.isLeaster &&
+    !state.partnerRevealed &&
+    state.rules.playerCount === 5 &&
+    (!state.goingAlone || isUnrevealedJD)
       ? (state.calledPartnerCardId ?? state.calledCard?.cardId ?? null)
       : null;
 
@@ -275,7 +282,13 @@ export function sampleDeterminizedHands(
     const assignedIds = new Set<CardId>();
 
     // 1. Place unrevealed called/partner card strictly in an eligible non-Picker, non-cleared, non-buried seat
-    if (partnerCardId && !knownIds.has(partnerCardId) && viewerSeat !== state.partnerSeat) {
+    //    (In J♦ mode, J♦ may belong to the Picker or be buried, so leave it free in the pool.)
+    if (
+      !isUnrevealedJD &&
+      partnerCardId &&
+      !knownIds.has(partnerCardId) &&
+      viewerSeat !== state.partnerSeat
+    ) {
       const partnerCard = pool.find((c) => c.id === partnerCardId);
       const eligibleSeats: number[] = [];
       for (let s = 0; s < count; s++) {
@@ -408,9 +421,19 @@ export function sampleDeterminizedHands(
     }
   }
 
-  // Recompute secret partnerSeat consistently with the sampled deal
+  // Recompute secret partnerSeat and goingAlone consistently with the sampled deal
   let partnerSeat = state.partnerSeat;
-  if (partnerCardId && viewerSeat !== state.partnerSeat) {
+  let goingAlone = state.goingAlone;
+  if (isUnrevealedJD && partnerCardId) {
+    const found = bestHands.findIndex((h) => h.some((c) => c.id === partnerCardId));
+    if (found >= 0 && found !== state.pickerSeat) {
+      partnerSeat = found;
+      goingAlone = false;
+    } else {
+      partnerSeat = null;
+      goingAlone = true;
+    }
+  } else if (partnerCardId && viewerSeat !== state.partnerSeat) {
     const found = bestHands.findIndex((h) => h.some((c) => c.id === partnerCardId));
     if (found >= 0 && found !== state.pickerSeat) {
       partnerSeat = found;
@@ -432,6 +455,7 @@ export function sampleDeterminizedHands(
     hands: bestHands,
     buried: bestBuried,
     partnerSeat,
+    goingAlone,
     ...(underCardId ? { underCardId } : {}),
   };
 }
@@ -506,6 +530,7 @@ export function evaluatePlayWithMonteCarlo(
       hands: det.hands,
       buried: det.buried,
       partnerSeat: det.partnerSeat,
+      goingAlone: det.goingAlone,
       ...(det.underCardId && stateBefore.calledCard?.isUnknown
         ? { calledCard: { ...stateBefore.calledCard, underCardId: det.underCardId } }
         : {}),

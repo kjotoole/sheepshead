@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getCard } from '../cards';
+import { DEFAULT_HOUSE_RULES } from '../rules';
 import {
   computeTableLayout,
   formatCompactContractStatus,
@@ -287,4 +288,39 @@ test('computeTableLayout keeps feltOvalFixedHeight and nonTrickFeltMinHeight wit
   });
   assert.equal(withBanners.mobileAvailableForFelt, base.mobileAvailableForFelt - 74);
   assert.ok(withBanners.feltOvalFixedHeight <= withBanners.mobileAvailableForFelt);
+});
+
+test('formatContractStatus and formatCompactContractStatus hide silent J♦ solo from defenders', () => {
+  const silentJDSolo = {
+    isLeaster: false,
+    pickerSeat: 0,
+    doublerMultiplier: 1,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' as const },
+    players: makePlayers(5),
+    goingAlone: true,
+    partnerRevealed: false,
+    calledCard: null,
+    calledPartnerCardId: 'J-diamonds' as const,
+    phase: 'playing' as const,
+    crackedBySeat: null,
+    recracked: false,
+  };
+
+  // Defenders see J♦ partner status before reveal
+  assert.equal(formatContractStatus(silentJDSolo, { viewerSeat: 1 }), 'Partner: J♦');
+  assert.equal(formatCompactContractStatus(silentJDSolo, { viewerSeat: 1 }), 'J♦');
+  assert.equal(formatContractStatus(silentJDSolo), 'Partner: J♦');
+  assert.equal(formatCompactContractStatus(silentJDSolo), 'J♦');
+
+  // Picker sees solo status immediately
+  assert.ok(/alone/i.test(formatContractStatus(silentJDSolo, { viewerSeat: 0 })));
+  assert.equal(formatCompactContractStatus(silentJDSolo, { viewerSeat: 0 }), 'Solo');
+
+  // Once revealed or at hand-over, everyone sees solo status
+  const revealed = { ...silentJDSolo, partnerRevealed: true };
+  assert.ok(/alone/i.test(formatContractStatus(revealed, { viewerSeat: 1 })));
+  assert.equal(formatCompactContractStatus(revealed, { viewerSeat: 1 }), 'Solo');
+  const handOver = { ...silentJDSolo, phase: 'hand-over' as const };
+  assert.ok(/alone/i.test(formatContractStatus(handOver, { viewerSeat: 1 })));
+  assert.equal(formatCompactContractStatus(handOver, { viewerSeat: 1 }), 'Solo');
 });

@@ -211,7 +211,7 @@ test('resolveActiveRuleReminder handles crack and recrack in both decision and p
   assert.ok(/8×/.test(recrackedContent.title)); // 4x * 2x doubler
 });
 
-test('resolveActiveRuleReminder handles going-alone, call-ten, and call-jack-hearts in 5P mode', () => {
+test('resolveActiveRuleReminder handles going-alone (and silent J♦ solo) and call-ten in 5P mode', () => {
   const soloState = makeBaseState({
     phase: 'playing',
     pickerSeat: 1,
@@ -271,27 +271,37 @@ test('resolveActiveRuleReminder handles going-alone, call-ten, and call-jack-hea
   assert.ok(/Lukas' hidden partner/.test(callTenContent.rules[1].text));
   assert.ok(!/Lukas's/.test(callTenContent.rules[1].text));
 
-  // Call up J♥ in J♦ mode
-  const callJHState = makeBaseState({
+  // Silent J♦ solo: Picker sees secret solo reminder; Defenders do NOT get spoiled
+  const secretJDSolo = makeBaseState({
     rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' },
     phase: 'playing',
     pickerSeat: 0,
-    goingAlone: false,
+    goingAlone: true,
+    partnerRevealed: false,
     calledCard: null,
-    calledPartnerCardId: 'J-hearts',
+    calledPartnerCardId: 'J-diamonds',
   });
   assert.equal(
     resolveActiveRuleReminder({
-      state: callJHState,
+      state: secretJDSolo,
       viewerSeat: 0,
       disabledReminders: new Set(),
       dismissedForHand: new Set(),
     }),
-    'call-jack-hearts',
+    'going-alone',
   );
-  const callJHContent = getRuleReminderContent('call-jack-hearts', callJHState);
-  assert.ok(/J♥/.test(callJHContent.title));
-  assert.ok(/You hold J♦/.test(callJHContent.intro));
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: secretJDSolo,
+      viewerSeat: 1,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    null,
+  );
+  const secretContent = getRuleReminderContent('going-alone', secretJDSolo, 0);
+  assert.ok(/Secretly Going Alone/.test(secretContent.title));
+  assert.ok(/J♦/.test(secretContent.intro));
 });
 
 test('sanitizeRuleReminderIds and validatePersistedSettings keep showLeasterRules and disabledRuleReminders synced', () => {

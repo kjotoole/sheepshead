@@ -33,7 +33,11 @@ import {
   OnlineTableNotice,
 } from '../../engine/online';
 import { getPlayerHandSlots } from '../../engine/protocol';
-import { analyzeBuryGoAloneWarning, getTrickWinningPlay } from '../../engine/rules';
+import {
+  analyzeBuryGoAloneWarning,
+  analyzePrePickGoAloneWarning,
+  getTrickWinningPlay,
+} from '../../engine/rules';
 import {
   computeTableLayout,
   formatCompactContractStatus,
@@ -75,6 +79,7 @@ import { MobileTableMenuModal } from './MobileTableMenuModal';
 import { PlayerHandFan } from './PlayerHandFan';
 import { PlayerSeatBadge } from './PlayerSeatBadge';
 import { QuickRulesModal } from './QuickRulesModal';
+import { SoloPickConfirmModal } from './SoloPickConfirmModal';
 import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
 import { TrickCardsGrid } from './TrickCardsGrid';
 
@@ -102,7 +107,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
 
-  const { settings, toggleSound, setDeckStyle } = useGameSettings();
+  const { settings, toggleSound, setDeckStyle, setConfirmSoloBury } = useGameSettings();
   const { isAuthenticated, recordProfileHandResult } = useAuth();
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
@@ -136,6 +141,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [replayFrame, setReplayFrame] = useState<OnlineReplayFrame | null>(null);
 
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
+  const [pendingPickConfirm, setPendingPickConfirm] = useState(false);
   const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
   const [selectedUnderCardId, setSelectedUnderCardId] = useState<CardId | null>(null);
   const [suspectSeats, setSuspectSeats] = useState<number[]>([]);
@@ -1247,6 +1253,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     if (!gs || gs.phase !== 'burying' || selectedBuryIds.length !== 2) return null;
     return analyzeBuryGoAloneWarning(gs.hands[viewerSeat] ?? [], selectedBuryIds, gs.rules);
   }, [gs, viewerSeat, selectedBuryIds]);
+  const prePickGoAloneWarning = useMemo(() => {
+    if (!gs || gs.phase !== 'picking' || gs.turnSeat !== viewerSeat) return null;
+    return analyzePrePickGoAloneWarning(gs.hands[viewerSeat] ?? [], gs.rules);
+  }, [gs, viewerSeat]);
 
   const derivedFatal = !validCode
     ? 'Invalid room code.'
@@ -1335,9 +1345,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       ? Math.max(0, Math.ceil((room.turnDeadlineAt - serverNowEst) / 1000))
       : null;
 
-  const contractStatus = formatContractStatus(displayState, { maskPicking: displayPhase === 'picking' });
+  const contractStatus = formatContractStatus(displayState, {
+    maskPicking: displayPhase === 'picking',
+    viewerSeat,
+  });
   const compactContractStatus = formatCompactContractStatus(displayState, {
     maskPicking: displayPhase === 'picking',
+    viewerSeat,
   });
 
   const lastLog = replayFrame
@@ -1865,7 +1879,16 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           activePendingUnknownOption={activePendingUnknown}
           activeSelectedUnderCardId={selectedUnderCardId}
           callOptions={callOptions}
-          onPick={(pick) => sendAction({ type: 'pick', pick })}
+          onPick={(pick) => {
+            if (pick && settings.confirmSoloBury && prePickGoAloneWarning?.forcesGoAlone) {
+              triggerLightHaptic();
+              playSound('select', { pitchJitter: 0.05 });
+              setPendingPickConfirm(true);
+              return;
+            }
+            setPendingPickConfirm(false);
+            sendAction({ type: 'pick', pick });
+          }}
           onConfirmBury={handleConfirmBury}
           onClearBury={() => setSelectedBuryIds([])}
           onConfirmUnknownCall={handleConfirmUnknownCall}
@@ -2106,6 +2129,31 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           setSuspectSeats((prev) => togglePartnerSuspect(prev, displayState, viewerSeat, targetSeat))
         }
         onClose={() => setLastTrickVisible(false)}
+      />
+
+      <SoloPickConfirmModal
+        visible={Boolean(
+          pendingPickConfirm &&
+            prePickGoAloneWarning?.forcesGoAlone &&
+            gs.phase === 'picking' &&
+            isMyTurn,
+        )}
+        warning={prePickGoAloneWarning}
+        onCancel={() => {
+          triggerLightHaptic();
+          setPendingPickConfirm(false);
+        }}
+        onPass={() => {
+          setPendingPickConfirm(false);
+          sendAction({ type: 'pick', pick: false });
+        }}
+        onConfirm={(dontShowAgain) => {
+          if (dontShowAgain) {
+            setConfirmSoloBury(false);
+          }
+          setPendingPickConfirm(false);
+          sendAction({ type: 'pick', pick: true });
+        }}
       />
 
       <QuickRulesModal

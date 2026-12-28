@@ -1,3 +1,4 @@
+import { canSeatSeeGoingAlone } from './rules';
 import { GameState } from './types';
 
 export type SeatRoleIndicator = 'picker' | 'partner' | 'suspect' | null;
@@ -7,7 +8,7 @@ export type SeatRoleIndicator = 'picker' | 'partner' | 'suspect' | null;
  */
 export function canUsePartnerSuspects(state: GameState, viewerSeat: number): boolean {
   if (state.rules.playerCount !== 5) return false;
-  if (state.isLeaster || state.goingAlone) return false;
+  if (state.isLeaster || canSeatSeeGoingAlone(state, viewerSeat)) return false;
   if (state.pickerSeat === null) return false;
   if (state.partnerRevealed) return false;
   if (

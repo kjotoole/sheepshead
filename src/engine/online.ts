@@ -1,5 +1,5 @@
 import { MASTER_DECK } from './cards';
-import { getIllegalPlayReasons, getLegalPlays } from './rules';
+import { canSeatSeeGoingAlone, getIllegalPlayReasons, getLegalPlays } from './rules';
 import { FORBIDDEN_KEYS, isPlainObject } from './settingsValidation';
 import {
   CallOption,
@@ -396,34 +396,6 @@ export function validateClientGameAction(
         },
       };
     }
-    if (opt.type === 'call-jack-hearts') {
-      return {
-        ok: true,
-        action: {
-          type: 'call',
-          option: {
-            type: 'call-jack-hearts',
-            cardId: 'J-hearts',
-            label: 'Call J♥',
-            description: 'Call the holder of the Jack of Hearts.',
-          },
-        },
-      };
-    }
-    if (opt.type === 'call-jack-diamonds') {
-      return {
-        ok: true,
-        action: {
-          type: 'call',
-          option: {
-            type: 'call-jack-diamonds',
-            cardId: 'J-diamonds',
-            label: 'Partner: J♦',
-            description: 'Holder of the Jack of Diamonds becomes your secret partner.',
-          },
-        },
-      };
-    }
     if (opt.type === 'call') {
       if (
         typeof opt.suit !== 'string' ||
@@ -531,8 +503,10 @@ export function sanitizeOnlineGameState(
       ? viewerSeat
       : -1;
 
+  const visibleGoingAlone = canSeatSeeGoingAlone(state, safeViewer);
+
   const canSeePartner =
-    state.goingAlone ||
+    visibleGoingAlone ||
     state.partnerRevealed ||
     state.phase === 'hand-over' ||
     (safeViewer >= 0 && state.partnerSeat === safeViewer);
@@ -593,7 +567,7 @@ export function sanitizeOnlineGameState(
     pickerSeat: state.pickerSeat,
     partnerSeat: canSeePartner ? state.partnerSeat : null,
     partnerRevealed: state.partnerRevealed,
-    goingAlone: state.goingAlone,
+    goingAlone: visibleGoingAlone,
     isLeaster: state.isLeaster,
     calledCard: sanitizedCalledCard,
     calledPartnerCardId: state.calledPartnerCardId,
@@ -715,6 +689,9 @@ export function buildOnlineDisplayGameState(
   const canSeePartnerNow =
     !isPreCall && (partnerRevealed || state.partnerSeat === viewerSeat);
   const partnerSeat = canSeePartnerNow ? state.partnerSeat : null;
+  const visibleGoingAlone = isPreCall
+    ? false
+    : canSeatSeeGoingAlone({ ...state, partnerRevealed }, viewerSeat);
   const completedTricks = state.completedTricks.filter(
     (t) => t.number < replayFrame.trickNumber,
   );
@@ -725,7 +702,7 @@ export function buildOnlineDisplayGameState(
     pickerSeat: isPreContract ? null : state.pickerSeat,
     partnerSeat,
     partnerRevealed,
-    goingAlone: isPreCall ? false : state.goingAlone,
+    goingAlone: visibleGoingAlone,
     isLeaster: isPreContract ? false : state.isLeaster,
     calledCard: isPreCall ? null : state.calledCard,
     calledPartnerCardId: isPreCall ? null : state.calledPartnerCardId,

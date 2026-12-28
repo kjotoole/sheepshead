@@ -17,7 +17,7 @@ import {
   getSeatRoleIndicator,
   togglePartnerSuspect,
 } from '../tableRoles';
-import { CardId } from '../types';
+import { CardId, GameState } from '../types';
 
 function makeCalledAcePlayingState(opts?: {
   pickerSeat?: number;
@@ -200,4 +200,22 @@ test('partner suspect marking works in Called Ace and J♦ modes and enforces co
   assert.equal(playState.partnerRevealed, true);
   assert.equal(getSeatRoleIndicator(playState, 0, 2, [2]), 'partner');
   assert.equal(canUsePartnerSuspects(playState, 0), false);
+});
+
+test('canUsePartnerSuspects stays open for defenders during silent J♦ solo before reveal', () => {
+  const silentJDSolo: GameState = {
+    ...makeCalledAcePlayingState({ pickerSeat: 0, partnerRule: 'jack-of-diamonds' }),
+    goingAlone: true,
+    partnerSeat: null,
+    partnerRevealed: false,
+    calledCard: null,
+    calledPartnerCardId: 'J-diamonds',
+  };
+  assert.equal(canUsePartnerSuspects(silentJDSolo, 0), false); // Picker knows they are alone
+  assert.equal(canUsePartnerSuspects(silentJDSolo, 1), true); // Defender does not know yet
+  assert.equal(canMarkSeatAsSuspect(silentJDSolo, 1, 2), true);
+  assert.equal(canMarkSeatAsSuspect(silentJDSolo, 1, 0), false); // Cannot mark picker
+
+  const revealed = { ...silentJDSolo, partnerRevealed: true };
+  assert.equal(canUsePartnerSuspects(revealed, 1), false);
 });

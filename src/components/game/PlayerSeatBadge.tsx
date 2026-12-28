@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { getBotPlayStyleShort, getPlayerAvatarId, getSeatType } from '../../engine/bots';
 import { objectName } from '../../engine/grammar';
+import { canSeatSeeGoingAlone } from '../../engine/rules';
 import { GameState, PlayerConfig } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
@@ -97,6 +98,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     state.phase !== 'trick-over';
   const isDealer = state.dealerSeat === seat;
   const isPicker = state.pickerSeat === seat;
+  const showsGoingAlone = canSeatSeeGoingAlone(state, viewerSeat);
   const isKnownPartner =
     !state.goingAlone &&
     state.partnerSeat === seat &&
@@ -140,10 +142,10 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           <RoleIcon role="picker" size={ultraCompact ? 8 : 9} color={THEME.textOnGold} />
           <Text style={styles.pillTextDark}>
             {ultraCompact || slim
-              ? state.goingAlone
+              ? showsGoingAlone
                 ? 'SOLO'
                 : 'PICK'
-              : state.goingAlone
+              : showsGoingAlone
                 ? 'ALONE'
                 : 'PICKER'}
           </Text>
@@ -193,7 +195,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     <View style={[styles.mobileRoleBanner, styles.pillPicker]}>
       <RoleIcon role="picker" size={11} color={THEME.textOnGold} />
       <Text style={styles.mobileRoleTextDark} numberOfLines={1}>
-        {state.goingAlone ? 'ALONE' : 'PICKER'}
+        {showsGoingAlone ? 'ALONE' : 'PICKER'}
       </Text>
     </View>
   ) : isKnownPartner ? (
@@ -324,7 +326,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
                 <View style={[styles.pillLg, styles.pillPicker]}>
                   <RoleIcon role="picker" size={10.5} color={THEME.textOnGold} />
                   <Text style={styles.pillTextDarkLg}>
-                    {state.goingAlone ? 'ALONE' : 'PICKER'}
+                    {showsGoingAlone ? 'ALONE' : 'PICKER'}
                   </Text>
                 </View>
               )}

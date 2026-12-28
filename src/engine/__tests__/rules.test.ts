@@ -339,8 +339,7 @@ test('getCallableOptions forbids calling an Ace, 10, or J♥ that was buried', (
   const jdRules: HouseRules = { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' };
   const buriedJdIds: CardId[] = ['J-hearts', '7-diamonds'];
   const jdOpts = getCallableOptions(remaining, jdRules, buriedJdIds.map(getCard));
-  assert.ok(!jdOpts.some((o) => o.type === 'call-jack-hearts'));
-  assert.ok(jdOpts.some((o) => o.type === 'alone'));
+  assert.deepEqual(jdOpts, []);
 });
 
 test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner buries', () => {
@@ -489,7 +488,7 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     canUseCallTenRule: true,
   });
 
-  // 5. 5-player Jack of Diamonds mode warns ONLY when holding both J♦ and J♥
+  // 5. 5-player Jack of Diamonds mode warns whenever holding J♦ (with or without J♥)
   const jdOnlyHand: CardId[] = [
     'Q-clubs',
     'Q-spades',
@@ -500,14 +499,37 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     '7-hearts',
     '8-spades',
   ];
-  assert.equal(
+  assert.deepEqual(
     analyzeBuryGoAloneWarning(jdOnlyHand.map(getCard), ['J-diamonds', '7-hearts'], {
+      ...DEFAULT_HOUSE_RULES,
+      partnerRule: 'jack-of-diamonds',
+    }),
+    {
+      forcesGoAlone: true,
+      reason: 'holding-jack-diamonds',
+      remainingFailCount: 1,
+      canAvoidGoAlone: false,
+    },
+  );
+  // Without J♦, J♦ mode never warns regardless of buried cards
+  const noJdHand: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-hearts',
+    'J-clubs',
+    'A-diamonds',
+    '10-diamonds',
+    '7-hearts',
+    '8-spades',
+  ];
+  assert.equal(
+    analyzeBuryGoAloneWarning(noJdHand.map(getCard), ['7-hearts', '8-spades'], {
       ...DEFAULT_HOUSE_RULES,
       partnerRule: 'jack-of-diamonds',
     }).forcesGoAlone,
     false,
   );
-  const bothJacksHand: CardId[] = [
+  const holdingJDHand: CardId[] = [
     'Q-clubs',
     'Q-spades',
     'J-diamonds',
@@ -518,13 +540,36 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     '8-spades',
   ];
   assert.deepEqual(
-    analyzeBuryGoAloneWarning(bothJacksHand.map(getCard), ['7-hearts', '8-spades'], {
+    analyzeBuryGoAloneWarning(holdingJDHand.map(getCard), ['7-hearts', '8-spades'], {
       ...DEFAULT_HOUSE_RULES,
       partnerRule: 'jack-of-diamonds',
     }),
     {
       forcesGoAlone: true,
-      reason: 'holding-both-jacks',
+      reason: 'holding-jack-diamonds',
+      remainingFailCount: 0,
+      canAvoidGoAlone: false,
+    },
+  );
+  // Holding J♦ even without J♥ warns in J♦ mode
+  const jdWithoutJHHand: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-diamonds',
+    'J-clubs',
+    'A-diamonds',
+    '10-diamonds',
+    '7-hearts',
+    '8-spades',
+  ];
+  assert.deepEqual(
+    analyzeBuryGoAloneWarning(jdWithoutJHHand.map(getCard), ['7-hearts', '8-spades'], {
+      ...DEFAULT_HOUSE_RULES,
+      partnerRule: 'jack-of-diamonds',
+    }),
+    {
+      forcesGoAlone: true,
+      reason: 'holding-jack-diamonds',
       remainingFailCount: 0,
       canAvoidGoAlone: false,
     },
@@ -1217,10 +1262,10 @@ test('analyzeHandForcedGoAlone works for Called Ace and Jack of Diamonds post-pi
     partnerRule: 'jack-of-diamonds',
   });
   assert.equal(jdForced.forcesGoAlone, true);
-  assert.equal(jdForced.reason, 'holding-both-jacks');
-  assert.equal(jdForced.hasBothJacks, true);
+  assert.equal(jdForced.reason, 'holding-jack-diamonds');
+  assert.equal(jdForced.hasJackDiamonds, true);
 
-  // Jack of Diamonds mode: holding J♦ only -> NOT forced alone (can call up J♥ even if burying J♦)
+  // Jack of Diamonds mode: holding J♦ alone (without J♥) IS forced alone
   const jdOnlyIds: CardId[] = [
     'Q-clubs',
     'Q-spades',
@@ -1232,19 +1277,32 @@ test('analyzeHandForcedGoAlone works for Called Ace and Jack of Diamonds post-pi
     '8-spades',
   ];
   const jdOnly = jdOnlyIds.map(getCard);
-  const jdNotForced = analyzeHandForcedGoAlone(jdOnly, {
+  const jdOnlyForced = analyzeHandForcedGoAlone(jdOnly, {
     ...DEFAULT_HOUSE_RULES,
     partnerRule: 'jack-of-diamonds',
   });
-  assert.equal(jdNotForced.forcesGoAlone, false);
-  const buriedJDRemainIds: CardId[] = ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-clubs', '8-spades'];
-  const buriedJDBuryIds: CardId[] = ['J-diamonds', '7-diamonds'];
-  const buriedJDOpts = getCallableOptions(
-    buriedJDRemainIds.map(getCard),
-    { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' },
-    buriedJDBuryIds.map(getCard),
+  assert.equal(jdOnlyForced.forcesGoAlone, true);
+  assert.equal(jdOnlyForced.reason, 'holding-jack-diamonds');
+  assert.equal(jdOnlyForced.hasJackDiamonds, true);
+
+  // Jack of Diamonds mode: without J♦ -> NOT forced alone
+  const noJdIds: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-hearts',
+    'J-clubs',
+    'A-diamonds',
+    '7-diamonds',
+    '7-clubs',
+    '8-spades',
+  ];
+  assert.equal(
+    analyzeHandForcedGoAlone(noJdIds.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      partnerRule: 'jack-of-diamonds',
+    }).forcesGoAlone,
+    false,
   );
-  assert.ok(buriedJDOpts.some((o) => o.type === 'call-jack-hearts'));
 });
 
 test('analyzePrePickGoAloneWarning checks 6-card hand before picking up blind', () => {
@@ -1260,7 +1318,7 @@ test('analyzePrePickGoAloneWarning checks 6-card hand before picking up blind', 
     reason: 'no-callable-partner',
     isCertain: false,
     holdsAllThreeFailAces: false,
-    hasBothJacks: false,
+    hasJackDiamonds: false,
     canUseUnknownRule: true,
     canUseCallTenRule: false,
   });
@@ -1308,28 +1366,28 @@ test('analyzePrePickGoAloneWarning checks 6-card hand before picking up blind', 
   assert.equal(sixTrumpWarn.reason, 'no-fail-cards');
   assert.equal(sixTrumpWarn.isCertain, false);
 
-  // 5. Jack of Diamonds: holds both J♦ and J♥ -> certain forced-solo warning
-  const sixBothJacksIds: CardId[] = ['Q-clubs', 'J-diamonds', 'J-hearts', '8-diamonds', '7-clubs', '9-spades'];
+  // 5. Jack of Diamonds: holding J♦ (with or without J♥) -> certain forced-solo warning
+  const sixJdOnlyIds: CardId[] = ['Q-clubs', 'J-diamonds', 'J-clubs', '8-diamonds', '7-clubs', '9-spades'];
   assert.deepEqual(
-    analyzePrePickGoAloneWarning(sixBothJacksIds.map(getCard), {
+    analyzePrePickGoAloneWarning(sixJdOnlyIds.map(getCard), {
       ...DEFAULT_HOUSE_RULES,
       partnerRule: 'jack-of-diamonds',
     }),
     {
       forcesGoAlone: true,
-      reason: 'holding-both-jacks',
+      reason: 'holding-jack-diamonds',
       isCertain: true,
       holdsAllThreeFailAces: false,
-      hasBothJacks: true,
+      hasJackDiamonds: true,
       canUseUnknownRule: false,
       canUseCallTenRule: false,
     },
   );
 
-  // Jack of Diamonds: only J♦ -> safe
-  const sixJdOnlyIds: CardId[] = ['Q-clubs', 'J-diamonds', 'J-clubs', '8-diamonds', '7-clubs', '9-spades'];
+  // Jack of Diamonds: without J♦ -> safe
+  const sixNoJdIds: CardId[] = ['Q-clubs', 'J-hearts', 'J-clubs', '8-diamonds', '7-clubs', '9-spades'];
   assert.equal(
-    analyzePrePickGoAloneWarning(sixJdOnlyIds.map(getCard), {
+    analyzePrePickGoAloneWarning(sixNoJdIds.map(getCard), {
       ...DEFAULT_HOUSE_RULES,
       partnerRule: 'jack-of-diamonds',
     }).forcesGoAlone,
@@ -1468,14 +1526,81 @@ test('5P Jack of Diamonds allows Going It Alone even when Picker does not hold J
   });
   state = applyPickDecision(state, 0, true);
   state = applyBury(state, 0, ['7-diamonds', '10-hearts']);
-  assert.equal(state.phase, 'calling');
-  const opts = getCallableOptions(state.hands[0], state.rules, state.buried);
-  assert.ok(opts.some((o) => o.type === 'call-jack-diamonds'));
-  const aloneOpt = opts.find((o) => o.type === 'alone');
-  assert.ok(aloneOpt);
-  state = applyCallDecision(state, 0, aloneOpt!);
-  assert.equal(state.goingAlone, true);
-  assert.equal(state.partnerSeat, null);
+  // J♦ mode skips calling completely and proceeds straight to playing (or cracking if enabled)
+  assert.equal(state.phase, 'playing');
+  assert.equal(state.goingAlone, false);
+  assert.equal(state.partnerSeat, 1);
+  assert.equal(state.partnerRevealed, false);
+  assert.equal(state.calledPartnerCardId, 'J-diamonds');
+  assert.deepEqual(getCallableOptions(state.hands[0], state.rules, state.buried), []);
+});
+
+test('5P Jack of Diamonds silent solo when Picker holds or buries J♦', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-diamonds'], // Picker holds J♦
+    ['A-hearts', '9-hearts', '10-spades', '9-clubs', '8-clubs', '7-spades'],
+    ['A-spades', 'K-clubs', '7-clubs', '9-diamonds', '8-diamonds', '7-hearts'],
+    ['8-hearts', 'A-clubs', 'J-hearts', '9-spades', 'J-spades', 'K-spades'],
+    ['K-hearts', '10-clubs', '10-diamonds', 'K-diamonds', '8-spades', 'A-diamonds'],
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-hearts'];
+
+  // Case 1: Picker buries J♦ -> silent solo through all 6 tricks, revealed & 4x scored at hand-over
+  let buriedState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 4,
+    customDeal: { hands: hands.map((h) => h.map(getCard)), blind: blind.map(getCard) },
+  });
+  buriedState = applyPickDecision(buriedState, 0, true);
+  buriedState = applyBury(buriedState, 0, ['J-diamonds', '10-hearts']);
+  assert.equal(buriedState.phase, 'playing');
+  assert.equal(buriedState.goingAlone, true);
+  assert.equal(buriedState.partnerSeat, null);
+  assert.equal(buriedState.partnerRevealed, false);
+  assert.equal(buriedState.calledPartnerCardId, 'J-diamonds');
+  assert.ok(!buriedState.actionLog.some((l) => /alone/i.test(l.text)));
+
+  // Case 2: Picker keeps J♦ -> hidden until Picker plays J♦, then revealed
+  let keptState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 4,
+    customDeal: { hands: hands.map((h) => h.map(getCard)), blind: blind.map(getCard) },
+  });
+  keptState = applyPickDecision(keptState, 0, true);
+  keptState = applyBury(keptState, 0, ['7-diamonds', '10-hearts']);
+  assert.equal(keptState.phase, 'playing');
+  assert.equal(keptState.goingAlone, true);
+  assert.equal(keptState.partnerRevealed, false);
+  keptState = applyPlayCard(keptState, 0, 'J-diamonds');
+  assert.equal(keptState.partnerRevealed, true);
+  assert.ok(keptState.actionLog.some((l) => /Going It Alone/i.test(l.text)));
+
+  // Case 3: Play out buried J♦ hand across all 6 tricks — secret through trick 6, revealed & 4x scored at hand-over
+  let played = buriedState;
+  while (played.phase !== 'hand-over') {
+    if (played.phase === 'playing') {
+      const legal = getLegalPlays(played, played.turnSeat);
+      played = applyPlayCard(played, played.turnSeat, legal[0].id);
+      assert.equal(
+        played.partnerRevealed,
+        false,
+        `buried J♦ solo must stay hidden through trick ${played.currentTrick.number} play`,
+      );
+    } else if (played.phase === 'trick-over') {
+      played = advanceAfterTrick(played);
+    }
+  }
+  assert.equal(played.partnerRevealed, true);
+  assert.equal(played.goingAlone, true);
+  assert.equal(played.lastHandResult!.seatDeltas.reduce((a, b) => a + b, 0), 0);
+  const absPickerDelta = Math.abs(played.lastHandResult!.seatDeltas[0]);
+  assert.equal(absPickerDelta, 4 * played.lastHandResult!.multiplier);
+  for (let s = 1; s < 5; s++) {
+    assert.equal(Math.abs(played.lastHandResult!.seatDeltas[s]), played.lastHandResult!.multiplier);
+  }
 });
 
 test('comparePlayAgainstBest treats Card Under as always losing and beaten by any non-under card', () => {
@@ -1839,8 +1964,7 @@ test('players who passed cannot crack in 5-player or 3-player mode', () => {
   assert.equal(s5.turnSeat, 2);
   s5 = applyPickDecision(s5, 2, true);
   s5 = applyBury(s5, 2, [s5.hands[2][0].id, s5.hands[2][1].id]);
-  const callOpts5 = getCallableOptions(s5.hands[2], s5.rules, s5.buried);
-  s5 = applyCallDecision(s5, 2, callOpts5[0]);
+  // 5P Jack of Diamonds skips calling completely and enters cracking directly
   assert.equal(s5.phase, 'cracking');
   assert.deepEqual(s5.crackingQueue, [3, 4, 0]);
   assert.equal(s5.turnSeat, 3);
@@ -1891,8 +2015,7 @@ test('players who passed cannot crack in 5-player or 3-player mode', () => {
   }
   s5Dealer = applyPickDecision(s5Dealer, 0, true);
   s5Dealer = applyBury(s5Dealer, 0, [s5Dealer.hands[0][0].id, s5Dealer.hands[0][1].id]);
-  const dealerCallOpts = getCallableOptions(s5Dealer.hands[0], s5Dealer.rules, s5Dealer.buried);
-  s5Dealer = applyCallDecision(s5Dealer, 0, dealerCallOpts[0]);
+  // 5P Jack of Diamonds skips calling; all others passed so it skips cracking too
   assert.equal(s5Dealer.phase, 'playing');
   assert.deepEqual(s5Dealer.crackingQueue, []);
   assert.equal(s5Dealer.turnSeat, 1);

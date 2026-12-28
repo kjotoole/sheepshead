@@ -1,6 +1,7 @@
 import { formatCardShort } from './cards';
 import { formatContractStatusAction } from './grammar';
 import type { OnlineReplayFrame } from './online';
+import { canSeatSeeGoingAlone, isGoingAlonePublic } from './rules';
 import type { GameState } from './types';
 
 export interface TableLayoutInput {
@@ -323,6 +324,8 @@ export interface ContractStatusOptions {
   autoPlay?: boolean;
   /** When replaying an online picking sequence, mask the picker/contract until picking finishes. */
   maskPicking?: boolean;
+  /** Viewer seat for hiding secret J♦ solo status from non-pickers until revealed. */
+  viewerSeat?: number;
 }
 
 export function formatContractStatus(
@@ -334,6 +337,7 @@ export function formatContractStatus(
     | 'rules'
     | 'players'
     | 'goingAlone'
+    | 'partnerRevealed'
     | 'calledCard'
     | 'calledPartnerCardId'
     | 'phase'
@@ -342,8 +346,12 @@ export function formatContractStatus(
   >,
   options: ContractStatusOptions = {},
 ): string {
-  const { modeTag = '', autoPlay = false, maskPicking = false } = options;
+  const { modeTag = '', autoPlay = false, maskPicking = false, viewerSeat } = options;
   const prefix = autoPlay ? 'AUTO-PLAY · ' : modeTag;
+  const showGoingAlone =
+    typeof viewerSeat === 'number'
+      ? canSeatSeeGoingAlone(state, viewerSeat)
+      : isGoingAlonePublic(state);
 
   if (maskPicking) {
     if (state.doublerMultiplier <= 1 && !state.rules.doubleOnTheBump) {
@@ -367,7 +375,7 @@ export function formatContractStatus(
   }
   const pickerName = state.players[state.pickerSeat]?.name ?? 'Picker';
   const parts: string[] = [];
-  if (state.goingAlone) {
+  if (showGoingAlone) {
     parts.push(formatContractStatusAction(pickerName, 'alone'));
   } else if (state.calledCard) {
     parts.push(
@@ -402,15 +410,20 @@ export function formatCompactContractStatus(
     | 'doublerMultiplier'
     | 'rules'
     | 'goingAlone'
+    | 'partnerRevealed'
     | 'calledCard'
     | 'calledPartnerCardId'
     | 'phase'
     | 'crackedBySeat'
     | 'recracked'
   >,
-  options: { autoPlay?: boolean; maskPicking?: boolean } = {},
+  options: { autoPlay?: boolean; maskPicking?: boolean; viewerSeat?: number } = {},
 ): string {
-  const { autoPlay = false, maskPicking = false } = options;
+  const { autoPlay = false, maskPicking = false, viewerSeat } = options;
+  const showGoingAlone =
+    typeof viewerSeat === 'number'
+      ? canSeatSeeGoingAlone(state, viewerSeat)
+      : isGoingAlonePublic(state);
   if (autoPlay) return 'AUTO-PLAY';
   if (maskPicking) {
     if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
@@ -422,7 +435,7 @@ export function formatCompactContractStatus(
     return 'Picking';
   }
   const parts: string[] = [];
-  if (state.goingAlone) {
+  if (showGoingAlone) {
     parts.push('Solo');
   } else if (state.calledCard) {
     parts.push(

@@ -143,18 +143,6 @@ export type CallOption =
       description: string;
       isUnknown?: boolean;
       underCardId?: CardId;
-    }
-  | {
-      type: 'call-jack-hearts';
-      cardId: 'J-hearts';
-      label: string;
-      description: string;
-    }
-  | {
-      type: 'call-jack-diamonds';
-      cardId: 'J-diamonds';
-      label: string;
-      description: string;
     };
 
 export interface PlayedCard {
@@ -216,7 +204,7 @@ export interface GameState {
   goingAlone: boolean;
   isLeaster: boolean;
   calledCard: CalledCardInfo | null;
-  /** Used when J♦ mode calls J♥ */
+  /** Used for J♦ mode ('J-diamonds') or Called Ace/10 */
   calledPartnerCardId: CardId | null;
   calledSuitLed: boolean;
   /** Cracking state */

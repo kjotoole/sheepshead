@@ -96,6 +96,7 @@ import { createPlayerView, GameAction, getPlayerHandSlots } from '../engine/prot
 import {
   analyzeBuryGoAloneWarning,
   analyzePrePickGoAloneWarning,
+  canSeatSeeGoingAlone,
   getCallableOptions,
   getForcedSoloCallOption,
 } from '../engine/rules';
@@ -2040,13 +2041,14 @@ function PlayTable({
       formatContractStatus(state, {
         modeTag: '',
         autoPlay,
+        viewerSeat,
       }),
-    [state, autoPlay],
+    [state, autoPlay, viewerSeat],
   );
 
   const compactContractStatus = useMemo(
-    () => formatCompactContractStatus(state, { autoPlay }),
-    [state, autoPlay],
+    () => formatCompactContractStatus(state, { autoPlay, viewerSeat }),
+    [state, autoPlay, viewerSeat],
   );
 
   const latestLog = state.actionLog[state.actionLog.length - 1];
@@ -2286,7 +2288,8 @@ function PlayTable({
             <View style={styles.mobileInlineContractPill}>
               <SuitText
                 text={
-                  !state.goingAlone && (state.calledCard || state.calledPartnerCardId)
+                  !canSeatSeeGoingAlone(state, viewerSeat) &&
+                  (state.calledCard || state.calledPartnerCardId)
                     ? `Partner: ${compactContractStatus}`
                     : compactContractStatus
                 }
@@ -3040,7 +3043,7 @@ function PlayTable({
         onConfirm={handleConfirmSoloBury}
       />
 
-      {/* Rare Rule Reminder Modal (Leaster, Doubler, Crack, Recrack, Going Alone, Call-10, Call J♥) */}
+      {/* Rare Rule Reminder Modal (Leaster, Doubler, Crack, Recrack, Going Alone, Call-10, Unknown) */}
       <RuleReminderModal
         visible={ruleReminderModalVisible}
         reminder={activeRuleReminderContent}

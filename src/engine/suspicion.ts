@@ -83,14 +83,15 @@ export interface TrickSuspicionAnalysis {
 }
 
 /**
- * Partner suspicion only applies to 5-player partner hands (Called Ace or J♦).
+ * Partner suspicion applies to 5-player partner hands (Called Ace or J♦).
+ * In J♦ mode, defenders do not know whether the Picker is secretly alone until J♦ is played.
  */
 export function isSuspicionApplicable(state: GameState): boolean {
   return (
     state.rules.playerCount === 5 &&
     !state.isLeaster &&
-    !state.goingAlone &&
-    state.pickerSeat !== null
+    state.pickerSeat !== null &&
+    (!state.goingAlone || state.rules.partnerRule === 'jack-of-diamonds')
   );
 }
 
@@ -732,7 +733,7 @@ export function analyzeSuspicionThroughTrick(
           partnerRevealed = true;
           lastElimMeta = null;
           const entry = baseMap[play.seat];
-          if (entry) {
+          if (entry && play.seat !== pickerSeat) {
             entry.isRevealed = true;
             entry.level = 'revealed';
           }

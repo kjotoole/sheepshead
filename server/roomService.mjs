@@ -1061,7 +1061,7 @@ export function createRoomService({
         ? { winnerSeat: trickSnapshot.winnerSeat, trickPoints: trickSnapshot.points }
         : {}),
       ...(nextState.partnerRevealed ? { partnerRevealed: true } : {}),
-      ...(nextState.goingAlone ? { goingAlone: true } : {}),
+      ...(rulesMod.isGoingAlonePublic(nextState) ? { goingAlone: true } : {}),
       ...(nextState.isLeaster ? { isLeaster: true } : {}),
       ...(lastLog ? { logText: lastLog.text, logEmphasis: lastLog.emphasis } : {}),
       delayMs,
@@ -1737,11 +1737,7 @@ export function createRoomService({
           );
           const matched = allowedOptions.find((opt) => {
             if (opt.type !== act.option.type) return false;
-            if (
-              opt.type === 'alone' ||
-              opt.type === 'call-jack-hearts' ||
-              opt.type === 'call-jack-diamonds'
-            ) {
+            if (opt.type === 'alone') {
               return true;
             }
             return (

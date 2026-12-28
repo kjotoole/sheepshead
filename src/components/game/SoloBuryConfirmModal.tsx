@@ -55,9 +55,9 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
 
   const buryPts = countPoints(buriedCards);
   const isNoFail = warning.reason === 'no-fail-cards';
-  const isBothJacks = warning.reason === 'holding-both-jacks';
+  const isBothJacks = warning.reason === 'holding-jack-diamonds';
   const title = isBothJacks
-    ? 'You Hold Both J♦ and J♥'
+    ? 'You Hold J♦ — Going Alone'
     : isNoFail
       ? 'No Fail Cards Left'
       : 'No Callable Partner Left';
@@ -66,8 +66,8 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   let tip: string;
   if (isBothJacks) {
     explanation =
-      'In Jack of Diamonds mode, holding both J♦ and J♥ leaves no partner to call up—so you will Go It Alone (1 vs. 4) for 4x stakes regardless of which 2 cards you bury.';
-    tip = 'Go back if you want to adjust which 2 cards you bury for your solo hand.';
+      'In Jack of Diamonds mode, holding or burying J♦ means you play alone against all 4 defenders (1 vs. 4, 4× stakes). Nobody else knows until J♦ is played—or until the final trick ends if you bury it.';
+    tip = 'Go back if you want to adjust which 2 cards you bury for your secret solo hand.';
   } else if (isNoFail && warning.canAvoidGoAlone) {
     explanation =
       'Burying these cards leaves your hand all trump with no fail cards. In Called Ace Sheepshead, you must keep a fail card to call a partner—so you will be forced to Go It Alone (1 vs. 4) for 4x stakes.';

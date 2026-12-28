@@ -221,6 +221,34 @@ export function startNewHand(params: {
   };
 }
 
+/**
+ * Returns true if the Picker's `goingAlone` status is publicly known to the table.
+ * In 5-player Jack of Diamonds mode, holding or burying J♦ is a secret solo until
+ * the Picker plays J♦ or the hand ends.
+ */
+export function isGoingAlonePublic(
+  state: Pick<GameState, 'goingAlone' | 'partnerRevealed' | 'phase' | 'rules'>,
+): boolean {
+  if (!state.goingAlone) return false;
+  if (state.rules.playerCount !== 5 || state.rules.partnerRule !== 'jack-of-diamonds') {
+    return true;
+  }
+  return state.partnerRevealed || state.phase === 'hand-over';
+}
+
+/**
+ * Returns true if `viewerSeat` is allowed to know that the Picker is going alone.
+ * The Picker always knows they hold/buried J♦; others learn only once public.
+ */
+export function canSeatSeeGoingAlone(
+  state: Pick<GameState, 'goingAlone' | 'partnerRevealed' | 'phase' | 'rules' | 'pickerSeat'>,
+  viewerSeat: number,
+): boolean {
+  if (!state.goingAlone) return false;
+  if (isGoingAlonePublic(state)) return true;
+  return viewerSeat >= 0 && state.pickerSeat === viewerSeat;
+}
+
 export function getCallableOptions(
   hand: readonly Card[],
   rules: HouseRules,
@@ -239,31 +267,7 @@ export function getCallableOptions(
   }
 
   if (rules.partnerRule === 'jack-of-diamonds') {
-    const hasJackDiamonds =
-      hand.some((c) => c.id === 'J-diamonds') || buried.some((c) => c.id === 'J-diamonds');
-    const hasJackHearts =
-      hand.some((c) => c.id === 'J-hearts') || buried.some((c) => c.id === 'J-hearts');
-    if (!hasJackDiamonds) {
-      options.push({
-        type: 'call-jack-diamonds',
-        cardId: 'J-diamonds',
-        label: 'Partner: J♦',
-        description: 'Holder of the Jack of Diamonds becomes your secret partner.',
-      });
-    } else if (!hasJackHearts) {
-      options.push({
-        type: 'call-jack-hearts',
-        cardId: 'J-hearts',
-        label: 'Call Up: J♥',
-        description: 'Since you hold J♦, call the Jack of Hearts as your secret partner.',
-      });
-    }
-    options.push({
-      type: 'alone',
-      label: 'Go It Alone',
-      description: 'Play 1 vs. 4 for quadruple stakes (win or lose 4x).',
-    });
-    return options;
+    return [];
   }
 
   // Called Ace mode: find fail suits where picker holds a fail hold card AND lacks the Ace (in hand or bury)
@@ -339,7 +343,7 @@ export function getCallableOptions(
   return options;
 }
 
-export type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner' | 'holding-both-jacks';
+export type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner' | 'holding-jack-diamonds';
 
 export interface BuryGoAloneWarning {
   forcesGoAlone: boolean;
@@ -353,10 +357,10 @@ export interface BuryGoAloneWarning {
 export interface PrePickGoAloneWarning {
   forcesGoAlone: boolean;
   reason: BuryGoAloneReason | null;
-  /** True only when the blind cannot possibly introduce a callable partner (e.g., holding both J♦ & J♥). */
+  /** True only when the blind cannot possibly introduce a callable partner (e.g., holding J♦ in J♦ mode). */
   isCertain: boolean;
   holdsAllThreeFailAces: boolean;
-  hasBothJacks: boolean;
+  hasJackDiamonds: boolean;
   canUseUnknownRule: boolean;
   canUseCallTenRule: boolean;
 }
@@ -376,7 +380,7 @@ export function analyzePrePickGoAloneWarning(
       reason: null,
       isCertain: false,
       holdsAllThreeFailAces: false,
-      hasBothJacks: false,
+      hasJackDiamonds: false,
       canUseUnknownRule: false,
       canUseCallTenRule: false,
     };
@@ -384,14 +388,12 @@ export function analyzePrePickGoAloneWarning(
 
   if (rules.partnerRule === 'jack-of-diamonds') {
     const hasJD = hand.some((c) => c.id === 'J-diamonds');
-    const hasJH = hand.some((c) => c.id === 'J-hearts');
-    const hasBothJacks = hasJD && hasJH;
     return {
-      forcesGoAlone: hasBothJacks,
-      reason: hasBothJacks ? 'holding-both-jacks' : null,
-      isCertain: hasBothJacks,
+      forcesGoAlone: hasJD,
+      reason: hasJD ? 'holding-jack-diamonds' : null,
+      isCertain: hasJD,
       holdsAllThreeFailAces: false,
-      hasBothJacks,
+      hasJackDiamonds: hasJD,
       canUseUnknownRule: false,
       canUseCallTenRule: false,
     };
@@ -409,7 +411,7 @@ export function analyzePrePickGoAloneWarning(
       reason: null,
       isCertain: false,
       holdsAllThreeFailAces,
-      hasBothJacks: false,
+      hasJackDiamonds: false,
       canUseUnknownRule: false,
       canUseCallTenRule: false,
     };
@@ -426,7 +428,7 @@ export function analyzePrePickGoAloneWarning(
     reason: initialFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
     isCertain: false,
     holdsAllThreeFailAces,
-    hasBothJacks: false,
+    hasJackDiamonds: false,
     canUseUnknownRule,
     canUseCallTenRule,
   };
@@ -436,7 +438,7 @@ export interface ForcedGoAloneHandAnalysis {
   forcesGoAlone: boolean;
   reason: BuryGoAloneReason | null;
   holdsAllThreeFailAces: boolean;
-  hasBothJacks: boolean;
+  hasJackDiamonds: boolean;
   canUseUnknownRule: boolean;
   canUseCallTenRule: boolean;
 }
@@ -454,7 +456,7 @@ export function analyzeHandForcedGoAlone(
       forcesGoAlone: false,
       reason: null,
       holdsAllThreeFailAces: false,
-      hasBothJacks: false,
+      hasJackDiamonds: false,
       canUseUnknownRule: false,
       canUseCallTenRule: false,
     };
@@ -462,13 +464,11 @@ export function analyzeHandForcedGoAlone(
 
   if (rules.partnerRule === 'jack-of-diamonds') {
     const hasJD = hand.some((c) => c.id === 'J-diamonds');
-    const hasJH = hand.some((c) => c.id === 'J-hearts');
-    const hasBothJacks = hasJD && hasJH;
     return {
-      forcesGoAlone: hasBothJacks,
-      reason: hasBothJacks ? 'holding-both-jacks' : null,
+      forcesGoAlone: hasJD,
+      reason: hasJD ? 'holding-jack-diamonds' : null,
       holdsAllThreeFailAces: false,
-      hasBothJacks,
+      hasJackDiamonds: hasJD,
       canUseUnknownRule: false,
       canUseCallTenRule: false,
     };
@@ -488,7 +488,7 @@ export function analyzeHandForcedGoAlone(
           forcesGoAlone: false,
           reason: null,
           holdsAllThreeFailAces,
-          hasBothJacks: false,
+          hasJackDiamonds: false,
           canUseUnknownRule: false,
           canUseCallTenRule: false,
         };
@@ -506,7 +506,7 @@ export function analyzeHandForcedGoAlone(
     forcesGoAlone: true,
     reason: initialFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
     holdsAllThreeFailAces,
-    hasBothJacks: false,
+    hasJackDiamonds: false,
     canUseUnknownRule,
     canUseCallTenRule,
   };
@@ -565,11 +565,10 @@ export function analyzeBuryGoAloneWarning(
 
   if (rules.partnerRule === 'jack-of-diamonds') {
     const hasJD = hand.some((c) => c.id === 'J-diamonds');
-    const hasJH = hand.some((c) => c.id === 'J-hearts');
-    if (hasJD && hasJH) {
+    if (hasJD) {
       return {
         forcesGoAlone: true,
-        reason: 'holding-both-jacks',
+        reason: 'holding-jack-diamonds',
         remainingFailCount,
         canAvoidGoAlone: false,
       };
@@ -780,17 +779,27 @@ export function applyBury(
     );
   }
 
-  // 5-player Jack of Diamonds mode: always enter calling phase so Picker can either
-  // play with J♦ (or call up J♥ when holding J♦) OR choose to Go It Alone.
+  // 5-player Jack of Diamonds mode: no calling/announcing phase.
+  // The holder of J♦ is automatically the secret partner; if the Picker holds or buries J♦,
+  // they are secretly Going It Alone until J♦ is played or the hand ends.
   if (state.rules.partnerRule === 'jack-of-diamonds') {
-    return {
-      ...state,
-      hands: newHands,
-      buried,
-      phase: 'calling',
-      turnSeat: seat,
-      actionLog: log,
-    };
+    const partnerSeat = newHands.findIndex(
+      (h, idx) => idx !== seat && h.some((c) => c.id === 'J-diamonds'),
+    );
+    return beginPostCallPhase(
+      {
+        ...state,
+        hands: newHands,
+        buried,
+        goingAlone: partnerSeat < 0,
+        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
+        partnerRevealed: false,
+        calledCard: null,
+        calledPartnerCardId: 'J-diamonds',
+        actionLog: log,
+      },
+      leadSeat,
+    );
   }
 
   // 5-player Called Ace mode
@@ -816,9 +825,6 @@ export function applyCallDecision(
   const matched = legalOptions.find((opt) => {
     if (opt.type !== option.type) return false;
     if (opt.type === 'alone') return true;
-    if (opt.type === 'call-jack-hearts' || opt.type === 'call-jack-diamonds') {
-      return opt.cardId === (option as { cardId: CardId }).cardId;
-    }
     if (option.type !== 'call') return false;
     return (
       opt.cardId === option.cardId &&
@@ -846,48 +852,6 @@ export function applyCallDecision(
         actionLog: appendLog(
           state.actionLog,
           makeLog(`${formatSubjectVerb(player.name, 'are', 'is')} GOING IT ALONE! (1 vs. 4)`, seat, 'highlight'),
-        ),
-      },
-      leadSeat,
-    );
-  }
-
-  if (matched.type === 'call-jack-diamonds') {
-    const partnerSeat = state.hands.findIndex(
-      (h, idx) => idx !== seat && h.some((c) => c.id === 'J-diamonds'),
-    );
-    return beginPostCallPhase(
-      {
-        ...state,
-        goingAlone: partnerSeat < 0,
-        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
-        partnerRevealed: partnerSeat < 0,
-        calledCard: null,
-        calledPartnerCardId: 'J-diamonds',
-        actionLog: appendLog(
-          state.actionLog,
-          makeLog('The secret partner is the holder of J♦.', undefined, 'highlight'),
-        ),
-      },
-      leadSeat,
-    );
-  }
-
-  if (matched.type === 'call-jack-hearts') {
-    const partnerSeat = state.hands.findIndex(
-      (h, idx) => idx !== seat && h.some((c) => c.id === 'J-hearts'),
-    );
-    return beginPostCallPhase(
-      {
-        ...state,
-        goingAlone: partnerSeat < 0,
-        partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
-        partnerRevealed: partnerSeat < 0,
-        calledCard: null,
-        calledPartnerCardId: 'J-hearts',
-        actionLog: appendLog(
-          state.actionLog,
-          makeLog(`${formatSubjectVerb(player.name, 'call', 'calls')} up the Jack of Hearts (J♥).`, seat, 'highlight'),
         ),
       },
       leadSeat,
@@ -1302,18 +1266,29 @@ export function applyPlayCard(
   if (
     !partnerRevealed &&
     state.calledPartnerCardId &&
-    card.id === state.calledPartnerCardId &&
-    seat === state.partnerSeat
+    card.id === state.calledPartnerCardId
   ) {
-    partnerRevealed = true;
-    log = appendLog(
-      log,
-      makeLog(
-        `${formatSubjectVerb(state.players[seat].name, 'play', 'plays')} ${formatCardShort(card)} — revealed as the Picker's partner!`,
-        seat,
-        'highlight',
-      ),
-    );
+    if (seat === state.partnerSeat) {
+      partnerRevealed = true;
+      log = appendLog(
+        log,
+        makeLog(
+          `${formatSubjectVerb(state.players[seat].name, 'play', 'plays')} ${formatCardShort(card)} — revealed as the Picker's partner!`,
+          seat,
+          'highlight',
+        ),
+      );
+    } else if (state.goingAlone && seat === state.pickerSeat) {
+      partnerRevealed = true;
+      log = appendLog(
+        log,
+        makeLog(
+          `${formatSubjectVerb(state.players[seat].name, 'play', 'plays')} ${formatCardShort(card)} — revealed to be Going It Alone!`,
+          seat,
+          'highlight',
+        ),
+      );
+    }
   }
 
   const count = state.rules.playerCount;
