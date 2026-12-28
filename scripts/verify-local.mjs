@@ -39,12 +39,14 @@ try {
   runStep('Perf helper unit tests', npmBin, ['run', 'test:perf']);
   runStep('CI validator unit tests', npmBin, ['run', 'test:ci-scripts']);
   runStep('WCAG validator unit tests', npmBin, ['run', 'test:wcag:unit']);
+  runStep('Markup validator unit tests', npmBin, ['run', 'test:markup']);
   runStep('WCAG design-token & color-consistency check', npmBin, ['run', 'test:wcag:tokens']);
   runStep('Headless game simulation', npmBin, ['run', 'simulate']);
   runStep('Online multiplayer latency & disconnect simulation', npmBin, ['run', 'simulate:online']);
   runStep('Android project config validation', npmBin, ['run', 'validate:android']);
   runStep('Offline supply-chain security check', npmBin, ['run', 'security:check:offline']);
   runStep('Web SPA export', npmBin, ['run', 'build:web']);
+  runStep('HTML & CSS validation (source & built dist)', npmBin, ['run', 'validate:markup', '--', '--require-dist']);
 
   if (isFull) {
     runStep('Playwright E2E tests', npmBin, ['run', 'test:e2e']);

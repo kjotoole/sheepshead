@@ -46,6 +46,8 @@ jobs:
       - run: npm run test:ci-scripts
       - run: npm run test:wcag:unit
       - run: npm run test:wcag:tokens
+      - run: npm run test:markup
+      - run: npm run validate:markup
       - run: npm run simulate
       - run: npm run simulate:online
 
@@ -95,6 +97,8 @@ jobs:
           CI: '1'
           EXPO_NO_TELEMETRY: '1'
         run: npm run build:web
+      - name: Validate source & built HTML and CSS
+        run: npm run validate:markup -- --require-dist
       - name: Build server engine
         run: npm run build:server
       - name: Install Playwright Chromium & Firefox

@@ -278,6 +278,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
             <View
               style={styles.cardsLeftRow}
+              role="img"
               accessibilityLabel={`${cardsLeft} ${cardsLeft === 1 ? 'card' : 'cards'} left`}
             >
               <Text style={styles.cardsStacked} numberOfLines={1}>
@@ -370,6 +371,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
             <View
               style={[styles.cardsLeftRow, styles.cardsLeftAlignRight]}
+              role="img"
               accessibilityLabel={`${cardsLeft} ${cardsLeft === 1 ? 'card' : 'cards'} left`}
             >
               <Text style={[styles.cardsLeft, slim && styles.metaTextSlim]} numberOfLines={1}>

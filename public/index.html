@@ -66,8 +66,6 @@
       }
       :root {
         color-scheme: light dark;
-        accent-color: #34b872;
-        scrollbar-color: #5b685e #1c201d;
         --app-bg: #161816;
         --app-fg: #f7f9f7;
         --app-accent: #34b872;
@@ -76,6 +74,8 @@
         --app-selection-bg: rgba(52, 184, 114, 0.32);
         --app-selection-fg: #f7f9f7;
         --app-focus: #f2c14e;
+        accent-color: var(--app-accent);
+        scrollbar-color: var(--app-scroll-thumb) var(--app-scroll-track);
       }
       @media (prefers-color-scheme: light) {
         :root:not([data-theme='dark']) {
@@ -111,10 +111,6 @@
         --app-selection-bg: rgba(52, 184, 114, 0.32);
         --app-selection-fg: #f7f9f7;
         --app-focus: #f2c14e;
-      }
-      :root {
-        accent-color: var(--app-accent);
-        scrollbar-color: var(--app-scroll-thumb) var(--app-scroll-track);
       }
       ::selection {
         background-color: var(--app-selection-bg);

@@ -10,7 +10,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 - `src/theme/` & `src/utils/` — Unified 2026 design tokens (`colors.ts`, `typography.ts`), haptics (`haptics.ts`), and `expo-audio` sound playback (`sounds.ts`).
 - `assets/fonts/` & `public/fonts/` — Self-hosted `Inter` and `Plus Jakarta Sans` font assets (static TTFs embedded natively via `expo-font` config plugin; Latin variable WOFF2s served strictly from `'self'` on web).
 - `assets/sounds/`, `public/`, `deploy/`, `.maestro/` — Bundled `expo-audio` SFX, PWA manifest/icons/HTML shell, Cloud Run `cloudbuild.yaml`/`service.yaml`/`nginx.conf.template`, and Maestro native E2E flows.
-- `scripts/` & `e2e/wcag.spec.ts` & `.github/workflows/wcag.yml` — Verification, security, deploy, Monte Carlo tuning (`monte-carlo-tune.mjs`), and 2-layer WCAG 2.2 AA pipeline (`wcag-lib.mjs`, `validate-wcag-tokens.mjs`, `run-wcag.mjs`, `wcag-reporter.mjs`).
+- `scripts/` & `e2e/wcag.spec.ts` & `.github/workflows/wcag.yml` — Verification, security, deploy, Monte Carlo tuning (`monte-carlo-tune.mjs`), HTML/CSS validation (`validate-markup.mjs`, `e2e/markup.spec.ts`), and 2-layer WCAG 2.2 AA pipeline (`wcag-lib.mjs`, `validate-wcag-tokens.mjs`, `run-wcag.mjs`, `wcag-reporter.mjs`).
 
 ## Reference Docs (Read As Needed)
 
@@ -77,6 +77,11 @@ npm run test:wcag:unit      # unit tests for scripts/wcag-lib.mjs
 npm run test:wcag:tokens    # WCAG 2.2 AA design-token contrast, color drift & font asset check
 npm run test:wcag:web       # axe-core WCAG 2.2 AA browser audit (e2e/wcag.spec.ts)
 npm run test:wcag           # full 2-layer WCAG 2.2 AA validation -> reports/wcag/summary.{json,md}
+npm run validate:html       # validate HTML files with html-validate
+npm run validate:css        # validate CSS & inline <style> blocks with stylelint
+npm run validate:markup     # validate source & built HTML/CSS (html-validate + stylelint)
+npm run validate:markup:web # Playwright runtime DOM HTML & injected <style> CSS audit (e2e/markup.spec.ts)
+npm run test:markup         # unit tests for scripts/validate-markup.mjs
 npm run validate:android    # validate package.json, app.json, eas.json & assetlinks.json consistency
 npm run validate:aab        # validate signed Android .aab structure, secrets & merged manifest
 npm run verify              # run standard local pre-push validation suite
