@@ -1537,3 +1537,149 @@ test('sanitizeOnlineGameState hides silent J♦ solo from defenders until reveal
     assert.equal(sanitizeOnlineGameState(handOverState, s).goingAlone, true);
   }
 });
+
+test('online mutation guards: validation, invite parsing, viewer bounds, and replay edge cases', () => {
+  // Non-string guards
+  assert.equal(isValidReactionId(null as unknown as string), false);
+  assert.equal(isValidReactionId(123 as unknown as string), false);
+  assert.equal(isValidCardId(null as unknown as string), false);
+  assert.equal(isValidCardId(123 as unknown as string), false);
+  assert.equal(isValidRoomCode(null as unknown as string), false);
+  assert.equal(isValidRoomCode(123 as unknown as string), false);
+
+  // extractInviteFromInput edge cases
+  assert.equal(extractInviteFromInput(''), null);
+  assert.equal(extractInviteFromInput('   '), null);
+  assert.deepEqual(
+    extractInviteFromInput('http://example.com/join?code=ABCDEFGHJK&t=tok_1234567890123456789012345678'),
+    { code: 'ABCDEFGHJK', inviteToken: 'tok_1234567890123456789012345678' },
+  );
+  assert.deepEqual(
+    extractInviteFromInput('https://example.com/join?code=ABCDEFGHJK&token=tok_1234567890123456789012345678'),
+    { code: 'ABCDEFGHJK', inviteToken: 'tok_1234567890123456789012345678' },
+  );
+  assert.deepEqual(
+    extractInviteFromInput('/join?code=ABCDEFGHJK'),
+    { code: 'ABCDEFGHJK', inviteToken: '' },
+  );
+  assert.equal(
+    extractInviteFromInput('https://example.com/join?t=tok_1234567890'),
+    null,
+  );
+  assert.deepEqual(
+    extractInviteFromInput('ABCDEFGHJK'),
+    { code: 'ABCDEFGHJK', inviteToken: '' },
+  );
+
+  // validateClientGameAction seat / type guards
+  assert.equal(validateClientGameAction({ type: 'pick', seat: 0, pick: true }, undefined).ok, false);
+  assert.equal(validateClientGameAction({ type: 'pick', seat: '0', pick: true }, 0).ok, false);
+  assert.equal(validateClientGameAction({ type: 'pick', seat: 1, pick: true }, 0).ok, false);
+  assert.equal(
+    validateClientGameAction(
+      { type: 'call', seat: 0, option: { suit: 123, rank: 'A', cardId: 'A-clubs' } },
+      0,
+    ).ok,
+    false,
+  );
+
+  // sanitizeOnlineGameState out-of-bounds / non-integer viewerSeat
+  const players = createDefaultPlayers(5, 'hard');
+  const baseState = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, dealerSeat: 4 });
+  for (const invalidSeat of [-1, 5, 1.5]) {
+    const view = sanitizeOnlineGameState(baseState, invalidSeat);
+    assert.ok(view.hands.every((h) => h.length === 0));
+    assert.equal(view.buried.length, 0);
+    assert.equal(view.partnerSeat, null);
+  }
+
+  // buildOnlineReplayFrames: isFreshHandStart suppresses duplicate pre-bot beat
+  const botPlayEvent: OnlineActionEvent = {
+    seq: 1,
+    handNumber: 1,
+    phase: 'playing',
+    seat: 1,
+    type: 'play-card',
+    card: getCard('A-clubs'),
+    trickNumber: 1,
+    delayMs: ONLINE_BOT_DELAY_MS,
+  };
+  const freshFrames = buildOnlineReplayFrames(
+    [botPlayEvent],
+    {
+      phase: 'picking',
+      trickNumber: 1,
+      plays: [],
+      winnerSeat: null,
+      partnerRevealed: false,
+    },
+    0,
+    { isFreshHandStart: true },
+  );
+  assert.equal(freshFrames.length, 2);
+  assert.equal(freshFrames[0].logText, 'Dealing new hand…');
+  assert.equal(freshFrames[1].plays.length, 1);
+
+  // Two consecutive bot play-card events insert pre-bot beat only once
+  const botPlayEvent2: OnlineActionEvent = {
+    ...botPlayEvent,
+    seq: 2,
+    seat: 2,
+    card: getCard('9-clubs'),
+  };
+  const consecutiveFrames = buildOnlineReplayFrames(
+    [botPlayEvent, botPlayEvent2],
+    {
+      phase: 'playing',
+      trickNumber: 1,
+      plays: [],
+      winnerSeat: null,
+      partnerRevealed: false,
+    },
+    0,
+  );
+  assert.equal(consecutiveFrames.length, 3);
+  assert.equal(consecutiveFrames[0].plays.length, 0); // single pre-bot beat
+  assert.equal(consecutiveFrames[1].plays.length, 1);
+  assert.equal(consecutiveFrames[2].plays.length, 2);
+
+  // play-card event missing card or with non-number seat is ignored
+  const malformedFrames = buildOnlineReplayFrames(
+    [
+      { seq: 1, handNumber: 1, phase: 'playing', seat: 1, type: 'play-card', delayMs: 0 },
+      { seq: 2, handNumber: 1, phase: 'playing', seat: '1' as unknown as number, type: 'play-card', card: getCard('A-clubs'), delayMs: 0 },
+    ],
+    {
+      phase: 'playing',
+      trickNumber: 1,
+      plays: [],
+      winnerSeat: null,
+      partnerRevealed: false,
+    },
+    0,
+  );
+  assert.equal(malformedFrames.length, 0);
+
+  // Multi-trick transition from trick-over resets phase to 'playing'
+  const nextTrickFrames = buildOnlineReplayFrames(
+    [
+      {
+        ...botPlayEvent,
+        trickNumber: 2,
+        delayMs: ONLINE_BOT_DELAY_MS,
+      },
+    ],
+    {
+      phase: 'trick-over',
+      trickNumber: 1,
+      plays: [{ seat: 0, card: getCard('7-clubs') }],
+      winnerSeat: 0,
+      partnerRevealed: false,
+    },
+    0,
+  );
+  assert.equal(nextTrickFrames.length, 2);
+  assert.equal(nextTrickFrames[1].trickNumber, 2);
+  assert.equal(nextTrickFrames[1].phase, 'playing');
+  assert.equal(nextTrickFrames[1].plays.length, 1);
+});

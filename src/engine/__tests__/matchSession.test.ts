@@ -752,3 +752,13 @@ test('LocalMatchTransport does not skip defender, picker recrack, or bot secret 
   assert.equal(atHumanRecrack.turnSeat, 0);
   assert.equal(atHumanRecrack.crackedBySeat, 1);
 });
+
+test('dispatchGameAction start-next-hand enforces hand-over unless forced', async () => {
+  const { dispatchGameAction } = await import('../protocol');
+  const players = createDefaultPlayers(5, 'hard');
+  const state = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, dealerSeat: 4 });
+  assert.throws(() => dispatchGameAction(state, { type: 'start-next-hand' }), 'Cannot start next hand');
+  const forced = dispatchGameAction(state, { type: 'start-next-hand' }, { force: true });
+  assert.equal(forced.handNumber, state.handNumber + 1);
+  assert.equal(forced.dealerSeat, (state.dealerSeat + 1) % 5);
+});

@@ -972,3 +972,43 @@ test('detectBanterCandidate enforces pre-reveal vs post-reveal role secrecy and 
   assert.equal(def3pWin?.event, 'winTrick');
   assert.equal(def3pWin?.context.speakerRole, 'defender');
 });
+
+test('banterQueue isBanterEventStale covers hand changes, phases, and trick lag', async () => {
+  const { isBanterEventStale } = await import('../banterQueue');
+  const mkState = (handNumber: number, phase: GameState['phase'], trickNumber: number) =>
+    ({
+      handNumber,
+      phase,
+      currentTrick: { number: trickNumber },
+    }) as unknown as GameState;
+
+  // Hand changes drop non-mauerCallout, keep mauerCallout
+  assert.equal(isBanterEventStale({ event: 'greeting', handNumber: 1, trickNumber: 1, phase: 'picking' }, mkState(2, 'picking', 1)), true);
+  assert.equal(isBanterEventStale({ event: 'mauerCallout', handNumber: 1, trickNumber: 6, phase: 'hand-over' }, mkState(2, 'picking', 1)), false);
+  // Phase staleness
+  assert.equal(isBanterEventStale({ event: 'greeting', handNumber: 1, trickNumber: 1, phase: 'picking' }, mkState(1, 'playing', 1)), true);
+  assert.equal(isBanterEventStale({ event: 'pick', handNumber: 1, trickNumber: 1, phase: 'picking' }, mkState(1, 'playing', 1)), true);
+  assert.equal(isBanterEventStale({ event: 'pass', handNumber: 1, trickNumber: 1, phase: 'picking' }, mkState(1, 'calling', 1)), false);
+  // Trick lag staleness
+  assert.equal(isBanterEventStale({ event: 'schmear', handNumber: 1, trickNumber: 1, phase: 'playing' }, mkState(1, 'playing', 2)), false);
+  assert.equal(isBanterEventStale({ event: 'schmear', handNumber: 1, trickNumber: 1, phase: 'playing' }, mkState(1, 'playing', 3)), true);
+  assert.equal(isBanterEventStale({ event: 'winTrick', handNumber: 1, trickNumber: 1, phase: 'playing' }, mkState(1, 'playing', 3)), true);
+  assert.equal(isBanterEventStale({ event: 'leasterOuch', handNumber: 1, trickNumber: 1, phase: 'playing' }, mkState(1, 'playing', 3)), true);
+  // hand-over keeps winHand/loseHand/mauerCallout and drops others
+  assert.equal(isBanterEventStale({ event: 'winHand', handNumber: 1, trickNumber: 6, phase: 'hand-over' }, mkState(1, 'hand-over', 6)), false);
+  assert.equal(isBanterEventStale({ event: 'loseHand', handNumber: 1, trickNumber: 6, phase: 'hand-over' }, mkState(1, 'hand-over', 6)), false);
+  assert.equal(isBanterEventStale({ event: 'schmear', handNumber: 1, trickNumber: 6, phase: 'playing' }, mkState(1, 'hand-over', 6)), true);
+
+  // Queue drops stale pending quote & handles gap delay
+  let q = createInitialBanterQueue();
+  q = enqueueBanter(q, { seat: 1, event: 'greeting', text: 'Good luck!', handNumber: 1, trickNumber: 1, phase: 'picking' });
+  q = enqueueBanter(q, { seat: 2, event: 'pick', text: 'Picking!', handNumber: 1, trickNumber: 1, phase: 'picking' });
+  const afterDrop = tickBanterQueue(q, 100, mkState(1, 'playing', 1));
+  assert.equal(afterDrop.pending, null);
+  assert.ok(afterDrop.active);
+
+  const dismissed = dismissActiveBanter(afterDrop);
+  assert.equal(dismissed.active, null);
+  assert.equal(dismissed.gapRemainingMs, 0);
+  assert.equal(getNextBanterTickDelayMs(dismissed), null);
+});

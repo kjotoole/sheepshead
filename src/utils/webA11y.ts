@@ -46,7 +46,7 @@ export function createTabListKeyDownHandler<T extends string>(
     if (tabs.length === 0) return;
 
     const currentIndex = tabs.indexOf(activeKey);
-    let nextIndex = -1;
+    let nextIndex: number;
 
     switch (e.key) {
       case 'ArrowRight':

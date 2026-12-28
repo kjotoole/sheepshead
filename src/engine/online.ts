@@ -246,7 +246,7 @@ export type ClientOnlineAction =
 
 export function normalizeRoomCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 export function formatRoomCodeDisplay(code: string): string {

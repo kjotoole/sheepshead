@@ -41,8 +41,10 @@ Use `bunx` instead of `npx` if `bun.lock` is present. On Windows PowerShell with
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
 npx expo start              # start the dev server (or npm run web)
 npm test                    # compile engine via tsconfig.test.json & run node --test
+npm run test:coverage       # compile engine & run unit tests with line/branch/func coverage
 npm run build:server        # compile pure TS engine via tsconfig.server.json to .server-dist/
 npm run test:server         # build server engine & run Auth + Multiplayer Room API integration tests
+npm run test:server:coverage # build server engine & run server tests with line/branch/func coverage
 npm run server              # start optional local Auth & Profile Sync API server (server/index.mjs)
 npm run typecheck           # tsc --noEmit
 npm run lint                # expo lint (if ~/.expo is read-only/EPERM, run: npx eslint .)
@@ -95,7 +97,7 @@ npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run tests, lint, and typecheck before declaring any task done. After changes are ready, follow the full release workflow: **commit (using Conventional Commits) and push to `origin/main`**, **wait for and verify that all GitHub workflows and commit statuses succeed** via `npm run verify:gh` (which includes CI's gated blue/green Cloud Run rollout: candidate deployed at 0% traffic, deep `/api/ready` + live validation against the candidate URL, traffic switched only after validation passes, then post-promotion verification with rollback safety), and **validate live** via `npm run verify:live:all` (unless the user explicitly asks not to). Never deploy to Google Cloud Run prior to all GitHub checks passing. If a manual redeploy is ever needed after checks are green, `npm run deploy:cloudrun` enforces a clean worktree and passing GitHub checks for `HEAD` before running the same 0%-traffic candidate → validate → promote flow.
+Run tests, coverage checks, lint, and typecheck before declaring any task done. Every new or modified module in `src/engine/`, `src/utils/`, or `server/` should include unit tests verified with `npm run test:coverage` and `npm run test:server:coverage`, and any change touching critical game/online/security/a11y/E2E logic must run mutation tests (`npm run test:mutation` or targeted `npx stryker run stryker.config.mjs -m <file>`, plus `npm run test:e2e:mutation` for E2E/layout/web changes) to confirm assertions catch regressions and remediate meaningful survivors. After changes are ready, follow the full release workflow: **commit (using Conventional Commits) and push to `origin/main`**, **wait for and verify that all GitHub workflows and commit statuses succeed** via `npm run verify:gh` (which includes CI's gated blue/green Cloud Run rollout: candidate deployed at 0% traffic, deep `/api/ready` + live validation against the candidate URL, traffic switched only after validation passes, then post-promotion verification with rollback safety), and **validate live** via `npm run verify:live:all` (unless the user explicitly asks not to). Never deploy to Google Cloud Run prior to all GitHub checks passing. If a manual redeploy is ever needed after checks are green, `npm run deploy:cloudrun` enforces a clean worktree and passing GitHub checks for `HEAD` before running the same 0%-traffic candidate → validate → promote flow.
 
 ## Navigation & Routing
 
@@ -115,6 +117,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
+- Always add unit tests for new or changed code and verify line/branch coverage with `npm run test:coverage` and `npm run test:server:coverage`. Validate assertion quality with mutation testing (`npm run test:mutation` for targeted engine/server/utils modules, or `npx stryker run stryker.config.mjs -m <file>` when iterating, and `npm run test:e2e:mutation` for E2E/layout/web changes) and kill meaningful surviving mutants rather than leaving weak or assertion-free tests.
 - For Google Cloud Run redeploys, always follow `docs/deployment.md`: deploy **only after** changes are committed, pushed to `origin/main`, and all GitHub checks pass (`npm run verify:gh`). CI (`ci-cd.yml`) deploys automatically after all parallel checks pass using zero-downtime blue/green candidate rollout (0% traffic → deep `/api/ready` & live validation → promote 100%). For manual post-check redeploys, use `npm run deploy:cloudrun` (enforces clean tree + passing GH checks, builds via `deploy/cloudbuild.yaml`, validates candidate at 0% traffic before switching traffic, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `git add`, `git commit`, `git push`, `npm.cmd run verify:gh`, and `npm.cmd run verify:live:all` (or `npm.cmd run deploy:cloudrun`) as separate unchained commands so prefix approvals work cleanly.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date

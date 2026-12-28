@@ -1705,3 +1705,78 @@ test('online bots are hard adaptive experts, persist per-player behavior server-
   assert.equal(afterLeave.seats[1].personality.difficulty, 'hard');
   assert.ok(typeof afterLeave.seats[1].playStyleLabel === 'string' && afterLeave.seats[1].playStyleLabel.length > 0);
 });
+
+test('scrubProfileFromRooms handles no-op, waiting room host transfer/close, and active game bot replacement/close', async () => {
+  const store = createMemoryStore();
+  let fakeNow = 1_700_100_000_000;
+  const svc = createRoomService({
+    store,
+    sessionSecret: 'unit-test-secret-key-material-12345',
+    nowFn: () => fakeNow,
+  });
+
+  // Non-string / empty profileId is a safe no-op
+  await svc.scrubProfileFromRooms('');
+  await svc.scrubProfileFromRooms(null);
+
+  // 1) Waiting room with 2 humans: scrub host transfers hostSeat and opens seat 0
+  const hostProfile = makeUser('u-host', { displayName: 'Host', avatarId: 'human-classic', rating: 1200 });
+  const guestProfile = makeUser('u-guest', { displayName: 'Guest', avatarId: 'human-classic', rating: 1200 });
+  const host = await svc.createRoom(hostProfile, { rules: { playerCount: 5, partnerRule: 'called-ace' } });
+  assert.equal(host.ok, true);
+  const waitCode = host.view.roomCode;
+  const joined = await svc.joinRoom(waitCode, guestProfile, { inviteToken: host.view.inviteToken });
+  assert.equal(joined.ok, true);
+
+  await svc.scrubProfileFromRooms('u-host');
+  const afterHostScrub = (await store.getRoom(waitCode)).room;
+  assert.equal(afterHostScrub.status, 'waiting');
+  assert.equal(afterHostScrub.seats[0].seatType, 'empty');
+  assert.equal(afterHostScrub.seats[0].displayName, 'Open Seat');
+  assert.equal(afterHostScrub.hostSeat, 1);
+
+  // Scrubbing last human in waiting room closes the room
+  await svc.scrubProfileFromRooms('u-guest');
+  const afterWaitClose = (await store.getRoom(waitCode)).room;
+  assert.equal(afterWaitClose.status, 'closed');
+  assert.equal(afterWaitClose.trickAdvanceAt, null);
+  assert.equal(afterWaitClose.botActionAt, null);
+  assert.equal(afterWaitClose.turnDeadlineAt, null);
+
+  // 2) Active game: scrub human replaces with expert bot, clears memories/kicked/replacedHuman
+  const p1Profile = makeUser('u-p1', { displayName: 'P1', avatarId: 'human-classic', rating: 1200 });
+  const p2Profile = makeUser('u-p2', { displayName: 'P2', avatarId: 'human-classic', rating: 1200 });
+  const gameHost = await svc.createRoom(p1Profile, { rules: { playerCount: 5, partnerRule: 'called-ace' } });
+  const gameCode = gameHost.view.roomCode;
+  await svc.joinRoom(gameCode, p2Profile, { inviteToken: gameHost.view.inviteToken });
+  await svc.toggleReady(gameCode, 'u-p2', true);
+  const started = await svc.startRoom(gameCode, 'u-p1');
+  assert.equal(started.ok, true);
+
+  // Seed playerMemories, kickedProfileIds, and replacedHuman metadata referencing u-p2
+  const loaded = await store.getRoom(gameCode);
+  loaded.room.playerMemories = { 'u-p2': { handsObserved: 3 } };
+  loaded.room.kickedProfileIds = ['u-p2', 'u-other'];
+  loaded.room.seats[2].replacedHuman = { profileId: 'u-p2', displayName: 'P2' };
+  loaded.room.seats[2].botReplacedHuman = true;
+  await store.putRoom(gameCode, loaded.room, { expectedVersion: loaded.version });
+
+  await svc.scrubProfileFromRooms('u-p2');
+  const afterP2Scrub = (await store.getRoom(gameCode)).room;
+  assert.equal(afterP2Scrub.status, 'playing');
+  assert.equal(afterP2Scrub.seats[1].seatType, 'bot');
+  assert.equal(afterP2Scrub.seats[1].botReplacedHuman, false);
+  assert.equal(afterP2Scrub.seats[1].replacedHuman, null);
+  assert.equal(afterP2Scrub.seats[2].replacedHuman, null);
+  assert.equal(afterP2Scrub.seats[2].botReplacedHuman, false);
+  assert.equal(afterP2Scrub.playerMemories['u-p2'], undefined);
+  assert.deepEqual(afterP2Scrub.kickedProfileIds, ['u-other']);
+
+  // Scrubbing last human in active game closes the room
+  await svc.scrubProfileFromRooms('u-p1');
+  const afterGameClose = (await store.getRoom(gameCode)).room;
+  assert.equal(afterGameClose.status, 'closed');
+  assert.equal(afterGameClose.trickAdvanceAt, null);
+  assert.equal(afterGameClose.botActionAt, null);
+  assert.equal(afterGameClose.turnDeadlineAt, null);
+});

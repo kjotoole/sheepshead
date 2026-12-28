@@ -372,3 +372,109 @@ test('Firestore checkReady treats 200 and 404 as healthy and fails on auth/serve
   assert.equal(missingDb.ok, false);
   assert.match(missingDb.error, /does not exist/i);
 });
+
+test('file and Firestore stores cover room CRUD, concurrency conflicts, listRoomsForProfile, and resolveGcpProjectId', async () => {
+  const { resolveGcpProjectId } = await import('../firestoreStore.mjs');
+
+  // resolveGcpProjectId: env var, metadata fallback, and error fallback
+  const prevProj = process.env.GOOGLE_CLOUD_PROJECT;
+  try {
+    process.env.GOOGLE_CLOUD_PROJECT = 'env-test-project';
+    assert.equal(await resolveGcpProjectId(async () => new Response('nope', { status: 500 })), 'env-test-project');
+    delete process.env.GOOGLE_CLOUD_PROJECT;
+    const prevGcp = process.env.GCP_PROJECT;
+    delete process.env.GCP_PROJECT;
+    try {
+      assert.equal(
+        await resolveGcpProjectId(async () => new Response('meta-proj-id', { status: 200 })),
+        'meta-proj-id',
+      );
+      assert.equal(
+        await resolveGcpProjectId(async () => {
+          throw new Error('offline');
+        }),
+        '',
+      );
+    } finally {
+      if (prevGcp !== undefined) process.env.GCP_PROJECT = prevGcp;
+    }
+  } finally {
+    if (prevProj !== undefined) process.env.GOOGLE_CLOUD_PROJECT = prevProj;
+    else delete process.env.GOOGLE_CLOUD_PROJECT;
+  }
+
+  // File store room CRUD & optimistic concurrency & listRoomsForProfile
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheepshead-room-store-test-'));
+  try {
+    const fileStore = createFileStore(tmpDir);
+    const room1 = {
+      roomCode: 'ABCDEFGHJK',
+      version: 1,
+      status: 'waiting',
+      hostSeat: 0,
+      expiresAt: Date.now() + 60_000,
+      updatedAt: 1000,
+      memberProfileIds: ['p-alice', 'p-bob'],
+      seats: [
+        { seat: 0, seatType: 'remote-human', profileId: 'p-alice', displayName: 'Alice' },
+        { seat: 1, seatType: 'remote-human', profileId: 'p-bob', displayName: 'Bob' },
+      ],
+    };
+    const rPut1 = await fileStore.putRoom(room1.roomCode, room1, { createOnly: true });
+    assert.equal(rPut1.ok, true);
+    assert.equal((await fileStore.putRoom(room1.roomCode, room1, { createOnly: true })).conflict, true);
+    assert.equal((await fileStore.getRoom(room1.roomCode)).room.roomCode, room1.roomCode);
+
+    const rPut2 = await fileStore.putRoom(
+      room1.roomCode,
+      { ...room1, version: 2, updatedAt: 2000 },
+      { expectedVersion: 1, updateTime: rPut1.updateTime },
+    );
+    assert.equal(rPut2.ok, true);
+    assert.equal(
+      (await fileStore.putRoom(room1.roomCode, { ...room1, version: 3, updatedAt: 3000 }, { expectedVersion: 1 })).conflict,
+      true,
+    );
+    assert.equal(
+      (await fileStore.putRoom(room1.roomCode, { ...room1, version: 3, updatedAt: 3000 }, { updateTime: rPut1.updateTime })).conflict,
+      true,
+    );
+    const aliceRooms = await fileStore.listRoomsForProfile('p-alice');
+    assert.equal(aliceRooms.length, 1);
+    assert.equal(aliceRooms[0].roomCode, room1.roomCode);
+    assert.equal((await fileStore.listRoomsForProfile('p-stranger')).length, 0);
+    await fileStore.deleteRoom(room1.roomCode);
+    assert.equal(await fileStore.getRoom(room1.roomCode), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Firestore store room CRUD, optimistic concurrency, and deleteRoom
+  const mock = makeMockFirestoreFetch();
+  const fsStore = createFirestoreStore({
+    projectId: 'the-sheepshead-fold',
+    fetchImpl: mock.fetchImpl,
+  });
+  const room = {
+    roomCode: 'MNPQRSTVWX',
+    version: 1,
+    status: 'waiting',
+    hostSeat: 0,
+    expiresAt: Date.now() + 60_000,
+    updatedAt: 5000,
+    memberProfileIds: ['p-alice'],
+    seats: [{ seat: 0, seatType: 'remote-human', profileId: 'p-alice', displayName: 'Alice' }],
+  };
+  const fp1 = await fsStore.putRoom(room.roomCode, room, { createOnly: true });
+  assert.equal(fp1.ok, true);
+  assert.equal((await fsStore.putRoom(room.roomCode, room, { createOnly: true })).conflict, true);
+  const loadedRoom = await fsStore.getRoom(room.roomCode);
+  assert.equal(loadedRoom.room.roomCode, room.roomCode);
+  const fp2 = await fsStore.putRoom(room.roomCode, { ...room, version: 2, updatedAt: 6000 }, { updateTime: fp1.updateTime });
+  assert.equal(fp2.ok, true);
+  const fConflict = await fsStore.putRoom(room.roomCode, { ...room, version: 3, updatedAt: 7000 }, { updateTime: fp1.updateTime });
+  assert.equal(fConflict.ok, false);
+  assert.equal(fConflict.conflict, true);
+  await fsStore.deleteRoom(room.roomCode);
+  assert.equal(await fsStore.getRoom(room.roomCode), null);
+});

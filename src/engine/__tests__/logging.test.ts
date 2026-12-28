@@ -113,3 +113,49 @@ test('validateClientLogEntry and validateClientLogBatch enforce schema and bound
   assert.ok(!redactedInvite.includes('SecretInviteToken12345'));
   assert.ok(!redactedInvite.includes('ABCDEFGHJK'));
 });
+
+test('logging helpers handle truncation, allowNewlines, context value types, and formatErrorForLog variants', () => {
+  assert.equal(sanitizeLogString(123, 50), '');
+  assert.equal(sanitizeLogString('line1\r\nline2', 50, { allowNewlines: true }), 'line1\nline2');
+  const truncated = sanitizeLogString('x'.repeat(20), 10);
+  assert.equal(truncated.length, 10);
+  assert.ok(truncated.endsWith('…'));
+
+  assert.equal(sanitizeRouteForLog(null), undefined);
+  assert.equal(sanitizeRouteForLog('   '), undefined);
+  assert.equal(sanitizeRouteForLog('/?a=1'), '/');
+
+  assert.equal(sanitizeLogContext('not-an-object'), undefined);
+  assert.equal(sanitizeLogContext({}), undefined);
+  const ctx = sanitizeLogContext({
+    nil: null,
+    undef: undefined,
+    flag: false,
+    num: 42,
+    badNum: Number.NaN,
+    err: new Error('boom'),
+    obj: { toString: () => 'custom' },
+  });
+  assert.ok(ctx);
+  assert.equal(ctx.nil, null);
+  assert.equal(ctx.undef, null);
+  assert.equal(ctx.flag, false);
+  assert.equal(ctx.num, 42);
+  assert.equal(ctx.badNum, 'NaN');
+  assert.equal(ctx.err, 'Error: boom');
+  assert.equal(ctx.obj, 'custom');
+
+  // formatErrorForLog non-Error variants
+  assert.deepEqual(formatErrorForLog('raw string error'), {
+    errorName: 'Error',
+    errorMessage: 'raw string error',
+  });
+  const plainErr = formatErrorForLog({ name: 'CustomErr', message: 'oops', stack: 'at foo' });
+  assert.equal(plainErr.errorName, 'CustomErr');
+  assert.equal(plainErr.errorMessage, 'oops');
+  assert.equal(plainErr.stack, 'at foo');
+  const barePlain = formatErrorForLog({});
+  assert.equal(barePlain.errorName, 'Error');
+  assert.equal(barePlain.errorMessage, 'Non-Error object thrown');
+  assert.equal(formatErrorForLog(42).errorName, 'UnknownError');
+});

@@ -16,16 +16,31 @@ import { expect, test } from './fixtures';
 import { seedHandResultModal, seedPartnerCallScreen } from './handResultFixture';
 
 async function assertNoHorizontalOverflow(page: Page) {
-  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
-    scrollWidth: Math.max(
-      document.documentElement.scrollWidth,
-      document.body?.scrollWidth ?? 0,
-    ),
-    innerWidth: window.innerWidth,
-  }));
+  const { scrollWidth, maxRight, innerWidth } = await page.evaluate(() => {
+    const root = document.getElementById('root');
+    const bodyChildren = Array.from(document.body?.children ?? []);
+    const childMaxRight = bodyChildren.reduce((max, el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return max;
+      return Math.max(max, Math.ceil(rect.right));
+    }, 0);
+    return {
+      scrollWidth: Math.max(
+        document.documentElement.scrollWidth,
+        document.body?.scrollWidth ?? 0,
+        root?.scrollWidth ?? 0,
+      ),
+      maxRight: childMaxRight,
+      innerWidth: window.innerWidth,
+    };
+  });
   expect(
     scrollWidth,
     `Horizontal overflow detected: scrollWidth=${scrollWidth} > innerWidth=${innerWidth}`,
+  ).toBeLessThanOrEqual(innerWidth + 1);
+  expect(
+    maxRight,
+    `Horizontal overflow detected: body child right=${maxRight} > innerWidth=${innerWidth}`,
   ).toBeLessThanOrEqual(innerWidth + 1);
 }
 
