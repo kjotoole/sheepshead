@@ -142,13 +142,15 @@ export default function SettingsScreen() {
                 router.back();
               } else {
                 router.replace('/play?mode=solo-bots');
+                armSoloBackGuard('/play?mode=solo-bots');
               }
             } else if (activeMatch) {
-              router.push(`/play?mode=${activeMatch.mode}&resume=1`);
-              if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
+              const target = `/play?mode=${activeMatch.mode}&resume=1`;
+              router.push(target);
+              if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
             } else {
               router.push('/play?mode=solo-bots');
-              armSoloBackGuard();
+              armSoloBackGuard('/play?mode=solo-bots');
             }
           }}
           size="sm"

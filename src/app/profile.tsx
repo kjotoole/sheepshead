@@ -249,11 +249,12 @@ export default function ProfileScreen() {
             triggerLightHaptic();
             preloadCardSounds();
             if (activeMatch) {
-              router.push(`/play?mode=${activeMatch.mode}&resume=1`);
-              if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
+              const target = `/play?mode=${activeMatch.mode}&resume=1`;
+              router.push(target);
+              if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
             } else {
               router.push('/play?mode=solo-bots');
-              armSoloBackGuard();
+              armSoloBackGuard('/play?mode=solo-bots');
             }
           }}
         />
@@ -415,8 +416,9 @@ export default function ProfileScreen() {
                   onPress={() => {
                     triggerLightHaptic();
                     preloadCardSounds();
-                    router.push(`/play?mode=${activeMatch!.mode}&resume=1`);
-                    if (activeMatch!.mode === 'solo-bots') armSoloBackGuard();
+                    const target = `/play?mode=${activeMatch!.mode}&resume=1`;
+                    router.push(target);
+                    if (activeMatch!.mode === 'solo-bots') armSoloBackGuard(target);
                   }}
                   style={styles.inlineResumeBtn}
                 >
@@ -473,7 +475,7 @@ export default function ProfileScreen() {
                         triggerLightHaptic();
                         preloadCardSounds();
                         router.push('/play?mode=solo-bots');
-                        armSoloBackGuard();
+                        armSoloBackGuard('/play?mode=solo-bots');
                       }}
                     />
                   </View>

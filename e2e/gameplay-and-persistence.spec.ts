@@ -111,7 +111,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
   });
 
-  test('rapid double-back does not leave lobby rendered at /play URL', async ({ page }) => {
+  test('rapid double-back keeps player guarded at /play with leave modal', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
@@ -127,30 +127,41 @@ test.describe('Gameplay & match persistence', () => {
       window.history.back();
     });
 
-    // Either the table stayed visible with the leave prompt at /play, OR history cleanly reached /.
     await expect
       .poll(async () => {
         const path = new URL(page.url()).pathname;
         const onTable = (await page.getByTestId('play-top-bar').count()) > 0;
         const leaveVisible = (await page.getByText('Leave the Table?').count()) > 0;
-        if (path === '/' && !onTable) return 'clean-lobby';
         if (path === '/play' && onTable && leaveVisible) return 'guarded-table';
         return `desync:${path}:table=${onTable}:leave=${leaveVisible}`;
       })
-      .toMatch(/^(clean-lobby|guarded-table)$/);
+      .toBe('guarded-table');
   });
 
-  test('pressing Back on Coach Review keeps table mounted even if browser skips guard entry', async ({
+  test('pressing Back on Coach Review and trick inspector keeps table mounted even if browser skips guard entry', async ({
     page,
   }) => {
     await seedHandResultModal(page, 'worst-case');
     await page.getByRole('button', { name: /Leave Table/i }).click();
     await page.getByRole('button', { name: /Save & Go to Lobby/i }).click();
     await expect(page).toHaveURL(/\/$/);
+    await page.reload();
+    await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
 
     await page.getByRole('button', { name: /Resume Match/i }).last().click();
     await expect(page.getByTestId('hand-result-modal')).toBeVisible();
-    await page.getByRole('tab', { name: /Coach Review/i }).click();
+    const reviewTab = page.getByRole('tab', { name: /Coach Review/i });
+    await reviewTab.click();
+
+    const scroll = page.getByTestId('hand-result-scroll');
+    await expect
+      .poll(() => scroll.evaluate((el) => el.scrollHeight > el.clientHeight))
+      .toBe(true);
+    const trickBtn = page.getByRole('button', { name: /Inspect Trick/i }).last();
+    await trickBtn.scrollIntoViewIfNeeded();
+    const savedScrollTop = await scroll.evaluate((el) => el.scrollTop);
+    await trickBtn.click();
+    await expect(page.getByRole('button', { name: 'Back to move list' })).toBeVisible();
 
     await page.waitForFunction(() => {
       const st = window.history.state;
@@ -163,8 +174,36 @@ test.describe('Gameplay & match persistence', () => {
     });
 
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByRole('button', { name: 'Back to move list' })).toHaveCount(0);
+    await expect(reviewTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText('Leave the Table?')).toHaveCount(0);
+    if (savedScrollTop > 40) {
+      await expect
+        .poll(() => scroll.evaluate((el) => el.scrollTop), { timeout: 3_000 })
+        .toBeGreaterThan(Math.max(20, savedScrollTop - 60));
+    }
+
+    // Second skipped Back opens LeaveMatchModal instead of exiting to Lobby.
+    await page.evaluate(() => {
+      window.history.go(-2);
+    });
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByText('Leave the Table?')).toBeVisible();
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
+  });
+
+  test('solo match stays resumable by default even after direct navigation back to lobby', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+
+    // Immediately force navigation to / without going through LeaveMatchModal.
+    await page.goto('/');
+    await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Resume Match/i }).last()).toBeVisible();
   });
 
   test('navigates to online play from lobby hero with no pass & play @smoke', async ({ page }) => {

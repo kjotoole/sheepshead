@@ -318,8 +318,31 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   for (const t of state.completedTricks as { plays: { card: { id: string } }[] }[]) {
     for (const p of t.plays) if (!recordUnique(p.card)) return false;
   }
-  for (const p of (state.currentTrick as { plays: { card: { id: string } }[] }).plays) {
-    if (!recordUnique(p.card)) return false;
+  const currentTrickPlays = (
+    state.currentTrick as { plays: { seat: number; card: { id: string } }[] }
+  ).plays;
+  // At `hand-over`, `advanceAfterTrick` keeps the final trick mirrored in `currentTrick.plays`
+  // for display. Allow that exact mirror while enforcing strict uniqueness everywhere else.
+  const lastCompletedPlays =
+    state.phase === 'hand-over' && state.completedTricks.length > 0
+      ? (
+          state.completedTricks[state.completedTricks.length - 1] as {
+            plays: { seat: number; card: { id: string } }[];
+          }
+        ).plays
+      : null;
+  const mirrorsLastCompletedTrick =
+    lastCompletedPlays !== null &&
+    currentTrickPlays.length === lastCompletedPlays.length &&
+    currentTrickPlays.every(
+      (p, i) =>
+        p.seat === lastCompletedPlays[i].seat &&
+        p.card.id === lastCompletedPlays[i].card.id,
+    );
+  if (!mirrorsLastCompletedTrick) {
+    for (const p of currentTrickPlays) {
+      if (!recordUnique(p.card)) return false;
+    }
   }
 
   if (!Array.isArray(state.actionLog) || state.actionLog.length > 50) return false;

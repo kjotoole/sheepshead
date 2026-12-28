@@ -143,7 +143,9 @@ import { isImeComposingEvent } from '../utils/webA11y';
 import {
   disarmSoloBackGuard,
   hasSoloGuardHistoryState,
+  isAtSoloTableUrl,
   registerSoloBackHandler,
+  suspendSoloBackGuard,
 } from '../utils/soloBackGuard';
 
 const AUTO_COACH_PERSONALITY = makePersonality('balanced', 'hard');
@@ -288,7 +290,7 @@ function PlayTable({
     setRuleReminderEnabled,
     recordHandMemory,
   } = useGameSettings();
-  const { saveActiveMatch, clearActiveMatch } = useActiveMatch();
+  const { saveActiveMatch, flushActiveMatch, clearActiveMatch } = useActiveMatch();
   const { recordProfileHandResult } = useAuth();
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
@@ -393,6 +395,9 @@ function PlayTable({
     initialSnapshot ? initialSnapshot.state.handNumber : null,
   );
   const isExitingRef = useRef(false);
+  const abandonedRef = useRef(false);
+  const leaveModalOpenedAtRef = useRef(0);
+  const handResultBackRef = useRef<(() => boolean) | null>(null);
   const disablePreventionRef = useRef<() => void>(() => {});
   const exitNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitPopCleanupRef = useRef<(() => void) | null>(null);
@@ -469,6 +474,29 @@ function PlayTable({
       savedAt: Date.now(),
     };
   }, [transport, matchId, mode, localSeats, handReviewEntries, lastMoveReview, suspectsState]);
+
+  const buildSnapshotRef = useRef(buildSnapshot);
+  const saveActiveMatchRef = useRef(saveActiveMatch);
+  const flushActiveMatchRef = useRef(flushActiveMatch);
+  useEffect(() => {
+    buildSnapshotRef.current = buildSnapshot;
+    saveActiveMatchRef.current = saveActiveMatch;
+    flushActiveMatchRef.current = flushActiveMatch;
+  }, [buildSnapshot, saveActiveMatch, flushActiveMatch]);
+
+  // Safety net: guarantee the match stays resumable even on unexpected unmount/navigation
+  // and clear any lingering web back-guard if PlayTable unmounts outside exitToLobby.
+  useEffect(() => {
+    return () => {
+      if (!abandonedRef.current) {
+        saveActiveMatchRef.current(buildSnapshotRef.current(), { immediate: true });
+        flushActiveMatchRef.current();
+      }
+      if (Platform.OS === 'web' && !isAtSoloTableUrl()) {
+        disarmSoloBackGuard();
+      }
+    };
+  }, []);
 
   const currentSnapshot = useMemo<ActiveMatchSnapshot>(
     () => ({
@@ -1612,10 +1640,12 @@ function PlayTable({
     setShowRulesModal(false);
     setShowLastTrickModal(false);
     setShowMobileMenu(false);
+    leaveModalOpenedAtRef.current = Date.now();
     setShowLeaveModal(true);
   }, []);
 
   const handleKeepPlaying = useCallback(() => {
+    leaveModalOpenedAtRef.current = 0;
     setShowLeaveModal(false);
   }, []);
 
@@ -1645,7 +1675,11 @@ function PlayTable({
       handleDismissRuleReminder(false);
       return;
     }
+    if (handResultBackRef.current?.()) {
+      return;
+    }
     triggerLightHaptic();
+    leaveModalOpenedAtRef.current = Date.now();
     setShowLeaveModal(true);
   }, [
     showLeaveModal,
@@ -1723,9 +1757,18 @@ function PlayTable({
       } else if (modals.ruleReminderModalVisible) {
         modals.handleDismissRuleReminder(false);
       } else if (modals.showLeaveModal) {
+        if (Date.now() - leaveModalOpenedAtRef.current < 600) {
+          return;
+        }
+        leaveModalOpenedAtRef.current = 0;
+        modalStateRef.current = { ...modals, showLeaveModal: false };
         setShowLeaveModal(false);
+      } else if (handResultBackRef.current?.()) {
+        return;
       } else {
         triggerLightHaptic();
+        leaveModalOpenedAtRef.current = Date.now();
+        modalStateRef.current = { ...modals, showLeaveModal: true };
         setShowLeaveModal(true);
       }
     });
@@ -1764,11 +1807,12 @@ function PlayTable({
   }, []);
 
   const handleSaveAndLobby = useCallback(() => {
-    saveActiveMatch(buildSnapshot());
+    saveActiveMatch(buildSnapshot(), { immediate: true });
     exitToLobby();
   }, [saveActiveMatch, buildSnapshot, exitToLobby]);
 
   const handleAbandonMatch = useCallback(() => {
+    abandonedRef.current = true;
     isExitingRef.current = true;
     clearActiveMatch();
     exitToLobby();
@@ -1805,8 +1849,12 @@ function PlayTable({
         } else if (ruleReminderModalVisible) {
           handleDismissRuleReminder(false);
         } else if (showLeaveModal) {
+          leaveModalOpenedAtRef.current = 0;
           setShowLeaveModal(false);
+        } else if (handResultBackRef.current?.()) {
+          return;
         } else {
+          leaveModalOpenedAtRef.current = Date.now();
           setShowLeaveModal(true);
         }
         return;
@@ -2356,7 +2404,10 @@ function PlayTable({
                 <Text style={styles.topBtnText}>📖 Rules</Text>
               </Pressable>
               <Pressable
-                onPress={() => router.push('/settings?from=play')}
+                onPress={() => {
+                  suspendSoloBackGuard();
+                  router.push('/settings?from=play');
+                }}
                 style={styles.topBtn}
                 accessibilityRole="button"
                 accessibilityLabel="Open settings"
@@ -2931,6 +2982,7 @@ function PlayTable({
         showPointBadges={settings.showPointBadges}
         onNextHand={handleNextHand}
         onRequestLeave={handleOpenLeaveModal}
+        backHandlerRef={handResultBackRef}
         reviewSummary={reviewSummary}
         ratingChange={null}
         viewerSeat={viewerSeat}
@@ -3032,7 +3084,10 @@ function PlayTable({
         onCycleAnimationSpeed={handleCycleAnimationSpeed}
         onCycleDeckStyle={handleCycleDeck}
         onOpenRules={() => setShowRulesModal(true)}
-        onOpenSettings={() => router.push('/settings?from=play')}
+        onOpenSettings={() => {
+          suspendSoloBackGuard();
+          router.push('/settings?from=play');
+        }}
       />
     </SafeAreaView>
   );

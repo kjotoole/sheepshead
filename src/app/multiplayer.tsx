@@ -136,8 +136,9 @@ export default function MultiplayerScreen() {
                 onPress={() => {
                   triggerLightHaptic();
                   preloadCardSounds();
-                  router.push(`/play?mode=${activeMatch.mode}&resume=1`);
-                  if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
+                  const target = `/play?mode=${activeMatch.mode}&resume=1`;
+                  router.push(target);
+                  if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
                 }}
               />
             </View>

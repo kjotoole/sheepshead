@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDefaultPlayers } from '../ai';
+import {
+  chooseBury,
+  chooseCallOption,
+  choosePlayCard,
+  createDefaultPlayers,
+  decideCrack,
+  decidePick,
+} from '../ai';
+import { createSeededRng } from '../cards';
 import { LocalMatchTransport } from '../matchController';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
@@ -10,7 +18,7 @@ import {
   isValidActiveMatchSnapshot,
   mergeLiveSettingsIntoMatch,
 } from '../matchSession';
-import { DEFAULT_HOUSE_RULES } from '../rules';
+import { DEFAULT_HOUSE_RULES, startNewHand } from '../rules';
 import { GameState } from '../types';
 
 function makeSnapshot(overrides: Partial<ActiveMatchSnapshot> = {}): ActiveMatchSnapshot {
@@ -307,4 +315,144 @@ test('allowUnknown shows in summary, merges live, validates card-under fields, a
     },
   };
   assert.equal(isValidActiveMatchSnapshot(badUnderSnap), false);
+});
+
+function playAndValidateFullHand(params: {
+  playerCount: 3 | 5;
+  allPassRule: 'leasters' | 'doublers';
+  seed: number;
+  forceAllPass?: boolean;
+}) {
+  const players = createDefaultPlayers(params.playerCount, 'medium');
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: params.playerCount,
+    allPassRule: params.allPassRule,
+    allowCracking: true,
+    doubleOnTheBump: true,
+  };
+  const initialState = startNewHand({
+    players,
+    rules,
+    handNumber: 1,
+    dealerSeat: params.playerCount - 1,
+    rng: createSeededRng(params.seed),
+  });
+  const transport = new LocalMatchTransport(
+    { mode: 'solo-bots', players, rules, localSeats: [0] },
+    undefined,
+    { state: initialState, viewerSeat: 0 },
+  );
+
+  let guard = 0;
+  let state = transport.getState();
+  while (state.phase !== 'hand-over' && guard < 250) {
+    guard += 1;
+    const snap = makeSnapshot({
+      matchId: `match-full-${params.playerCount}-${params.allPassRule}-${params.seed}`,
+      state,
+    });
+    assert.equal(
+      isValidActiveMatchSnapshot(snap),
+      true,
+      `Expected valid snapshot during phase=${state.phase} trick=${state.currentTrick.number}`,
+    );
+
+    const seat = state.turnSeat;
+    const persona = players[seat].personality;
+    if (state.phase === 'picking') {
+      const pick = params.forceAllPass ? false : decidePick(state, seat, persona);
+      state = transport.dispatch({ type: 'pick', seat, pick });
+    } else if (state.phase === 'burying') {
+      state = transport.dispatch({ type: 'bury', seat, cardIds: chooseBury(state, seat, persona) });
+    } else if (state.phase === 'calling') {
+      state = transport.dispatch({ type: 'call', seat, option: chooseCallOption(state, seat, persona) });
+    } else if (state.phase === 'cracking') {
+      state = transport.dispatch({ type: 'crack', seat, crack: decideCrack(state, seat, persona) });
+    } else if (state.phase === 'playing') {
+      state = transport.dispatch({ type: 'play-card', seat, cardId: choosePlayCard(state, seat, persona) });
+    } else if (state.phase === 'trick-over') {
+      state = transport.dispatch({ type: 'advance-trick' });
+    }
+  }
+
+  assert.equal(state.phase, 'hand-over');
+  const handOverSnap = makeSnapshot({
+    matchId: `match-over-${params.playerCount}-${params.allPassRule}-${params.seed}`,
+    state,
+  });
+  assert.equal(
+    isValidActiveMatchSnapshot(handOverSnap),
+    true,
+    `Expected real hand-over snapshot (with currentTrick.plays mirrored) to be valid for ${params.playerCount}p ${params.allPassRule}`,
+  );
+  return state;
+}
+
+test('isValidActiveMatchSnapshot accepts real hand-over snapshots across 5p, 3p, leaster, and doubler hands', () => {
+  // 5-player normal/picked hand
+  let normal5p = null;
+  for (let i = 0; i < 20; i++) {
+    const s = playAndValidateFullHand({ playerCount: 5, allPassRule: 'leasters', seed: 100 + i });
+    if (s.pickerSeat !== null) {
+      normal5p = s;
+      break;
+    }
+  }
+  assert.ok(normal5p, 'Expected at least one picked 5-player hand');
+  assert.ok(normal5p.currentTrick.plays.length === 5);
+
+  // 3-player normal hand
+  let normal3p = null;
+  for (let i = 0; i < 20; i++) {
+    const s = playAndValidateFullHand({ playerCount: 3, allPassRule: 'leasters', seed: 200 + i });
+    if (s.pickerSeat !== null) {
+      normal3p = s;
+      break;
+    }
+  }
+  assert.ok(normal3p, 'Expected at least one picked 3-player hand');
+  assert.ok(normal3p.currentTrick.plays.length === 3);
+
+  // Leaster hand
+  const leaster = playAndValidateFullHand({
+    playerCount: 5,
+    allPassRule: 'leasters',
+    seed: 300,
+    forceAllPass: true,
+  });
+  assert.equal(leaster.isLeaster, true);
+  assert.equal(leaster.currentTrick.plays.length, 5);
+
+  // Doubler redeal
+  const doubler = playAndValidateFullHand({
+    playerCount: 5,
+    allPassRule: 'doublers',
+    seed: 400,
+    forceAllPass: true,
+  });
+  assert.equal(doubler.lastHandResult?.isDoublerRedeal, true);
+  assert.equal(doubler.currentTrick.plays.length, 0);
+
+  // Tampered/mismatched currentTrick.plays at hand-over must still be rejected
+  const tamperedPlays = normal5p.completedTricks[0].plays;
+  const tamperedSnap = makeSnapshot({
+    state: {
+      ...normal5p,
+      currentTrick: {
+        ...normal5p.currentTrick,
+        plays: tamperedPlays,
+      },
+    },
+  });
+  assert.equal(isValidActiveMatchSnapshot(tamperedSnap), false);
+
+  // Duplicate card mid-hand must still be rejected
+  const midHandDupSnap = makeSnapshot({
+    state: {
+      ...normal5p,
+      phase: 'trick-over',
+    },
+  });
+  assert.equal(isValidActiveMatchSnapshot(midHandDupSnap), false);
 });

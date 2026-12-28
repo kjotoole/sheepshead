@@ -46,6 +46,7 @@ interface HandResultModalProps {
   showPointBadges?: boolean;
   onNextHand: () => void;
   onRequestLeave?: () => void;
+  backHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
   reviewSummary?: HandReviewSummary | null;
   ratingChange?: { before: number; after: number; delta: number } | null;
   viewerSeat?: number;
@@ -68,6 +69,7 @@ export const HandResultModal = React.memo(function HandResultModal({
   showPointBadges = true,
   onNextHand,
   onRequestLeave,
+  backHandlerRef,
   reviewSummary = null,
   ratingChange: _ratingChange = null,
   viewerSeat = 0,
@@ -84,24 +86,163 @@ export const HandResultModal = React.memo(function HandResultModal({
   const [scrollMetrics, setScrollMetrics] = useState({ viewportH: 0, contentH: 0 });
   const [densityStepDown, setDensityStepDown] = useState(0);
   const scrollRef = useRef<ScrollViewInstance>(null);
+  const visibleRef = useRef(visible);
+  const tabRef = useRef<'summary' | 'review'>(tab);
+  const inspectedTrickRef = useRef<number | null>(inspectedTrickNumber);
+  const reviewScrollYRef = useRef(0);
+  const pendingRestoreScrollYRef = useRef<number | null>(null);
+  const lastHandKeyRef = useRef<string | null>(null);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const result = state.lastHandResult;
   const effectiveHeight = measuredBackdropHeight > 0 ? measuredBackdropHeight : height;
+  const handKey = state.phase === 'hand-over' ? String(state.handNumber) : null;
+
+  const readCurrentWebScrollTop = useCallback((): number | null => {
+    if (Platform.OS !== 'web') return null;
+    const node = (
+      scrollRef.current as unknown as {
+        getScrollableNode?: () => { scrollTop?: number } | null;
+      } | null
+    )?.getScrollableNode?.();
+    if (node && typeof node.scrollTop === 'number' && Number.isFinite(node.scrollTop)) {
+      return Math.max(0, node.scrollTop);
+    }
+    return null;
+  }, []);
+
+  const handleCloseTrickInspector = useCallback(() => {
+    pendingRestoreScrollYRef.current = reviewScrollYRef.current;
+    inspectedTrickRef.current = null;
+    setInspectedTrickNumber(null);
+  }, []);
+
+  const handleInspectTrick = useCallback(
+    (trickNumber: number) => {
+      if (tabRef.current === 'review' && inspectedTrickRef.current === null) {
+        const liveTop = readCurrentWebScrollTop();
+        if (liveTop !== null) {
+          reviewScrollYRef.current = liveTop;
+        }
+      }
+      inspectedTrickRef.current = trickNumber;
+      setInspectedTrickNumber(trickNumber);
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+        });
+      }
+    },
+    [readCurrentWebScrollTop],
+  );
+
+  const handleScroll = useCallback((e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    if (!visibleRef.current || tabRef.current !== 'review' || inspectedTrickRef.current !== null) {
+      return;
+    }
+    const y = e.nativeEvent?.contentOffset?.y;
+    if (typeof y === 'number' && Number.isFinite(y)) {
+      reviewScrollYRef.current = Math.max(0, y);
+    }
+  }, []);
+
+  const tryRestorePendingReviewScroll = useCallback(
+    (forceClear = false) => {
+      const targetY = pendingRestoreScrollYRef.current;
+      if (targetY === null) return;
+      if (!visibleRef.current || tabRef.current !== 'review' || inspectedTrickRef.current !== null) {
+        return;
+      }
+      scrollRef.current?.scrollTo({ y: targetY, animated: false });
+      const appliedTop = readCurrentWebScrollTop();
+      if (
+        forceClear ||
+        targetY === 0 ||
+        Platform.OS !== 'web' ||
+        (appliedTop !== null && Math.abs(appliedTop - targetY) <= 2)
+      ) {
+        pendingRestoreScrollYRef.current = null;
+      }
+    },
+    [readCurrentWebScrollTop],
+  );
 
   useEffect(() => {
-    if (visible) {
+    visibleRef.current = visible;
+    tabRef.current = tab;
+    inspectedTrickRef.current = inspectedTrickNumber;
+  }, [visible, tab, inspectedTrickNumber]);
+
+  useEffect(() => {
+    if (lastHandKeyRef.current !== handKey) {
+      lastHandKeyRef.current = handKey;
+      tabRef.current = 'summary';
+      inspectedTrickRef.current = null;
+      reviewScrollYRef.current = 0;
+      pendingRestoreScrollYRef.current = null;
       setTab('summary');
       setInspectedTrickNumber(null);
       setScrollMetrics({ viewportH: 0, contentH: 0 });
       setDensityStepDown(0);
       scrollRef.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+    if (visible) {
+      setScrollMetrics({ viewportH: 0, contentH: 0 });
+      setDensityStepDown(0);
+      if (tabRef.current === 'summary') {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      }
     } else {
+      if (handKey !== null && tabRef.current === 'review' && inspectedTrickRef.current === null) {
+        pendingRestoreScrollYRef.current = reviewScrollYRef.current;
+      }
       setMeasuredBackdropHeight(0);
       setScrollMetrics({ viewportH: 0, contentH: 0 });
       setDensityStepDown(0);
     }
-  }, [visible, state.handNumber]);
+  }, [visible, handKey]);
+
+  useEffect(() => {
+    if (!visible || tab !== 'review' || inspectedTrickNumber !== null) return;
+    if (pendingRestoreScrollYRef.current === null) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      tryRestorePendingReviewScroll(true);
+      return;
+    }
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      tryRestorePendingReviewScroll(false);
+      if (pendingRestoreScrollYRef.current !== null) {
+        raf2 = requestAnimationFrame(() => {
+          tryRestorePendingReviewScroll(true);
+        });
+      }
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [visible, tab, inspectedTrickNumber, tryRestorePendingReviewScroll]);
+
+  useEffect(() => {
+    if (!backHandlerRef) return;
+    const handler = () => {
+      if (!visibleRef.current) return false;
+      if (inspectedTrickRef.current !== null) {
+        handleCloseTrickInspector();
+        return true;
+      }
+      return false;
+    };
+    backHandlerRef.current = handler;
+    return () => {
+      if (backHandlerRef.current === handler) {
+        backHandlerRef.current = null;
+      }
+    };
+  }, [backHandlerRef, handleCloseTrickInspector]);
 
   useEffect(() => {
     setDensityStepDown(0);
@@ -120,14 +261,30 @@ export const HandResultModal = React.memo(function HandResultModal({
     setScrollMetrics((prev) => (prev.viewportH === nextH ? prev : { ...prev, viewportH: nextH }));
   }, []);
 
-  const handleScrollContentSizeChange = useCallback((_w: number, h: number) => {
-    const nextH = Math.round(h);
-    setScrollMetrics((prev) => (prev.contentH === nextH ? prev : { ...prev, contentH: nextH }));
-  }, []);
+  const handleScrollContentSizeChange = useCallback(
+    (_w: number, h: number) => {
+      const nextH = Math.round(h);
+      setScrollMetrics((prev) => (prev.contentH === nextH ? prev : { ...prev, contentH: nextH }));
+      if (
+        visibleRef.current &&
+        tabRef.current === 'review' &&
+        inspectedTrickRef.current === null &&
+        pendingRestoreScrollYRef.current !== null &&
+        nextH > 0
+      ) {
+        tryRestorePendingReviewScroll(false);
+      }
+    },
+    [tryRestorePendingReviewScroll],
+  );
 
   const handleSwitchTab = useCallback((nextTab: 'summary' | 'review') => {
+    tabRef.current = nextTab;
     setTab(nextTab);
+    reviewScrollYRef.current = 0;
+    pendingRestoreScrollYRef.current = null;
     if (nextTab === 'summary') {
+      inspectedTrickRef.current = null;
       setInspectedTrickNumber(null);
     }
     setScrollMetrics((prev) => (prev.contentH === 0 ? prev : { ...prev, contentH: 0 }));
@@ -252,7 +409,7 @@ export const HandResultModal = React.memo(function HandResultModal({
       animationType="fade"
       onRequestClose={() => {
         if (inspectedTrickNumber !== null) {
-          setInspectedTrickNumber(null);
+          handleCloseTrickInspector();
           return;
         }
         onRequestLeave?.();
@@ -378,6 +535,8 @@ export const HandResultModal = React.memo(function HandResultModal({
             showsVerticalScrollIndicator={canScroll}
             bounces={false}
             overScrollMode="never"
+            scrollEventThrottle={16}
+            onScroll={handleScroll}
             onLayout={handleScrollLayout}
             onContentSizeChange={handleScrollContentSizeChange}
             style={[
@@ -753,8 +912,8 @@ export const HandResultModal = React.memo(function HandResultModal({
                           colorMode={colorMode}
                           showTrumpBadges={showTrumpBadges}
                           showPointBadges={showPointBadges}
-                          onBack={() => setInspectedTrickNumber(null)}
-                          onSelectTrick={(n) => setInspectedTrickNumber(n)}
+                          onBack={handleCloseTrickInspector}
+                          onSelectTrick={(n) => handleInspectTrick(n)}
                         />
                       );
                     }
@@ -917,7 +1076,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                           return isTrickInspectable ? (
                             <Pressable
                               key={entry.id}
-                              onPress={() => setInspectedTrickNumber(entry.trickNumber)}
+                              onPress={() => handleInspectTrick(entry.trickNumber)}
                               style={({ pressed }) => [
                                 styles.reviewRow,
                                 styles.reviewRowInspectable,

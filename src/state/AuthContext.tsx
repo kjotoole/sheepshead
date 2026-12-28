@@ -701,6 +701,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const existingLocalProfile =
         storeRef.current.profiles.find((p) => p.id === profileId) ?? null;
       const local = await readLocalProfileState(profileId);
+      const liveLocalMatch =
+        profileId === storeRef.current.activeProfileId
+          ? (matchSyncRef.current?.getSnapshot() ?? null)
+          : null;
+      const effectiveLocalMatch =
+        liveLocalMatch && (!local.activeMatch || liveLocalMatch.savedAt >= local.activeMatch.savedAt)
+          ? liveLocalMatch
+          : local.activeMatch;
       const localBaseline = baselineByProfileRef.current.get(profileId) ?? local.baseline;
 
       const serverSettingsValidated =
@@ -714,7 +722,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const needsPushEmptyServer = shouldPushLocalOverEmptyServer({
         localProfile: existingLocalProfile,
         localSettings: local.settings,
-        localActiveMatch: local.activeMatch,
+        localActiveMatch: effectiveLocalMatch,
         serverProfile: server.profile,
         serverSettings: server.settings,
         serverActiveMatch: server.activeMatch,
@@ -730,7 +738,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           baseline: localBaseline,
           localProfile: existingLocalProfile ?? server.profile,
           localSettings: local.settings,
-          localActiveMatch: local.activeMatch,
+          localActiveMatch: effectiveLocalMatch,
           serverProfile: server.profile,
           serverSettings: server.settings,
           serverActiveMatch: server.activeMatch,
@@ -769,8 +777,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return 'reconcile-pushed';
       }
 
-      // Clean local state: hydrate straight from server, writing AsyncStorage BEFORE setStore
+      // Clean local state: hydrate straight from server, writing AsyncStorage BEFORE setStore.
+      // Never let a null server match wipe a newer in-progress local match.
+      const localHasUnsyncedNewerMatch =
+        effectiveLocalMatch !== null &&
+        (localBaseline === null ||
+          localBaseline.activeMatchSavedAt === null ||
+          effectiveLocalMatch.savedAt > localBaseline.activeMatchSavedAt);
       const shouldClearNullMatch =
+        !localHasUnsyncedNewerMatch &&
         serverMatchValidated === null &&
         (serverSettingsValidated !== null ||
           server.profile.syncVersion > 1 ||
@@ -788,7 +803,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const nextBaseline = createSyncBaseline({
         profile: server.profile,
         settings: serverSettingsValidated ?? local.settings,
-        activeMatch: shouldClearNullMatch ? null : (serverMatchValidated ?? local.activeMatch),
+        activeMatch: shouldClearNullMatch ? null : (serverMatchValidated ?? effectiveLocalMatch),
         updatedAt: server.updatedAt,
         dirty: false,
       });

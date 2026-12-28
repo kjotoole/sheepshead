@@ -23,6 +23,7 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import { THEME } from '../theme/colors';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
+import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { playDealBurst, playSound } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
 import { createTabListKeyDownHandler } from '../utils/webA11y';
@@ -240,11 +241,15 @@ export default function TrainingScreen() {
         </Heading>
         <ChessButton
           title={activeMatch ? 'Resume →' : 'Play →'}
-          onPress={() =>
-            router.push(
-              activeMatch ? `/play?mode=${activeMatch.mode}&resume=1` : '/play?mode=solo-bots',
-            )
-          }
+          onPress={() => {
+            const target = activeMatch
+              ? `/play?mode=${activeMatch.mode}&resume=1`
+              : '/play?mode=solo-bots';
+            router.push(target);
+            if (!activeMatch || activeMatch.mode === 'solo-bots') {
+              armSoloBackGuard(target);
+            }
+          }}
           size="sm"
           variant="primary"
         />
@@ -498,13 +503,15 @@ export default function TrainingScreen() {
               ) : (
                 <ChessButton
                   title={activeMatch ? 'Resume Active Match →' : 'Play a Live Hand →'}
-                  onPress={() =>
-                    router.push(
-                      activeMatch
-                        ? `/play?mode=${activeMatch.mode}&resume=1`
-                        : '/play?mode=solo-bots',
-                    )
-                  }
+                  onPress={() => {
+                    const target = activeMatch
+                      ? `/play?mode=${activeMatch.mode}&resume=1`
+                      : '/play?mode=solo-bots';
+                    router.push(target);
+                    if (!activeMatch || activeMatch.mode === 'solo-bots') {
+                      armSoloBackGuard(target);
+                    }
+                  }}
                   variant="primary"
                 />
               )}

@@ -149,14 +149,6 @@ function playDeterministicHand(scenario: HandResultScenario): ActiveMatchSnapsho
     });
   }
 
-  // At hand-over, advanceAfterTrick keeps the final trick mirrored in `currentTrick`
-  // for display, which overlaps `completedTricks[last]` under strict snapshot card uniqueness.
-  // Clear `currentTrick.plays` in the seeded snapshot so it passes `isValidActiveMatchSnapshot`.
-  const snapshotState: GameState = {
-    ...state,
-    currentTrick: { ...state.currentTrick, plays: [] },
-  };
-
   const snapshot: ActiveMatchSnapshot = {
     version: ACTIVE_MATCH_SCHEMA_VERSION,
     matchId: `e2e-hand-result-${scenario}`,
@@ -164,7 +156,7 @@ function playDeterministicHand(scenario: HandResultScenario): ActiveMatchSnapsho
     localSeats: [0],
     viewerSeat: 0,
     confirmedSeat: 0,
-    state: snapshotState,
+    state,
     handReviewEntries: reviewEntries,
     lastMoveReview: reviewEntries[reviewEntries.length - 1] ?? null,
     suspectsState: { handNumber: state.handNumber, byViewer: {} },

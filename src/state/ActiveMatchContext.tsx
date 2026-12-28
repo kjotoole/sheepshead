@@ -18,7 +18,8 @@ import { useAuth } from './AuthContext';
 interface ActiveMatchContextValue {
   activeMatch: ActiveMatchSnapshot | null;
   hydrated: boolean;
-  saveActiveMatch: (snapshot: ActiveMatchSnapshot) => void;
+  saveActiveMatch: (snapshot: ActiveMatchSnapshot, opts?: { immediate?: boolean }) => void;
+  flushActiveMatch: () => void;
   clearActiveMatch: () => void;
   createMatchId: () => string;
 }
@@ -117,25 +118,45 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
       if (nextState !== 'active') flushPendingPersist();
     });
     const onPageHide = () => flushPendingPersist();
+    const onBeforeUnload = () => flushPendingPersist();
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        flushPendingPersist();
+      }
+    };
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.addEventListener('pagehide', onPageHide);
+      window.addEventListener('beforeunload', onBeforeUnload);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibilityChange);
+      }
     }
     return () => {
       appSub.remove();
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('beforeunload', onBeforeUnload);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
       }
       flushPendingPersist();
     };
   }, [flushPendingPersist]);
 
   const saveActiveMatch = useCallback(
-    (snapshot: ActiveMatchSnapshot) => {
+    (snapshot: ActiveMatchSnapshot, opts?: { immediate?: boolean }) => {
+      const prevSnapshot = activeMatchRef.current;
       localRevisionRef.current += 1;
       activeMatchRef.current = snapshot;
       setActiveMatch(snapshot);
       const key = storageKeyRef.current;
-      if (snapshot.state.phase === 'hand-over') {
+      const shouldFlushImmediately =
+        opts?.immediate === true ||
+        snapshot.state.phase === 'hand-over' ||
+        !prevSnapshot ||
+        prevSnapshot.matchId !== snapshot.matchId;
+      if (shouldFlushImmediately) {
         if (persistTimerRef.current) {
           clearTimeout(persistTimerRef.current);
           persistTimerRef.current = null;
@@ -147,7 +168,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
         if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
         persistTimerRef.current = setTimeout(() => {
           flushPendingPersist();
-        }, 600);
+        }, 150);
       }
       // Debounce mid-hand match snapshots so every card play doesn't hammer Firestore
       // while hand completions and clears still flush immediately.
@@ -195,10 +216,11 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
       activeMatch,
       hydrated,
       saveActiveMatch,
+      flushActiveMatch: flushPendingPersist,
       clearActiveMatch,
       createMatchId,
     }),
-    [activeMatch, hydrated, saveActiveMatch, clearActiveMatch, createMatchId],
+    [activeMatch, hydrated, saveActiveMatch, flushPendingPersist, clearActiveMatch, createMatchId],
   );
 
   return (

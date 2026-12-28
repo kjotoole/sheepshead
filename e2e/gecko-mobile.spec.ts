@@ -438,29 +438,78 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     await expect(page).toHaveURL(/\/$/);
   });
 
-  test('pressing Back on Coach Review and trick inspector opens LeaveMatchModal on Firefox mobile', async ({
+  test('pressing Back on trick inspector returns to Coach Review scroll position before LeaveMatchModal on Firefox mobile', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 384, height: 735 });
     await seedHandResultModal(page, 'worst-case');
 
-    // Open Coach Review tab and press Back -> must open LeaveMatchModal, not return to /.
-    await page.getByRole('tab', { name: /Coach Review/i }).click();
-    const trickBtn = page.getByRole('button', { name: /Inspect Trick/i }).first();
-    if (await trickBtn.isVisible().catch(() => false)) {
-      await trickBtn.click();
-    }
+    // Open Coach Review tab, scroll down, and open a specific trick.
+    const reviewTab = page.getByRole('tab', { name: /Coach Review/i });
+    await reviewTab.click();
+    const scroll = page.getByTestId('hand-result-scroll');
+    await expect
+      .poll(() => scroll.evaluate((el) => el.scrollHeight > el.clientHeight))
+      .toBe(true);
+    await scroll.evaluate((el) => {
+      el.scrollTop = 260;
+      el.dispatchEvent(new Event('scroll'));
+    });
+    const trickBtn = page.getByRole('button', { name: /Inspect Trick/i }).last();
+    await expect(trickBtn).toBeVisible();
+    await trickBtn.scrollIntoViewIfNeeded();
+    const savedScrollTop = await scroll.evaluate((el) => el.scrollTop);
+    expect(savedScrollTop).toBeGreaterThan(60);
+    await trickBtn.click();
+    await expect(page.getByRole('button', { name: 'Back to move list' })).toBeVisible();
+
+    // First Back from Trick Inspector returns to the exact spot in Coach Review (NOT Lobby, NOT Leave modal).
+    await page.goBack();
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByRole('button', { name: 'Back to move list' })).toHaveCount(0);
+    await expect(reviewTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText('Leave the Table?')).toHaveCount(0);
+    await expect
+      .poll(() => scroll.evaluate((el) => el.scrollTop), { timeout: 3_000 })
+      .toBeGreaterThan(Math.max(40, savedScrollTop - 60));
+
+    // Immediate second Back (within old 600ms window) must open LeaveMatchModal, never drop to Lobby.
     await page.goBack();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByText('Leave the Table?')).toBeVisible();
 
-    // Save to lobby, resume back into HandResultModal, open Coach Review, press Back again.
+    // Dismissing LeaveMatchModal keeps Coach Review active.
+    await page.getByRole('button', { name: /Back to Hand Summary/i }).click();
+    await expect(page.getByText('Leave the Table?')).toHaveCount(0);
+    await expect(reviewTab).toHaveAttribute('aria-selected', 'true');
+
+    // Save to lobby, reload to prove real hand-over snapshot persists, then resume.
+    await page.goBack();
+    await expect(page.getByText('Leave the Table?')).toBeVisible();
     await page.getByRole('button', { name: /Save & Go to Lobby/i }).click();
     await expect(page).toHaveURL(/\/$/);
+    await page.reload();
+    await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
+
     await page.getByRole('button', { name: /Resume Match/i }).last().click();
     await expect(page.getByTestId('hand-result-modal')).toBeVisible();
-    await page.getByRole('tab', { name: /Coach Review/i }).click();
-    await page.goBack();
+    await reviewTab.click();
+    await page.getByRole('button', { name: /Inspect Trick/i }).first().click();
+    await expect(page.getByRole('button', { name: 'Back to move list' })).toBeVisible();
+
+    // Simulate Firefox skipping past the guard entry straight to / while viewing a trick.
+    await page.evaluate(() => {
+      window.history.go(-2);
+    });
+    await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
+    await expect(page.getByRole('button', { name: 'Back to move list' })).toHaveCount(0);
+    await expect(reviewTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText('Leave the Table?')).toHaveCount(0);
+
+    // Second skipped Back opens LeaveMatchModal instead of returning to Lobby.
+    await page.evaluate(() => {
+      window.history.go(-2);
+    });
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByText('Leave the Table?')).toBeVisible();
   });

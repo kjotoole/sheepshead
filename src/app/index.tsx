@@ -228,8 +228,9 @@ export default function HomeScreen() {
                     onPress={() => {
                       triggerLightHaptic();
                       preloadCardSounds();
-                      router.push(`/play?mode=${activeMatch.mode}&resume=1`);
-                      if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
+                      const target = `/play?mode=${activeMatch.mode}&resume=1`;
+                      router.push(target);
+                      if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
                     }}
                   />
                   <Pressable
@@ -344,7 +345,7 @@ export default function HomeScreen() {
                     }
                     preloadCardSounds();
                     router.push('/play?mode=solo-bots');
-                    armSoloBackGuard();
+                    armSoloBackGuard('/play?mode=solo-bots');
                   }}
                   style={isWide ? { minWidth: 220 } : { width: '100%' }}
                 />
@@ -553,8 +554,9 @@ export default function HomeScreen() {
           if (!activeMatch) return;
           setAbandonIntent(null);
           preloadCardSounds();
-          router.push(`/play?mode=${activeMatch.mode}&resume=1`);
-          if (activeMatch.mode === 'solo-bots') armSoloBackGuard();
+          const target = `/play?mode=${activeMatch.mode}&resume=1`;
+          router.push(target);
+          if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
         }}
         onConfirmAbandon={() => {
           const intent = abandonIntent;
@@ -562,8 +564,9 @@ export default function HomeScreen() {
           clearActiveMatch();
           if (intent === 'start-new') {
             preloadCardSounds();
-            router.push(`/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`);
-            armSoloBackGuard();
+            const target = `/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`;
+            router.push(target);
+            armSoloBackGuard(target);
           }
         }}
       />
