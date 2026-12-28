@@ -54,7 +54,7 @@ All mutations go through `dispatchGameAction(state, action, opts?)` handling the
   - Exposes `capabilities: MatchCapabilities`:
     - `solo-bots`: `supportsCoachLive: true`, `supportsAutoSim: true`, `supportsBotBanter: true`, `supportsManualTrickAdvance: true`, `isAuthoritativeRemote: false`
     - `online-multiplayer` / authoritative remote transports set `supportsManualTrickAdvance: false` and `isAuthoritativeRemote: true`.
-  - **Snapshot Restore**: `LocalMatchTransport` accepts an optional `LocalMatchRestoreState` constructor argument to restore a saved solo `ActiveMatchSnapshot` mid-hand.
+  - **Snapshot Restore & Partner Crack Skip**: `LocalMatchTransport` accepts an optional `LocalMatchRestoreState` constructor argument to restore a saved solo `ActiveMatchSnapshot` mid-hand, and automatically skips the human viewer's cracking turn when the viewer is the secret partner (on both `dispatch` and snapshot restore) since they cannot crack and bots do not read timing tells.
 
 - **`OnlineTableView` (`src/components/game/OnlineTableView.tsx`) & Authoritative Rooms (`server/roomService.mjs`)**:
   - When `play.tsx` receives `?mode=online-multiplayer&code=...`, it delegates directly to `OnlineTableView` (isolated from `LocalMatchTransport`, `ActiveMatchContext`, `CoachPanel`, and `Auto-Sim`).

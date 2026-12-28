@@ -48,6 +48,7 @@ export class LocalMatchTransport implements MatchTransport {
         Number.isInteger(restore.viewerSeat) && restore.viewerSeat >= 0 && restore.viewerSeat < count
           ? restore.viewerSeat
           : config.localSeats[0] ?? 0;
+      this.state = this.skipOfflinePartnerCrackIfNeeded(this.state);
       return;
     }
 
@@ -81,10 +82,12 @@ export class LocalMatchTransport implements MatchTransport {
   }
 
   dispatch(action: GameAction): GameState {
-    this.state = dispatchGameAction(this.state, action, {
-      players: this.players,
-      rules: this.rules,
-    });
+    this.state = this.skipOfflinePartnerCrackIfNeeded(
+      dispatchGameAction(this.state, action, {
+        players: this.players,
+        rules: this.rules,
+      }),
+    );
     this.emit();
     return this.state;
   }
@@ -160,6 +163,24 @@ export class LocalMatchTransport implements MatchTransport {
 
   dispose(): void {
     this.listeners.clear();
+  }
+
+  private skipOfflinePartnerCrackIfNeeded(state: GameState): GameState {
+    if (
+      state.phase === 'cracking' &&
+      state.turnSeat === this.viewerSeat &&
+      state.turnSeat !== state.pickerSeat &&
+      !state.goingAlone &&
+      state.partnerSeat === this.viewerSeat &&
+      state.players[this.viewerSeat]?.isHuman
+    ) {
+      return dispatchGameAction(
+        state,
+        { type: 'crack', seat: this.viewerSeat, crack: false },
+        { players: this.players, rules: this.rules },
+      );
+    }
+    return state;
   }
 
   private emit(): void {

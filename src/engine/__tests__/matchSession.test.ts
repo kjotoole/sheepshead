@@ -8,7 +8,7 @@ import {
   decideCrack,
   decidePick,
 } from '../ai';
-import { createSeededRng } from '../cards';
+import { createSeededRng, getCard } from '../cards';
 import { LocalMatchTransport } from '../matchController';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
@@ -18,8 +18,8 @@ import {
   isValidActiveMatchSnapshot,
   mergeLiveSettingsIntoMatch,
 } from '../matchSession';
-import { DEFAULT_HOUSE_RULES, startNewHand } from '../rules';
-import { GameState } from '../types';
+import { DEFAULT_HOUSE_RULES, getCallableOptions, startNewHand } from '../rules';
+import { CardId, GameState } from '../types';
 
 function makeSnapshot(overrides: Partial<ActiveMatchSnapshot> = {}): ActiveMatchSnapshot {
   const players = createDefaultPlayers(5, 'medium');
@@ -455,4 +455,300 @@ test('isValidActiveMatchSnapshot accepts real hand-over snapshots across 5p, 3p,
     },
   });
   assert.equal(isValidActiveMatchSnapshot(midHandDupSnap), false);
+});
+
+function make5pCrackingHand(params: {
+  partnerRule: 'called-ace' | 'jack-of-diamonds';
+  pickerSeat: number;
+  dealerSeat: number;
+  passedSeats: number[];
+  seatCards: Partial<Record<number, CardId[]>>;
+}) {
+  const players = createDefaultPlayers(5, 'medium');
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 5 as const,
+    partnerRule: params.partnerRule,
+    allowCracking: true,
+  };
+  const base = startNewHand({
+    players,
+    rules,
+    dealerSeat: params.dealerSeat,
+    rng: createSeededRng(77),
+  });
+  const hands = base.hands.map((h) => [...h]);
+  const used = new Set<CardId>();
+  for (const [seatStr, ids] of Object.entries(params.seatCards)) {
+    const seat = Number(seatStr);
+    if (!ids) continue;
+    ids.forEach((id) => used.add(id));
+    hands[seat] = ids.map((id) => getCard(id));
+  }
+  // Rebuild hands cleanly without duplicates when custom cards are assigned
+  const deckCards = base.hands.flat().concat(base.blind);
+  const remaining = deckCards.filter((c) => !used.has(c.id));
+  let cursor = 0;
+  for (let s = 0; s < 5; s++) {
+    const needed = 6 - (params.seatCards[s]?.length ?? 0);
+    if (needed === 6) {
+      hands[s] = remaining.slice(cursor, cursor + 6);
+      cursor += 6;
+    } else {
+      hands[s] = [...hands[s], ...remaining.slice(cursor, cursor + needed)];
+      cursor += needed;
+    }
+  }
+  const finalBlind = remaining.slice(cursor, cursor + 2);
+  assert.equal(finalBlind.length, 2, `Expected 2 blind cards, got ${finalBlind.length}`);
+
+  const initial: GameState = {
+    ...base,
+    hands,
+    blind: finalBlind,
+    phase: 'picking',
+    turnSeat: params.pickerSeat,
+    passedSeats: params.passedSeats,
+  };
+  return { players, rules, initial };
+}
+
+test('LocalMatchTransport skips human secret partner cracking turn in Called Ace mode', () => {
+  // Case 1: Human (seat 0) is the FIRST seat in crackingQueue (picker is seat 4)
+  const firstCase = make5pCrackingHand({
+    partnerRule: 'called-ace',
+    pickerSeat: 4,
+    dealerSeat: 3,
+    passedSeats: [],
+    seatCards: {
+      0: ['A-clubs', '7-spades'],
+      4: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+    },
+  });
+  const tFirst = new LocalMatchTransport(
+    { mode: 'solo-bots', players: firstCase.players, rules: firstCase.rules, localSeats: [0] },
+    undefined,
+    { state: firstCase.initial, viewerSeat: 0 },
+  );
+  tFirst.dispatch({ type: 'pick', seat: 4, pick: true });
+  tFirst.dispatch({ type: 'bury', seat: 4, cardIds: ['8-hearts', '9-hearts'] });
+  const clubsOpt = getCallableOptions(
+    tFirst.getState().hands[4],
+    tFirst.getState().rules,
+    tFirst.getState().buried,
+  ).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs',
+  );
+  assert.ok(clubsOpt, 'Expected A-clubs to be callable');
+  const afterCall = tFirst.dispatch({ type: 'call', seat: 4, option: clubsOpt });
+  assert.equal(afterCall.partnerSeat, 0);
+  assert.equal(afterCall.phase, 'cracking');
+  assert.equal(afterCall.turnSeat, 1);
+  assert.deepEqual(afterCall.crackingQueue, [1, 2, 3]);
+
+  // Case 2: Human (seat 0) is the ONLY seat in crackingQueue (seats 1,2,3 passed)
+  const onlyCase = make5pCrackingHand({
+    partnerRule: 'called-ace',
+    pickerSeat: 4,
+    dealerSeat: 3,
+    passedSeats: [1, 2, 3],
+    seatCards: {
+      0: ['A-clubs', '7-spades'],
+      4: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+    },
+  });
+  const tOnly = new LocalMatchTransport(
+    { mode: 'solo-bots', players: onlyCase.players, rules: onlyCase.rules, localSeats: [0] },
+    undefined,
+    { state: onlyCase.initial, viewerSeat: 0 },
+  );
+  tOnly.dispatch({ type: 'pick', seat: 4, pick: true });
+  tOnly.dispatch({ type: 'bury', seat: 4, cardIds: ['8-hearts', '9-hearts'] });
+  const clubsOptOnly = getCallableOptions(
+    tOnly.getState().hands[4],
+    tOnly.getState().rules,
+    tOnly.getState().buried,
+  ).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs',
+  );
+  assert.ok(clubsOptOnly, 'Expected A-clubs to be callable');
+  const afterCallOnly = tOnly.dispatch({ type: 'call', seat: 4, option: clubsOptOnly });
+  assert.equal(afterCallOnly.partnerSeat, 0);
+  assert.equal(afterCallOnly.phase, 'playing');
+  assert.deepEqual(afterCallOnly.crackingQueue, []);
+
+  // Case 3: Human (seat 0) is mid-queue (picker is seat 3, queue is [4, 0, 1, 2])
+  const midCase = make5pCrackingHand({
+    partnerRule: 'called-ace',
+    pickerSeat: 3,
+    dealerSeat: 2,
+    passedSeats: [],
+    seatCards: {
+      0: ['A-clubs', '7-spades'],
+      3: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+    },
+  });
+  const tMid = new LocalMatchTransport(
+    { mode: 'solo-bots', players: midCase.players, rules: midCase.rules, localSeats: [0] },
+    undefined,
+    { state: midCase.initial, viewerSeat: 0 },
+  );
+  tMid.dispatch({ type: 'pick', seat: 3, pick: true });
+  tMid.dispatch({ type: 'bury', seat: 3, cardIds: ['8-hearts', '9-hearts'] });
+  const clubsOptMid = getCallableOptions(
+    tMid.getState().hands[3],
+    tMid.getState().rules,
+    tMid.getState().buried,
+  ).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs',
+  );
+  assert.ok(clubsOptMid, 'Expected A-clubs to be callable');
+  const waitSeat4 = tMid.dispatch({ type: 'call', seat: 3, option: clubsOptMid });
+  assert.equal(waitSeat4.phase, 'cracking');
+  assert.equal(waitSeat4.turnSeat, 4);
+  const afterSeat4 = tMid.dispatch({ type: 'crack', seat: 4, crack: false });
+  assert.equal(afterSeat4.phase, 'cracking');
+  assert.equal(afterSeat4.turnSeat, 1);
+  assert.deepEqual(afterSeat4.crackingQueue, [1, 2]);
+
+  // Case 4: Human (seat 0) is at the END of queue (picker is seat 1, queue is [2, 3, 4, 0])
+  const endCase = make5pCrackingHand({
+    partnerRule: 'called-ace',
+    pickerSeat: 1,
+    dealerSeat: 0,
+    passedSeats: [2, 3],
+    seatCards: {
+      0: ['A-clubs', '7-spades'],
+      1: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+    },
+  });
+  const tEnd = new LocalMatchTransport(
+    { mode: 'solo-bots', players: endCase.players, rules: endCase.rules, localSeats: [0] },
+    undefined,
+    { state: endCase.initial, viewerSeat: 0 },
+  );
+  tEnd.dispatch({ type: 'pick', seat: 1, pick: true });
+  tEnd.dispatch({ type: 'bury', seat: 1, cardIds: ['8-hearts', '9-hearts'] });
+  const clubsOptEnd = getCallableOptions(
+    tEnd.getState().hands[1],
+    tEnd.getState().rules,
+    tEnd.getState().buried,
+  ).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs',
+  );
+  assert.ok(clubsOptEnd, 'Expected A-clubs to be callable');
+  tEnd.dispatch({ type: 'call', seat: 1, option: clubsOptEnd });
+  const afterSeat4End = tEnd.dispatch({ type: 'crack', seat: 4, crack: false });
+  assert.equal(afterSeat4End.phase, 'playing');
+  assert.deepEqual(afterSeat4End.crackingQueue, []);
+});
+
+test('LocalMatchTransport skips human secret partner cracking turn in J♦ mode and snapshot restore', () => {
+  const jdCase = make5pCrackingHand({
+    partnerRule: 'jack-of-diamonds',
+    pickerSeat: 4,
+    dealerSeat: 3,
+    passedSeats: [],
+    seatCards: {
+      0: ['J-diamonds', '7-spades'],
+      4: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+    },
+  });
+  const tJd = new LocalMatchTransport(
+    { mode: 'solo-bots', players: jdCase.players, rules: jdCase.rules, localSeats: [0] },
+    undefined,
+    { state: jdCase.initial, viewerSeat: 0 },
+  );
+  tJd.dispatch({ type: 'pick', seat: 4, pick: true });
+  const afterBury = tJd.dispatch({ type: 'bury', seat: 4, cardIds: ['8-hearts', '9-hearts'] });
+  assert.equal(afterBury.partnerSeat, 0);
+  assert.equal(afterBury.phase, 'cracking');
+  assert.equal(afterBury.turnSeat, 1);
+  assert.deepEqual(afterBury.crackingQueue, [1, 2, 3]);
+
+  // Snapshot restore landing directly on human partner's cracking turn
+  const pendingPartnerCrack: GameState = {
+    ...afterBury,
+    crackingQueue: [0, 1, 2, 3],
+    turnSeat: 0,
+  };
+  const restored = new LocalMatchTransport(
+    { mode: 'solo-bots', players: jdCase.players, rules: jdCase.rules, localSeats: [0] },
+    undefined,
+    { state: pendingPartnerCrack, viewerSeat: 0 },
+  );
+  assert.equal(restored.getState().phase, 'cracking');
+  assert.equal(restored.getState().turnSeat, 1);
+  assert.deepEqual(restored.getState().crackingQueue, [1, 2, 3]);
+});
+
+test('LocalMatchTransport does not skip defender, picker recrack, or bot secret partner cracking turns', () => {
+  // 1. Human (seat 0) is a Defender (bot seat 2 holds A-clubs) -> must stay on seat 0
+  const defCase = make5pCrackingHand({
+    partnerRule: 'called-ace',
+    pickerSeat: 4,
+    dealerSeat: 3,
+    passedSeats: [],
+    seatCards: {
+      2: ['A-clubs', '7-spades'],
+      4: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+    },
+  });
+  const tDef = new LocalMatchTransport(
+    { mode: 'solo-bots', players: defCase.players, rules: defCase.rules, localSeats: [0] },
+    undefined,
+    { state: defCase.initial, viewerSeat: 0 },
+  );
+  tDef.dispatch({ type: 'pick', seat: 4, pick: true });
+  tDef.dispatch({ type: 'bury', seat: 4, cardIds: ['8-hearts', '9-hearts'] });
+  const clubsOpt = getCallableOptions(
+    tDef.getState().hands[4],
+    tDef.getState().rules,
+    tDef.getState().buried,
+  ).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs',
+  );
+  assert.ok(clubsOpt);
+  const atHumanDef = tDef.dispatch({ type: 'call', seat: 4, option: clubsOpt });
+  assert.equal(atHumanDef.partnerSeat, 2);
+  assert.equal(atHumanDef.phase, 'cracking');
+  assert.equal(atHumanDef.turnSeat, 0);
+
+  // 2. Bot secret partner (seat 2) -> must NOT skip seat 2 (no timing tell to human)
+  tDef.dispatch({ type: 'crack', seat: 0, crack: false });
+  const atBotPartner = tDef.dispatch({ type: 'crack', seat: 1, crack: false });
+  assert.equal(atBotPartner.phase, 'cracking');
+  assert.equal(atBotPartner.turnSeat, 2);
+
+  // 3. Human Picker (seat 0) responding to a defender crack -> must stay on seat 0
+  const pickerCase = make5pCrackingHand({
+    partnerRule: 'called-ace',
+    pickerSeat: 0,
+    dealerSeat: 4,
+    passedSeats: [],
+    seatCards: {
+      0: ['7-clubs', '8-clubs', 'Q-clubs', 'Q-spades', '8-hearts', '9-hearts'],
+      2: ['A-clubs', '7-spades'],
+    },
+  });
+  const tPicker = new LocalMatchTransport(
+    { mode: 'solo-bots', players: pickerCase.players, rules: pickerCase.rules, localSeats: [0] },
+    undefined,
+    { state: pickerCase.initial, viewerSeat: 0 },
+  );
+  tPicker.dispatch({ type: 'pick', seat: 0, pick: true });
+  tPicker.dispatch({ type: 'bury', seat: 0, cardIds: ['8-hearts', '9-hearts'] });
+  const pickerClubsOpt = getCallableOptions(
+    tPicker.getState().hands[0],
+    tPicker.getState().rules,
+    tPicker.getState().buried,
+  ).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs',
+  );
+  assert.ok(pickerClubsOpt);
+  tPicker.dispatch({ type: 'call', seat: 0, option: pickerClubsOpt });
+  const atHumanRecrack = tPicker.dispatch({ type: 'crack', seat: 1, crack: true });
+  assert.equal(atHumanRecrack.phase, 'cracking');
+  assert.equal(atHumanRecrack.turnSeat, 0);
+  assert.equal(atHumanRecrack.crackedBySeat, 1);
 });
