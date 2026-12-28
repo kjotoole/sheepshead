@@ -23,6 +23,7 @@ Keep this file lean; consult these focused docs when working in an area:
 - `docs/ci-cd.md` — Full GitHub Actions + Cloud Run + Expo EAS Workflows + Maestro E2E + Play Store Internal Track CI/CD pipeline and `/api/v1/*` backward-compatibility versioning guide.
 - `docs/security.md` — Free dependency security, supply-chain, KICS IaC, CodeQL SAST & OWASP ZAP DAST scanning (`kics.config`, `.lockfile-lintrc.json`, `osv-scanner`, `security/`, `.github/codeql/`, `security-policy.json`, GitHub Code Scanning SARIF integration).
 - `docs/performance.md` — 4-pillar performance testing suite (`tinybench` engine microbenchmarks, Node.js API/long-poll load & RSS soak, Playwright CDP Web Vitals/FPS/heap leak check, gzip-6 bundle auditor, measured baselines, CI gate).
+- `docs/mutation-testing-report.md` — StrykerJS & E2E mutation testing architecture, hang-prevention runner (`scripts/run-mutation-tests.mjs`), Windows sandbox `taskkill` rule, and measured coverage/mutation baselines.
 - `docs/auth-and-profiles.md` — Persistable user profiles, Google OAuth 2.0 + PKCE setup, Google Play Games `games_lite` linking, Auth API endpoints, and security checklist.
 
 ## Expo has changed — do not trust your training data
@@ -53,7 +54,8 @@ npm run simulate            # headless game simulation via scripts/simulate-game
 npm run simulate:mc         # paired Monte Carlo A/B AI optimization, 7-bot tournament & tables (scripts/monte-carlo-tune.mjs)
 npm run simulate:online     # online multiplayer multi-latency + disconnect/reclaim simulation (scripts/simulate-online.mjs)
 npm run train:cfr           # offline CFR+ self-play trainer regenerating src/engine/cfrTables.ts (scripts/train-cfr.mjs)
-npm run test:mutation       # StrykerJS mutation testing on online.ts, roomService.mjs, webSecurity.mjs & webA11y.ts (stryker.config.mjs)
+npm run build:mutation      # compile tsconfig.test.json & tsconfig.server.json once for StrykerJS sandbox
+npm run test:mutation       # StrykerJS mutation testing via scripts/run-mutation-tests.mjs (on Windows, run outside restricted sandboxes; see docs/mutation-testing-report.md)
 npm run test:e2e            # Playwright Chromium + Firefox (Gecko) E2E tests against dist/ via scripts/serve-e2e.mjs (or E2E_BASE_URL)
 npm run test:e2e:firefox    # Playwright Firefox (Gecko) E2E project only (includes e2e/gecko-mobile.spec.ts)
 npm run test:e2e:build      # build web & server engine, then run Playwright E2E suite
@@ -117,7 +119,7 @@ Docs: https://docs.expo.dev/eas/index.md
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
 - Use Conventional Commits format for commit messages (e.g., `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with optional scope like `feat(play): ...`).
 - Keep UI changes mobile-first while preserving desktop (`>= 820px`): follow the mobile chrome, Jumbo default, dynamic card sizing, zero-shift layout, and viewport verification rules in `docs/ui-and-settings.md`.
-- Always add unit tests for new or changed code and verify line/branch coverage with `npm run test:coverage` and `npm run test:server:coverage`. Validate assertion quality with mutation testing (`npm run test:mutation` for targeted engine/server/utils modules, or `npx stryker run stryker.config.mjs -m <file>` when iterating, and `npm run test:e2e:mutation` for E2E/layout/web changes) and kill meaningful surviving mutants rather than leaving weak or assertion-free tests.
+- Always add unit tests for new or changed code and verify line/branch coverage with `npm run test:coverage` and `npm run test:server:coverage`. Validate assertion quality with mutation testing (`npm run test:mutation` for targeted engine/server/utils modules, or `npx stryker run stryker.config.mjs -m <file>` when iterating, and `npm run test:e2e:mutation` for E2E/layout/web changes) and kill meaningful surviving mutants rather than leaving weak or assertion-free tests. On Windows, run `npm run test:mutation` / `npx stryker run` outside restricted sandbox tokens (`BypassSandbox: true` in agent sessions) so Stryker's `ChildProcessProxy.dispose()` `taskkill` call does not hang; see `docs/mutation-testing-report.md`.
 - For Google Cloud Run redeploys, always follow `docs/deployment.md`: deploy **only after** changes are committed, pushed to `origin/main`, and all GitHub checks pass (`npm run verify:gh`). CI (`ci-cd.yml`) deploys automatically after all parallel checks pass using zero-downtime blue/green candidate rollout (0% traffic → deep `/api/ready` & live validation → promote 100%). For manual post-check redeploys, use `npm run deploy:cloudrun` (enforces clean tree + passing GH checks, builds via `deploy/cloudbuild.yaml`, validates candidate at 0% traffic before switching traffic, and runs `verify:live:all`) rather than bare `gcloud run deploy --source .`. Run `git add`, `git commit`, `git push`, `npm.cmd run verify:gh`, and `npm.cmd run verify:live:all` (or `npm.cmd run deploy:cloudrun`) as separate unchained commands so prefix approvals work cleanly.
 
 ## Keeping `AGENTS.md` & `docs/` Up to Date
