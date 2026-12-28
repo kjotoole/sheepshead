@@ -1,7 +1,7 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import type { Page, TestInfo } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { seedHandResultModal } from './handResultFixture';
+import { seedHandResultModal, seedPartnerCallScreen } from './handResultFixture';
 
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
@@ -257,5 +257,15 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[role="banner"]', { timeout: 15_000 });
     await expect(page.getByText('The Sheepshead Fold')).toBeVisible();
+  });
+
+  test('partner call 4-option buttons pass WCAG 2.2 AA in dark and light themes', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+
+    for (const scheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await seedPartnerCallScreen(page);
+      await assertNoAxeViolations(page, `mobile-partner-call-${scheme}`, testInfo);
+    }
   });
 });

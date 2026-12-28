@@ -41,6 +41,7 @@ export interface TableLayoutMetrics {
   trickFooterHeight: number;
   feltOvalFixedHeight: number;
   nonTrickFeltMinHeight: number;
+  compactNonTrickFeltMinHeight: number;
   opponentBadgeWidth: number;
 }
 
@@ -291,6 +292,23 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
       ? Math.min(baseNonTrickFeltMinHeight, Math.max(96, mobileAvailableForFelt - 52))
       : baseNonTrickFeltMinHeight;
 
+  const baseCompactNonTrickFeltMinHeight = isLandscapeShort
+    ? 64
+    : isVeryShort
+      ? 72
+      : isMobile
+        ? 84
+        : isShort
+          ? 88
+          : 104;
+  const compactNonTrickFeltMinHeight =
+    isMobile && !isLandscapeShort && mobileAvailableForFelt > 0
+      ? Math.min(
+          baseCompactNonTrickFeltMinHeight,
+          Math.max(64, mobileAvailableForFelt - 120),
+        )
+      : baseCompactNonTrickFeltMinHeight;
+
   return {
     isMobile,
     isVeryNarrow,
@@ -315,6 +333,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     trickFooterHeight,
     feltOvalFixedHeight,
     nonTrickFeltMinHeight,
+    compactNonTrickFeltMinHeight,
     opponentBadgeWidth,
   };
 }

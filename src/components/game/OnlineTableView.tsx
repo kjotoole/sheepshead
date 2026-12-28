@@ -1241,6 +1241,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     trickFooterHeight,
     feltOvalFixedHeight,
     nonTrickFeltMinHeight,
+    compactNonTrickFeltMinHeight,
     opponentBadgeWidth,
   } = layout;
 
@@ -1368,6 +1369,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const mySeatSummary = room.seats[viewerSeat];
   const reactionDef = activeReaction ? getReactionById(activeReaction.reactionId) : undefined;
   const isTrickPhase = displayPhase === 'playing' || displayPhase === 'trick-over';
+  const isCompactNonTrickPhase =
+    displayPhase === 'calling' || displayPhase === 'burying' || displayPhase === 'cracking';
   const activePendingUnknown =
     gs.phase === 'calling' && isMyTurn && pendingUnknownOption?.type === 'call'
       ? pendingUnknownOption
@@ -1682,9 +1685,15 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 isShort && styles.feltOvalShort,
                 isMobile && styles.feltOvalMobile,
                 isLandscapeShort && styles.feltOvalLandscape,
+                isCompactNonTrickPhase &&
+                  (isMobile ? styles.feltOvalCompactPromptMobile : styles.feltOvalCompactPrompt),
                 isTrickPhase
                   ? { height: feltOvalFixedHeight }
-                  : { minHeight: nonTrickFeltMinHeight },
+                  : {
+                      minHeight: isCompactNonTrickPhase
+                        ? compactNonTrickFeltMinHeight
+                        : nonTrickFeltMinHeight,
+                    },
                 displayPhase === 'trick-over' && styles.feltOvalTrickOver,
               ]}
             >
@@ -1871,6 +1880,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           isPickerCracking={gs.turnSeat === gs.pickerSeat}
           canCrack={room.viewerPrivate?.canCrack ?? true}
           isShort={isShort}
+          isMobile={isMobile}
           isCompactSize={isVeryShort || isLandscapeShort}
           disabled={actionBusy}
           selectedBuryCount={selectedBuryIds.length}
@@ -2347,6 +2357,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   feltOvalShort: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 16 },
   feltOvalMobile: { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 14 },
   feltOvalLandscape: { paddingVertical: 6 },
+  feltOvalCompactPrompt: { paddingVertical: 10 },
+  feltOvalCompactPromptMobile: { paddingVertical: 8 },
   feltOvalTrickOver: { borderColor: THEME.borderGold },
   blindBox: { alignItems: 'center', gap: 8 },
   blindCards: { flexDirection: 'row', gap: 12 },

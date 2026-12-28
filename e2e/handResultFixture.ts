@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { createDefaultPlayers, chooseBury, chooseCallOption, choosePlayCard, decideCrack, decidePick } from '../src/engine/ai';
-import { createSeededRng } from '../src/engine/cards';
+import { createSeededRng, getCard } from '../src/engine/cards';
 import { evaluateHumanDecision } from '../src/engine/coachReview';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
@@ -185,5 +185,114 @@ export async function seedHandResultModal(
   }, snapshot);
   await page.goto('/play?mode=solo-bots&resume=1');
   await page.getByTestId('hand-result-modal').waitFor({ state: 'visible', timeout: 15_000 });
+  return snapshot;
+}
+
+/**
+ * Seeds a deterministic 5-player match paused in `phase: 'calling'` where Seat 0 (You)
+ * is the Picker with `allowUnknown: true`, holds 6 trump (void in all 3 fail suits),
+ * and has buried 2 low fail cards — producing the 4 options:
+ * `Call A♣ (Unknown)`, `Call A♠ (Unknown)`, `Call A♥ (Unknown)`, and `Go It Alone`.
+ */
+export async function seedPartnerCallScreen(page: Page): Promise<ActiveMatchSnapshot> {
+  const players = buildFivePlayerRoster();
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 5 as const,
+    partnerRule: 'called-ace' as const,
+    allPassRule: 'leasters' as const,
+    allowCracking: false,
+    allowCallTen: true,
+    allowUnknown: true,
+    schneiderBonus: true,
+    noTrickerBonus: true,
+    doubleOnTheBump: true,
+  };
+  const allIds = [
+    'Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds',
+    'J-clubs', 'J-spades', 'J-hearts', 'J-diamonds',
+    'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds',
+    'A-clubs', '10-clubs', 'K-clubs', '9-clubs', '8-clubs', '7-clubs',
+    'A-spades', '10-spades', 'K-spades', '9-spades', '8-spades', '7-spades',
+    'A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts',
+  ] as const;
+
+  const pickerHandIds = ['Q-clubs', 'Q-spades', 'Q-hearts', 'J-clubs', 'A-diamonds', '10-diamonds'] as const;
+  const buriedIds = ['7-clubs', '8-spades'] as const;
+  const used = new Set<string>([...pickerHandIds, ...buriedIds]);
+  const remaining = allIds.filter((id) => !used.has(id));
+
+  const baseState = startNewHand({
+    handNumber: 11,
+    dealerSeat: 3,
+    players,
+    rules,
+    rng: createSeededRng(2026),
+  });
+
+  const state: GameState = {
+    ...baseState,
+    hands: [
+      pickerHandIds.map((id) => getCard(id)),
+      remaining.slice(0, 6).map((id) => getCard(id)),
+      remaining.slice(6, 12).map((id) => getCard(id)),
+      remaining.slice(12, 18).map((id) => getCard(id)),
+      remaining.slice(18, 24).map((id) => getCard(id)),
+    ],
+    blind: [],
+    buried: buriedIds.map((id) => getCard(id)),
+    phase: 'calling',
+    turnSeat: 0,
+    pickerSeat: 0,
+    passedSeats: [4],
+  };
+
+  const snapshot: ActiveMatchSnapshot = {
+    version: ACTIVE_MATCH_SCHEMA_VERSION,
+    matchId: 'e2e-partner-call-4-options',
+    mode: 'solo-bots',
+    localSeats: [0],
+    viewerSeat: 0,
+    confirmedSeat: 0,
+    state,
+    handReviewEntries: [],
+    lastMoveReview: null,
+    suspectsState: { handNumber: state.handNumber, byViewer: {} },
+    ratingChange: null,
+    savedAt: Date.now(),
+  };
+
+  if (!isValidActiveMatchSnapshot(snapshot)) {
+    throw new Error('Generated invalid ActiveMatchSnapshot for partner call scenario');
+  }
+
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[role="banner"]', { timeout: 15_000 });
+  await page.evaluate(
+    ({ payload, rulesOverride }) => {
+      const settingsKey = 'sheepshead_club_settings_v1';
+      let existingSettings: Record<string, unknown> = {};
+      try {
+        existingSettings = JSON.parse(window.localStorage.getItem(settingsKey) || '{}') || {};
+      } catch {
+        existingSettings = {};
+      }
+      const existingRules =
+        existingSettings.rules && typeof existingSettings.rules === 'object'
+          ? (existingSettings.rules as Record<string, unknown>)
+          : {};
+      window.localStorage.setItem(
+        settingsKey,
+        JSON.stringify({
+          ...existingSettings,
+          rules: { ...existingRules, ...rulesOverride },
+        }),
+      );
+      window.localStorage.setItem('sheepshead_club_active_match_v1', JSON.stringify(payload));
+    },
+    { payload: snapshot, rulesOverride: { allowUnknown: true, allowCallTen: true } },
+  );
+  await page.goto('/play?mode=solo-bots&resume=1');
+  await page.getByTestId('table-call-options-grid').waitFor({ state: 'visible', timeout: 15_000 });
   return snapshot;
 }

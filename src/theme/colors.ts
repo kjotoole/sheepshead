@@ -53,8 +53,8 @@ export const DARK_THEME = {
   // Championship Gold
   gold: '#F2C14E',
   goldLight: '#FBE094',
-  goldAction: '#E29E2B',
-  goldActionLip: '#A86D14',
+  goldAction: '#F2C14E',
+  goldActionLip: '#B8861B',
   goldDark: '#B5841E',
   goldSubtle: 'rgba(242, 193, 78, 0.14)',
   goldSubtleStrong: 'rgba(242, 193, 78, 0.22)',

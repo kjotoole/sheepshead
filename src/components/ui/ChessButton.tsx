@@ -63,7 +63,7 @@ function getVariantStyles(THEME: ThemePalette): Record<
     },
     gold: {
       bg: THEME.goldAction,
-      hoverBg: THEME.gold,
+      hoverBg: THEME.goldLight,
       border: THEME.borderLightHairline,
       lip: THEME.goldActionLip,
       text: THEME.textOnGold,

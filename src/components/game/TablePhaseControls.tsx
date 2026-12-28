@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { formatCardShort, SUIT_NAMES } from '../../engine/cards';
 import {
   formatSubjectVerb,
@@ -175,6 +175,7 @@ export interface TableActionDockProps {
   isPickerCracking: boolean;
   canCrack?: boolean;
   isShort: boolean;
+  isMobile?: boolean;
   isCompactSize: boolean;
   disabled?: boolean;
   selectedBuryCount: number;
@@ -202,6 +203,7 @@ export const TableActionDock = React.memo(function TableActionDock({
   isPickerCracking,
   canCrack = true,
   isShort,
+  isMobile = false,
   isCompactSize,
   disabled = false,
   selectedBuryCount,
@@ -304,24 +306,22 @@ export const TableActionDock = React.memo(function TableActionDock({
       );
     }
 
+    const useMobileCallGrid = isMobile && callOptions.length >= 3;
     return (
-      <ScrollView
-        horizontal
-        bounces={false}
-        overScrollMode="never"
-        showsHorizontalScrollIndicator={false}
-        style={
-          Platform.OS === 'web'
-            ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
-            : undefined
-        }
-        contentContainerStyle={[styles.callDock, isShort && styles.actionDockShort]}
+      <View
+        testID="table-call-options-grid"
+        style={[
+          styles.callDock,
+          useMobileCallGrid && styles.callDockGridMobile,
+          isShort && styles.actionDockShort,
+        ]}
       >
         {callOptions.map((opt) => (
           <ChessButton
             key={opt.label}
             title={opt.label}
-            size={btnSize}
+            size={useMobileCallGrid ? 'sm' : btnSize}
+            style={useMobileCallGrid ? styles.callBtnGridItem : undefined}
             disabled={disabled}
             onPress={() => onCallOption(opt)}
             variant={
@@ -333,7 +333,7 @@ export const TableActionDock = React.memo(function TableActionDock({
             }
           />
         ))}
-      </ScrollView>
+      </View>
     );
   }
 
@@ -441,6 +441,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   actionDock: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 10,
@@ -452,11 +453,23 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     marginBottom: 4,
   },
   callDock: {
-    flexGrow: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: 8,
     paddingHorizontal: 12,
     marginBottom: 6,
+  },
+  callDockGridMobile: {
+    width: '100%',
+    paddingHorizontal: 8,
+    gap: 6,
+  },
+  callBtnGridItem: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    maxWidth: '49%',
+    paddingHorizontal: 8,
   },
 });

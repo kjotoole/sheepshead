@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { seedHandResultModal } from './handResultFixture';
+import { seedHandResultModal, seedPartnerCallScreen } from './handResultFixture';
 
 async function assertNoHorizontalOverflow(page: Page) {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
@@ -539,5 +539,54 @@ test.describe('Visual & layout verification matrix', () => {
     }));
     expect(inflated.scrollHeight).toBeLessThanOrEqual(inflated.clientHeight + 1);
     expect(inflated.overflowY).toBe('hidden');
+  });
+
+  test('partner call displays all 4 options simultaneously with condensed felt area', async ({ page }) => {
+    const viewports = [
+      { width: 384, height: 735, maxFeltHeight: 150 },
+      { width: 360, height: 640, maxFeltHeight: 165 },
+      { width: 1280, height: 800, maxFeltHeight: 190 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await seedPartnerCallScreen(page);
+
+      const grid = page.getByTestId('table-call-options-grid');
+      await expect(grid).toBeVisible();
+
+      const buttons = grid.getByRole('button');
+      await expect(buttons).toHaveCount(4);
+
+      const gridBox = await grid.boundingBox();
+      expect(gridBox, `grid box missing at ${vp.width}x${vp.height}`).not.toBeNull();
+      expect(gridBox!.x).toBeGreaterThanOrEqual(-1);
+      expect(gridBox!.x + gridBox!.width).toBeLessThanOrEqual(vp.width + 1);
+
+      for (let i = 0; i < 4; i++) {
+        const btn = buttons.nth(i);
+        await expect(btn).toBeVisible();
+        const box = await btn.boundingBox();
+        expect(box, `button ${i} box missing at ${vp.width}x${vp.height}`).not.toBeNull();
+        expect(
+          box!.x,
+          `button ${i} clipped left at ${vp.width}x${vp.height}: x=${box!.x}`,
+        ).toBeGreaterThanOrEqual(-1);
+        expect(
+          box!.x + box!.width,
+          `button ${i} clipped right at ${vp.width}x${vp.height}: right=${box!.x + box!.width} > ${vp.width}`,
+        ).toBeLessThanOrEqual(vp.width + 1);
+      }
+
+      const feltBox = await page.getByTestId('play-felt-oval').boundingBox();
+      expect(feltBox, `felt box missing at ${vp.width}x${vp.height}`).not.toBeNull();
+      expect(
+        feltBox!.height,
+        `felt area should be condensed at ${vp.width}x${vp.height}: height=${feltBox!.height} > ${vp.maxFeltHeight}`,
+      ).toBeLessThanOrEqual(vp.maxFeltHeight);
+
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+    }
   });
 });

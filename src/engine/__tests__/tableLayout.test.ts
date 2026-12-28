@@ -260,6 +260,14 @@ test('computeTableLayout keeps feltOvalFixedHeight and nonTrickFeltMinHeight wit
             layout.nonTrickFeltMinHeight <= layout.mobileAvailableForFelt,
             `Non-trick overflow at ${width}x${height} ${playerCount}P coach=${showCoachSlot}: nonTrickFeltMinHeight=${layout.nonTrickFeltMinHeight} > mobileAvailableForFelt=${layout.mobileAvailableForFelt}`,
           );
+          assert.ok(
+            layout.compactNonTrickFeltMinHeight <= layout.mobileAvailableForFelt,
+            `Compact non-trick overflow at ${width}x${height} ${playerCount}P coach=${showCoachSlot}: compactNonTrickFeltMinHeight=${layout.compactNonTrickFeltMinHeight} > mobileAvailableForFelt=${layout.mobileAvailableForFelt}`,
+          );
+          assert.ok(
+            layout.compactNonTrickFeltMinHeight < layout.nonTrickFeltMinHeight,
+            `Expected compactNonTrickFeltMinHeight (${layout.compactNonTrickFeltMinHeight}) < nonTrickFeltMinHeight (${layout.nonTrickFeltMinHeight}) at ${width}x${height} ${playerCount}P coach=${showCoachSlot}`,
+          );
         }
       }
     }

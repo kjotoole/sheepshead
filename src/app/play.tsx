@@ -2038,8 +2038,11 @@ function PlayTable({
     trickHeaderHeight,
     feltOvalFixedHeight,
     nonTrickFeltMinHeight,
+    compactNonTrickFeltMinHeight,
   } = layout;
   const isTrickPhase = state.phase === 'playing' || state.phase === 'trick-over';
+  const isCompactNonTrickPhase =
+    state.phase === 'calling' || state.phase === 'burying' || state.phase === 'cracking';
 
   const isTrickOver = state.phase === 'trick-over';
 
@@ -2548,9 +2551,15 @@ function PlayTable({
               isShort && styles.feltOvalShort,
               isMobile && styles.feltOvalMobile,
               isLandscapeShort && styles.feltOvalLandscape,
+              isCompactNonTrickPhase &&
+                (isMobile ? styles.feltOvalCompactPromptMobile : styles.feltOvalCompactPrompt),
               isTrickPhase
                 ? { height: feltOvalFixedHeight }
-                : { minHeight: nonTrickFeltMinHeight },
+                : {
+                    minHeight: isCompactNonTrickPhase
+                      ? compactNonTrickFeltMinHeight
+                      : nonTrickFeltMinHeight,
+                  },
               isTrickOver && styles.feltOvalTrickOver,
             ]}
           >
@@ -2799,6 +2808,7 @@ function PlayTable({
                 !state.passedSeats.includes(state.turnSeat)
               }
               isShort={isShort}
+              isMobile={isMobile}
               isCompactSize={isVeryShort || isLandscapeShort}
               selectedBuryCount={selectedBuryIds.length}
               selectedBuryPoints={selectedBuryPoints}
@@ -3363,6 +3373,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   feltOvalLandscape: {
     paddingVertical: 6,
+  },
+  feltOvalCompactPrompt: {
+    paddingVertical: 10,
+  },
+  feltOvalCompactPromptMobile: {
+    paddingVertical: 8,
   },
   feltOvalTrickOver: {
     borderColor: THEME.borderGold,
