@@ -589,4 +589,70 @@ test.describe('Visual & layout verification matrix', () => {
       await assertHandNotBottomClipped(page);
     }
   });
+
+  test('intermediate tablet/window widths (600-819px): large proportional cards, no overflow, zero feltOval shift', async ({
+    page,
+  }) => {
+    const viewports: {
+      width: number;
+      height: number;
+      coachMode: 'coach' | 'challenge';
+      minCardW?: number;
+      checkZeroShift?: boolean;
+    }[] = [
+      { width: 600, height: 900, coachMode: 'challenge' },
+      { width: 680, height: 900, coachMode: 'challenge', minCardW: 98, checkZeroShift: true },
+      { width: 720, height: 750, coachMode: 'coach', checkZeroShift: true },
+      { width: 800, height: 700, coachMode: 'coach' },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await setQuickModeBeforePlay(page, { playerCount: 5, coachMode: vp.coachMode });
+      await page.goto(
+        `/play?mode=solo-bots&fresh=1&nonce=mid-${vp.width}x${vp.height}-${vp.coachMode}`,
+      );
+      await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+
+      const arenaMetrics = await page.getByTestId('play-arena').evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      }));
+      expect(
+        arenaMetrics.scrollHeight,
+        `play-arena overflow at ${vp.width}x${vp.height} (${vp.coachMode})`,
+      ).toBeLessThanOrEqual(arenaMetrics.clientHeight + 1);
+
+      if (vp.minCardW) {
+        const handSvgWidth = await page
+          .getByTestId('play-hand-fan')
+          .locator('svg')
+          .first()
+          .evaluate((el) => el.getBoundingClientRect().width);
+        expect(
+          handSvgWidth,
+          `Hand card too small at ${vp.width}x${vp.height}: ${handSvgWidth}px < ${vp.minCardW}px`,
+        ).toBeGreaterThanOrEqual(vp.minCardW);
+      }
+
+      if (vp.checkZeroShift) {
+        await startAutoSimDesktop(page);
+        await assertFeltOvalZeroShiftDuringTrickPlay(page);
+
+        if (vp.minCardW) {
+          const trickSvgWidth = await page
+            .getByTestId('play-felt-oval')
+            .locator('svg')
+            .first()
+            .evaluate((el) => el.getBoundingClientRect().width);
+          expect(
+            trickSvgWidth,
+            `Trick card too small at ${vp.width}x${vp.height}: ${trickSvgWidth}px < ${vp.minCardW}px`,
+          ).toBeGreaterThanOrEqual(vp.minCardW);
+        }
+      }
+    }
+  });
 });

@@ -87,6 +87,44 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     }
   }
 
+  const effectiveHeight = height + (showCoachSlot ? 0 : 80);
+  const isTabletBand = !isMobile && !isWide && !isLandscapeShort;
+  let tabletChromeWithoutCards = 0;
+  let tabletFeltOverheadH = 0;
+  let tabletAvailableForCards = 0;
+  if (isTabletBand) {
+    const topBarH = 52;
+    const contractStripH = 30;
+    const arenaPadV = isShort ? 10 : 16;
+    const opponentsRowH = 68;
+    const feltCenterPadV = isShort ? 6 : 8;
+    const tickerSlotH = 28;
+    const coachH = showCoachSlot ? coachSlotHeight : 0;
+    const humanZonePadTop = isShort ? 0 : 2;
+    const humanHeaderH = isVeryShort ? 48 : 70;
+    const handFanChromeH = isShort ? 10 : 16;
+    tabletChromeWithoutCards =
+      insetTop +
+      insetBottom +
+      topBarH +
+      contractStripH +
+      arenaPadV +
+      opponentsRowH +
+      feltCenterPadV +
+      tickerSlotH +
+      coachH +
+      humanZonePadTop +
+      humanHeaderH +
+      handFanChromeH +
+      extraChromeHeight;
+    tabletFeltOverheadH =
+      28 + 34 + (isShort ? 26 : 34) + (isVeryShort ? 44 : 50);
+    tabletAvailableForCards = Math.max(
+      0,
+      height - (tabletChromeWithoutCards + tabletFeltOverheadH),
+    );
+  }
+
   let handCardWidth: number;
   if (isLandscapeShort) {
     handCardWidth = handSlotCount > 8 ? 48 : 54;
@@ -107,18 +145,18 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     const byWidth = Math.floor((maxContainer - (handSlotCount - 1) * gap) / handSlotCount);
     const heightCap =
       handSlotCount > 8
-        ? height >= 900
+        ? effectiveHeight >= 900
           ? 106
-          : height >= 790
+          : effectiveHeight >= 790
             ? 96
-            : height >= 740
+            : effectiveHeight >= 740
               ? 88
               : 78
-        : height >= 900
+        : effectiveHeight >= 900
           ? 122
-          : height >= 790
+          : effectiveHeight >= 790
             ? 110
-            : height >= 740
+            : effectiveHeight >= 740
               ? 100
               : 88;
     handCardWidth = Math.max(76, Math.min(heightCap, byWidth));
@@ -130,22 +168,41 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
       (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
     );
     handCardWidth = Math.max(70, Math.min(98, ideal));
-  } else if (isShort) {
-    const available = width - 22;
-    const ideal = Math.floor((available + (handSlotCount - 1) * 14) / handSlotCount);
-    handCardWidth = Math.max(52, Math.min(72, ideal));
   } else {
+    // Intermediate / tablet band (600 <= width < 820, height >= 520)
     const available = width - 20;
-    const perCardClean = Math.floor((available - (handSlotCount - 1) * 4) / handSlotCount);
-    if (perCardClean >= 54) {
-      handCardWidth = Math.min(82, perCardClean);
-    } else {
-      const ideal = Math.floor((available + (handSlotCount - 1) * 18) / handSlotCount);
-      handCardWidth = Math.max(52, Math.min(82, ideal));
-    }
+    const gap = width >= 700 ? 6 : 4;
+    const perCardClean = Math.floor((available - (handSlotCount - 1) * gap) / handSlotCount);
+    const overlapAllowance = handSlotCount > 8 ? 20 : 12;
+    const byWidthWithOverlap = Math.floor(
+      (available + (handSlotCount - 1) * overlapAllowance) / handSlotCount,
+    );
+    const byWidth =
+      perCardClean >= 76 ? perCardClean : Math.max(perCardClean, byWidthWithOverlap);
+    const heightCap =
+      handSlotCount > 8
+        ? effectiveHeight >= 900
+          ? 106
+          : effectiveHeight >= 790
+            ? 96
+            : effectiveHeight >= 740
+              ? 88
+              : 78
+        : effectiveHeight >= 900
+          ? 122
+          : effectiveHeight >= 790
+            ? 110
+            : effectiveHeight >= 740
+              ? 100
+              : 88;
+    const maxHandWByHeight = Math.floor((tabletAvailableForCards * 0.515) / 1.4);
+    handCardWidth = Math.max(48, Math.min(heightCap, byWidth, maxHandWByHeight));
   }
 
   const handCardHeight = Math.round(handCardWidth * 1.4);
+  const tabletAvailableForFelt = isTabletBand
+    ? Math.max(0, height - (tabletChromeWithoutCards + handCardHeight))
+    : 0;
 
   let handOverlap: number;
   if (useTwoRowHand || handSlotCount <= 1) {
@@ -209,7 +266,8 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     const maxContainer = Math.min(width - 64, 960);
     const slots = Math.max(3, playerCount);
     const byWidth = Math.floor((maxContainer - (slots - 1) * gap) / slots);
-    const heightCap = height >= 900 ? 114 : height >= 790 ? 104 : height >= 740 ? 94 : 82;
+    const heightCap =
+      effectiveHeight >= 900 ? 114 : effectiveHeight >= 790 ? 104 : effectiveHeight >= 740 ? 94 : 82;
     trickCardWidth = Math.max(76, Math.min(heightCap, byWidth));
   } else if (isMobile) {
     if (useTwoRowTrick) {
@@ -229,15 +287,20 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
         mobileAvailableForFelt > feltOverhead
           ? Math.floor((mobileAvailableForFelt - feltOverhead) / 1.4)
           : 64;
-      const ceiling = playerCount === 3 ? 110 : 76;
+      const ceiling = playerCount === 3 ? 110 : Math.min(104, handCardWidth + 4);
       trickCardWidth = Math.max(52, Math.min(ceiling, maxPerSlot, maxByHeight));
     }
   } else {
     const gap = 10;
-    const maxRowWidth = Math.min(width - 64, 700);
+    const maxRowWidth = Math.min(width - 56, 840);
     const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-    const ceiling = isShort ? 58 : 72;
-    trickCardWidth = Math.max(46, Math.min(ceiling, maxPerSlot));
+    const heightCap =
+      effectiveHeight >= 900 ? 114 : effectiveHeight >= 790 ? 104 : effectiveHeight >= 740 ? 94 : 82;
+    const maxByHeight =
+      tabletAvailableForFelt > tabletFeltOverheadH
+        ? Math.floor((tabletAvailableForFelt - tabletFeltOverheadH) / 1.4)
+        : 48;
+    trickCardWidth = Math.max(48, Math.min(heightCap, maxPerSlot, maxByHeight));
   }
 
   let opponentBadgeWidth: number;
@@ -278,6 +341,18 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     }
   }
 
+  if (isTabletBand && tabletAvailableForFelt > 0) {
+    const rowLabelH = isVeryShort ? 44 : 50;
+    while (trickCardWidth > 48 && feltOvalFixedHeight > tabletAvailableForFelt) {
+      trickCardWidth -= 1;
+      trickCardHeight = Math.round(trickCardWidth * 1.4);
+      trickRowHeight = trickCardHeight + rowLabelH;
+      trickCardsAreaHeight = trickRowHeight;
+      feltOvalFixedHeight =
+        trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
+    }
+  }
+
   const baseNonTrickFeltMinHeight = isLandscapeShort
     ? 104
     : isVeryShort
@@ -290,7 +365,9 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const nonTrickFeltMinHeight =
     isMobile && !isLandscapeShort && mobileAvailableForFelt > 0
       ? Math.min(baseNonTrickFeltMinHeight, Math.max(96, mobileAvailableForFelt - 52))
-      : baseNonTrickFeltMinHeight;
+      : isTabletBand && tabletAvailableForFelt > 0
+        ? Math.min(baseNonTrickFeltMinHeight, Math.max(96, tabletAvailableForFelt - 52))
+        : baseNonTrickFeltMinHeight;
 
   const baseCompactNonTrickFeltMinHeight = isLandscapeShort
     ? 64
@@ -307,7 +384,12 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
           baseCompactNonTrickFeltMinHeight,
           Math.max(64, mobileAvailableForFelt - 120),
         )
-      : baseCompactNonTrickFeltMinHeight;
+      : isTabletBand && tabletAvailableForFelt > 0
+        ? Math.min(
+            baseCompactNonTrickFeltMinHeight,
+            Math.max(64, tabletAvailableForFelt - 120),
+          )
+        : baseCompactNonTrickFeltMinHeight;
 
   return {
     isMobile,

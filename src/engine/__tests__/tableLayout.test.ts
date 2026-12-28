@@ -332,3 +332,180 @@ test('formatContractStatus and formatCompactContractStatus hide silent J♦ solo
   assert.ok(/alone/i.test(formatContractStatus(handOver, { viewerSeat: 1 })));
   assert.equal(formatCompactContractStatus(handOver, { viewerSeat: 1 }), 'Solo');
 });
+
+test('computeTableLayout keeps intermediate tablet/window widths (600-819px) proportional with no overflow or cliffs', () => {
+  const widths = [600, 640, 680, 720, 768, 800, 819];
+  const heights = [640, 700, 750, 800, 900];
+  const playerCounts: (3 | 5)[] = [5, 3];
+  const coachStates = [true, false];
+
+  for (const width of widths) {
+    for (const height of heights) {
+      for (const playerCount of playerCounts) {
+        for (const showCoachSlot of coachStates) {
+          const layout = computeTableLayout({
+            width,
+            height,
+            insetTop: 0,
+            insetBottom: 0,
+            playerCount,
+            handSlotCount: playerCount === 5 ? 6 : 10,
+            opponentCount: playerCount - 1,
+            showCoachSlot,
+          });
+          assert.equal(layout.isMobile, false);
+          assert.equal(layout.isWide, false);
+          assert.equal(layout.isLandscapeShort, false);
+          assert.ok(
+            layout.handCardWidth >= 48 && layout.trickCardWidth >= 48,
+            `Too small at ${width}x${height} ${playerCount}P coach=${showCoachSlot}`,
+          );
+
+          const topBarH = 52;
+          const contractStripH = 30;
+          const arenaPadV = layout.isShort ? 10 : 16;
+          const opponentsRowH = 68;
+          const feltCenterPadV = layout.isShort ? 6 : 8;
+          const tickerSlotH = 28;
+          const coachH = showCoachSlot ? layout.coachSlotHeight : 0;
+          const humanZonePadTop = layout.isShort ? 0 : 2;
+          const humanHeaderH = layout.isVeryShort ? 48 : 70;
+          const handFanChromeH = layout.isShort ? 10 : 16;
+          const usedWithFelt =
+            topBarH +
+            contractStripH +
+            arenaPadV +
+            opponentsRowH +
+            feltCenterPadV +
+            tickerSlotH +
+            coachH +
+            humanZonePadTop +
+            humanHeaderH +
+            handFanChromeH +
+            layout.handCardHeight +
+            layout.feltOvalFixedHeight;
+          assert.ok(
+            usedWithFelt <= height,
+            `Overflow at ${width}x${height} ${playerCount}P coach=${showCoachSlot}: used=${usedWithFelt} > height=${height}`,
+          );
+        }
+      }
+    }
+  }
+
+  // Verify large proportional cards at representative intermediate sizes
+  const tabletTallCoachOff = computeTableLayout({
+    width: 680,
+    height: 900,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+  });
+  assert.ok(
+    tabletTallCoachOff.handCardWidth >= 100,
+    `Expected handCardWidth >= 100 at 680x900 Coach OFF, got ${tabletTallCoachOff.handCardWidth}`,
+  );
+  assert.ok(
+    tabletTallCoachOff.trickCardWidth >= 100,
+    `Expected trickCardWidth >= 100 at 680x900 Coach OFF, got ${tabletTallCoachOff.trickCardWidth}`,
+  );
+
+  const tabletMidCoachOn = computeTableLayout({
+    width: 700,
+    height: 750,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: true,
+  });
+  assert.ok(
+    tabletMidCoachOn.handCardWidth >= 88,
+    `Expected handCardWidth >= 88 at 700x750 Coach ON, got ${tabletMidCoachOn.handCardWidth}`,
+  );
+  assert.ok(
+    tabletMidCoachOn.trickCardWidth >= 82,
+    `Expected trickCardWidth >= 82 at 700x750 Coach ON, got ${tabletMidCoachOn.trickCardWidth}`,
+  );
+
+  // Verify extraChromeHeight shrinks cleanly without overflowing
+  const tabletWithBanners = computeTableLayout({
+    width: 680,
+    height: 750,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+    extraChromeHeight: 74,
+  });
+  assert.ok(tabletWithBanners.feltOvalFixedHeight <= 750);
+
+  // Verify smooth transitions across 599 -> 600 and 819 -> 820 (no reverse cliff)
+  for (const height of [750, 800, 900]) {
+    for (const showCoachSlot of [true, false]) {
+      const w599 = computeTableLayout({
+        width: 599,
+        height,
+        insetTop: 0,
+        insetBottom: 0,
+        playerCount: 5,
+        handSlotCount: 6,
+        opponentCount: 4,
+        showCoachSlot,
+      });
+      const w600 = computeTableLayout({
+        width: 600,
+        height,
+        insetTop: 0,
+        insetBottom: 0,
+        playerCount: 5,
+        handSlotCount: 6,
+        opponentCount: 4,
+        showCoachSlot,
+      });
+      assert.ok(
+        w600.handCardWidth >= w599.handCardWidth - 18,
+        `Hand shrink cliff at 599->600 (${height}, coach=${showCoachSlot}): ${w599.handCardWidth} -> ${w600.handCardWidth}`,
+      );
+      assert.ok(
+        w600.trickCardWidth >= w599.trickCardWidth - 18,
+        `Trick shrink cliff at 599->600 (${height}, coach=${showCoachSlot}): ${w599.trickCardWidth} -> ${w600.trickCardWidth}`,
+      );
+
+      const w819 = computeTableLayout({
+        width: 819,
+        height,
+        insetTop: 0,
+        insetBottom: 0,
+        playerCount: 5,
+        handSlotCount: 6,
+        opponentCount: 4,
+        showCoachSlot,
+      });
+      const w820 = computeTableLayout({
+        width: 820,
+        height,
+        insetTop: 0,
+        insetBottom: 0,
+        playerCount: 5,
+        handSlotCount: 6,
+        opponentCount: 4,
+        showCoachSlot,
+      });
+      assert.ok(
+        w820.handCardWidth >= w819.handCardWidth - 4,
+        `Reverse hand cliff at 819->820 (${height}, coach=${showCoachSlot}): ${w819.handCardWidth} -> ${w820.handCardWidth}`,
+      );
+      assert.ok(
+        w820.trickCardWidth >= w819.trickCardWidth - 4,
+        `Reverse trick cliff at 819->820 (${height}, coach=${showCoachSlot}): ${w819.trickCardWidth} -> ${w820.trickCardWidth}`,
+      );
+    }
+  }
+});
