@@ -3766,7 +3766,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     opacity: 0.86,
   },
   mobileBanterText: {
-    color: THEME.textOnGold,
+    color: THEME.textOnLight,
     fontSize: 13.5,
     lineHeight: 18,
     fontWeight: '700',
