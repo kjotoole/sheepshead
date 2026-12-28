@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -7,13 +7,13 @@ import {
   View,
 } from 'react-native';
 import { PrePickGoAloneWarning } from '../../engine/rules';
-import type { ThemePalette } from '../../theme/colors';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import { formatAccessibleSuitText } from '../../utils/suitText';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
 import { SuitText } from '../ui/SuitText';
+import { createSoloConfirmStyles, SoloConfirmCheckbox } from './SoloBuryConfirmModal';
 
 interface SoloPickConfirmModalProps {
   visible: boolean;
@@ -30,16 +30,26 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
   onPass,
   onConfirm,
 }: SoloPickConfirmModalProps) {
-  const styles = useThemedStyles(createStyles);
+  const styles = useThemedStyles(createSoloConfirmStyles);
   const [dontShowAgain, setDontShowAgain] = useState(false);
-
-  useEffect(() => {
-    setDontShowAgain(false);
-  }, [visible]);
 
   if (!visible || !warning || !warning.forcesGoAlone) {
     return null;
   }
+
+  const handleClose = () => {
+    setDontShowAgain(false);
+    onCancel();
+  };
+  const handlePass = () => {
+    setDontShowAgain(false);
+    onPass();
+  };
+  const handleConfirm = () => {
+    const skip = dontShowAgain;
+    setDontShowAgain(false);
+    onConfirm(skip);
+  };
 
   const isBothJacks = warning.reason === 'holding-jack-diamonds';
   const isNoFail = warning.reason === 'no-fail-cards';
@@ -94,12 +104,12 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
       title={formatAccessibleSuitText(title)}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={handleClose}
     >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onCancel}
+          onPress={handleClose}
           accessibilityRole="button"
           accessibilityLabel="Close warning and return to pick decision"
         />
@@ -123,48 +133,22 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
               <Text style={styles.tipText}>{tip}</Text>
             </View>
 
-            {/* Do Not Show Again Checkbox */}
-            <Pressable
-              onPress={() => setDontShowAgain((prev) => !prev)}
-              hitSlop={4}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: dontShowAgain }}
-              aria-checked={dontShowAgain}
-              accessibilityLabel="Don't show this confirmation again"
-              style={({ pressed }) => [
-                styles.checkboxRow,
-                pressed && styles.checkboxRowPressed,
-              ]}
-            >
-              <View
-                style={[
-                  styles.checkboxBox,
-                  dontShowAgain && styles.checkboxBoxChecked,
-                ]}
-              >
-                {dontShowAgain ? <Text style={styles.checkboxMark}>✓</Text> : null}
-              </View>
-              <View style={styles.checkboxTextCol}>
-                <Text style={styles.checkboxLabel}>
-                  Don&apos;t show this confirmation again
-                </Text>
-                <Text style={styles.checkboxSub}>
-                  You can turn it back on anytime in Settings → Rules &amp; Coach.
-                </Text>
-              </View>
-            </Pressable>
+            <SoloConfirmCheckbox
+              checked={dontShowAgain}
+              onToggle={() => setDontShowAgain((prev) => !prev)}
+            />
 
             <View style={styles.actionsRow}>
               <ChessButton
                 title="Pass"
                 variant="secondary"
-                onPress={onPass}
+                onPress={handlePass}
                 style={styles.actionBtn}
               />
               <ChessButton
                 title="Pick Up Blind"
                 variant="gold"
-                onPress={() => onConfirm(dontShowAgain)}
+                onPress={handleConfirm}
                 style={styles.actionBtn}
               />
             </View>
@@ -173,124 +157,4 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
       </View>
     </AppModal>
   );
-});
-
-const createStyles = (THEME: ThemePalette) => StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: THEME.backdrop,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  sheet: {
-    width: '100%',
-    maxWidth: 460,
-    maxHeight: '88%',
-    backgroundColor: THEME.bgCard,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: THEME.borderGold,
-    overflow: 'hidden',
-  },
-  header: {
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.borderSubtle,
-  },
-  kicker: {
-    color: THEME.goldLight,
-    fontSize: 11.5,
-    fontWeight: '900',
-    letterSpacing: 1.0,
-    marginBottom: 2,
-  },
-  title: {
-    color: THEME.textPrimary,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  content: {
-    padding: 16,
-    gap: 12,
-  },
-  bodyText: {
-    color: THEME.textSecondary,
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  noteText: {
-    color: THEME.textMuted,
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  tipBox: {
-    backgroundColor: THEME.goldSubtle,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  tipText: {
-    color: THEME.goldLight,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    paddingVertical: 4,
-  },
-  checkboxRowPressed: {
-    opacity: 0.8,
-  },
-  checkboxBox: {
-    width: 20,
-    height: 20,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: THEME.borderStrong,
-    backgroundColor: THEME.bgInset,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 1,
-  },
-  checkboxBoxChecked: {
-    backgroundColor: THEME.actionPrimary,
-    borderColor: THEME.accentEmerald,
-  },
-  checkboxMark: {
-    color: THEME.textOnAccent,
-    fontSize: 13,
-    fontWeight: '900',
-    lineHeight: 15,
-  },
-  checkboxTextCol: {
-    flex: 1,
-    gap: 2,
-  },
-  checkboxLabel: {
-    color: THEME.textPrimary,
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  checkboxSub: {
-    color: THEME.textMuted,
-    fontSize: 11.5,
-    lineHeight: 16,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 2,
-  },
-  actionBtn: {
-    flex: 1,
-    minWidth: 136,
-  },
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -31,6 +31,47 @@ interface SoloBuryConfirmModalProps {
   onConfirm: (dontShowAgain: boolean) => void;
 }
 
+export function SoloConfirmCheckbox({
+  checked,
+  onToggle,
+}: {
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  const styles = useThemedStyles(createSoloConfirmStyles);
+  return (
+    <Pressable
+      onPress={onToggle}
+      hitSlop={4}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked }}
+      aria-checked={checked}
+      accessibilityLabel="Don't show this confirmation again"
+      style={({ pressed }) => [
+        styles.checkboxRow,
+        pressed && styles.checkboxRowPressed,
+      ]}
+    >
+      <View
+        style={[
+          styles.checkboxBox,
+          checked && styles.checkboxBoxChecked,
+        ]}
+      >
+        {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+      </View>
+      <View style={styles.checkboxTextCol}>
+        <Text style={styles.checkboxLabel}>
+          Don&apos;t show this confirmation again
+        </Text>
+        <Text style={styles.checkboxSub}>
+          You can turn it back on anytime in Settings → Rules &amp; Coach.
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
 export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   visible,
   buriedCards,
@@ -42,16 +83,22 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   onCancel,
   onConfirm,
 }: SoloBuryConfirmModalProps) {
-  const styles = useThemedStyles(createStyles);
+  const styles = useThemedStyles(createSoloConfirmStyles);
   const [dontShowAgain, setDontShowAgain] = useState(false);
-
-  useEffect(() => {
-    setDontShowAgain(false);
-  }, [visible]);
 
   if (!visible || !warning || !warning.forcesGoAlone || buriedCards.length !== 2) {
     return null;
   }
+
+  const handleClose = () => {
+    setDontShowAgain(false);
+    onCancel();
+  };
+  const handleConfirm = () => {
+    const skip = dontShowAgain;
+    setDontShowAgain(false);
+    onConfirm(skip);
+  };
 
   const buryPts = countPoints(buriedCards);
   const isNoFail = warning.reason === 'no-fail-cards';
@@ -99,12 +146,12 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
       title={formatAccessibleSuitText(title)}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={handleClose}
     >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onCancel}
+          onPress={handleClose}
           accessibilityRole="button"
           accessibilityLabel="Cancel bury and return to hand"
         />
@@ -168,48 +215,22 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
               <SuitText text={tip} colorMode={colorMode} style={styles.tipText} />
             </View>
 
-            {/* Do Not Show Again Checkbox */}
-            <Pressable
-              onPress={() => setDontShowAgain((prev) => !prev)}
-              hitSlop={4}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: dontShowAgain }}
-              aria-checked={dontShowAgain}
-              accessibilityLabel="Don't show this confirmation again"
-              style={({ pressed }) => [
-                styles.checkboxRow,
-                pressed && styles.checkboxRowPressed,
-              ]}
-            >
-              <View
-                style={[
-                  styles.checkboxBox,
-                  dontShowAgain && styles.checkboxBoxChecked,
-                ]}
-              >
-                {dontShowAgain ? <Text style={styles.checkboxMark}>✓</Text> : null}
-              </View>
-              <View style={styles.checkboxTextCol}>
-                <Text style={styles.checkboxLabel}>
-                  Don&apos;t show this confirmation again
-                </Text>
-                <Text style={styles.checkboxSub}>
-                  You can turn it back on anytime in Settings → Rules &amp; Coach.
-                </Text>
-              </View>
-            </Pressable>
+            <SoloConfirmCheckbox
+              checked={dontShowAgain}
+              onToggle={() => setDontShowAgain((prev) => !prev)}
+            />
 
             <View style={styles.actionsRow}>
               <ChessButton
                 title="Change Bury"
                 variant="secondary"
-                onPress={onCancel}
+                onPress={handleClose}
                 style={styles.actionBtn}
               />
               <ChessButton
                 title="Bury & Go Alone"
                 variant="gold"
-                onPress={() => onConfirm(dontShowAgain)}
+                onPress={handleConfirm}
                 style={styles.actionBtn}
               />
             </View>
@@ -220,7 +241,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   );
 });
 
-const createStyles = (THEME: ThemePalette) => StyleSheet.create({
+export const createSoloConfirmStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,
@@ -314,6 +335,11 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.textSecondary,
     fontSize: 13.5,
     lineHeight: 19.5,
+  },
+  noteText: {
+    color: THEME.textMuted,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   tipBox: {
     backgroundColor: THEME.goldSubtle,
