@@ -287,7 +287,7 @@ export function createRoomService({
   longPollCheckIntervalMs = 1200,
 }) {
   const engine = loadEngine();
-  const { ai, bots, online, playerMemory, protocol, rules: rulesMod, settingsValidation } = engine;
+  const { ai, bots, botSearch, online, playerMemory, protocol, rules: rulesMod, settingsValidation } = engine;
   const inviteEncKey = deriveInviteEncKey(sessionSecret);
   const effectiveReconnectingMs =
     typeof reconnectingThresholdMs === 'number'
@@ -552,22 +552,42 @@ export function createRoomService({
       humanMemoriesBySeat,
     );
     const phase = gameState.phase;
+    const searchFn = botSearch ?? null;
+    const serverOpts = { profile: 'server' };
     if (phase === 'picking') {
-      return { type: 'pick', seat, pick: ai.decidePick(gameState, seat, adaptedPersonality) };
+      return {
+        type: 'pick',
+        seat,
+        pick: searchFn
+          ? searchFn.chooseBotPick(gameState, seat, adaptedPersonality, undefined, serverOpts)
+          : ai.decidePick(gameState, seat, adaptedPersonality),
+      };
     }
     if (phase === 'burying') {
-      const cardIds = ai.chooseBury(gameState, seat, adaptedPersonality);
+      const cardIds = searchFn
+        ? searchFn.chooseBotBury(gameState, seat, adaptedPersonality, undefined, serverOpts)
+        : ai.chooseBury(gameState, seat, adaptedPersonality);
       return { type: 'bury', seat, cardIds };
     }
     if (phase === 'calling') {
-      const option = ai.chooseCallOption(gameState, seat, adaptedPersonality);
+      const option = searchFn
+        ? searchFn.chooseBotCallOption(gameState, seat, adaptedPersonality, undefined, serverOpts)
+        : ai.chooseCallOption(gameState, seat, adaptedPersonality);
       return { type: 'call', seat, option };
     }
     if (phase === 'cracking') {
-      return { type: 'crack', seat, crack: ai.decideCrack(gameState, seat, adaptedPersonality) };
+      return {
+        type: 'crack',
+        seat,
+        crack: searchFn
+          ? searchFn.chooseBotCrack(gameState, seat, adaptedPersonality, undefined, serverOpts)
+          : ai.decideCrack(gameState, seat, adaptedPersonality),
+      };
     }
     if (phase === 'playing') {
-      const cardId = ai.choosePlayCard(gameState, seat, adaptedPersonality);
+      const cardId = searchFn
+        ? searchFn.chooseBotPlayCard(gameState, seat, adaptedPersonality, undefined, serverOpts)
+        : ai.choosePlayCard(gameState, seat, adaptedPersonality);
       if (typeof cardId === 'string') {
         return { type: 'play-card', seat, cardId };
       }

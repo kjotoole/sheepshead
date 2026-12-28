@@ -848,7 +848,7 @@ export default function ProfileScreen() {
 
                 <View style={styles.profileLinksRow}>
                   <ChessButton
-                    title="Customize Bots & Rules"
+                    title="Bots & Rules"
                     variant="secondary"
                     size="sm"
                     onPress={() => router.push('/settings?tab=cpu')}

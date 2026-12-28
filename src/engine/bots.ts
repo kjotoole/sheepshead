@@ -15,6 +15,7 @@ export interface BotProfile {
   id: string;
   name: string;
   fullName: string;
+  alternateNames: readonly string[];
   playStyleId: BotPlayStyleId;
   playstyleLabel: string;
   shortStyleLabel: string;
@@ -73,6 +74,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'karl',
     name: 'Karl',
     fullName: 'Karl der Große',
+    alternateNames: ['Kurt', 'Hans', 'Fritz', 'Walter'],
     playStyleId: 'balanced',
     playstyleLabel: 'Balanced',
     shortStyleLabel: 'Balanced',
@@ -103,6 +105,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'tim',
     name: 'Tim',
     fullName: 'Tim Bechwar',
+    alternateNames: ['Tom', 'Dale', 'Dan', 'Brad'],
     playStyleId: 'aggressive',
     playstyleLabel: 'Aggressive',
     shortStyleLabel: 'Aggressive',
@@ -133,6 +136,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'otto',
     name: 'Otto',
     fullName: 'Otto Krueger',
+    alternateNames: ['Oskar', 'Ernst', 'Herman', 'Bruno'],
     playStyleId: 'mauerer',
     playstyleLabel: 'Mauerer',
     shortStyleLabel: 'Mauerer',
@@ -162,6 +166,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'greta',
     name: 'Greta',
     fullName: 'Greta Bauer',
+    alternateNames: ['Gretchen', 'Ingrid', 'Hilda', 'Astrid'],
     playStyleId: 'trump-enforcer',
     playstyleLabel: 'Trump Enforcer',
     shortStyleLabel: 'Trump Boss',
@@ -190,6 +195,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'klara',
     name: 'Klara',
     fullName: 'Klara Hoffmann',
+    alternateNames: ['Berta', 'Marta', 'Elsa', 'Lina'],
     playStyleId: 'schmear-artist',
     playstyleLabel: 'Schmear Artist',
     shortStyleLabel: 'Schmearer',
@@ -218,6 +224,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'loren',
     name: 'Loren',
     fullName: 'Loren Bonlender',
+    alternateNames: ['Leon', 'Earl', 'Glenn', 'Vern'],
     playStyleId: 'partner-first',
     playstyleLabel: 'Partner-First',
     shortStyleLabel: 'Partner',
@@ -246,6 +253,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
     id: 'heidi',
     name: 'Heidi',
     fullName: 'Heidi Schneider',
+    alternateNames: ['Helga', 'Frieda', 'Anja', 'Katrin'],
     playStyleId: 'sharp-cracker',
     playstyleLabel: 'Sharp Cracker',
     shortStyleLabel: 'Cracker',
@@ -390,32 +398,61 @@ export function createPlayerFromBot(
   };
 }
 
+export const FALLBACK_BOT_ALTERNATE_NAMES: readonly string[] = [
+  'Alvin',
+  'Mabel',
+  'Roy',
+  'Clara',
+  'Vernon',
+  'Elsie',
+  'Ralph',
+  'Nora',
+];
+
+export function getBotAlternateNames(botId?: string, name?: string): readonly string[] {
+  const bot = getBotById(botId) ?? (name ? findBotByNameOrLegacy(name) : undefined);
+  return [...(bot?.alternateNames ?? []), ...FALLBACK_BOT_ALTERNATE_NAMES];
+}
+
 export function normalizePlayerConfig(player: PlayerConfig): PlayerConfig {
   const seatType = getSeatType(player);
   const isHuman = seatType !== 'bot';
   const matchedBot =
     getBotById(player.botId) ?? (!isHuman ? findBotByNameOrLegacy(player.name) : undefined);
 
-  const normalizedName = player.name.trim().toLowerCase();
-  const isUneditedLegacyBotName =
-    !isHuman && matchedBot !== undefined && normalizedName in LEGACY_BOT_ID_MAP;
-  const resolvedBotId = matchedBot?.id ?? player.botId;
+  if (!isHuman && matchedBot) {
+    return {
+      ...player,
+      id: player.id ?? `${seatType}-${player.seat}`,
+      name: matchedBot.name,
+      isHuman: false,
+      seatType,
+      botId: matchedBot.id,
+      avatarId: matchedBot.avatarId,
+      playStyleLabel: matchedBot.playstyleLabel,
+      region: matchedBot.region,
+      bio: matchedBot.bio,
+      connectionStatus: player.connectionStatus ?? 'connected',
+      personality: {
+        ...matchedBot.personality,
+        difficulty: 'hard',
+      },
+    };
+  }
 
   return {
     ...player,
     id: player.id ?? `${seatType}-${player.seat}`,
-    name: isUneditedLegacyBotName ? matchedBot.name : player.name,
+    name: player.name,
     isHuman,
     seatType,
-    botId: resolvedBotId,
-    avatarId: getPlayerAvatarId({ ...player, botId: resolvedBotId }),
+    botId: matchedBot?.id ?? player.botId,
+    avatarId: getPlayerAvatarId({ ...player, botId: matchedBot?.id ?? player.botId }),
     playStyleLabel: !isHuman
-      ? (matchedBot?.playstyleLabel ?? player.playStyleLabel ?? getPlayerPlayStyleLabel(player))
+      ? (player.playStyleLabel ?? getPlayerPlayStyleLabel(player))
       : undefined,
-    region: isUneditedLegacyBotName
-      ? matchedBot.region
-      : (player.region ?? matchedBot?.region ?? 'WI'),
-    bio: isUneditedLegacyBotName ? matchedBot.bio : (player.bio ?? matchedBot?.bio),
+    region: player.region ?? 'WI',
+    bio: player.bio,
     connectionStatus: player.connectionStatus ?? 'connected',
     personality: !isHuman
       ? {

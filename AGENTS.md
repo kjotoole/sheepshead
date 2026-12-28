@@ -3,7 +3,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 ## Project Map
 
 - `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`, `join.tsx`, `room.tsx`). Keep non-route code outside `src/app/`.
-- `src/engine/` — Pure TypeScript game engine (cards, rules, AI, advisor, coach review, bots, table roles, profiles/OAuth security, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
+- `src/engine/` — Pure TypeScript game engine (cards, rules, AI, DD/PIMC/CFR+ `botSearch.ts` + `cfrTables.ts`, advisor, coach review, bots, table roles, profiles/OAuth security, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
 - `src/state/` — Global persisted state (`AppCompatibilityContext.tsx`, `AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `webSecurity.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, `__Host-` HttpOnly cookie/bearer sessions, Fetch Metadata isolation, `Clear-Site-Data`, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).
 - `src/components/` — Reusable UI (`avatars/`, `cards/`, `game/`, `ui/`).
@@ -50,6 +50,7 @@ npm run build:web           # expo export --platform web (outputs to dist/; set 
 npm run simulate            # headless game simulation via scripts/simulate-game.mjs
 npm run simulate:mc         # paired Monte Carlo A/B AI optimization, 7-bot tournament & tables (scripts/monte-carlo-tune.mjs)
 npm run simulate:online     # online multiplayer multi-latency + disconnect/reclaim simulation (scripts/simulate-online.mjs)
+npm run train:cfr           # offline CFR+ self-play trainer regenerating src/engine/cfrTables.ts (scripts/train-cfr.mjs)
 npm run test:mutation       # StrykerJS mutation testing on online.ts, roomService.mjs, webSecurity.mjs & webA11y.ts (stryker.config.mjs)
 npm run test:e2e            # Playwright Chromium + Firefox (Gecko) E2E tests against dist/ via scripts/serve-e2e.mjs (or E2E_BASE_URL)
 npm run test:e2e:firefox    # Playwright Firefox (Gecko) E2E project only (includes e2e/gecko-mobile.spec.ts)

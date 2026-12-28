@@ -105,7 +105,7 @@ test('Bot catalog has unique ids/avatars, ordered tiers, banter, and valid defau
     avatar: '♦',
     personality: defaults[1].personality,
   });
-  assert.equal(customBotName.name, 'Uncle Bob');
+  assert.equal(customBotName.name, 'Karl');
   assert.equal(customBotName.botId, 'karl');
   assert.equal(customBotName.avatarId, 'bot-karl');
 });

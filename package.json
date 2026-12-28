@@ -51,6 +51,7 @@
     "simulate": "tsc -p tsconfig.test.json && node scripts/simulate-game.mjs",
     "simulate:mc": "tsc -p tsconfig.test.json && node scripts/monte-carlo-tune.mjs",
     "simulate:online": "npm run build:server && node scripts/simulate-online.mjs",
+    "train:cfr": "tsc -p tsconfig.test.json && node scripts/train-cfr.mjs",
     "test:mutation-target": "tsc -p tsconfig.test.json && node --test .test-dist/engine/__tests__/online.test.js .test-dist/utils/__tests__/webA11y.test.js && npm run build:server && node --test server/__tests__/roomService.test.mjs server/__tests__/onlineDisconnectAndRaces.test.mjs server/__tests__/webSecurity.test.mjs",
     "test:mutation": "npx stryker run stryker.config.mjs",
     "test:e2e": "node scripts/run-e2e.mjs",

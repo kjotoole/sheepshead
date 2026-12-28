@@ -6,7 +6,7 @@
   "bundle": [
     { "metric": "initialRouteJsGzipBytes", "max": 500000, "unit": "B", "label": "Initial / route JS (gzip)" },
     { "metric": "initialRouteJsRawBytes", "max": 1850000, "unit": "B", "label": "Initial / route JS (raw)" },
-    { "metric": "playChunkGzipBytes", "max": 98000, "unit": "B", "label": "Play route chunk (gzip)" },
+    { "metric": "playChunkGzipBytes", "max": 112000, "unit": "B", "label": "Play route chunk (gzip)" },
     { "metric": "largestJsChunkGzipBytes", "max": 355000, "unit": "B", "label": "Largest single JS chunk (gzip)" },
     { "metric": "audioTotalRawBytes", "max": 350000, "unit": "B", "label": "Audio WAV assets (raw)" },
     { "metric": "imagesTotalRawBytes", "max": 580000, "unit": "B", "label": "Image assets (raw)" },

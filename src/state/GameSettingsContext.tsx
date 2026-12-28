@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import { Dimensions } from 'react-native';
-import { createDefaultPlayers, makePersonality } from '../engine/ai';
+import { createDefaultPlayers } from '../engine/ai';
 import { createPlayerFromBot, getBotById, normalizePlayerConfig } from '../engine/bots';
 import {
   commitHandToPlayerMemory,
@@ -28,13 +28,10 @@ import {
   validatePersistedSettings,
 } from '../engine/settingsValidation';
 import {
-  AIPersonality,
-  AIPersonalityPreset,
   AvatarId,
   CoachAssistMode,
   DeckColorMode,
   DeckStyleId,
-  Difficulty,
   GameState,
   HouseRules,
   PlayerConfig,
@@ -139,9 +136,6 @@ interface GameSettingsContextValue {
   setShowLeasterRules: (val: boolean) => void;
   setRuleReminderEnabled: (id: RuleReminderId, enabled: boolean) => void;
   resetRuleReminders: () => void;
-  setAllCpuDifficulty: (difficulty: Difficulty) => void;
-  updatePlayerPersonality: (seat: number, patch: Partial<AIPersonality>) => void;
-  applyPlayerPreset: (seat: number, preset: Exclude<AIPersonalityPreset, 'custom'>) => void;
   updatePlayerName: (seat: number, name: string) => void;
   markLessonCompleted: (lessonId: string) => void;
   recordHandMemory: (
@@ -557,79 +551,12 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
-  const setAllCpuDifficulty = useCallback(
-    (_difficulty: Difficulty) =>
-      persist((prev) => ({
-        ...prev,
-        players: prev.players.map((p) => {
-          if (p.isHuman) return p;
-          return {
-            ...p,
-            personality: { ...p.personality, difficulty: 'hard' },
-          };
-        }),
-      })),
-    [persist],
-  );
-
-  const updatePlayerPersonality = useCallback(
-    (seat: number, patch: Partial<AIPersonality>) =>
-      persist((prev) => ({
-        ...prev,
-        players: prev.players.map((p) => {
-          if (p.seat !== seat) return p;
-          const clampTrait = (v: number | undefined, fb: number, min = 0, max = 100) =>
-            typeof v === 'number' && Number.isFinite(v)
-              ? Math.max(min, Math.min(max, Math.round(v)))
-              : fb;
-          const nextPers: AIPersonality = {
-            ...p.personality,
-            ...patch,
-            difficulty: p.isHuman ? p.personality.difficulty : 'hard',
-            riskAppetite: clampTrait(patch.riskAppetite, p.personality.riskAppetite),
-            goAloneTendency: clampTrait(patch.goAloneTendency, p.personality.goAloneTendency),
-            schmearAggression: clampTrait(patch.schmearAggression, p.personality.schmearAggression),
-            trumpAggression: clampTrait(patch.trumpAggression, p.personality.trumpAggression),
-            earlyPassTightness: clampTrait(
-              patch.earlyPassTightness,
-              p.personality.earlyPassTightness ?? 0,
-              0,
-              30,
-            ),
-            preset: patch.preset ?? 'custom',
-          };
-          return {
-            ...p,
-            playStyleLabel: !p.isHuman && nextPers.preset === 'custom' ? 'Custom' : p.playStyleLabel,
-            personality: nextPers,
-          };
-        }),
-      })),
-    [persist],
-  );
-
-  const applyPlayerPreset = useCallback(
-    (seat: number, preset: Exclude<AIPersonalityPreset, 'custom'>) =>
-      persist((prev) => ({
-        ...prev,
-        players: prev.players.map((p) => {
-          if (p.seat !== seat) return p;
-          const pers = makePersonality(preset, 'hard');
-          return {
-            ...p,
-            personality: pers,
-          };
-        }),
-      })),
-    [persist],
-  );
-
   const updatePlayerName = useCallback(
     (seat: number, name: string) => {
       const clean = sanitizePlayerNameInput(name);
       persist((prev) => ({
         ...prev,
-        players: prev.players.map((p) => (p.seat === seat ? { ...p, name: clean } : p)),
+        players: prev.players.map((p) => (p.seat === seat && p.isHuman ? { ...p, name: clean } : p)),
       }));
     },
     [persist],
@@ -702,9 +629,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setShowLeasterRules,
       setRuleReminderEnabled,
       resetRuleReminders,
-      setAllCpuDifficulty,
-      updatePlayerPersonality,
-      applyPlayerPreset,
       updatePlayerName,
       markLessonCompleted,
       recordHandMemory,
@@ -741,9 +665,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setShowLeasterRules,
       setRuleReminderEnabled,
       resetRuleReminders,
-      setAllCpuDifficulty,
-      updatePlayerPersonality,
-      applyPlayerPreset,
       updatePlayerName,
       markLessonCompleted,
       recordHandMemory,

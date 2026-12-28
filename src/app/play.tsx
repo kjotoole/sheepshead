@@ -56,6 +56,13 @@ import {
   tickBanterQueue,
 } from '../engine/banterQueue';
 import {
+  chooseBotBury,
+  chooseBotCallOption,
+  chooseBotCrack,
+  chooseBotPick,
+  chooseBotPlayCard,
+} from '../engine/botSearch';
+import {
   getBotBanterLine,
 } from '../engine/bots';
 import {
@@ -1227,7 +1234,9 @@ function PlayTable({
           ? AUTO_COACH_PERSONALITY
           : { ...p.personality, difficulty: 'hard' as const };
         if (cur.phase === 'picking') {
-          const willPick = decidePick(cur, seat, persona);
+          const willPick = p.isHuman
+            ? decidePick(cur, seat, persona)
+            : chooseBotPick(cur, seat, persona, undefined, { profile: 'solo' });
           if (willPick) {
             playDealBurst(2, 95);
           } else {
@@ -1236,19 +1245,31 @@ function PlayTable({
           dispatchAction({ type: 'pick', seat, pick: willPick });
         } else if (cur.phase === 'burying') {
           playSound('bury');
-          dispatchAction({ type: 'bury', seat, cardIds: chooseBury(cur, seat, persona) });
+          dispatchAction({
+            type: 'bury',
+            seat,
+            cardIds: p.isHuman
+              ? chooseBury(cur, seat, persona)
+              : chooseBotBury(cur, seat, persona, undefined, { profile: 'solo' }),
+          });
         } else if (cur.phase === 'calling') {
-          const opt = chooseCallOption(cur, seat, persona);
+          const opt = p.isHuman
+            ? chooseCallOption(cur, seat, persona)
+            : chooseBotCallOption(cur, seat, persona, undefined, { profile: 'solo' });
           playSound(opt.type === 'alone' ? 'trumpSlam' : 'select', { volumeScale: 0.75 });
           dispatchAction({ type: 'call', seat, option: opt });
         } else if (cur.phase === 'cracking') {
-          const willCrack = decideCrack(cur, seat, persona);
+          const willCrack = p.isHuman
+            ? decideCrack(cur, seat, persona)
+            : chooseBotCrack(cur, seat, persona, undefined, { profile: 'solo' });
           playSound(willCrack ? 'trumpSlam' : 'pass', {
             volumeScale: willCrack ? 0.95 : 0.65,
           });
           dispatchAction({ type: 'crack', seat, crack: willCrack });
         } else if (cur.phase === 'playing') {
-          const cardId = choosePlayCard(cur, seat, persona);
+          const cardId = p.isHuman
+            ? choosePlayCard(cur, seat, persona)
+            : chooseBotPlayCard(cur, seat, persona, undefined, { profile: 'solo' });
           const isQueenOrReveal =
             cardId.startsWith('Q-') || cardId === cur.calledPartnerCardId;
           playSound(isQueenOrReveal ? 'trumpSlam' : 'play', { pitchJitter: 0.06 });

@@ -557,4 +557,39 @@ test.describe('Lobby, navigation & API health', () => {
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
   });
+
+  test('hides bot personalities at the table, removes fine-tune UI, and uses alternate names for duplicate bots', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/settings');
+
+    // No Fine-Tune customization section or sliders
+    await expect(page.getByText(/Fine-Tune/i)).toHaveCount(0);
+    await expect(page.getByText(/Risk Appetite/i)).toHaveCount(0);
+    await expect(page.getByText(/Go-Alone Tendency/i)).toHaveCount(0);
+
+    // Assign Otto Krueger to Seat 2 and Seat 3 (default has Otto in Seat 4 too -> Otto, Oskar, Ernst)
+    await page.getByText('SEAT 2', { exact: true }).click();
+    await page.getByText('Otto Krueger').click();
+    await page.getByText('SEAT 3', { exact: true }).click();
+    await page.getByText('Otto Krueger').click();
+
+    await expect(page.getByText('Otto (1)')).toHaveCount(0);
+    await expect(page.getByText('Otto (2)')).toHaveCount(0);
+    await expect(page.getByText('Oskar', { exact: true }).first()).toBeVisible();
+
+    // Launch Solo vs. Bots and verify names & hidden personality labels
+    await page.goto('/play?mode=solo-bots');
+    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByText('Otto', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Oskar', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Otto (1)')).toHaveCount(0);
+    await expect(page.getByText('Otto (2)')).toHaveCount(0);
+    await expect(page.getByText('Mauerer', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Balanced', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Aggressive', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Schmearer', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Trump Boss', { exact: true })).toHaveCount(0);
+  });
 });

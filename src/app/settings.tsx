@@ -20,7 +20,6 @@ import { Heading } from '../components/ui/Heading';
 import { SuitText } from '../components/ui/SuitText';
 import { TraitSlider } from '../components/ui/TraitSlider';
 import { VersionInfoCard } from '../components/ui/VersionInfoCard';
-import { PERSONALITY_PRESETS } from '../engine/ai';
 import {
   BOT_CATALOG,
   getPlayerAvatarId,
@@ -29,7 +28,7 @@ import {
 } from '../engine/bots';
 import { getCard } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
-import { disambiguateNames } from '../engine/playerNames';
+import { disambiguatePlayers } from '../engine/playerNames';
 import { RULE_REMINDER_CATALOG } from '../engine/ruleReminders';
 import {
   ANIMATION_SPEED_ORDER,
@@ -76,7 +75,6 @@ export default function SettingsScreen() {
     tabState.param === resolvedParamTab ? tabState.active : resolvedParamTab;
   const setActiveTab = (next: TabId) => setTabState({ param: resolvedParamTab, active: next });
   const [selectedSeat, setSelectedSeat] = useState<number>(1);
-  const [showFineTune, setShowFineTune] = useState(false);
 
   const { activeMatch } = useActiveMatch();
   const { activeProfile, isAuthenticated, isGuest, updateProfileDisplayName } = useAuth();
@@ -102,17 +100,20 @@ export default function SettingsScreen() {
     setSoundVolume,
     setAnimationSpeed,
     setAutoAdvanceTricks,
-    applyPlayerPreset,
-    updatePlayerPersonality,
     updatePlayerName,
     resetDefaults,
   } = useGameSettings();
 
   const humanPlayer = settings.players[0];
-  const shownNames = disambiguateNames(settings.players.map((p) => p.name));
+  const disambiguatedPlayers = disambiguatePlayers(settings.players);
+  const shownNameForSeat = (seat: number): string => {
+    const p = disambiguatedPlayers.find((pl) => pl.seat === seat);
+    return p?.name ?? '';
+  };
   const nameShownAs = (seat: number): string | null => {
-    const i = settings.players.findIndex((p) => p.seat === seat);
-    return i >= 0 && shownNames[i] !== settings.players[i].name ? shownNames[i] : null;
+    const orig = settings.players.find((p) => p.seat === seat);
+    const shown = shownNameForSeat(seat);
+    return orig && shown && shown !== orig.name ? shown : null;
   };
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -343,8 +344,7 @@ export default function SettingsScreen() {
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={styles.seatChipSeat}>SEAT {cpu.seat + 1}</Text>
                           <Text style={styles.seatChipName} numberOfLines={1}>
-                            {shownNames[settings.players.findIndex((p) => p.seat === cpu.seat)] ??
-                              cpu.name}
+                            {shownNameForSeat(cpu.seat) || cpu.name}
                           </Text>
                           <Text style={styles.seatChipRating}>
                             {getPlayerPlayStyleLabel(cpu)}
@@ -429,118 +429,6 @@ export default function SettingsScreen() {
                     );
                   })}
                 </View>
-              </View>
-
-              {/* Expandable Play-Style Fine-Tuning */}
-              <View style={styles.card}>
-                <Heading level={2} style={styles.cardTitle}>Fine-Tune Seat {activeSeat + 1}</Heading>
-                <Text style={styles.cardSub}>
-                  Customize the selected bot’s name or slight play-style sliders while keeping top-level card play.
-                </Text>
-
-                <Pressable
-                  onPress={() => {
-                    triggerLightHaptic();
-                    setShowFineTune((v) => !v);
-                  }}
-                  style={styles.expandToggle}
-                >
-                  <Text style={styles.expandToggleText}>
-                    {showFineTune
-                      ? `▾ Hide Fine-Tuning for ${activeCpu?.name ?? 'Seat'}`
-                      : `▸ Fine-Tune ${activeCpu?.name ?? 'Selected Bot'} Sliders & Name`}
-                  </Text>
-                </Pressable>
-
-                {showFineTune && activeCpu && (
-                  <View style={styles.fineTuneBox}>
-                    <View style={styles.cpuHeader}>
-                      <View style={styles.cpuNameWrap}>
-                        <PlayerAvatar avatarId={getPlayerAvatarId(activeCpu)} size={36} />
-                        <TextInput
-                          id={`cpu-name-${activeCpu.seat}`}
-                          value={activeCpu.name}
-                          onChangeText={(txt) => updatePlayerName(activeCpu.seat, txt)}
-                          autoComplete="off"
-                          enterKeyHint="done"
-                          accessibilityLabel={`Seat ${activeCpu.seat + 1} bot name`}
-                          style={styles.nameInput}
-                          maxLength={16}
-                          placeholder="Bot Name"
-                          placeholderTextColor={THEME.textMuted}
-                        />
-                        {nameShownAs(activeCpu.seat) ? (
-                          <Text style={styles.dupNameNote}>
-                            ⚠ Duplicate name — shown as “{nameShownAs(activeCpu.seat)}”.
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <Text style={styles.subLabel}>Play Style Preset</Text>
-                    <View style={styles.chipRow}>
-                      {PERSONALITY_PRESETS.map((preset) => {
-                        const active = activeCpu.personality.preset === preset.id;
-                        return (
-                          <Pressable
-                            key={preset.id}
-                            onPress={() => {
-                              triggerLightHaptic();
-                              applyPlayerPreset(activeCpu.seat, preset.id);
-                            }}
-                            style={[styles.pillBtn, active && styles.pillBtnActive]}
-                          >
-                            <Text
-                              style={[
-                                styles.pillBtnText,
-                                active && styles.pillBtnTextActive,
-                              ]}
-                            >
-                              {preset.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-
-                    <TraitSlider
-                      label="Risk Appetite (Picking & Cracking)"
-                      lowLabel="Conservative"
-                      highLabel="Aggressive"
-                      value={activeCpu.personality.riskAppetite}
-                      onChange={(v) =>
-                        updatePlayerPersonality(activeCpu.seat, { riskAppetite: v })
-                      }
-                    />
-                    <TraitSlider
-                      label="Go-Alone Tendency"
-                      lowLabel="Team Partner"
-                      highLabel="Solo Push"
-                      value={activeCpu.personality.goAloneTendency}
-                      onChange={(v) =>
-                        updatePlayerPersonality(activeCpu.seat, { goAloneTendency: v })
-                      }
-                    />
-                    <TraitSlider
-                      label="Schmear Aggression (Feeding Points)"
-                      lowLabel="Cautious"
-                      highLabel="Aggressive"
-                      value={activeCpu.personality.schmearAggression}
-                      onChange={(v) =>
-                        updatePlayerPersonality(activeCpu.seat, { schmearAggression: v })
-                      }
-                    />
-                    <TraitSlider
-                      label="Trump Lead Aggression"
-                      lowLabel="Hold Back"
-                      highLabel="Lead Trump Early"
-                      value={activeCpu.personality.trumpAggression}
-                      onChange={(v) =>
-                        updatePlayerPersonality(activeCpu.seat, { trumpAggression: v })
-                      }
-                    />
-                  </View>
-                )}
               </View>
             </View>
           )}
@@ -1492,26 +1380,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.textOnAccent,
     fontWeight: '900',
   },
-  expandToggle: {
-    marginTop: 12,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-  },
-  expandToggleText: {
-    color: THEME.goldLight,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  fineTuneBox: {
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: THEME.borderSubtle,
-  },
   subLabel: {
     color: THEME.goldLight,
     fontSize: 11.5,
@@ -1547,19 +1415,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   pillBtnTextActive: {
     color: THEME.textOnAccent,
     fontWeight: '900',
-  },
-  cpuHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-    flexWrap: 'wrap',
-  },
-  cpuNameWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
   },
   dupNameNote: {
     color: THEME.gold,

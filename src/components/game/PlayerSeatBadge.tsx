@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { getBotPlayStyleShort, getPlayerAvatarId, getSeatType } from '../../engine/bots';
+import { getPlayerAvatarId, getSeatType } from '../../engine/bots';
 import { objectName } from '../../engine/grammar';
 import { canSeatSeeGoingAlone } from '../../engine/rules';
 import { GameState, PlayerConfig } from '../../engine/types';
@@ -110,7 +110,6 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   const cardsLeft = cardsLeftOverride ?? state.hands[seat]?.length ?? 0;
 
   const avatarId = getPlayerAvatarId(player);
-  const shortStyle = !player.isHuman ? getBotPlayStyleShort(player) : '';
   const seatType = getSeatType(player);
   const avatarSize = ultraCompact ? 20 : slim ? (showPillsInSlim ? 26 : 26) : compact ? 32 : 40;
   const isInteractive = Boolean(canToggleSuspect && onToggleSuspect);
@@ -361,19 +360,12 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
               thinking…
             </Text>
           ) : (
-            <>
-              {!slim && !player.isHuman && shortStyle ? (
-                <Text style={styles.styleText} numberOfLines={1}>
-                  {shortStyle}
-                </Text>
-              ) : null}
-              <Text
-                style={[styles.metaText, slim && styles.metaTextSlim]}
-                numberOfLines={1}
-              >
-                {`${trickCnt}T·${trickPts}p`}
-              </Text>
-            </>
+            <Text
+              style={[styles.metaText, slim && styles.metaTextSlim]}
+              numberOfLines={1}
+            >
+              {`${trickCnt}T·${trickPts}p`}
+            </Text>
           )}
           {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
             <View
@@ -696,12 +688,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     height: 16,
     marginTop: 1,
     gap: 3,
-  },
-  styleText: {
-    color: THEME.accentEmeraldText,
-    fontSize: 10.5,
-    fontWeight: '700',
-    flexShrink: 1,
   },
   thinkingText: {
     color: THEME.goldLight,

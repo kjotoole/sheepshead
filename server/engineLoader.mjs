@@ -19,6 +19,7 @@ export function loadEngine() {
     ai: require(path.join(distRoot, 'ai.js')),
     apiVersion: require(path.join(distRoot, 'apiVersion.js')),
     bots: require(path.join(distRoot, 'bots.js')),
+    botSearch: require(path.join(distRoot, 'botSearch.js')),
     cards: require(path.join(distRoot, 'cards.js')),
     online: require(path.join(distRoot, 'online.js')),
     playerMemory: require(path.join(distRoot, 'playerMemory.js')),

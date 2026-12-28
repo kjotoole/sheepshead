@@ -563,6 +563,21 @@ export function chooseBury(
         } else if (hasCleanHold) {
           score += 9;
         }
+        // When only one callable Ace suit remains, lightly penalize burying cards of that suit
+        // because removing fail cards increases defender void-ruff risk against Partner's Ace.
+        if (callableAceCount === 1 && !wantsAlone) {
+          let onlySuit = -1;
+          for (let s = 0; s < 3; s++) {
+            if (remBySuit[s] > 0 && !hasAce[s]) {
+              onlySuit = s;
+              break;
+            }
+          }
+          if (onlySuit >= 0) {
+            if (aSi === onlySuit) score -= 4;
+            if (bSi === onlySuit) score -= 4;
+          }
+        }
       }
 
       if (personality.difficulty === 'easy') {
@@ -1936,6 +1951,16 @@ function chooseLeadCard(
     }
     const safeFails = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
     if (safeFails.length > 0) {
+      if (state.pickerSeat !== null && tracker.voidSuits[state.pickerSeat].size > 0) {
+        const pickerVoids = tracker.voidSuits[state.pickerSeat];
+        const bestSafe = safeFails[0];
+        if (pickerVoids.has(bestSafe.effectiveSuit)) {
+          const nonVoid = safeFails.find(
+            (c) => !pickerVoids.has(c.effectiveSuit) && c.points <= bestSafe.points,
+          );
+          if (nonVoid) return nonVoid.id;
+        }
+      }
       return safeFails[0].id;
     }
   }
@@ -1967,8 +1992,15 @@ function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardI
 
   const leadSuit = trick.leadEffectiveSuit!;
   const best = getTrickWinningPlay(trick)!;
+  const totalTricks = state.rules.playerCount === 5 ? 6 : 10;
+  const isFinalTrick = trick.number === totalTricks;
   const losers = legal.filter((c) => compareCardsInTrick(c, best.card, leadSuit) <= 0);
   const winners = legal.filter((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
+
+  if (isFinalTrick && myTricks > 0 && losers.length > 0) {
+    const dump = losers.toSorted((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
+    return dump[0].id;
+  }
 
   if (losers.length > 0 && (myTricks > 0 || trick.points > 4 || remainingCards > 2)) {
     const dump = losers.toSorted((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);

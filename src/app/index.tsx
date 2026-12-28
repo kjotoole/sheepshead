@@ -23,6 +23,7 @@ import { VersionFooter } from '../components/ui/VersionInfoCard';
 import { getBotPlayStyleShort, getPlayerAvatarId } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
+import { disambiguatePlayers } from '../engine/playerNames';
 import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAppCompatibility } from '../state/AppCompatibilityContext';
@@ -77,7 +78,7 @@ export default function HomeScreen() {
   const cardWidth = isWide ? 84 : Math.max(54, Math.min(74, Math.floor((width - 84) / 4)));
 
   const humanPlayer = settings.players[0];
-  const cpuOpponents = settings.players.filter((p) => !p.isHuman);
+  const cpuOpponents = disambiguatePlayers(settings.players).filter((p) => !p.isHuman);
 
   const currentDeck = DECK_STYLES.find((d) => d.id === settings.deckStyle) ?? DECK_STYLES[0];
   const ruleSummary = [

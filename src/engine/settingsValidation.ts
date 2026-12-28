@@ -221,14 +221,22 @@ export function sanitizePlayerConfig(
   const rawBotId = typeof raw.botId === 'string' ? raw.botId : undefined;
   const matchedBot = !isHuman && rawBotId ? getBotById(rawBotId) : undefined;
   const rating = clampInt(raw.rating, 400, 2600, fallback.rating ?? 1200);
-  const name = sanitizePlayerName(raw.name, matchedBot?.name ?? fallback.name);
+  const name = !isHuman && matchedBot
+    ? matchedBot.name
+    : sanitizePlayerName(raw.name, matchedBot?.name ?? fallback.name);
   const playStyleLabel = !isHuman
     ? (matchedBot?.playstyleLabel ?? fallback.playStyleLabel)
     : undefined;
-  const region =
-    typeof raw.region === 'string' ? raw.region.replace(UNSAFE_NAME_CHARS, '').trim().slice(0, 8) : fallback.region;
-  const bio =
-    typeof raw.bio === 'string' ? raw.bio.replace(UNSAFE_NAME_CHARS, '').trim().slice(0, 240) : fallback.bio;
+  const region = !isHuman && matchedBot
+    ? matchedBot.region
+    : typeof raw.region === 'string'
+      ? raw.region.replace(UNSAFE_NAME_CHARS, '').trim().slice(0, 8)
+      : fallback.region;
+  const bio = !isHuman && matchedBot
+    ? matchedBot.bio
+    : typeof raw.bio === 'string'
+      ? raw.bio.replace(UNSAFE_NAME_CHARS, '').trim().slice(0, 240)
+      : fallback.bio;
   const avatar =
     typeof raw.avatar === 'string'
       ? raw.avatar.replace(UNSAFE_NAME_CHARS, '').trim().slice(0, 4) || fallback.avatar
@@ -247,13 +255,15 @@ export function sanitizePlayerConfig(
     seatType: isHuman ? 'local-human' : 'bot',
     botId: !isHuman ? (matchedBot?.id ?? (rawBotId && /^[a-z0-9_-]{1,24}$/i.test(rawBotId) ? rawBotId : fallback.botId)) : undefined,
     avatar,
-    avatarId,
+    avatarId: !isHuman && matchedBot ? matchedBot.avatarId : avatarId,
     rating,
     playStyleLabel,
     region,
     bio,
     connectionStatus: 'connected',
-    personality: sanitizePersonality(raw.personality, fallback.personality, !isHuman),
+    personality: !isHuman && matchedBot
+      ? { ...matchedBot.personality, difficulty: 'hard' }
+      : sanitizePersonality(raw.personality, fallback.personality, !isHuman),
   };
 }
 

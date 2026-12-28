@@ -247,6 +247,10 @@ export function sampleDeterminizedHands(
         confirmedNotPartner[s] = true;
       }
     }
+    // Under Unknown / Card Under, Picker is guaranteed void in the called suit.
+    if (state.calledCard.isUnknown && !state.calledSuitLed && state.pickerSeat !== null) {
+      voidSuits[state.pickerSeat].add(state.calledCard.suit);
+    }
   }
 
   const viewerKnowsBuried = viewerSeat === state.pickerSeat || state.phase === 'hand-over';
