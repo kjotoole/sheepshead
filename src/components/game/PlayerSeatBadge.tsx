@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { getBotPlayStyleShort, getPlayerAvatarId, getSeatType } from '../../engine/bots';
 import { objectName } from '../../engine/grammar';
 import { GameState, PlayerConfig } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { MiniCardIcon } from '../cards/SuitIcon';
 import { RoleBadge, RoleIcon } from './RoleBadge';
@@ -87,6 +88,8 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   disconnectSecondsLeft,
   botReplacedHuman,
 }: PlayerSeatBadgeProps) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const seat = player.seat;
   const isTurn =
     state.turnSeat === seat &&
@@ -415,7 +418,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   );
 }, areBadgePropsEqual);
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   outerWrap: {
     alignItems: 'center',
     position: 'relative',

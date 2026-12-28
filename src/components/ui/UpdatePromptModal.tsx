@@ -2,13 +2,15 @@ import React from 'react';
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { PLAY_STORE_MARKET_URL } from '../../engine/apiVersion';
 import { useAppCompatibility } from '../../state/AppCompatibilityContext';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { AppModal } from './AppModal';
 import { ChessButton } from './ChessButton';
 import { Heading } from './Heading';
 
 export const UpdatePromptModal = React.memo(function UpdatePromptModal() {
+  const styles = useThemedStyles(createStyles);
   const {
     updateRequired,
     requiredDismissedForOffline,
@@ -84,7 +86,7 @@ export const UpdatePromptModal = React.memo(function UpdatePromptModal() {
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

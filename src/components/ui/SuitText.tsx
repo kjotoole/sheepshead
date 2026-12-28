@@ -1,9 +1,9 @@
 import React from 'react';
 import { Platform, StyleProp, StyleSheet, Text, TextStyle } from 'react-native';
-import { getDarkSurfaceSuitColors, getSuitColors } from '../../engine/cards';
+import { getSuitColors, getSurfaceSuitColors } from '../../engine/cards';
 import { DeckColorMode, DeckStyleId } from '../../engine/types';
 import { useOptionalDeckAppearance } from '../../state/GameSettingsContext';
-import { THEME } from '../../theme/colors';
+import { useTheme } from '../../theme/ThemeContext';
 import { parseSuitText } from '../../utils/suitText';
 import { isGeometricDeckStyle, SuitIcon } from '../cards/SuitIcon';
 
@@ -30,6 +30,7 @@ export const SuitText = React.memo(function SuitText({
   numberOfLines,
 }: SuitTextProps) {
   const appearance = useOptionalDeckAppearance();
+  const { resolvedTheme, theme } = useTheme();
   const effectiveColorMode = colorMode ?? appearance.deckColorMode;
   const effectiveDeckStyle = deckStyle ?? appearance.deckStyle;
   const geometric = isGeometricDeckStyle(effectiveDeckStyle);
@@ -37,10 +38,10 @@ export const SuitText = React.memo(function SuitText({
   const flatStyle = StyleSheet.flatten(style);
   const fontSize = typeof flatStyle?.fontSize === 'number' ? flatStyle.fontSize : 13;
   const iconSize = Math.max(10, Math.round(fontSize * 0.94));
-  const darkPalette = getDarkSurfaceSuitColors(effectiveColorMode);
+  const surfacePalette = getSurfaceSuitColors(effectiveColorMode, resolvedTheme);
   const cardPalette = getSuitColors(effectiveColorMode);
   const inheritColor =
-    typeof flatStyle?.color === 'string' ? flatStyle.color : THEME.textPrimary;
+    typeof flatStyle?.color === 'string' ? flatStyle.color : theme.textPrimary;
 
   const segments = parseSuitText(text);
 
@@ -56,7 +57,7 @@ export const SuitText = React.memo(function SuitText({
             ? inheritColor
             : surface === 'card'
               ? cardPalette[seg.suit].primary
-              : darkPalette[seg.suit];
+              : surfacePalette[seg.suit];
 
         if (seg.rank) {
           return (

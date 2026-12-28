@@ -8,8 +8,9 @@ import {
 } from 'react-native';
 import { AnimationSpeed } from '../../engine/settingsValidation';
 import { formatAnimationSpeedLabel, formatTrickPauseLabel } from '../../engine/tablePace';
-import { CoachAssistMode, DeckColorMode, DeckStyleId } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import { CoachAssistMode, DeckColorMode, DeckStyleId, ResolvedTheme, ThemeMode } from '../../engine/types';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { DECK_STYLES } from '../cards/deckStyles';
 import { AppModal } from '../ui/AppModal';
@@ -61,6 +62,7 @@ function MenuRow({
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   return (
     <Pressable
       onPress={() => {
@@ -132,11 +134,14 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
   onOpenRules,
   onOpenSettings,
 }: MobileTableMenuModalProps) {
+  const styles = useThemedStyles(createStyles);
+  const { themeMode, resolvedTheme, cycleThemeMode } = useTheme();
   if (!visible) return null;
 
   const currentDeck = DECK_STYLES.find((d) => d.id === deckStyle) ?? DECK_STYLES[0];
   const coachLabel =
     coachMode === 'coach' ? 'Coach ON' : coachMode === 'hints' ? 'Hints Only' : 'Solo';
+  const themeLabel = formatThemeMenuLabel(themeMode, resolvedTheme);
 
   return (
     <AppModal
@@ -245,6 +250,15 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
               onPress={onCycleDeckStyle}
             />
 
+            <MenuRow
+              icon={resolvedTheme === 'light' ? '☀️' : '🌙'}
+              label="Theme"
+              value={themeLabel}
+              active={themeMode === 'system'}
+              onPress={cycleThemeMode}
+              accessibilityLabel={`Theme: ${themeLabel}. Tap to switch theme`}
+            />
+
             <View style={styles.divider} />
 
             <MenuRow
@@ -271,7 +285,13 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
   );
 });
 
-const styles = StyleSheet.create({
+function formatThemeMenuLabel(themeMode: ThemeMode, resolvedTheme: ResolvedTheme): string {
+  const cap = resolvedTheme === 'light' ? 'Light' : 'Dark';
+  if (themeMode === 'system') return `System (${cap})`;
+  return themeMode === 'light' ? 'Light' : 'Dark';
+}
+
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdropSoft,

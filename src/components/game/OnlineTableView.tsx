@@ -47,7 +47,8 @@ import {
 import { CallOption, Card, CardId, DeckStyleId, PlayedCard } from '../../engine/types';
 import { useAuth } from '../../state/AuthContext';
 import { useGameSettings } from '../../state/GameSettingsContext';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic, triggerMediumHaptic, triggerSuccessHaptic } from '../../utils/haptics';
 import {
   fetchOnlineRoomState,
@@ -96,6 +97,8 @@ function isAppVisible(): boolean {
 }
 
 export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
 
@@ -2115,7 +2118,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: THEME.bgDeep },
   centerBox: {
     flex: 1,

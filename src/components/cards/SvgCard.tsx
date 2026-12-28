@@ -14,7 +14,8 @@ import Svg, {
 } from 'react-native-svg';
 import { getSuitColors } from '../../engine/cards';
 import { Card, CardId, DeckColorMode, DeckStyleId, Rank, Suit } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { getDeckStyleMeta } from './deckStyles';
 import { getSuitPath } from './SuitIcon';
 
@@ -329,6 +330,7 @@ export const SvgCard = React.memo(function SvgCard({
   onPress,
   onPressCard,
 }: SvgCardProps) {
+  const styles = useThemedStyles(createStyles);
   const height = Math.round(width * 1.4);
   const meta = getDeckStyleMeta(deckStyle);
 
@@ -437,6 +439,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
   selected: boolean;
   highlighted: boolean;
 }) {
+  const { theme: THEME } = useTheme();
   const suitPalette = getSuitColors(colorMode)[card.suit];
   const suitColor = suitPalette.primary;
   const suitTint = suitPalette.tint;
@@ -751,7 +754,7 @@ export function getRankDisplay(rank: Rank): string {
   return rank;
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   cardWrap: {
     borderRadius: 10,
     shadowColor: THEME.shadowColor,

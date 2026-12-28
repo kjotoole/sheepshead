@@ -8,7 +8,8 @@ import {
 } from 'react-native';
 import { pluralize } from '../../engine/grammar';
 import { ActiveMatchMode, ActiveMatchSummary } from '../../engine/matchSession';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -31,6 +32,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
   onSaveAndLobby,
   onAbandonMatch,
 }: LeaveMatchModalProps) {
+  const styles = useThemedStyles(createStyles);
   const [confirmingAbandon, setConfirmingAbandon] = useState(false);
 
   useEffect(() => {
@@ -236,7 +238,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

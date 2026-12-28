@@ -10,7 +10,8 @@ import { countPoints, formatCardShort } from '../../engine/cards';
 import { pluralize } from '../../engine/grammar';
 import { BuryGoAloneWarning } from '../../engine/rules';
 import { Card, DeckColorMode, DeckStyleId } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { formatAccessibleSuitText } from '../../utils/suitText';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
@@ -41,6 +42,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   onCancel,
   onConfirm,
 }: SoloBuryConfirmModalProps) {
+  const styles = useThemedStyles(createStyles);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   useEffect(() => {
@@ -218,7 +220,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

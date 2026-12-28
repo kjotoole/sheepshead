@@ -11,13 +11,16 @@ import {
   isNativeOAuthState,
 } from '../../engine/profiles';
 import { useAuth } from '../../state/AuthContext';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { usePageTitle } from '../../utils/usePageTitle';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function OAuthCallbackScreen() {
   usePageTitle('Sign In | The Sheepshead Fold');
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{
     code?: string;
     state?: string;
@@ -138,7 +141,7 @@ export default function OAuthCallbackScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,

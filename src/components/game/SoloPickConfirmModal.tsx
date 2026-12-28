@@ -7,7 +7,8 @@ import {
   View,
 } from 'react-native';
 import { PrePickGoAloneWarning } from '../../engine/rules';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { formatAccessibleSuitText } from '../../utils/suitText';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -29,6 +30,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
   onPass,
   onConfirm,
 }: SoloPickConfirmModalProps) {
+  const styles = useThemedStyles(createStyles);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   useEffect(() => {
@@ -173,7 +175,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

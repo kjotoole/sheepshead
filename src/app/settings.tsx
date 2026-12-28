@@ -41,7 +41,8 @@ import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
@@ -60,6 +61,8 @@ const PREVIEW_CARDS = [
 
 export default function SettingsScreen() {
   usePageTitle('Settings | The Sheepshead Fold');
+  const { theme: THEME, systemTheme, resolvedTheme, setThemeMode } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ tab?: string; from?: string }>();
   const { width } = useWindowDimensions();
   const isMobile = width < 520;
@@ -542,9 +545,57 @@ export default function SettingsScreen() {
             </View>
           )}
 
-          {/* TAB 2: OPEN-SOURCE SVG CARD DECKS & COLOR SCHEMA */}
+          {/* TAB 2: THEME, OPEN-SOURCE SVG CARD DECKS & COLOR SCHEMA */}
           {activeTab === 'decks' && (
             <View style={styles.sectionStack}>
+              <View style={styles.card}>
+                <Heading level={2} style={styles.cardTitle}>App Theme</Heading>
+                <Text style={styles.cardSub}>
+                  {settings.themeMode === 'system'
+                    ? `Matching your device or browser appearance (currently ${resolvedTheme === 'light' ? 'Light' : 'Dark'}).`
+                    : `Manually locked to ${settings.themeMode === 'light' ? 'Light' : 'Dark'} mode. Turn on Match System Theme to follow your device.`}
+                </Text>
+                <ToggleRow
+                  label="Match System Theme"
+                  sub={`Automatically switch between Light and Dark to match your device (currently ${systemTheme === 'light' ? 'Light' : 'Dark'}).`}
+                  value={settings.themeMode === 'system'}
+                  onValueChange={(match) => {
+                    triggerLightHaptic();
+                    setThemeMode(match ? 'system' : resolvedTheme);
+                  }}
+                />
+                <View style={styles.chipRow}>
+                  {(
+                    [
+                      { id: 'light', label: '☀️ Light' },
+                      { id: 'dark', label: '🌙 Dark' },
+                    ] as const
+                  ).map((opt) => {
+                    const isSelected = resolvedTheme === opt.id;
+                    const isManual = settings.themeMode === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          playSound('select', { pitchJitter: 0.06 });
+                          setThemeMode(opt.id);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected }}
+                        accessibilityLabel={`${opt.id === 'light' ? 'Light' : 'Dark'} theme${settings.themeMode === 'system' && isSelected ? ' (active via system)' : isManual ? ' (selected)' : ''}`}
+                        style={[styles.pillBtn, isSelected && styles.pillBtnActive]}
+                      >
+                        <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextActive]}>
+                          {opt.label}
+                          {settings.themeMode === 'system' && isSelected ? ' (System)' : ''}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
               <View style={styles.card}>
                 <Heading level={2} style={styles.cardTitle}>Suit Colors</Heading>
                 <Text style={styles.cardSub}>
@@ -1037,6 +1088,8 @@ function ToggleRow({
   value: boolean;
   onValueChange: (val: boolean) => void;
 }) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   return (
     <Pressable
       onPress={() => onValueChange(!value)}
@@ -1078,7 +1131,7 @@ function ToggleRow({
             accessible={false}
             focusable={false}
             trackColor={{ false: THEME.borderStrong, true: THEME.actionPrimary }}
-            thumbColor={value ? THEME.accentEmeraldText : THEME.textSecondary}
+            thumbColor={value ? THEME.surfaceLight : THEME.switchThumbOff}
           />
         </View>
       )}
@@ -1086,7 +1139,7 @@ function ToggleRow({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,
@@ -1146,7 +1199,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   tabTextActive: {
-    color: THEME.textOnAccent,
+    color: THEME.accentEmeraldText,
     fontWeight: '900',
   },
   scroll: {

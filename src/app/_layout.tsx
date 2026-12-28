@@ -1,7 +1,7 @@
 import { type ErrorBoundaryProps, router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ChessButton } from '../components/ui/ChessButton';
 import { UpdatePromptModal } from '../components/ui/UpdatePromptModal';
@@ -10,7 +10,8 @@ import { ActiveMatchProvider } from '../state/ActiveMatchContext';
 import { AppCompatibilityProvider } from '../state/AppCompatibilityContext';
 import { AuthProvider } from '../state/AuthContext';
 import { GameSettingsProvider } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import { getThemePalette, type ThemePalette } from '../theme/colors';
+import { ThemeProvider, useTheme } from '../theme/ThemeContext';
 import {
   attemptStaleBundleReload,
   installGlobalErrorHandlers,
@@ -21,6 +22,10 @@ import '../utils/soloBackGuard';
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const chunkError = isChunkLoadError(error);
   const { errorName, errorMessage } = formatErrorForLog(error);
+  const colorScheme = useColorScheme();
+  const isLight = colorScheme === 'light';
+  const palette = getThemePalette(isLight ? 'light' : 'dark');
+  const styles = React.useMemo(() => createStyles(palette), [palette]);
 
   useEffect(() => {
     logger.error(
@@ -49,7 +54,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" />
+      <StatusBar style={isLight ? 'dark' : 'light'} />
       <View style={styles.errorWrap}>
         <View style={styles.errorCard}>
           <Text style={styles.errorKicker}>
@@ -86,6 +91,25 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   );
 }
 
+function ThemedRootShell() {
+  const { isDark, theme } = useTheme();
+  return (
+    <>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: theme.bgDeep },
+          animation: 'fade',
+        }}
+      >
+        <Stack.Screen name="play" options={{ gestureEnabled: false }} />
+      </Stack>
+      <UpdatePromptModal />
+    </>
+  );
+}
+
 export default function RootLayout() {
   useEffect(() => {
     installGlobalErrorHandlers();
@@ -96,19 +120,11 @@ export default function RootLayout() {
       <AppCompatibilityProvider>
         <AuthProvider>
           <GameSettingsProvider>
-            <ActiveMatchProvider>
-              <StatusBar style="light" />
-              <Stack
-                screenOptions={{
-                  headerShown: false,
-                  contentStyle: { backgroundColor: THEME.bgDeep },
-                  animation: 'fade',
-                }}
-              >
-                <Stack.Screen name="play" options={{ gestureEnabled: false }} />
-              </Stack>
-              <UpdatePromptModal />
-            </ActiveMatchProvider>
+            <ThemeProvider>
+              <ActiveMatchProvider>
+                <ThemedRootShell />
+              </ActiveMatchProvider>
+            </ThemeProvider>
           </GameSettingsProvider>
         </AuthProvider>
       </AppCompatibilityProvider>
@@ -116,44 +132,45 @@ export default function RootLayout() {
   );
 }
 
-const styles = StyleSheet.create({
-  errorWrap: {
-    flex: 1,
-    backgroundColor: THEME.bgDeep,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  errorCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1.5,
-    borderColor: THEME.borderStrong,
-    borderRadius: 16,
-    padding: 20,
-    gap: 10,
-  },
-  errorKicker: {
-    color: THEME.gold,
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 1.0,
-  },
-  errorTitle: {
-    color: THEME.textPrimary,
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  errorBody: {
-    color: THEME.textSecondary,
-    fontSize: 13.5,
-    lineHeight: 20,
-  },
-  errorActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 6,
-  },
-});
+const createStyles = (THEME: ThemePalette) =>
+  StyleSheet.create({
+    errorWrap: {
+      flex: 1,
+      backgroundColor: THEME.bgDeep,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 20,
+    },
+    errorCard: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: THEME.bgCard,
+      borderWidth: 1.5,
+      borderColor: THEME.borderStrong,
+      borderRadius: 16,
+      padding: 20,
+      gap: 10,
+    },
+    errorKicker: {
+      color: THEME.gold,
+      fontSize: 11,
+      fontWeight: '900',
+      letterSpacing: 1.0,
+    },
+    errorTitle: {
+      color: THEME.textPrimary,
+      fontSize: 20,
+      fontWeight: '900',
+    },
+    errorBody: {
+      color: THEME.textSecondary,
+      fontSize: 13.5,
+      lineHeight: 20,
+    },
+    errorActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+      marginTop: 6,
+    },
+  });

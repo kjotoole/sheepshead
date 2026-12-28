@@ -1,4 +1,4 @@
-import { Card, CardId, DeckColorMode, EffectiveSuit, FailSuit, Rank, Suit } from './types';
+import { Card, CardId, DeckColorMode, EffectiveSuit, FailSuit, Rank, ResolvedTheme, Suit } from './types';
 
 export const SUITS: readonly Suit[] = ['clubs', 'spades', 'hearts', 'diamonds'];
 export const FAIL_SUITS: readonly FailSuit[] = ['clubs', 'spades', 'hearts'];
@@ -55,6 +55,36 @@ export function getDarkSurfaceSuitColors(
   mode: DeckColorMode = '4-color',
 ): Record<Suit, string> {
   return mode === '2-color' ? DARK_SUIT_TEXT_COLORS_2 : DARK_SUIT_TEXT_COLORS;
+}
+
+/** High-contrast suit colors tuned for sunlit alabaster/linen light surfaces (including #E1EFE5 felt) */
+export const LIGHT_SUIT_TEXT_COLORS: Record<Suit, string> = {
+  spades: '#14181F',
+  clubs: '#0C5A31',
+  hearts: '#B91C1C',
+  diamonds: '#1D4ED8',
+};
+
+export const LIGHT_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
+  spades: '#14181F',
+  clubs: '#14181F',
+  hearts: '#B91C1C',
+  diamonds: '#B91C1C',
+};
+
+export function getLightSurfaceSuitColors(
+  mode: DeckColorMode = '4-color',
+): Record<Suit, string> {
+  return mode === '2-color' ? LIGHT_SUIT_TEXT_COLORS_2 : LIGHT_SUIT_TEXT_COLORS;
+}
+
+export function getSurfaceSuitColors(
+  mode: DeckColorMode = '4-color',
+  theme: ResolvedTheme = 'dark',
+): Record<Suit, string> {
+  return theme === 'light'
+    ? getLightSurfaceSuitColors(mode)
+    : getDarkSurfaceSuitColors(mode);
 }
 
 export const SUIT_SYMBOLS: Record<Suit, string> = {

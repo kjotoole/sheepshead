@@ -2,7 +2,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Polygon, Rect } from 'react-native-svg';
 import { AvatarId, ConnectionStatus } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 
 interface PlayerAvatarProps {
   avatarId?: AvatarId;
@@ -195,6 +196,8 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
   badge,
   connectionStatus,
 }: PlayerAvatarProps) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const spec = PORTRAITS[avatarId] ?? PORTRAITS['human-classic'];
   const radius = Math.max(8, Math.round(size * 0.2));
 
@@ -424,7 +427,7 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   wrap: {
     borderWidth: 2,
     backgroundColor: THEME.bgInset,

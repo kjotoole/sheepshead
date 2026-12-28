@@ -18,6 +18,7 @@ import {
   HouseRules,
   PlayerConfig,
   PlayerCount,
+  ThemeMode,
 } from './types';
 
 export type AnimationSpeed = 'fast' | 'normal' | 'relaxed';
@@ -35,6 +36,7 @@ export interface ValidatedSettings {
   deckStyle: DeckStyleId;
   deckStyleCustomized?: boolean;
   deckColorMode: DeckColorMode;
+  themeMode: ThemeMode;
   showTips: boolean;
   coachMode: CoachAssistMode;
   showBotBanter: boolean;
@@ -82,6 +84,7 @@ export const VALID_HUMAN_AVATAR_IDS = new Set<AvatarId>([
 ]);
 
 const VALID_DECK_STYLES = new Set<DeckStyleId>(['classic', 'heritage', 'modern', 'jumbo']);
+const VALID_THEME_MODES = new Set<ThemeMode>(['system', 'light', 'dark']);
 const VALID_COACH_MODES = new Set<CoachAssistMode>(['coach', 'hints', 'challenge']);
 const VALID_ANIM_SPEEDS = new Set<AnimationSpeed>(['fast', 'normal', 'relaxed']);
 const VALID_DIFFICULTIES = new Set<Difficulty>(['easy', 'medium', 'hard']);
@@ -288,6 +291,11 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
 
   const deckColorMode: DeckColorMode = raw.deckColorMode === '2-color' ? '2-color' : '4-color';
 
+  const themeMode: ThemeMode =
+    typeof raw.themeMode === 'string' && VALID_THEME_MODES.has(raw.themeMode as ThemeMode)
+      ? (raw.themeMode as ThemeMode)
+      : 'system';
+
   const showTipsRaw = typeof raw.showTips === 'boolean' ? raw.showTips : true;
   const coachMode: CoachAssistMode =
     typeof raw.coachMode === 'string' && VALID_COACH_MODES.has(raw.coachMode as CoachAssistMode)
@@ -335,6 +343,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     deckStyle,
     deckStyleCustomized,
     deckColorMode,
+    themeMode,
     showTips: coachMode === 'coach' ? true : showTipsRaw,
     coachMode,
     showBotBanter: typeof raw.showBotBanter === 'boolean' ? raw.showBotBanter : true,

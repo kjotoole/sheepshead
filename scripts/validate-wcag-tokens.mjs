@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildDesignSystemContrastAudit,
   parseDarkSuitColorsFromSource,
+  parseLightSuitColorsFromSource,
   parseThemeTokensFromSource,
   scanHardcodedUiColors,
   validateThemeMetadataSync,
@@ -42,14 +43,24 @@ function main() {
   const manifestJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'public/manifest.json'), 'utf8'));
   const appJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'app.json'), 'utf8'));
 
-  const theme = parseThemeTokensFromSource(colorsSource);
+  const darkTheme = parseThemeTokensFromSource(colorsSource, 'DARK_THEME');
+  const lightTheme = parseThemeTokensFromSource(colorsSource, 'LIGHT_THEME');
   const darkSuits = parseDarkSuitColorsFromSource(cardsSource);
+  const lightSuits = parseLightSuitColorsFromSource(cardsSource);
 
-  const contrast = buildDesignSystemContrastAudit(theme, darkSuits);
+  const darkContrast = buildDesignSystemContrastAudit(darkTheme, darkSuits);
+  const lightContrast = buildDesignSystemContrastAudit(lightTheme, lightSuits);
+  const combinedChecks = darkContrast.checks.length + lightContrast.checks.length;
+  const combinedFailures = [
+    ...darkContrast.failures.map((f) => ({ ...f, theme: 'dark' })),
+    ...lightContrast.failures.map((f) => ({ ...f, theme: 'light' })),
+  ];
+  const contrastPassed = darkContrast.passed && lightContrast.passed;
+
   const uiFiles = [...walkTsFiles('src/app'), ...walkTsFiles('src/components')];
   const colorDrift = scanHardcodedUiColors(uiFiles);
   const metadataSync = validateThemeMetadataSync({
-    theme,
+    theme: darkTheme,
     indexHtml,
     manifestJson,
     appJson,
@@ -57,15 +68,25 @@ function main() {
     assetFontFiles: listDirFiles('assets/fonts'),
   });
 
-  const passed = contrast.passed && colorDrift.passed && metadataSync.passed;
+  const passed = contrastPassed && colorDrift.passed && metadataSync.passed;
   const report = {
     timestamp: new Date().toISOString(),
     passed,
     contrast: {
-      total: contrast.checks.length,
-      passed: contrast.passed,
-      failureCount: contrast.failures.length,
-      failures: contrast.failures,
+      total: combinedChecks,
+      passed: contrastPassed,
+      failureCount: combinedFailures.length,
+      failures: combinedFailures,
+      dark: {
+        total: darkContrast.checks.length,
+        passed: darkContrast.passed,
+        failureCount: darkContrast.failures.length,
+      },
+      light: {
+        total: lightContrast.checks.length,
+        passed: lightContrast.passed,
+        failureCount: lightContrast.failures.length,
+      },
     },
     colorDrift: {
       scannedFiles: uiFiles.length,
@@ -81,7 +102,10 @@ function main() {
 
   console.log('\n=== WCAG 2.2 AA Design-Token & Color Consistency Audit ===');
   console.log(
-    `  ${contrast.passed ? 'PASS' : 'FAIL'}  Contrast checks: ${contrast.checks.length - contrast.failures.length}/${contrast.checks.length} passing`,
+    `  ${darkContrast.passed ? 'PASS' : 'FAIL'}  Dark theme contrast: ${darkContrast.checks.length - darkContrast.failures.length}/${darkContrast.checks.length} passing`,
+  );
+  console.log(
+    `  ${lightContrast.passed ? 'PASS' : 'FAIL'}  Light theme contrast: ${lightContrast.checks.length - lightContrast.failures.length}/${lightContrast.checks.length} passing`,
   );
   console.log(
     `  ${colorDrift.passed ? 'PASS' : 'FAIL'}  Hardcoded UI color drift: ${colorDrift.violations.length} violation(s) across ${uiFiles.length} files`,
@@ -90,10 +114,10 @@ function main() {
     `  ${metadataSync.passed ? 'PASS' : 'FAIL'}  Metadata & font asset sync: ${metadataSync.errors.length} error(s)`,
   );
 
-  if (!contrast.passed) {
+  if (!contrastPassed) {
     console.error('\nContrast failures:');
-    for (const f of contrast.failures) {
-      console.error(`  - ${f.name}: ${f.ratio}:1 (need ${f.min}:1) fg=${f.fg} bg=${f.bg}`);
+    for (const f of combinedFailures) {
+      console.error(`  - [${f.theme}] ${f.name}: ${f.ratio}:1 (need ${f.min}:1) fg=${f.fg} bg=${f.bg}`);
     }
   }
   if (!colorDrift.passed) {

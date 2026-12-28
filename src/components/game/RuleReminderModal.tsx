@@ -8,7 +8,8 @@ import {
 } from 'react-native';
 import { RuleReminderContent } from '../../engine/ruleReminders';
 import { DeckColorMode } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
@@ -27,6 +28,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
   colorMode = '4-color',
   onDismiss,
 }: RuleReminderModalProps) {
+  const styles = useThemedStyles(createStyles);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   useEffect(() => {
@@ -148,7 +150,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

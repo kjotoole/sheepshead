@@ -24,6 +24,7 @@ const MOBILE_ROUTES: RouteExpectation[] = [
 async function auditCurrentRoute(
   page: import('@playwright/test').Page,
   route: RouteExpectation,
+  expectedColorScheme: 'light' | 'dark' = 'dark',
 ) {
   await page.goto(route.path, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('header, [role="banner"]', { timeout: 15_000 });
@@ -87,7 +88,8 @@ async function auditCurrentRoute(
           if (bg[3] >= 0.999) break;
           cur = cur.parentElement;
         }
-        let acc: [number, number, number, number] = [22, 24, 22, 1];
+        const rootBg = parseRgba(getComputedStyle(document.documentElement).backgroundColor);
+        let acc: [number, number, number, number] = rootBg[3] >= 0.999 ? rootBg : [22, 24, 22, 1];
         for (let i = layers.length - 1; i >= 0; i -= 1) {
           acc = compositeOver(layers[i], acc);
         }
@@ -243,7 +245,7 @@ async function auditCurrentRoute(
   );
 
   expect(report.meta.title, `${route.path} title`).toBe(route.expectedTitle);
-  expect(report.meta.colorScheme, `${route.path} colorScheme`).toBe('dark');
+  expect(report.meta.colorScheme, `${route.path} (${expectedColorScheme}) colorScheme`).toBe(expectedColorScheme);
   expect(report.meta.themeColorCount, `${route.path} theme-color count`).toBe(1);
   expect(report.meta.colorSchemeMetaCount, `${route.path} color-scheme meta count`).toBe(1);
   expect(report.meta.xUaCompatibleCount, `${route.path} X-UA-Compatible count`).toBe(0);
@@ -265,8 +267,13 @@ test.describe('Web Best Practices', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ colorScheme: 'dark' });
     for (const route of DESKTOP_ROUTES) {
-      await auditCurrentRoute(page, route);
+      await auditCurrentRoute(page, route, 'dark');
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const route of DESKTOP_ROUTES) {
+      await auditCurrentRoute(page, route, 'light');
     }
   });
 
@@ -274,8 +281,13 @@ test.describe('Web Best Practices', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 384, height: 735 });
+    await page.emulateMedia({ colorScheme: 'dark' });
     for (const route of MOBILE_ROUTES) {
-      await auditCurrentRoute(page, route);
+      await auditCurrentRoute(page, route, 'dark');
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const route of MOBILE_ROUTES) {
+      await auditCurrentRoute(page, route, 'light');
     }
   });
 

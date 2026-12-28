@@ -25,7 +25,8 @@ import {
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { createOnlineRoom, fetchMyOnlineRooms } from '../utils/onlineApi';
@@ -36,6 +37,8 @@ const EXPERT_ONLINE_BOTS = getOnlineExpertBotProfiles();
 
 export default function MultiplayerScreen() {
   usePageTitle('Play Online | The Sheepshead Fold');
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { settings, setPlayerCount } = useGameSettings();
   const { activeMatch } = useActiveMatch();
   const { isAuthenticated, authBusy, signInWithGoogle } = useAuth();
@@ -357,7 +360,7 @@ export default function MultiplayerScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,

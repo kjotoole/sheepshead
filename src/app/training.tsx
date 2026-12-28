@@ -21,7 +21,8 @@ import { getCard, getSuitColors, TRUMP_RANKING } from '../engine/cards';
 import { CardId } from '../engine/types';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useGameSettings } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useThemedStyles } from '../theme/ThemeContext';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { playDealBurst, playSound } from '../utils/sounds';
@@ -153,6 +154,7 @@ const LESSONS: readonly TrainingLesson[] = [
 
 export default function TrainingScreen() {
   usePageTitle('Academy | The Sheepshead Fold');
+  const styles = useThemedStyles(createStyles);
   const { settings, markLessonCompleted } = useGameSettings();
   const { activeMatch } = useActiveMatch();
   const { width } = useWindowDimensions();
@@ -524,7 +526,7 @@ export default function TrainingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,

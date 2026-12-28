@@ -2,7 +2,8 @@ import React from 'react';
 import { LayoutChangeEvent, Platform, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import type { HandSlot } from '../../engine/protocol';
 import type { CardId, DeckColorMode, DeckStyleId, GameState } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
 import type { RectLayout } from './BotBanterBubble';
 
@@ -74,6 +75,7 @@ export const PlayerHandFan = React.memo(function PlayerHandFan({
   onCardPointerEnter,
   onCardPointerLeave,
 }: PlayerHandFanProps) {
+  const styles = useThemedStyles(createStyles);
   const rows = useTwoRowHand
     ? [
         handSlots.slice(0, Math.ceil(handSlots.length / 2)),
@@ -196,7 +198,7 @@ export const PlayerHandFan = React.memo(function PlayerHandFan({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   handFan: {
     flexDirection: 'row',
     justifyContent: 'center',
@@ -266,7 +268,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   handUnderPillText: {
-    color: THEME.bgDeep,
+    color: THEME.textOnGold,
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.4,

@@ -2,7 +2,8 @@ import React from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getCard, getSuitColors, TRUMP_RANKING } from '../../engine/cards';
 import { DeckColorMode, DeckStyleId } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { isGeometricDeckStyle, SuitIcon } from '../cards/SuitIcon';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
@@ -24,6 +25,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
   colorMode = '4-color',
   onClose,
 }: QuickRulesModalProps) {
+  const styles = useThemedStyles(createStyles);
   if (!visible) return null;
   const suitColors = getSuitColors(colorMode);
   return (
@@ -133,7 +135,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

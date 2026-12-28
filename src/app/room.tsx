@@ -22,7 +22,8 @@ import {
   OnlineRoomView,
 } from '../engine/online';
 import { useAuth } from '../state/AuthContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
 import {
@@ -40,6 +41,8 @@ import { usePageTitle } from '../utils/usePageTitle';
 
 export default function OnlineRoomLobbyScreen() {
   usePageTitle('Online Room | The Sheepshead Fold');
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ code?: string }>();
   const roomCode = normalizeRoomCode(typeof params.code === 'string' ? params.code : '');
   const validCode = isValidRoomCode(roomCode);
@@ -503,7 +506,7 @@ export default function OnlineRoomLobbyScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: THEME.bgDeep },
   header: {
     flexDirection: 'row',

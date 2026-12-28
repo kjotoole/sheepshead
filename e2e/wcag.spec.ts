@@ -62,6 +62,7 @@ async function assertNoAxeViolations(
 
 test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
   test('desktop routes and all Settings tabs pass WCAG 2.2 AA', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1280, height: 800 });
 
     const routes = [
@@ -93,6 +94,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
   });
 
   test('mobile routes and MobileTableMenuModal pass WCAG 2.2 AA', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 384, height: 735 });
 
     for (const r of [
@@ -116,6 +118,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
   });
 
   test('QuickRulesModal and LeaveMatchModal pass WCAG 2.2 AA', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/play?mode=solo-bots', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('button', { name: /rules/i }).first()).toBeVisible({ timeout: 15_000 });
@@ -143,9 +146,41 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     });
   });
 
+  test('light theme desktop/mobile routes and Settings pass WCAG 2.2 AA', async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    for (const r of [
+      { path: '/', label: 'light-desktop-lobby' },
+      { path: '/training', label: 'light-desktop-training' },
+      { path: '/multiplayer', label: 'light-desktop-multiplayer' },
+      { path: '/profile', label: 'light-desktop-profile' },
+      { path: '/play?mode=solo-bots', label: 'light-desktop-play' },
+      { path: '/settings?tab=decks', label: 'light-desktop-settings-decks' },
+    ]) {
+      await page.goto(r.path, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('header, [role="banner"], [role="main"]', { timeout: 15_000 });
+      await page.waitForTimeout(300);
+      await assertNoAxeViolations(page, r.label, testInfo);
+    }
+
+    await page.setViewportSize({ width: 384, height: 735 });
+    for (const r of [
+      { path: '/', label: 'light-mobile-lobby' },
+      { path: '/settings?tab=decks', label: 'light-mobile-settings-decks' },
+      { path: '/play?mode=solo-bots', label: 'light-mobile-play' },
+    ]) {
+      await page.goto(r.path, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('header, [role="banner"]', { timeout: 15_000 });
+      await page.waitForTimeout(300);
+      await assertNoAxeViolations(page, r.label, testInfo);
+    }
+  });
+
   test('HandResultModal Summary and Coach Review tabs pass WCAG 2.2 AA on mobile', async ({
     page,
   }, testInfo) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 384, height: 735 });
     await seedHandResultModal(page, 'worst-case');
     await assertNoAxeViolations(page, 'modal-hand-result-summary-mobile', testInfo, {

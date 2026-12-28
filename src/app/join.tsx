@@ -20,7 +20,8 @@ import {
   OnlineLobbyPreview,
 } from '../engine/online';
 import { useAuth } from '../state/AuthContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
 import { joinOnlineRoom, previewOnlineRoom } from '../utils/onlineApi';
@@ -29,6 +30,8 @@ import { usePageTitle } from '../utils/usePageTitle';
 
 export default function JoinRoomScreen() {
   usePageTitle('Join Table | The Sheepshead Fold');
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ code?: string; t?: string }>();
   const roomCode = normalizeRoomCode(typeof params.code === 'string' ? params.code : '');
   const inviteToken = typeof params.t === 'string' ? params.t.trim() : '';
@@ -286,7 +289,7 @@ export default function JoinRoomScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: THEME.bgDeep },
   header: {
     flexDirection: 'row',

@@ -33,6 +33,7 @@ function makeSettings(overrides: Partial<ValidatedSettings> = {}): ValidatedSett
     deckStyle: 'jumbo',
     deckStyleCustomized: false,
     deckColorMode: '4-color',
+    themeMode: 'system',
     showTips: true,
     coachMode: 'coach',
     showBotBanter: true,

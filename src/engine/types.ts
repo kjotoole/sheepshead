@@ -24,6 +24,8 @@ export type AllPassRule = 'leasters' | 'doublers';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type DeckStyleId = 'classic' | 'heritage' | 'modern' | 'jumbo';
 export type DeckColorMode = '4-color' | '2-color';
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
 
 export type BotPlayStyleId =
   | 'balanced'

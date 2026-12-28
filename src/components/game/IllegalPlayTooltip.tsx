@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import { DeckColorMode } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { SuitText } from '../ui/SuitText';
 
 export interface IllegalPlayTooltipLayout {
@@ -105,6 +106,7 @@ export const IllegalPlayTooltip = React.memo(function IllegalPlayTooltip({
   anchorBottomOffset,
   isWide,
 }: IllegalPlayTooltipProps) {
+  const styles = useThemedStyles(createStyles);
   const [measured, setMeasured] = useState<{ text: string; width: number } | null>(null);
   const maxCapWidth = isWide ? 340 : 280;
   const measuredWidth = measured && measured.text === reason ? measured.width : null;
@@ -178,7 +180,7 @@ export const IllegalPlayTooltip = React.memo(function IllegalPlayTooltip({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   overlayLayer: {
     ...StyleSheet.absoluteFill,
     zIndex: 60,

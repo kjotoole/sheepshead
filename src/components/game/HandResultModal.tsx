@@ -25,7 +25,8 @@ import {
   HandReviewSummary,
   MoveClassification,
 } from '../../engine/types';
-import { MOVE_CLASS_STYLE, THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { FONT_FAMILY } from '../../theme/typography';
 import { createTabListKeyDownHandler } from '../../utils/webA11y';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
@@ -80,6 +81,8 @@ export const HandResultModal = React.memo(function HandResultModal({
   primaryActionDisabled = false,
   secondaryFooterAction,
 }: HandResultModalProps) {
+  const { theme: THEME, moveClassStyle: MOVE_CLASS_STYLE } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [tab, setTab] = useState<'summary' | 'review'>('summary');
   const [inspectedTrickNumber, setInspectedTrickNumber] = useState<number | null>(null);
   const [measuredBackdropHeight, setMeasuredBackdropHeight] = useState(0);
@@ -1181,7 +1184,7 @@ export const HandResultModal = React.memo(function HandResultModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     height: '100%',

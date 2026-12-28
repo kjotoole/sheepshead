@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { getBanterDurationMs, getBanterMinReadableMs } from '../../engine/banterQueue';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 
 export { getBanterDurationMs, getBanterMinReadableMs };
 
@@ -120,6 +121,7 @@ export const BotBanterBubble = React.memo(function BotBanterBubble({
   onHoverChange,
   onPress,
 }: BotBanterBubbleProps) {
+  const styles = useThemedStyles(createStyles);
   const [measured, setMeasured] = useState<{ text: string; width: number } | null>(null);
 
   const maxCapWidth = isWide ? 440 : 380;
@@ -231,7 +233,7 @@ export const BotBanterBubble = React.memo(function BotBanterBubble({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   overlayLayer: {
     ...StyleSheet.absoluteFill,
     zIndex: 50,
@@ -273,10 +275,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: BRIDGE_HEIGHT,
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    borderBottomColor: THEME.textOnAccent,
+    borderBottomColor: THEME.surfaceLight,
   },
   bubble: {
-    backgroundColor: THEME.textOnAccent,
+    backgroundColor: THEME.surfaceLight,
     borderWidth: 1,
     borderColor: THEME.surfaceLightBorder,
     borderRadius: 10,
@@ -308,7 +310,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   banterText: {
-    color: THEME.textOnGold,
+    color: THEME.textOnLight,
     fontSize: 13,
     fontWeight: '700',
     lineHeight: 17.5,

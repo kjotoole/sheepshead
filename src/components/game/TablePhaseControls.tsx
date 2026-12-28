@@ -16,7 +16,8 @@ import type {
   DeckStyleId,
   GameState,
 } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
 import { ChessButton } from '../ui/ChessButton';
 import { SuitText } from '../ui/SuitText';
@@ -57,6 +58,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
   callOptions,
   waitingSeat,
 }: FeltPhasePromptProps) {
+  const styles = useThemedStyles(createStyles);
   const activeSeat = waitingSeat ?? state.turnSeat;
 
   if (phase === 'picking') {
@@ -218,6 +220,7 @@ export const TableActionDock = React.memo(function TableActionDock({
   onCallOption,
   onCrack,
 }: TableActionDockProps) {
+  const styles = useThemedStyles(createStyles);
   if (!isMyTurn) return null;
   const btnSize = isCompactSize ? 'sm' : 'md';
 
@@ -361,7 +364,7 @@ export const TableActionDock = React.memo(function TableActionDock({
   return null;
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   blindBox: {
     alignItems: 'center',
     gap: 8,

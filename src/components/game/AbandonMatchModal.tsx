@@ -7,7 +7,8 @@ import {
   View,
 } from 'react-native';
 import { ActiveMatchSummary } from '../../engine/matchSession';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -32,6 +33,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
   onResumeSaved,
   onConfirmAbandon,
 }: AbandonMatchModalProps) {
+  const styles = useThemedStyles(createStyles);
   if (!visible || !summary) return null;
 
   const isStartNew = intent === 'start-new';
@@ -120,7 +122,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

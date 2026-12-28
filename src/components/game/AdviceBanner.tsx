@@ -1,14 +1,16 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { getDarkSurfaceSuitColors } from '../../engine/cards';
+import { getSurfaceSuitColors } from '../../engine/cards';
 import {
   AdviceBadge,
   AdviceSuggestion,
   CoachAssistMode,
   DeckColorMode,
   MoveReviewEntry,
+  ResolvedTheme,
 } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { SuitText } from '../ui/SuitText';
 import { MoveBadge } from './MoveBadge';
@@ -31,8 +33,10 @@ interface AdviceBannerProps {
 function getBadgeStyle(
   tone: AdviceBadge['tone'],
   colorMode: DeckColorMode,
+  THEME: ThemePalette,
+  resolvedTheme: ResolvedTheme,
 ): { bg: string; border: string; text: string } {
-  const suitPalette = getDarkSurfaceSuitColors(colorMode);
+  const suitPalette = getSurfaceSuitColors(colorMode, resolvedTheme);
   if (tone === 'clubs') {
     const c = suitPalette.clubs;
     return {
@@ -93,6 +97,8 @@ export const CoachPanel = React.memo(function CoachPanel({
   tight = false,
   hideAvatar = false,
 }: AdviceBannerProps) {
+  const { theme, resolvedTheme } = useTheme();
+  const styles = useThemedStyles(createStyles);
   // State 1: Live Coach Advice shown (either Coach auto mode or Hints mode after tapping Ask Coach)
   if (advice) {
     const cleanHeadline = trimHeadlinePrefix(advice.headline);
@@ -137,7 +143,7 @@ export const CoachPanel = React.memo(function CoachPanel({
           {showBadges && (
             <View style={styles.badgesRow}>
               {advice.badges!.map((b, idx) => {
-                const badgeStyle = getBadgeStyle(b.tone, colorMode);
+                const badgeStyle = getBadgeStyle(b.tone, colorMode, theme, resolvedTheme);
                 return (
                   <View
                     key={`${b.label}-${idx}`}
@@ -240,7 +246,7 @@ export const CoachPanel = React.memo(function CoachPanel({
 
 export const AdviceBanner = CoachPanel;
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   wrap: {
     flexDirection: 'row',
     alignItems: 'center',

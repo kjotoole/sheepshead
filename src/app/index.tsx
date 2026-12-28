@@ -28,7 +28,8 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAppCompatibility } from '../state/AppCompatibilityContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playSound, preloadCardSounds } from '../utils/sounds';
@@ -43,6 +44,8 @@ const HERO_QUEENS = [
 
 export default function HomeScreen() {
   usePageTitle('The Sheepshead Fold');
+  const { theme: THEME, themeMode, resolvedTheme, cycleThemeMode } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const {
     settings,
     setPlayerCount,
@@ -460,6 +463,34 @@ export default function HomeScreen() {
                 {settings.deckColorMode === '4-color' ? '4-Color ⇄' : '2-Color ⇄'}
               </Text>
             </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                cycleThemeMode();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Theme: ${
+                themeMode === 'system'
+                  ? `Auto (${resolvedTheme === 'light' ? 'Light' : 'Dark'})`
+                  : themeMode === 'light'
+                    ? 'Light'
+                    : 'Dark'
+              }. Tap to switch theme`}
+              style={[
+                styles.quickPill,
+                themeMode === 'system' && styles.quickPillActive,
+              ]}
+            >
+              <Text style={styles.quickPillLabel}>Theme:</Text>
+              <Text style={styles.quickPillValue}>
+                {themeMode === 'system'
+                  ? `Auto (${resolvedTheme === 'light' ? 'Light' : 'Dark'}) ⇄`
+                  : themeMode === 'light'
+                    ? 'Light ⇄'
+                    : 'Dark ⇄'}
+              </Text>
+            </Pressable>
           </View>
 
           {/* Mode & Feature Cards */}
@@ -574,7 +605,7 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,

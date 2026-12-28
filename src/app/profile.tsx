@@ -26,7 +26,8 @@ import {
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
@@ -48,6 +49,8 @@ function formatRelativeTime(timestamp: number | null): string {
 
 export default function ProfileScreen() {
   usePageTitle('Profile | The Sheepshead Fold');
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width } = useWindowDimensions();
   const isWide = width >= 760;
   const isMobile = width < 520;
@@ -928,7 +931,7 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,
@@ -1228,7 +1231,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    backgroundColor: THEME.textOnAccent,
+    backgroundColor: THEME.brandGoogleBg,
     borderRadius: 10,
     paddingVertical: 13,
     paddingHorizontal: 16,
@@ -1296,7 +1299,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   googleIconBg: {
-    backgroundColor: THEME.textOnAccent,
+    backgroundColor: THEME.brandGoogleBg,
   },
   playIconBg: {
     backgroundColor: THEME.brandPlayBg,

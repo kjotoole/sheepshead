@@ -90,14 +90,22 @@ export function contrastRatio(fg, bg) {
 }
 
 /**
- * Extract string color tokens from `export const THEME = { ... }` in `src/theme/colors.ts`.
+ * Extract string color tokens from `export const DARK_THEME = { ... }` (or `LIGHT_THEME` / `THEME`)
+ * in `src/theme/colors.ts`.
  * @param {string} tsSource
+ * @param {'DARK_THEME' | 'LIGHT_THEME' | 'THEME'} [blockName]
  * @returns {Record<string, string>}
  */
-export function parseThemeTokensFromSource(tsSource) {
-  const themeBlockMatch = /export const THEME\s*=\s*\{([\s\S]*?)\}\s*(?:as const)?;/m.exec(tsSource);
+export function parseThemeTokensFromSource(tsSource, blockName) {
+  const names = blockName ? [blockName] : ['DARK_THEME', 'THEME'];
+  let themeBlockMatch = null;
+  for (const name of names) {
+    const re = new RegExp(`export const ${name}(?:\\s*:\\s*[^=]+)?\\s*=\\s*\\{([\\s\\S]*?)\\}\\s*(?:as const)?;`, 'm');
+    themeBlockMatch = re.exec(tsSource);
+    if (themeBlockMatch) break;
+  }
   if (!themeBlockMatch) {
-    throw new Error('Could not locate `export const THEME = { ... }` block');
+    throw new Error(`Could not locate \`export const ${names.join(' / ')} = { ... }\` block`);
   }
   const tokens = {};
   const entryRe = /^\s*([A-Za-z0-9_]+)\s*:\s*['"]([^'"]+)['"]\s*,?/gm;
@@ -114,7 +122,21 @@ export function parseThemeTokensFromSource(tsSource) {
  * @returns {Record<string, string>}
  */
 export function parseDarkSuitColorsFromSource(tsSource) {
-  const match = /export const DARK_SUIT_TEXT_COLORS[^=]*=\s*\{([\s\S]*?)\};/m.exec(tsSource);
+  return parseSuitColorsBlock(tsSource, 'DARK_SUIT_TEXT_COLORS');
+}
+
+/**
+ * Extract `LIGHT_SUIT_TEXT_COLORS` from `src/engine/cards.ts`.
+ * @param {string} tsSource
+ * @returns {Record<string, string>}
+ */
+export function parseLightSuitColorsFromSource(tsSource) {
+  return parseSuitColorsBlock(tsSource, 'LIGHT_SUIT_TEXT_COLORS');
+}
+
+function parseSuitColorsBlock(tsSource, name) {
+  const re = new RegExp(`export const ${name}[^=]*=\\s*\\{([\\s\\S]*?)\\};`, 'm');
+  const match = re.exec(tsSource);
   if (!match) return {};
   const colors = {};
   const entryRe = /^\s*([A-Za-z0-9_]+)\s*:\s*['"]([^'"]+)['"]\s*,?/gm;
@@ -221,6 +243,8 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['goldLight on goldSubtle+bgCard', T.goldLight, T.goldSubtle, T.bgCard, 4.5],
     ['goldLight on goldSubtle+bgFeltLight', T.goldLight, T.goldSubtle, T.bgFeltLight, 4.5],
     ['goldLight on warningSubtle+bgCard', T.goldLight, T.warningSubtle, T.bgCard, 4.5],
+    ['accentEmeraldText on accentEmeraldSubtleStrong+bgFelt', T.accentEmeraldText, T.accentEmeraldSubtleStrong, T.bgFelt, 4.5],
+    ['accentEmeraldText on accentEmeraldSubtleStrong+bgFeltLight', T.accentEmeraldText, T.accentEmeraldSubtleStrong, T.bgFeltLight, 4.5],
     ['dangerText on dangerSubtle+bgCard', T.dangerText, T.dangerSubtle, T.bgCard, 4.5],
     ['textPrimary on dangerSubtle+bgCard', T.textPrimary, T.dangerSubtle, T.bgCard, 4.5],
     ['coachTealText on coachSubtle+bgCard', T.coachTealText, T.coachSubtle, T.bgCard, 4.5],
@@ -318,6 +342,14 @@ export function validateThemeMetadataSync({
   }
   if (appJson?.expo?.android?.adaptiveIcon?.backgroundColor?.toLowerCase() !== bgFelt) {
     errors.push(`app.json expo.android.adaptiveIcon.backgroundColor (${appJson?.expo?.android?.adaptiveIcon?.backgroundColor}) !== THEME.bgFelt (${theme.bgFelt})`);
+  }
+  if (appJson?.expo?.userInterfaceStyle !== 'automatic') {
+    errors.push(`app.json expo.userInterfaceStyle (${appJson?.expo?.userInterfaceStyle}) must be "automatic" to support system light/dark themes`);
+  }
+  const colorSchemeMeta = /<meta\s+name=["']color-scheme["']\s+content=["']([^"']+)["']/i.exec(indexHtml || '');
+  const colorSchemeVal = (colorSchemeMeta?.[1] || '').toLowerCase();
+  if (!colorSchemeVal.includes('light') || !colorSchemeVal.includes('dark')) {
+    errors.push(`public/index.html <meta name="color-scheme"> ("${colorSchemeVal}") must include both "light" and "dark"`);
   }
 
   // Verify referenced web fonts exist in public/fonts/

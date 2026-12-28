@@ -1,9 +1,9 @@
 import React from 'react';
 import { Platform, View } from 'react-native';
 import Svg, { G, Path, Rect } from 'react-native-svg';
-import { getDarkSurfaceSuitColors, getSuitColors, SUIT_NAMES } from '../../engine/cards';
+import { getSuitColors, getSurfaceSuitColors, SUIT_NAMES } from '../../engine/cards';
 import type { DeckColorMode, DeckStyleId, Suit } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import { useTheme } from '../../theme/ThemeContext';
 
 export const DIAMOND_GEO_PATH = 'M 0 -10 L 8.2 0 L 0 10 L -8.2 0 Z';
 export const DIAMOND_CLASSIC_PATH =
@@ -63,11 +63,12 @@ export const SuitIcon = React.memo(function SuitIcon({
   decorative = false,
   inline = false,
 }: SuitIconProps) {
+  const { resolvedTheme } = useTheme();
   const fill =
     color ??
     (surface === 'card'
       ? getSuitColors(colorMode)[suit].primary
-      : getDarkSurfaceSuitColors(colorMode)[suit]);
+      : getSurfaceSuitColors(colorMode, resolvedTheme)[suit]);
   const d = getSuitPath(suit, geometric);
   const label = SUIT_NAMES[suit];
 
@@ -142,8 +143,10 @@ export interface MiniCardIconProps {
  */
 export const MiniCardIcon = React.memo(function MiniCardIcon({
   size = 12,
-  color = THEME.textSecondary,
+  color,
 }: MiniCardIconProps) {
+  const { theme } = useTheme();
+  const strokeColor = color ?? theme.textSecondary;
   const width = Math.max(8, Math.round(size * 0.78));
   return (
     <Svg
@@ -161,7 +164,7 @@ export const MiniCardIcon = React.memo(function MiniCardIcon({
         height={14.2}
         rx={2}
         fill="none"
-        stroke={color}
+        stroke={strokeColor}
         strokeWidth={1.35}
       />
       <Rect
@@ -170,13 +173,13 @@ export const MiniCardIcon = React.memo(function MiniCardIcon({
         width={6.4}
         height={10.4}
         rx={1}
-        fill={color}
+        fill={strokeColor}
         fillOpacity={0.22}
-        stroke={color}
+        stroke={strokeColor}
         strokeOpacity={0.65}
         strokeWidth={0.75}
       />
-      <Path d="M 6 5.2 L 8.2 8 L 6 10.8 L 3.8 8 Z" fill={color} fillOpacity={0.85} />
+      <Path d="M 6 5.2 L 8.2 8 L 6 10.8 L 3.8 8 Z" fill={strokeColor} fillOpacity={0.85} />
     </Svg>
   );
 });

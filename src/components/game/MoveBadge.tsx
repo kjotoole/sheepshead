@@ -1,7 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MoveClassification } from '../../engine/types';
-import { MOVE_CLASS_STYLE } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 
 interface MoveBadgeProps {
   classification: MoveClassification;
@@ -14,7 +15,9 @@ export const MoveBadge = React.memo(function MoveBadge({
   showLabel = false,
   size = 'md',
 }: MoveBadgeProps) {
-  const style = MOVE_CLASS_STYLE[classification];
+  const { moveClassStyle } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const style = moveClassStyle[classification];
 
   if (!showLabel) {
     return (
@@ -46,7 +49,7 @@ export const MoveBadge = React.memo(function MoveBadge({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (_THEME: ThemePalette) => StyleSheet.create({
   circle: {
     alignItems: 'center',
     justifyContent: 'center',

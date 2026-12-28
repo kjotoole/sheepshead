@@ -126,7 +126,8 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { disambiguatePlayers } from '../engine/playerNames';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
-import { THEME } from '../theme/colors';
+import type { ThemePalette } from '../theme/colors';
+import { useThemedStyles } from '../theme/ThemeContext';
 import {
   triggerLightHaptic,
   triggerMediumHaptic,
@@ -232,6 +233,7 @@ function PlaySessionResolver({
 
 export default function PlayScreen() {
   usePageTitle('Play | The Sheepshead Fold');
+  const styles = useThemedStyles(createStyles);
   const { hydrated: settingsHydrated } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, createMatchId } = useActiveMatch();
   const params = useLocalSearchParams<{
@@ -278,6 +280,7 @@ function PlayTable({
   mode: ActiveMatchMode;
   initialSnapshot: ActiveMatchSnapshot | null;
 }) {
+  const styles = useThemedStyles(createStyles);
   const {
     settings,
     toggleTips,
@@ -3096,7 +3099,7 @@ function PlayTable({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,

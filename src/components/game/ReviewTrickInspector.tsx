@@ -17,7 +17,8 @@ import {
   GameState,
   MoveReviewEntry,
 } from '../../engine/types';
-import { MOVE_CLASS_STYLE, THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
 import { SuitText } from '../ui/SuitText';
 import { MoveBadge } from './MoveBadge';
@@ -46,6 +47,8 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   onBack,
   onSelectTrick,
 }: ReviewTrickInspectorProps) {
+  const { theme: THEME, moveClassStyle: MOVE_CLASS_STYLE } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width } = useWindowDimensions();
   const isMobile = width < 600;
   const trickCardWidth = isMobile ? 54 : 68;
@@ -131,7 +134,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
       badge: 'DEF',
       bg: THEME.neutralTintBg,
       border: THEME.neutralTintBorder,
-      text: THEME.brandGoogleLip,
+      text: THEME.textSecondary,
     };
   };
 
@@ -164,7 +167,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
       badge: 'LIKELY DEF',
       bg: THEME.neutralTintBg,
       border: THEME.neutralTintBorder,
-      text: THEME.brandGoogleLip,
+      text: THEME.textSecondary,
     };
   };
 
@@ -684,7 +687,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   container: {
     gap: 11,
     marginBottom: 12,

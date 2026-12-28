@@ -1,7 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 
 export type RoleBadgeKind = 'picker' | 'partner' | 'suspect';
 
@@ -16,6 +17,7 @@ export const RoleIcon = React.memo(function RoleIcon({
   size = 11,
   color,
 }: RoleIconProps) {
+  const { theme: THEME } = useTheme();
   const fill =
     color ??
     (role === 'picker' ? THEME.textOnGold : THEME.textOnAccent);
@@ -75,6 +77,8 @@ export const RoleBadge = React.memo(function RoleBadge({
   compact = false,
   muted = false,
 }: RoleBadgeProps) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const palette =
     role === 'picker'
       ? {
@@ -130,7 +134,7 @@ export const RoleBadge = React.memo(function RoleBadge({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

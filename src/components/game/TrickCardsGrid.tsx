@@ -14,7 +14,8 @@ import {
   PlayedCard,
   PlayerConfig,
 } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
 import { RoleBadge } from './RoleBadge';
 
@@ -59,6 +60,7 @@ export const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   blockBackdropPress?: boolean;
   reduceMotion?: boolean;
 }) {
+  const styles = useThemedStyles(createStyles);
   const [anim] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
   const [winScale] = useState(() => new Animated.Value(1));
   const [translateY] = useState(() =>
@@ -263,6 +265,7 @@ export const TrickCardsGrid = React.memo(function TrickCardsGrid({
   emptyText,
   getPlayerLabel,
 }: TrickCardsGridProps) {
+  const styles = useThemedStyles(createStyles);
   if (plays.length === 0) {
     return (
       <Text style={styles.feltSub} pointerEvents="none">
@@ -339,7 +342,7 @@ export const TrickCardsGrid = React.memo(function TrickCardsGrid({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   feltSub: {
     color: THEME.textSecondary,
     fontSize: 14,

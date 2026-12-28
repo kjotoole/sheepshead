@@ -13,7 +13,8 @@ import { objectName, subjectName } from '../../engine/grammar';
 import { getTrickWinningPlay } from '../../engine/rules';
 import { canMarkSeatAsSuspect, getSeatRoleIndicator } from '../../engine/tableRoles';
 import { DeckColorMode, DeckStyleId, GameState, Trick } from '../../engine/types';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
@@ -51,6 +52,8 @@ export const LastTrickModal = React.memo(function LastTrickModal({
   onToggleSuspect,
   onClose,
 }: LastTrickModalProps) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const { width } = useWindowDimensions();
   const isMobile = width < 600;
 
@@ -270,7 +273,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: THEME.backdrop,

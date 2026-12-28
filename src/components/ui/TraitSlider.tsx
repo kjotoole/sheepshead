@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 
 interface TraitSliderProps {
   label: string;
@@ -19,6 +20,7 @@ export function TraitSlider({
   value,
   onChange,
 }: TraitSliderProps) {
+  const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
@@ -50,7 +52,7 @@ export function TraitSlider({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   container: {
     marginTop: 10,
   },

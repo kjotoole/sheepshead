@@ -3,7 +3,8 @@ import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatVersionLabel } from '../../engine/apiVersion';
 import { useAppCompatibility } from '../../state/AppCompatibilityContext';
-import { THEME } from '../../theme/colors';
+import type { ThemePalette } from '../../theme/colors';
+import { useThemedStyles } from '../../theme/ThemeContext';
 import { FONT_FAMILY } from '../../theme/typography';
 import { triggerLightHaptic } from '../../utils/haptics';
 
@@ -25,6 +26,7 @@ function formatShortServerLabel(
 }
 
 export function VersionInfoCard() {
+  const styles = useThemedStyles(createStyles);
   const {
     clientVersion,
     clientBuild,
@@ -139,6 +141,7 @@ export function VersionInfoCard() {
 }
 
 export function VersionFooter() {
+  const styles = useThemedStyles(createStyles);
   const {
     clientVersion,
     clientBuild,
@@ -170,7 +173,7 @@ export function VersionFooter() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   card: {
     backgroundColor: THEME.bgCard,
     borderWidth: 1.5,

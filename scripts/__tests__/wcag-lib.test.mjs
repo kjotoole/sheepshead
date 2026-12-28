@@ -40,10 +40,11 @@ describe('wcag-lib', () => {
   it('validates metadata and font sync', () => {
     const ok = validateThemeMetadataSync({
       theme: { bgDeep: '#161816', bgFelt: '#182C1E' },
-      indexHtml: '<link href="/fonts/inter.woff2" />',
+      indexHtml: '<meta name="color-scheme" content="light dark" /><link href="/fonts/inter.woff2" />',
       manifestJson: { background_color: '#161816', theme_color: '#161816' },
       appJson: {
         expo: {
+          userInterfaceStyle: 'automatic',
           backgroundColor: '#161816',
           web: { backgroundColor: '#161816', themeColor: '#161816' },
           android: { adaptiveIcon: { backgroundColor: '#182C1E' } },
@@ -54,6 +55,25 @@ describe('wcag-lib', () => {
       assetFontFiles: ['Inter.ttf'],
     });
     assert.equal(ok.passed, true);
+
+    const bad = validateThemeMetadataSync({
+      theme: { bgDeep: '#161816', bgFelt: '#182C1E' },
+      indexHtml: '<meta name="color-scheme" content="dark" />',
+      manifestJson: { background_color: '#161816', theme_color: '#161816' },
+      appJson: {
+        expo: {
+          userInterfaceStyle: 'dark',
+          backgroundColor: '#161816',
+          web: { backgroundColor: '#161816', themeColor: '#161816' },
+          android: { adaptiveIcon: { backgroundColor: '#182C1E' } },
+          plugins: [['expo-font', { ios: { fonts: [] } }]],
+        },
+      },
+      publicFontFiles: [],
+      assetFontFiles: [],
+    });
+    assert.equal(bad.passed, false);
+    assert.ok(bad.errors.length >= 2);
   });
 
   it('detects failing token contrast in buildDesignSystemContrastAudit', () => {

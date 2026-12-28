@@ -39,6 +39,7 @@ import {
   HouseRules,
   PlayerConfig,
   PlayerCount,
+  ThemeMode,
 } from '../engine/types';
 import { configureSound, preloadCardSounds } from '../utils/sounds';
 import { useAuth } from './AuthContext';
@@ -52,6 +53,7 @@ export interface PersistedSettings {
   deckStyle: DeckStyleId;
   deckStyleCustomized?: boolean;
   deckColorMode: DeckColorMode;
+  themeMode: ThemeMode;
   showTips: boolean;
   coachMode: CoachAssistMode;
   showBotBanter: boolean;
@@ -83,6 +85,7 @@ function createInitialSettings(): PersistedSettings {
     deckStyle: getDefaultDeckStyleForViewport(),
     deckStyleCustomized: false,
     deckColorMode: '4-color',
+    themeMode: 'system',
     showTips: true,
     coachMode: 'coach',
     showBotBanter: true,
@@ -110,6 +113,8 @@ interface GameSettingsContextValue {
   setDeckStyle: (style: DeckStyleId) => void;
   setDeckColorMode: (mode: DeckColorMode) => void;
   toggleDeckColorMode: () => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  cycleThemeMode: () => void;
   toggleTips: () => void;
   setShowTips: (val: boolean) => void;
   setCoachMode: (mode: CoachAssistMode) => void;
@@ -351,6 +356,25 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       persist((prev) => ({
         ...prev,
         deckColorMode: prev.deckColorMode === '4-color' ? '2-color' : '4-color',
+      })),
+    [persist],
+  );
+
+  const setThemeMode = useCallback(
+    (themeMode: ThemeMode) => persist((prev) => ({ ...prev, themeMode })),
+    [persist],
+  );
+
+  const cycleThemeMode = useCallback(
+    () =>
+      persist((prev) => ({
+        ...prev,
+        themeMode:
+          prev.themeMode === 'system'
+            ? 'light'
+            : prev.themeMode === 'light'
+              ? 'dark'
+              : 'system',
       })),
     [persist],
   );
@@ -656,6 +680,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setDeckStyle,
       setDeckColorMode,
       toggleDeckColorMode,
+      setThemeMode,
+      cycleThemeMode,
       toggleTips,
       setShowTips,
       setCoachMode,
@@ -693,6 +719,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setDeckStyle,
       setDeckColorMode,
       toggleDeckColorMode,
+      setThemeMode,
+      cycleThemeMode,
       toggleTips,
       setShowTips,
       setCoachMode,
