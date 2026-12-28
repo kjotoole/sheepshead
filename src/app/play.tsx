@@ -2781,7 +2781,10 @@ function PlayTable({
               phase={state.phase}
               isMyTurn={isHumanTurn && !autoPlay}
               isPickerCracking={state.turnSeat === state.pickerSeat}
-              canCrack={state.goingAlone || state.turnSeat !== state.partnerSeat}
+              canCrack={
+                (state.goingAlone || state.turnSeat !== state.partnerSeat) &&
+                !state.passedSeats.includes(state.turnSeat)
+              }
               isShort={isShort}
               isCompactSize={isVeryShort || isLandscapeShort}
               selectedBuryCount={selectedBuryIds.length}

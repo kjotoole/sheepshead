@@ -405,6 +405,18 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         coachMood: 'neutral',
       };
     }
+    if (seat !== state.pickerSeat && state.passedSeats.includes(seat)) {
+      return {
+        headline: 'Recommended: No Crack (Already Passed)',
+        detail:
+          'You already passed during picking, so you cannot crack the Picker on this hand.',
+        recommendedAction: { type: 'no-crack' },
+        highlightedCardIds: [],
+        confidence: 'strong',
+        tacticTag: 'Rules',
+        coachMood: 'neutral',
+      };
+    }
     const shouldCrack = decideCrack(state, seat, COACH_PERSONALITY);
     const isRecrack = seat === state.pickerSeat;
     return {

@@ -758,6 +758,60 @@ test('buildOnlineViewerPrivate returns legal moves and call options strictly on 
     illegalPlayReasons: {},
     callableOptions: [],
   });
+
+  // Cracking turn: eligible defender, secret partner, goingAlone, picker recrack, and passed defender
+  const crackingBase: GameState = {
+    ...state,
+    phase: 'cracking',
+    pickerSeat: 0,
+    partnerSeat: 2,
+    goingAlone: false,
+    passedSeats: [3],
+    turnSeat: 1,
+    crackingQueue: [1, 2, 4],
+  };
+  assert.deepEqual(buildOnlineViewerPrivate(crackingBase, 1), {
+    legalPlayIds: [],
+    illegalPlayReasons: {},
+    callableOptions: [],
+    canCrack: true,
+  });
+  assert.deepEqual(
+    buildOnlineViewerPrivate({ ...crackingBase, turnSeat: 2 }, 2),
+    {
+      legalPlayIds: [],
+      illegalPlayReasons: {},
+      callableOptions: [],
+      canCrack: false,
+    },
+  );
+  assert.deepEqual(
+    buildOnlineViewerPrivate({ ...crackingBase, turnSeat: 2, goingAlone: true }, 2),
+    {
+      legalPlayIds: [],
+      illegalPlayReasons: {},
+      callableOptions: [],
+      canCrack: true,
+    },
+  );
+  assert.deepEqual(
+    buildOnlineViewerPrivate({ ...crackingBase, turnSeat: 0, crackedBySeat: 1 }, 0),
+    {
+      legalPlayIds: [],
+      illegalPlayReasons: {},
+      callableOptions: [],
+      canCrack: true,
+    },
+  );
+  assert.deepEqual(
+    buildOnlineViewerPrivate({ ...crackingBase, turnSeat: 3 }, 3),
+    {
+      legalPlayIds: [],
+      illegalPlayReasons: {},
+      callableOptions: [],
+      canCrack: false,
+    },
+  );
 });
 
 test('buildOnlineReplayFrames builds exact replay frames across fresh deals, plays, trick advances, and non-play events', () => {

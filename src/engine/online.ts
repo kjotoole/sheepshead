@@ -668,7 +668,9 @@ export function buildOnlineViewerPrivate(
   const isCrackingTurn = state.phase === 'cracking' && state.turnSeat === viewerSeat;
   const canCrack =
     isCrackingTurn &&
-    (viewerSeat === state.pickerSeat || state.goingAlone || viewerSeat !== state.partnerSeat);
+    (viewerSeat === state.pickerSeat ||
+      ((state.goingAlone || viewerSeat !== state.partnerSeat) &&
+        !state.passedSeats.includes(viewerSeat)));
 
   return {
     legalPlayIds: isPlayingTurn ? getLegalPlays(state, viewerSeat).map((c) => c.id) : [],

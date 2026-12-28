@@ -52,6 +52,7 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 - **Hidden Partner Identity**:
   - `partnerSeat` remains hidden (`partnerRevealed === false`) until the called partner card is played or `hand-over`.
   - `tableRoles.ts` enforces that neither `getSeatRoleIndicator` nor suspect marking leaks `partnerSeat` early (and prevents marking the picker or viewer, or using suspects if the viewer is the secret partner).
+- **Cracking Eligibility**: Only Defenders who have not passed during picking may crack. Passed seats are omitted from `crackingQueue` (and the secret partner stays in the queue to avoid leaking hidden identity, though cracking is blocked for them). If the dealer picks after every other seat passes, the cracking phase is skipped and play begins immediately. `applyCrackDecision` also rejects crack attempts from passed seats or the secret partner.
 - **Zero-Sum Scoring (`scoreHand`)**: `seatDeltas` across all players always sum to `0`. Supports Called Ace / Jack of Diamonds (`J♦`, calling `J♥` if picker holds `J♦`), Go Alone, Leasters (all pass, lowest points among trick-takers wins, blind goes to last trick winner), Doublers (2x multiplier redeal), Cracking (2x) / Recracking (4x), Schneider (2x for <31 pts), No-Tricker / Schwarz (3x for 0 tricks), and Double on the Bump (optional 2x when the picker side loses).
 
 ---

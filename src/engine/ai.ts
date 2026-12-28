@@ -699,8 +699,8 @@ export function decideCrack(
   const m = computeHandMetrics(hand, state.rules.playerCount);
   const isPickerRecrack = seat === state.pickerSeat;
 
-  // Never crack if you're the secret partner!
-  if (!isPickerRecrack && seat === state.partnerSeat) {
+  // Never crack if you're the secret partner or already passed during picking!
+  if (!isPickerRecrack && (seat === state.partnerSeat || state.passedSeats.includes(seat))) {
     return false;
   }
 

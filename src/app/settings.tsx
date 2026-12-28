@@ -867,7 +867,7 @@ export default function SettingsScreen() {
 
                 <ToggleRow
                   label="Allow Cracking & Recracking"
-                  sub="Defenders can double the stakes (2x) and the Picker can recrack (4x)."
+                  sub="Defenders who haven't passed can double the stakes (2x) and the Picker can recrack (4x)."
                   value={settings.rules.allowCracking}
                   onValueChange={(v) => updateRules({ allowCracking: v })}
                 />

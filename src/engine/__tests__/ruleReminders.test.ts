@@ -137,6 +137,21 @@ test('resolveActiveRuleReminder handles crack and recrack in both decision and p
   const crackDecisionContent = getRuleReminderContent('crack', crackDecision);
   assert.ok(/Cracking Rules/.test(crackDecisionContent.title));
 
+  // Defender who already passed does NOT get the crack reminder
+  const passedDefenderCrack: GameState = {
+    ...crackDecision,
+    passedSeats: [0],
+  };
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: passedDefenderCrack,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    null,
+  );
+
   // Human Picker decision to Recrack after a bot cracked
   const recrackDecision = makeBaseState({
     phase: 'cracking',

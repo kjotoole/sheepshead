@@ -152,6 +152,7 @@ export function resolveActiveRuleReminder({
       state.crackedBySeat === null &&
       state.pickerSeat !== viewerSeat &&
       (state.goingAlone || state.partnerSeat !== viewerSeat) &&
+      !state.passedSeats.includes(viewerSeat) &&
       isAvailable('crack')
     ) {
       return 'crack';
@@ -294,7 +295,7 @@ export function getRuleReminderContent(
           id: 'crack',
           kicker: 'CRACKING · 2× STAKES',
           title: 'Cracking Rules',
-          intro: `${formatSubjectVerb(pickerName, 'pick', 'picks')} up the blind. As a Defender, you can Crack to double the stakes.`,
+          intro: `${formatSubjectVerb(pickerName, 'pick', 'picks')} up the blind. As a Defender who hasn't passed, you can Crack to double the stakes.`,
           rules: [
             {
               label: 'Crack (2×)',
@@ -306,7 +307,7 @@ export function getRuleReminderContent(
             },
             {
               label: 'Public Signal',
-              text: 'Cracking announces you are a Defender—never the secret partner.',
+              text: 'Only Defenders who have not already passed can Crack—never the secret partner.',
             },
           ],
           tip: 'Tip: Only Crack with real trump control—you are betting Defenders hold the Picker side under 61 points.',

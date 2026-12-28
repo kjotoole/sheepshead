@@ -943,16 +943,20 @@ function beginPostCallPhase(state: GameState, leadSeat: number): GameState {
     const queue: number[] = [];
     let cursor = nextSeat(state.pickerSeat, count);
     while (cursor !== state.pickerSeat) {
-      queue.push(cursor);
+      if (!state.passedSeats.includes(cursor)) {
+        queue.push(cursor);
+      }
       cursor = nextSeat(cursor, count);
     }
-    return {
-      ...state,
-      phase: 'cracking',
-      crackingQueue: queue,
-      turnSeat: queue[0],
-      currentTrick: createEmptyTrick(1, leadSeat),
-    };
+    if (queue.length > 0) {
+      return {
+        ...state,
+        phase: 'cracking',
+        crackingQueue: queue,
+        turnSeat: queue[0],
+        currentTrick: createEmptyTrick(1, leadSeat),
+      };
+    }
   }
 
   return {
@@ -996,6 +1000,9 @@ export function applyCrackDecision(
   // Defender cracking (secret partner is never permitted to crack their own Picker)
   if (crack && !state.goingAlone && seat === state.partnerSeat) {
     throw new Error('Secret partner cannot crack the Picker');
+  }
+  if (crack && state.passedSeats.includes(seat)) {
+    throw new Error('A player who passed cannot crack');
   }
   if (crack && state.pickerSeat !== null) {
     return {

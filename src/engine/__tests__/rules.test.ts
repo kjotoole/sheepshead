@@ -36,7 +36,7 @@ import {
   scoreHand,
   startNewHand,
 } from '../rules';
-import { CardId, HouseRules, PlayerConfig } from '../types';
+import { CardId, GameState, HouseRules, PlayerConfig } from '../types';
 
 function makePlayers(count: 3 | 5): PlayerConfig[] {
   const names = ['You', 'Klara', 'Otto', 'Greta', 'Danny'];
@@ -1696,6 +1696,13 @@ test('Multi-mode invariant fuzzer verifies Called Ace, Unknown, Call-10, J♦, 3
           state = applyCallDecision(state, s, chooseCallOption(state, s, players[s].personality));
         } else if (state.phase === 'cracking') {
           const s = state.turnSeat;
+          if (s !== state.pickerSeat) {
+            assert.equal(
+              state.passedSeats.includes(s),
+              false,
+              `${cfg.name} seed ${seed}: passed seat ${s} must not be prompted to crack`,
+            );
+          }
           state = applyCrackDecision(state, s, decideCrack(state, s, players[s].personality));
         } else if (state.phase === 'playing') {
           const s = state.turnSeat;
@@ -1815,4 +1822,104 @@ test('Multi-mode invariant fuzzer verifies Called Ace, Unknown, Call-10, J♦, 3
       }
     }
   }
+});
+
+test('players who passed cannot crack in 5-player or 3-player mode', () => {
+  // 5-player: seat 1 passes, seat 2 picks -> crackingQueue is [3, 4, 0] (excludes seat 1)
+  const players5 = makePlayers(5);
+  const rules5: HouseRules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 5,
+    partnerRule: 'jack-of-diamonds',
+    allowCracking: true,
+  };
+  let s5 = startNewHand({ players: players5, rules: rules5, dealerSeat: 0, rng: createSeededRng(7) });
+  assert.equal(s5.turnSeat, 1);
+  s5 = applyPickDecision(s5, 1, false);
+  assert.equal(s5.turnSeat, 2);
+  s5 = applyPickDecision(s5, 2, true);
+  s5 = applyBury(s5, 2, [s5.hands[2][0].id, s5.hands[2][1].id]);
+  const callOpts5 = getCallableOptions(s5.hands[2], s5.rules, s5.buried);
+  s5 = applyCallDecision(s5, 2, callOpts5[0]);
+  assert.equal(s5.phase, 'cracking');
+  assert.deepEqual(s5.crackingQueue, [3, 4, 0]);
+  assert.equal(s5.turnSeat, 3);
+
+  // Defense-in-depth: applyCrackDecision rejects cracking by a passed seat
+  const monsterHand = [
+    getCard('Q-clubs'),
+    getCard('Q-spades'),
+    getCard('Q-hearts'),
+    getCard('Q-diamonds'),
+    getCard('J-clubs'),
+    getCard('J-spades'),
+  ];
+  const syntheticPassedCrack: GameState = {
+    ...s5,
+    hands: s5.hands.map((h, i) => (i === 1 ? monsterHand : h)),
+    turnSeat: 1,
+    crackingQueue: [1, 3, 4, 0],
+    passedSeats: [1],
+  };
+  let passedCrackError: unknown = null;
+  try {
+    applyCrackDecision(syntheticPassedCrack, 1, true);
+  } catch (err) {
+    passedCrackError = err;
+  }
+  assert.ok(
+    passedCrackError instanceof Error && /passed/i.test(passedCrackError.message),
+    `Expected passed-player crack error, got: ${String(passedCrackError)}`,
+  );
+  // AI decideCrack returns false for a passed seat even with a 4-Queen monster hand
+  assert.equal(
+    decideCrack(syntheticPassedCrack, 1, {
+      preset: 'sharp-cracker',
+      difficulty: 'hard',
+      riskAppetite: 100,
+      goAloneTendency: 50,
+      schmearAggression: 50,
+      trumpAggression: 50,
+    }),
+    false,
+  );
+
+  // 5-player: seats 1, 2, 3, 4 all pass, dealer (seat 0) picks -> skips cracking entirely
+  let s5Dealer = startNewHand({ players: players5, rules: rules5, dealerSeat: 0, rng: createSeededRng(11) });
+  for (const seat of [1, 2, 3, 4]) {
+    s5Dealer = applyPickDecision(s5Dealer, seat, false);
+  }
+  s5Dealer = applyPickDecision(s5Dealer, 0, true);
+  s5Dealer = applyBury(s5Dealer, 0, [s5Dealer.hands[0][0].id, s5Dealer.hands[0][1].id]);
+  const dealerCallOpts = getCallableOptions(s5Dealer.hands[0], s5Dealer.rules, s5Dealer.buried);
+  s5Dealer = applyCallDecision(s5Dealer, 0, dealerCallOpts[0]);
+  assert.equal(s5Dealer.phase, 'playing');
+  assert.deepEqual(s5Dealer.crackingQueue, []);
+  assert.equal(s5Dealer.turnSeat, 1);
+
+  // 3-player: seat 1 passes, seat 2 picks -> crackingQueue is [0]
+  const players3 = makePlayers(3);
+  const rules3: HouseRules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 3,
+    allowCracking: true,
+  };
+  let s3 = startNewHand({ players: players3, rules: rules3, dealerSeat: 0, rng: createSeededRng(13) });
+  assert.equal(s3.turnSeat, 1);
+  s3 = applyPickDecision(s3, 1, false);
+  s3 = applyPickDecision(s3, 2, true);
+  s3 = applyBury(s3, 2, [s3.hands[2][0].id, s3.hands[2][1].id]);
+  assert.equal(s3.phase, 'cracking');
+  assert.deepEqual(s3.crackingQueue, [0]);
+  assert.equal(s3.turnSeat, 0);
+
+  // 3-player: seats 1 and 2 pass, dealer (seat 0) picks -> skips cracking entirely
+  let s3Dealer = startNewHand({ players: players3, rules: rules3, dealerSeat: 0, rng: createSeededRng(17) });
+  s3Dealer = applyPickDecision(s3Dealer, 1, false);
+  s3Dealer = applyPickDecision(s3Dealer, 2, false);
+  s3Dealer = applyPickDecision(s3Dealer, 0, true);
+  s3Dealer = applyBury(s3Dealer, 0, [s3Dealer.hands[0][0].id, s3Dealer.hands[0][1].id]);
+  assert.equal(s3Dealer.phase, 'playing');
+  assert.deepEqual(s3Dealer.crackingQueue, []);
+  assert.equal(s3Dealer.turnSeat, 1);
 });
