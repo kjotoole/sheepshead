@@ -111,7 +111,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
 
   const avatarId = getPlayerAvatarId(player);
   const seatType = getSeatType(player);
-  const avatarSize = ultraCompact ? 20 : slim ? (showPillsInSlim ? 26 : 26) : compact ? 32 : 40;
+  const avatarSize = ultraCompact ? 24 : slim ? (showPillsInSlim ? 26 : 26) : compact ? 32 : 40;
   const isInteractive = Boolean(canToggleSuspect && onToggleSuspect);
   const avatarConnectionStatus = seatType === 'bot' ? undefined : player.connectionStatus;
 
@@ -192,14 +192,14 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   // Full-width unmistakable role banner for mobile opponent badges
   const mobileRoleBanner = isPicker ? (
     <View style={[styles.mobileRoleBanner, styles.pillPicker]}>
-      <RoleIcon role="picker" size={11} color={THEME.textOnGold} />
+      <RoleIcon role="picker" size={10.5} color={THEME.textOnGold} />
       <Text style={styles.mobileRoleTextDark} numberOfLines={1}>
         {showsGoingAlone ? 'ALONE' : 'PICKER'}
       </Text>
     </View>
   ) : isKnownPartner ? (
     <View style={[styles.mobileRoleBanner, styles.pillPartner]}>
-      <RoleIcon role="partner" size={11} color={THEME.textOnAccent} />
+      <RoleIcon role="partner" size={10.5} color={THEME.textOnAccent} />
       <Text style={styles.mobileRoleTextLight} numberOfLines={1}>
         {state.partnerRevealed ? 'PARTNER' : 'SECRET'}
       </Text>
@@ -222,7 +222,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     <View style={styles.mobileRoleSpacer} />
   );
 
-  // Readable 3-row layout for narrow phones: avatar + name + score, stats + D/2x chips, full-width role banner
+  // Readable 3-row layout for narrow phones: avatar + stacked name/score, stats + D/2x chips, full-width role banner
   const badgeContent = ultraCompact ? (
     <View style={styles.stackedCol}>
       <View style={styles.stackedTopRow}>
@@ -232,19 +232,25 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           active={isTurn}
           connectionStatus={avatarConnectionStatus}
         />
-        <Text style={styles.nameStacked} numberOfLines={1}>
-          {player.name}
-        </Text>
-        <Text
-          style={[
-            styles.score,
-            styles.scoreStacked,
-            score > 0 ? styles.scorePos : score < 0 ? styles.scoreNeg : null,
-          ]}
-          numberOfLines={1}
-        >
-          {score > 0 ? `+${score}` : score}
-        </Text>
+        <View style={styles.stackedIdentityCol}>
+          <Text
+            style={styles.nameStacked}
+            numberOfLines={1}
+            testID={`opponent-name-${seat}`}
+          >
+            {player.name}
+          </Text>
+          <Text
+            style={[
+              styles.score,
+              styles.scoreStacked,
+              score > 0 ? styles.scorePos : score < 0 ? styles.scoreNeg : null,
+            ]}
+            numberOfLines={1}
+          >
+            {score > 0 ? `+${score}` : score}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.stackedStatsRow}>
@@ -444,8 +450,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   badgeUltraCompact: {
     height: 76,
-    paddingHorizontal: 5,
-    paddingVertical: 3.5,
+    paddingHorizontal: 4,
+    paddingVertical: 3,
     borderRadius: 10,
   },
   activeTurn: {
@@ -485,22 +491,24 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   stackedTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 3,
-    height: 22,
+    gap: 4,
+    height: 27,
+  },
+  stackedIdentityCol: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
   },
   scoreStacked: {
-    fontSize: 12.5,
-    flexShrink: 0,
+    fontSize: 11.5,
+    lineHeight: 13,
     fontVariant: ['tabular-nums'],
   },
   nameStacked: {
     color: THEME.textPrimary,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '800',
-    lineHeight: 15,
-    flex: 1,
-    minWidth: 0,
+    lineHeight: 14,
   },
   stackedRightChips: {
     flexDirection: 'row',
@@ -529,7 +537,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     lineHeight: 13,
   },
   mobileRoleBanner: {
-    height: 22,
+    height: 20,
     width: '100%',
     borderRadius: 5,
     flexDirection: 'row',
@@ -539,18 +547,20 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 3,
   },
   mobileRoleSpacer: {
-    height: 22,
+    height: 20,
     width: '100%',
   },
   mobileRoleTextDark: {
     color: THEME.textOnGold,
-    fontSize: 11,
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
   mobileRoleTextLight: {
     color: THEME.textOnAccent,
-    fontSize: 11,
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '900',
     letterSpacing: 0.3,
   },
@@ -566,12 +576,14 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   mobileRoleTextSuspect: {
     color: THEME.coachTealText,
-    fontSize: 11,
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '800',
   },
   mobileRoleTextMuted: {
     color: THEME.textSecondary,
-    fontSize: 10.5,
+    fontSize: 10,
+    lineHeight: 13,
     fontWeight: '700',
   },
   pillLg: {
@@ -605,11 +617,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 2,
-    height: 18,
+    height: 15,
   },
   statsStacked: {
     color: THEME.textSecondary,
     fontSize: 11.5,
+    lineHeight: 14,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
@@ -629,6 +642,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   cardsStacked: {
     color: THEME.textSecondary,
     fontSize: 11.5,
+    lineHeight: 14,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },

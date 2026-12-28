@@ -1,4 +1,17 @@
 import type { Page } from '@playwright/test';
+import { createDefaultPlayers } from '../src/engine/ai';
+import { createPlayerFromBot, getBotById } from '../src/engine/bots';
+import { createSeededRng } from '../src/engine/cards';
+import {
+  ACTIVE_MATCH_SCHEMA_VERSION,
+  isValidActiveMatchSnapshot,
+  type ActiveMatchSnapshot,
+} from '../src/engine/matchSession';
+import {
+  applyPickDecision,
+  DEFAULT_HOUSE_RULES,
+  startNewHand,
+} from '../src/engine/rules';
 import { expect, test } from './fixtures';
 import { seedHandResultModal, seedPartnerCallScreen } from './handResultFixture';
 
@@ -653,6 +666,152 @@ test.describe('Visual & layout verification matrix', () => {
           ).toBeGreaterThanOrEqual(vp.minCardW);
         }
       }
+    }
+  });
+
+  test('mobile Leaster: no opponent name or action ticker truncation', async ({ page }) => {
+    const basePlayers = createDefaultPlayers(5);
+    const botSeats: [number, string][] = [
+      [1, 'otto'],
+      [2, 'karl'],
+      [3, 'heidi'],
+      [4, 'loren'],
+    ];
+    const players = basePlayers.map((p, idx) => {
+      const entry = botSeats.find(([seat]) => seat === idx);
+      if (entry) {
+        const bot = getBotById(entry[1]);
+        if (!bot) throw new Error(`Missing bot ${entry[1]}`);
+        return createPlayerFromBot(idx, bot);
+      }
+      return { ...p, name: 'You', isHuman: true };
+    });
+    const rules = {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 5 as const,
+      allPassRule: 'leasters' as const,
+    };
+    let state = startNewHand({
+      handNumber: 10,
+      dealerSeat: 4,
+      players,
+      rules,
+      scores: [7, -3, 14, -6, -12],
+      rng: createSeededRng(20261228),
+    });
+    // Pass around the table to trigger the Leaster rule and long action log message
+    for (let i = 0; i < 5; i++) {
+      state = applyPickDecision(state, state.turnSeat, false);
+    }
+    expect(state.isLeaster).toBe(true);
+    expect(state.turnSeat).toBe(0);
+
+    const snapshot: ActiveMatchSnapshot = {
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId: 'e2e_mobile_leaster_truncation_1',
+      mode: 'solo-bots',
+      localSeats: [0],
+      viewerSeat: 0,
+      state,
+      handReviewEntries: [],
+      lastMoveReview: null,
+      suspectsState: { handNumber: 10, byViewer: {} },
+      ratingChange: null,
+      savedAt: Date.now(),
+    };
+    expect(isValidActiveMatchSnapshot(snapshot)).toBe(true);
+
+    const settingsSeed = {
+      settingsVersion: 2,
+      rules,
+      players,
+      themeMode: 'dark',
+      showTips: false,
+      disabledRuleReminders: ['leaster'],
+      showLeasterRules: false,
+      showBotBanter: false,
+    };
+
+    await page.addInitScript(
+      ({ matchKey, matchValue, settingsValue }) => {
+        localStorage.setItem(matchKey, matchValue);
+        localStorage.setItem('sheepshead_club_settings_v1', settingsValue);
+      },
+      {
+        matchKey: 'sheepshead_club_active_match_v1',
+        matchValue: JSON.stringify(snapshot),
+        settingsValue: JSON.stringify(settingsSeed),
+      },
+    );
+
+    for (const vp of [
+      { width: 360, height: 640 },
+      { width: 384, height: 735 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/play?mode=solo-bots&resume=1');
+
+      await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+
+      // Every opponent name must render completely untruncated
+      const expectedNames: [number, string][] = [
+        [1, 'Otto'],
+        [2, 'Karl'],
+        [3, 'Heidi'],
+        [4, 'Loren'],
+      ];
+      for (const [seat, name] of expectedNames) {
+        const nameEl = page.getByTestId(`opponent-name-${seat}`);
+        await expect(nameEl).toBeVisible();
+        await expect(nameEl).toHaveText(name);
+        const metrics = await nameEl.evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
+        expect(
+          metrics.scrollWidth,
+          `Opponent name "${name}" truncated at ${vp.width}x${vp.height}: scrollWidth=${metrics.scrollWidth} > clientWidth=${metrics.clientWidth}`,
+        ).toBeLessThanOrEqual(metrics.clientWidth + 1);
+      }
+
+      // The full Leaster action ticker must wrap cleanly with no horizontal or vertical clipping
+      const ticker = page.getByTestId('play-action-ticker');
+      await expect(ticker).toBeVisible();
+      await expect(ticker).toContainText('last trick winner.');
+      const tickerBox = await ticker.boundingBox();
+      expect(tickerBox).not.toBeNull();
+      expect(tickerBox!.x).toBeGreaterThanOrEqual(0);
+      expect(tickerBox!.x + tickerBox!.width).toBeLessThanOrEqual(vp.width + 1);
+
+      const tickerText = ticker.locator('div, span').first();
+      const tickerMetrics = await ticker.evaluate((el) => {
+        const textNode = el.firstElementChild as HTMLElement | null;
+        return {
+          containerScrollW: el.scrollWidth,
+          containerClientW: el.clientWidth,
+          containerScrollH: el.scrollHeight,
+          containerClientH: el.clientHeight,
+          textScrollW: textNode?.scrollWidth ?? 0,
+          textClientW: textNode?.clientWidth ?? 0,
+          textScrollH: textNode?.scrollHeight ?? 0,
+          textClientH: textNode?.clientHeight ?? 0,
+        };
+      });
+      expect(tickerText).toBeTruthy();
+      expect(tickerMetrics.containerScrollW).toBeLessThanOrEqual(
+        tickerMetrics.containerClientW + 1,
+      );
+      expect(tickerMetrics.containerScrollH).toBeLessThanOrEqual(
+        tickerMetrics.containerClientH + 1,
+      );
+      expect(tickerMetrics.textScrollW).toBeLessThanOrEqual(
+        tickerMetrics.textClientW + 1,
+      );
+      expect(tickerMetrics.textScrollH).toBeLessThanOrEqual(
+        tickerMetrics.textClientH + 1,
+      );
     }
   });
 });

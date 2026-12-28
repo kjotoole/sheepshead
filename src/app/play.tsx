@@ -2808,19 +2808,25 @@ function PlayTable({
           </View>
 
           {!isLandscapeShort && (
-            <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]}>
-              {!(isMobile && activeBanter) && latestLog && !(isMobile && isTrickOver) ? (
-                <View style={[styles.ticker, isMobile && styles.tickerMobile]}>
-                  <SuitText
-                    text={latestLog.text}
-                    colorMode={settings.deckColorMode}
-                    style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
-                    numberOfLines={1}
-                  />
-                </View>
-              ) : null}
-            </View>
+            <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]} />
           )}
+          {!isLandscapeShort &&
+          !(isMobile && activeBanter) &&
+          latestLog &&
+          !(isMobile && isTrickOver) ? (
+            <View style={styles.tickerAnchor} pointerEvents="none">
+              <View
+                testID="play-action-ticker"
+                style={[styles.ticker, isMobile && styles.tickerMobile]}
+              >
+                <SuitText
+                  text={latestLog.text}
+                  colorMode={settings.deckColorMode}
+                  style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
+                />
+              </View>
+            </View>
+          ) : null}
           {isMobile && !isLandscapeShort && activeBanter ? (
             <View style={styles.mobileBanterAnchor} pointerEvents="box-none">
               <Pressable
@@ -3740,25 +3746,36 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   tickerSlotMobile: {
     height: 26,
   },
+  tickerAnchor: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    zIndex: 20,
+  },
   ticker: {
     backgroundColor: THEME.overlaySurface,
     paddingHorizontal: 12,
-    paddingVertical: 3,
-    borderRadius: 999,
-    maxWidth: '94%',
+    paddingVertical: 3.5,
+    borderRadius: 13,
+    maxWidth: '96%',
     alignSelf: 'center',
   },
   tickerMobile: {
     paddingHorizontal: 10,
-    paddingVertical: 2.5,
+    paddingVertical: 3,
   },
   tickerText: {
     color: THEME.textSecondary,
     fontSize: 13,
+    lineHeight: 17,
     fontWeight: '600',
+    textAlign: 'center',
   },
   tickerTextMobile: {
-    fontSize: 12.5,
+    fontSize: 12,
+    lineHeight: 16,
   },
   mobileBanterAnchor: {
     position: 'absolute',

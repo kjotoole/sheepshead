@@ -1865,22 +1865,28 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             </View>
 
             {/* Live Action Log Ticker (matches Play vs. Bots) */}
-            <View style={styles.tickerSlot}>
-              {lastLog ? (
-                <View style={styles.tickerBar}>
+            {!isLandscapeShort && (
+              <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]} />
+            )}
+            {!isLandscapeShort && lastLog && !(isMobile && displayPhase === 'trick-over') ? (
+              <View style={styles.tickerAnchor} pointerEvents="none">
+                <View
+                  testID="play-action-ticker"
+                  style={[styles.tickerBar, isMobile && styles.tickerBarMobile]}
+                >
                   <SuitText
                     text={lastLog.text}
                     colorMode={settings.deckColorMode}
                     style={[
                       styles.tickerText,
+                      isMobile && styles.tickerTextMobile,
                       lastLog.emphasis === 'highlight' && styles.tickerHighlight,
                       lastLog.emphasis === 'warn' && styles.tickerWarn,
                     ]}
-                    numberOfLines={1}
                   />
                 </View>
-              ) : null}
-            </View>
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -2519,14 +2525,29 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   turnStatusText: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '800' },
   turnStatusActive: { color: THEME.goldLight },
   tickerSlot: { height: 28, width: '100%', maxWidth: 740, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
+  tickerSlotMobile: { height: 26 },
+  tickerAnchor: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    zIndex: 20,
+  },
   tickerBar: {
     backgroundColor: THEME.overlaySurfaceSoft,
-    borderRadius: 999,
+    borderRadius: 13,
     paddingHorizontal: 12,
-    paddingVertical: 3,
+    paddingVertical: 3.5,
     maxWidth: '96%',
+    alignSelf: 'center',
   },
-  tickerText: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '700' },
+  tickerBarMobile: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  tickerText: { color: THEME.textSecondary, fontSize: 12.5, lineHeight: 17, fontWeight: '700', textAlign: 'center' },
+  tickerTextMobile: { fontSize: 12, lineHeight: 16 },
   tickerHighlight: { color: THEME.goldLight },
   tickerWarn: { color: THEME.dangerText },
   errorToast: {
