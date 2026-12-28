@@ -2,12 +2,12 @@ import { getCard } from './cards';
 import type { PlayerHandHighlight } from './playerMemory';
 import type { GameAction } from './protocol';
 import {
-  canSeatSeeGoingAlone,
-  comparePlayAgainstBest,
   getCallableOptions,
   getTrickWinningPlay,
+  isGoingAlonePublic,
+  comparePlayAgainstBest,
 } from './rules';
-import type { GameState, PartnerRule, PlayerCount } from './types';
+import type { AllPassRule, GameState, PartnerRule, PlayerCount } from './types';
 
 export type BotBanterEvent =
   | 'greeting'
@@ -29,6 +29,10 @@ export type BanterSpeakerRole = 'picker' | 'partner' | 'defender' | 'neutral';
 export interface BotBanterContext {
   playerCount?: PlayerCount;
   partnerRule?: PartnerRule;
+  allPassRule?: AllPassRule;
+  allowCracking?: boolean;
+  partnerRevealed?: boolean;
+  isGoingAlonePublic?: boolean;
   isLeaster?: boolean;
   speakerRole?: BanterSpeakerRole;
   isForcedAlone?: boolean;
@@ -44,32 +48,41 @@ export interface BanterCandidate {
   context: BotBanterContext;
 }
 
-function resolveRole(state: GameState, seat: number): BanterSpeakerRole {
+export function resolvePublicRole(state: GameState, seat: number): BanterSpeakerRole {
   if (state.isLeaster || state.pickerSeat === null) return 'neutral';
   if (seat === state.pickerSeat) return 'picker';
-  if (!state.goingAlone && seat === state.partnerSeat) return 'partner';
-  return 'defender';
+  if (state.rules.playerCount === 3 || isGoingAlonePublic(state)) return 'defender';
+  if (state.partnerRevealed) {
+    if (!state.goingAlone && seat === state.partnerSeat) return 'partner';
+    return 'defender';
+  }
+  return 'neutral';
 }
 
-function isConfirmedAllyForSeat(
+function isPubliclyConfirmedAlly(
   state: GameState,
   mySeat: number,
   otherSeat: number,
 ): boolean {
-  if (mySeat === otherSeat || state.isLeaster) return false;
-  if (canSeatSeeGoingAlone(state, mySeat) || state.rules.playerCount === 3) {
+  if (mySeat === otherSeat || state.isLeaster || state.pickerSeat === null) return false;
+  if (state.rules.playerCount === 3 || isGoingAlonePublic(state)) {
     return mySeat !== state.pickerSeat && otherSeat !== state.pickerSeat;
   }
-  if (mySeat === state.partnerSeat) {
-    return otherSeat === state.pickerSeat;
+  if (state.partnerRevealed && !state.goingAlone) {
+    if (
+      (mySeat === state.pickerSeat && otherSeat === state.partnerSeat) ||
+      (mySeat === state.partnerSeat && otherSeat === state.pickerSeat)
+    ) {
+      return true;
+    }
+    return (
+      mySeat !== state.pickerSeat &&
+      mySeat !== state.partnerSeat &&
+      otherSeat !== state.pickerSeat &&
+      otherSeat !== state.partnerSeat
+    );
   }
-  if (mySeat === state.pickerSeat) {
-    return state.partnerRevealed && otherSeat === state.partnerSeat;
-  }
-  // Defender: confirmed ally only after partner reveal, or if other seat cracked against picker
-  if (otherSeat === state.pickerSeat) return false;
-  if (state.partnerRevealed) return otherSeat !== state.partnerSeat;
-  return state.crackedBySeat !== null && otherSeat === state.crackedBySeat;
+  return false;
 }
 
 /**
@@ -94,8 +107,12 @@ export function detectBanterCandidate(
   const baseContext = (seat: number): BotBanterContext => ({
     playerCount: next.rules.playerCount,
     partnerRule: next.rules.partnerRule,
+    allPassRule: next.rules.allPassRule,
+    allowCracking: next.rules.allowCracking,
+    partnerRevealed: next.partnerRevealed,
+    isGoingAlonePublic: isGoingAlonePublic(next),
     isLeaster: next.isLeaster,
-    speakerRole: resolveRole(next, seat),
+    speakerRole: resolvePublicRole(next, seat),
   });
 
   // 1. Highest priority: human Mauerer callout at hand-over
@@ -178,6 +195,7 @@ export function detectBanterCandidate(
             ...baseContext(action.seat),
             speakerRole: 'picker',
             isForcedAlone: true,
+            isGoingAlonePublic: true,
           },
         };
       }
@@ -210,7 +228,7 @@ export function detectBanterCandidate(
       if (
         priorBest &&
         !priorBest.isCardUnder &&
-        isConfirmedAllyForSeat(before, action.seat, priorBest.seat)
+        isPubliclyConfirmedAlly(before, action.seat, priorBest.seat)
       ) {
         const playedBeats =
           comparePlayAgainstBest(card, priorBest, before.currentTrick.leadEffectiveSuit) > 0;

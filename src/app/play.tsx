@@ -99,6 +99,7 @@ import {
   canSeatSeeGoingAlone,
   getCallableOptions,
   getForcedSoloCallOption,
+  isGoingAlonePublic,
 } from '../engine/rules';
 import {
   canMarkSeatAsSuspect,
@@ -639,6 +640,10 @@ function PlayTable({
         {
           playerCount: currentState.rules.playerCount,
           partnerRule: currentState.rules.partnerRule,
+          allPassRule: currentState.rules.allPassRule,
+          allowCracking: currentState.rules.allowCracking,
+          partnerRevealed: currentState.partnerRevealed,
+          isGoingAlonePublic: isGoingAlonePublic(currentState),
           isLeaster: currentState.isLeaster,
           ...context,
         },
@@ -685,6 +690,8 @@ function PlayTable({
           {
             playerCount: state.rules.playerCount,
             partnerRule: state.rules.partnerRule,
+            allPassRule: state.rules.allPassRule,
+            allowCracking: state.rules.allowCracking,
           },
         );
         if (line) {

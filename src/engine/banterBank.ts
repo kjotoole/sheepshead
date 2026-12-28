@@ -3,12 +3,19 @@ import type { BotPlayStyleId } from './types';
 
 export type ExtendedBanterEvent = BotBanterEvent;
 
-const GREETING_5P: readonly string[] = [
+const GREETING_5P_COMMON: readonly string[] = [
   'Pull up a chair—watch your fail 10s.',
   'Fresh deck! May your blind be loaded.',
   'Shuffle up—Queens beat Jacks tonight.',
-  'Eyes sharp on the called suit, everyone.',
   'Coasters down, cards up. Good luck!',
+];
+
+const GREETING_5P_CALLED_ACE: readonly string[] = [
+  'Eyes sharp on the called suit, everyone.',
+];
+
+const GREETING_5P_JACK_OF_DIAMONDS: readonly string[] = [
+  'Keep an eye out for that Jack of Diamonds.',
 ];
 
 const GREETING_3P: readonly string[] = [
@@ -20,23 +27,23 @@ const GREETING_3P: readonly string[] = [
 
 const PICK_5P: readonly string[] = [
   'Blind is mine—time to bury smart.',
-  'Stepping in! Let’s chase 61.',
-  'Taking the blind. Who’s riding shotgun?',
-  'Picking up—hope there’s a pointer in here.',
+  'Stepping in! Time to chase 61.',
+  'Taking the blind—let’s see what’s in here.',
+  'Picking up the blind—let’s play.',
 ];
 
 const PICK_3P: readonly string[] = [
   'Taking the blind—one against two!',
-  'I’ve got the Queens for this. Picking!',
+  'Taking my chances—picking up the blind!',
   'Blind’s mine. Bring your best defense.',
   'Stepping up against both of you!',
 ];
 
 const PASS_LINES: readonly string[] = [
-  'Pass—saving my chips for a real hand.',
-  'Not enough lumber. All yours.',
-  'Easy pass. Defense looks sweet here.',
-  'Slide it along—wake me for a Queen.',
+  'Pass—over to the next seat.',
+  'I’ll pass on this blind.',
+  'Passing—your look at the blind.',
+  'No pick from me. Moving it along.',
 ];
 
 const ALONE_VOLUNTARY: readonly string[] = [
@@ -52,10 +59,16 @@ const ALONE_FORCED: readonly string[] = [
   'Zero partner options left—let’s survive this solo!',
 ];
 
+const ALONE_JACK_REVEAL: readonly string[] = [
+  'Jack of Diamonds was mine—flying solo, 1 vs. 4!',
+  'Secret’s out—I had the J♦ all along, going alone!',
+  'Surprise solo! J♦ is down—1 vs. 4 from here.',
+];
+
 const CRACK_DEFENDER: readonly string[] = [
   'Crack! Double stakes—show us 61.',
   'Double it! That pick looks a bit light.',
-  'Cracking! Defense brought the Queens.',
+  'Cracking! Let’s see if that pick holds up.',
   'Not so fast—2x stakes!',
 ];
 
@@ -80,12 +93,26 @@ const REVEAL_TEN: readonly string[] = [
 ];
 
 const REVEAL_JACK: readonly string[] = [
-  'Here’s the called Jack—partner checking in!',
+  'Here’s the Jack of Diamonds—partner checking in!',
   'Partner Jack down! Let’s take control.',
   'Secret’s out—we’re riding together!',
 ];
 
-const WIN_TRICK_PICKER_SIDE: readonly string[] = [
+const WIN_TRICK_NEUTRAL: readonly string[] = [
+  'Big haul on that trick!',
+  'Nice stack of points right there.',
+  'That’s a hefty trick to bring in.',
+  'Scooped a big pile on that one!',
+];
+
+const WIN_TRICK_PICKER: readonly string[] = [
+  'Big haul—one step closer to 61!',
+  'Right into the pile—keeping the tempo.',
+  'Big trick—building toward 61!',
+  'Scooped! Those points go a long way.',
+];
+
+const WIN_TRICK_PARTNER: readonly string[] = [
   'Big haul—one step closer to 61!',
   'Scooped! Nice points for our side.',
   'Right into the pile—tempo stays ours.',
@@ -172,7 +199,7 @@ const STYLE_FLAVOR: Record<BotPlayStyleId, Partial<Record<BotBanterEvent, readon
   },
   'partner-first': {
     greeting: ['Teamwork beats hero ball—good luck!'],
-    pick: ['Solid hand—ready to lean on a good partner.'],
+    pick: ['Taking the blind—let’s play smart.'],
     reveal: ['Right on cue—partner’s here to help!'],
   },
   'sharp-cracker': {
@@ -207,24 +234,36 @@ export function getBankBanterLine(
   if (options?.style && s % 3 === 0) {
     const flavor = STYLE_FLAVOR[options.style]?.[event];
     if (flavor && flavor.length > 0) {
-      if (event === 'pick' && ctx?.playerCount === 3 && /partner/i.test(flavor[0])) {
-        // Skip 5P-only flavor line in 3P
-      } else if (event === 'winTrick' && ctx?.speakerRole === 'defender' && options.style === 'trump-enforcer') {
-        return pickFrom(WIN_TRICK_DEFENDER, s);
-      } else {
+      const skipFlavor =
+        (event === 'greeting' && options.style === 'partner-first' && ctx?.playerCount === 3) ||
+        (event === 'greeting' && options.style === 'sharp-cracker' && ctx?.allowCracking !== true) ||
+        (event === 'winTrick' && options.style === 'sharp-cracker' && ctx?.speakerRole !== 'defender') ||
+        (event === 'pick' && ctx?.playerCount === 3 && /partner/i.test(flavor[0]));
+      if (!skipFlavor) {
         return pickFrom(flavor, s);
       }
     }
   }
 
   switch (event) {
-    case 'greeting':
-      return pickFrom(ctx?.playerCount === 3 ? GREETING_3P : GREETING_5P, s);
+    case 'greeting': {
+      if (ctx?.playerCount === 3) return pickFrom(GREETING_3P, s);
+      const pool =
+        ctx?.partnerRule === 'called-ace'
+          ? [...GREETING_5P_COMMON, ...GREETING_5P_CALLED_ACE]
+          : ctx?.partnerRule === 'jack-of-diamonds'
+            ? [...GREETING_5P_COMMON, ...GREETING_5P_JACK_OF_DIAMONDS]
+            : GREETING_5P_COMMON;
+      return pickFrom(pool, s);
+    }
     case 'pick':
       return pickFrom(ctx?.playerCount === 3 ? PICK_3P : PICK_5P, s);
     case 'pass':
       return pickFrom(PASS_LINES, s);
     case 'alone':
+      if (ctx?.partnerRule === 'jack-of-diamonds') {
+        return pickFrom(ALONE_JACK_REVEAL, s);
+      }
       return pickFrom(ctx?.isForcedAlone ? ALONE_FORCED : ALONE_VOLUNTARY, s);
     case 'crack':
       return pickFrom(CRACK_DEFENDER, s);
@@ -239,10 +278,16 @@ export function getBankBanterLine(
       }
       return pickFrom(REVEAL_ACE, s);
     case 'winTrick':
-      return pickFrom(
-        ctx?.speakerRole === 'defender' ? WIN_TRICK_DEFENDER : WIN_TRICK_PICKER_SIDE,
-        s,
-      );
+      switch (ctx?.speakerRole) {
+        case 'defender':
+          return pickFrom(WIN_TRICK_DEFENDER, s);
+        case 'partner':
+          return pickFrom(WIN_TRICK_PARTNER, s);
+        case 'picker':
+          return pickFrom(WIN_TRICK_PICKER, s);
+        default:
+          return pickFrom(WIN_TRICK_NEUTRAL, s);
+      }
     case 'leasterOuch':
       return pickFrom(LEASTER_OUCH, s);
     case 'schmear':
@@ -266,19 +311,24 @@ export function getBankBanterLine(
  */
 export function countUniqueBankQuotes(): number {
   const unique = new Set<string>([
-    ...GREETING_5P,
+    ...GREETING_5P_COMMON,
+    ...GREETING_5P_CALLED_ACE,
+    ...GREETING_5P_JACK_OF_DIAMONDS,
     ...GREETING_3P,
     ...PICK_5P,
     ...PICK_3P,
     ...PASS_LINES,
     ...ALONE_VOLUNTARY,
     ...ALONE_FORCED,
+    ...ALONE_JACK_REVEAL,
     ...CRACK_DEFENDER,
     ...RECRACK_PICKER,
     ...REVEAL_ACE,
     ...REVEAL_TEN,
     ...REVEAL_JACK,
-    ...WIN_TRICK_PICKER_SIDE,
+    ...WIN_TRICK_NEUTRAL,
+    ...WIN_TRICK_PICKER,
+    ...WIN_TRICK_PARTNER,
     ...WIN_TRICK_DEFENDER,
     ...LEASTER_OUCH,
     ...SCHMEAR_TEN,

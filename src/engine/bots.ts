@@ -94,7 +94,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       greeting: ['Every card tells a story. Good luck!'],
       pick: ['The math checks out—taking the blind.'],
       pass: ['Discipline first—pass.'],
-      reveal: ['Called card down—tempo stays ours.'],
+      reveal: ['Secret’s out—tempo stays ours.'],
       winHand: ['Clean card play wins in the long run.'],
       loseHand: ['Well contested. Respect!'],
     },
@@ -126,7 +126,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       alone: ['Going alone—come try to stop 61!'],
       crack: ['Crack! Let’s raise the stakes.'],
       recrack: ['Recrack! Make it 4x!'],
-      loseHand: ['Swung hard and you caught me—nice defense!'],
+      loseHand: ['Swung hard and came up short—well played!'],
     },
   },
   {
@@ -180,7 +180,7 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       earlyPassTightness: 0,
     },
     banter: {
-      greeting: ['Save a Queen—I’m leading trump early!'],
+      greeting: ['Watch your trump—I like setting the pace early!'],
       pick: ['Picking! Time to clear some Diamonds.'],
       winTrick: ['Pressure pays off—swept clean!'],
       loseHand: ['Nice counterplay around my trump leads.'],
@@ -236,10 +236,10 @@ export const BOT_CATALOG: readonly BotProfile[] = [
       earlyPassTightness: 2,
     },
     banter: {
-      greeting: ['Clean holds and smart teamwork tonight.'],
-      pick: ['Taking the blind—let’s team up and hit 61.'],
-      pass: ['Pass. Plenty of good defense ahead.'],
-      winHand: ['Textbook teamwork!'],
+      greeting: ['Smart plays and sharp card reading tonight.'],
+      pick: ['Taking the blind—time to chase 61.'],
+      pass: ['Pass—over to the next seat.'],
+      winHand: ['Clean cards and smart play!'],
     },
   },
   {
@@ -441,12 +441,11 @@ export function getBotBanterLine(
   const s = Math.abs(Math.floor(seed + player.seat * 7));
   const signatureLines = bot?.banter[event] ?? [];
 
-  // Guard signature lines against 3P/5P or Leaster/Defender mismatches
+  // Guard signature lines against 3P/5P or Leaster/Defender/J♦ mismatches
   const isSafeSignature =
     signatureLines.length > 0 &&
     !(event === 'pick' && context?.playerCount === 3 && /partner/i.test(signatureLines[0])) &&
-    !(event === 'winTrick' && context?.speakerRole === 'defender' && bot.playStyleId === 'trump-enforcer') &&
-    !(event === 'alone' && context?.isForcedAlone);
+    !(event === 'alone' && (context?.isForcedAlone || context?.partnerRule === 'jack-of-diamonds'));
 
   if (isSafeSignature && s % 3 === 0) {
     return signatureLines[s % signatureLines.length];

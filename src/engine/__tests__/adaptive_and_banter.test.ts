@@ -544,4 +544,431 @@ test('detectBanterCandidate emits alone (not reveal/partner) when bot Picker rev
   assert.equal(candidate.event, 'alone');
   assert.equal(candidate.context.speakerRole, 'picker');
   assert.equal(candidate.context.isForcedAlone, true);
+  assert.equal(candidate.context.isGoingAlonePublic, true);
+  assert.equal(candidate.context.partnerRule, 'jack-of-diamonds');
+  const line = getBotBanterLine(players[1], candidate.event, 0, candidate.context);
+  assert.ok(line);
+  assert.ok(/J♦|Jack of Diamonds/i.test(line), `Expected J♦ solo line, got: "${line}"`);
+  assert.ok(!/called|callable/i.test(line), `J♦ solo line mentioned called: "${line}"`);
+});
+
+test('banter enforces rule-option fidelity and zero table talk across all 7 bots and seeds', () => {
+  const events: BotBanterEvent[] = [
+    'greeting',
+    'pick',
+    'pass',
+    'alone',
+    'reveal',
+    'winTrick',
+    'schmear',
+    'crack',
+    'recrack',
+    'winHand',
+    'loseHand',
+  ];
+
+  const makePlayer = (botIndex: number, seat = 1) => {
+    const bot = BOT_CATALOG[botIndex];
+    return {
+      seat,
+      name: bot.name,
+      isHuman: false,
+      avatar: bot.legacySymbol,
+      botId: bot.id,
+      personality: bot.personality,
+    };
+  };
+
+  for (let b = 0; b < BOT_CATALOG.length; b++) {
+    const player = makePlayer(b);
+    for (let seed = 0; seed <= 40; seed++) {
+      // jack-of-diamonds mode: never mention called / callable
+      for (const ev of events) {
+        const line = getBotBanterLine(player, ev, seed, {
+          playerCount: 5,
+          partnerRule: 'jack-of-diamonds',
+          allowCracking: true,
+          speakerRole: ev === 'reveal' ? 'partner' : 'neutral',
+          calledCardRank: ev === 'reveal' ? 'J' : undefined,
+        });
+        assert.ok(line);
+        assert.ok(
+          !/\bcalled\b|\bcallable\b/i.test(line),
+          `J♦ mode leaked called copy for ${player.name} (${ev}, seed=${seed}): "${line}"`,
+        );
+      }
+
+      // called-ace mode: greeting never mentions Jack of Diamonds / J♦; reveal matches exact rank
+      const caGreeting = getBotBanterLine(player, 'greeting', seed, {
+        playerCount: 5,
+        partnerRule: 'called-ace',
+        allowCracking: true,
+      });
+      assert.ok(caGreeting);
+      assert.ok(
+        !/Jack of Diamonds|J♦/i.test(caGreeting),
+        `Called-Ace greeting mentioned J♦ for ${player.name}: "${caGreeting}"`,
+      );
+
+      const revAce = getBotBanterLine(player, 'reveal', seed, {
+        playerCount: 5,
+        partnerRule: 'called-ace',
+        calledCardRank: 'A',
+        speakerRole: 'partner',
+      });
+      assert.ok(revAce);
+      assert.ok(!/\b10\b|Jack/i.test(revAce), `Ace reveal leaked wrong rank: "${revAce}"`);
+
+      const revTen = getBotBanterLine(player, 'reveal', seed, {
+        playerCount: 5,
+        partnerRule: 'called-ace',
+        calledCardRank: '10',
+        speakerRole: 'partner',
+      });
+      assert.ok(revTen);
+      assert.ok(!/\bAce\b|Jack/i.test(revTen), `10 reveal leaked wrong rank: "${revTen}"`);
+
+      // allowCracking: false -> greeting never mentions crack
+      const noCrackGreeting = getBotBanterLine(player, 'greeting', seed, {
+        playerCount: 5,
+        partnerRule: 'called-ace',
+        allowCracking: false,
+      });
+      assert.ok(noCrackGreeting);
+      assert.ok(
+        !/\bcrack/i.test(noCrackGreeting),
+        `allowCracking:false greeting mentioned crack for ${player.name}: "${noCrackGreeting}"`,
+      );
+
+      // playerCount: 3 -> never mention partner, team up, teamwork, called, J♦, 1 vs. 4, or four
+      for (const ev of events) {
+        if (ev === 'reveal' || ev === 'alone') continue;
+        const line3 = getBotBanterLine(player, ev, seed, {
+          playerCount: 3,
+          allowCracking: true,
+          speakerRole: ev === 'pick' || ev === 'recrack' ? 'picker' : 'defender',
+        });
+        assert.ok(line3);
+        assert.ok(
+          !/partner|team up|teamwork|\bcalled\b|Jack of Diamonds|J♦|1 vs\. 4|\bfour\b/i.test(line3),
+          `3P quote leaked 5P/partner copy for ${player.name} (${ev}, seed=${seed}): "${line3}"`,
+        );
+      }
+
+      // No table talk / hidden-card secrecy on pass, pick, crack
+      for (const ev of ['pass', 'pick', 'crack'] as const) {
+        const line = getBotBanterLine(player, ev, seed, {
+          playerCount: 5,
+          partnerRule: 'called-ace',
+          allowCracking: true,
+          speakerRole: ev === 'pick' ? 'picker' : 'neutral',
+        });
+        assert.ok(line);
+        assert.ok(
+          !/Queen|lumber|\bdefense\b|\bdefender\b|\bpartner\b/i.test(line),
+          `Hidden-card or role leak on ${ev} for ${player.name} (seed=${seed}): "${line}"`,
+        );
+      }
+
+      // sharp-cracker (Heidi) winning trick as picker / partner / neutral never says Defense
+      for (const role of ['picker', 'partner', 'neutral'] as const) {
+        const winLine = getBotBanterLine(player, 'winTrick', seed, {
+          playerCount: 5,
+          partnerRule: 'called-ace',
+          speakerRole: role,
+        });
+        assert.ok(winLine);
+        assert.ok(
+          !/\bdefense\b|\bdefensive\b/i.test(winLine),
+          `Non-defender winTrick leaked defense for ${player.name} (role=${role}): "${winLine}"`,
+        );
+      }
+    }
+  }
+});
+
+test('detectBanterCandidate enforces pre-reveal vs post-reveal role secrecy and schmear gating', () => {
+  const players = BOT_CATALOG.slice(0, 5).map((b, seat) => ({
+    seat,
+    name: b.name,
+    isHuman: seat === 0,
+    avatar: b.legacySymbol,
+    botId: b.id,
+    personality: b.personality,
+  }));
+  const base = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: true },
+    dealerSeat: 4,
+    handNumber: 1,
+    scores: [0, 0, 0, 0, 0],
+  });
+
+  // 5P pre-reveal: secret Partner winning 15+ pt trick -> neutral
+  const preRevealBase: GameState = {
+    ...base,
+    phase: 'playing',
+    pickerSeat: 1,
+    partnerSeat: 2,
+    partnerRevealed: false,
+    goingAlone: false,
+    crackedBySeat: 3,
+    currentTrick: {
+      number: 1,
+      leadSeat: 2,
+      leadEffectiveSuit: 'hearts',
+      plays: [
+        { seat: 2, card: getCard('Q-clubs') },
+        { seat: 3, card: getCard('A-hearts') },
+        { seat: 4, card: getCard('10-hearts') },
+      ],
+      winnerSeat: null,
+      points: 24,
+    },
+  };
+  const partnerWinPre = detectBanterCandidate(
+    preRevealBase,
+    {
+      ...preRevealBase,
+      phase: 'trick-over',
+      currentTrick: { ...preRevealBase.currentTrick, winnerSeat: 2, points: 24 },
+    },
+    { type: 'play-card', seat: 1, cardId: '7-hearts' },
+  );
+  assert.equal(partnerWinPre?.event, 'winTrick');
+  assert.equal(partnerWinPre?.context.speakerRole, 'neutral');
+  for (let seed = 0; seed < 30; seed++) {
+    const line = getBotBanterLine(players[2], 'winTrick', seed, partnerWinPre?.context);
+    assert.ok(line);
+    assert.ok(
+      !/61|our side|\bours\b|our way|partner|defense|defensive|Picker/i.test(line),
+      `Pre-reveal partner winTrick leaked role: "${line}"`,
+    );
+  }
+
+  // 5P pre-reveal: unrevealed Defender (even crackedBySeat!) winning 15+ pt trick -> neutral
+  const crackerWinPre = detectBanterCandidate(
+    preRevealBase,
+    {
+      ...preRevealBase,
+      phase: 'trick-over',
+      currentTrick: { ...preRevealBase.currentTrick, winnerSeat: 3, points: 24 },
+    },
+    { type: 'play-card', seat: 1, cardId: '7-hearts' },
+  );
+  assert.equal(crackerWinPre?.event, 'winTrick');
+  assert.equal(crackerWinPre?.context.speakerRole, 'neutral');
+  for (let seed = 0; seed < 30; seed++) {
+    const line = getBotBanterLine(players[3], 'winTrick', seed, crackerWinPre?.context);
+    assert.ok(line);
+    assert.ok(
+      !/defense|defensive|Picker|61|partner|our side/i.test(line),
+      `Pre-reveal defender/cracker winTrick leaked role: "${line}"`,
+    );
+  }
+
+  // 5P pre-reveal: secret Partner schmearing 10 onto Picker's Q♣ -> null
+  const secretPartnerSchmearBefore: GameState = {
+    ...preRevealBase,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 1, card: getCard('Q-clubs') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const noPartnerSchmear = detectBanterCandidate(
+    secretPartnerSchmearBefore,
+    {
+      ...secretPartnerSchmearBefore,
+      currentTrick: {
+        ...secretPartnerSchmearBefore.currentTrick,
+        plays: [
+          ...secretPartnerSchmearBefore.currentTrick.plays,
+          { seat: 2, card: getCard('10-hearts') },
+        ],
+        points: 13,
+      },
+    },
+    { type: 'play-card', seat: 2, cardId: '10-hearts' },
+  );
+  assert.equal(noPartnerSchmear, null);
+
+  // 5P pre-reveal: unrevealed Defender schmearing 10 onto Cracker's Q♣ -> null
+  const preRevealCrackerSchmearBefore: GameState = {
+    ...preRevealBase,
+    currentTrick: {
+      number: 1,
+      leadSeat: 3,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 3, card: getCard('Q-clubs') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const noCrackerSchmear = detectBanterCandidate(
+    preRevealCrackerSchmearBefore,
+    {
+      ...preRevealCrackerSchmearBefore,
+      currentTrick: {
+        ...preRevealCrackerSchmearBefore.currentTrick,
+        plays: [
+          ...preRevealCrackerSchmearBefore.currentTrick.plays,
+          { seat: 4, card: getCard('10-hearts') },
+        ],
+        points: 13,
+      },
+    },
+    { type: 'play-card', seat: 4, cardId: '10-hearts' },
+  );
+  assert.equal(noCrackerSchmear, null);
+
+  // 5P silent J♦ solo before reveal: Picker winning 15+ pt trick -> speakerRole: 'picker', no solo/J♦ leak
+  const silentSoloBefore: GameState = {
+    ...base,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' },
+    phase: 'playing',
+    pickerSeat: 1,
+    partnerSeat: null,
+    goingAlone: true,
+    partnerRevealed: false,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'hearts',
+      plays: [
+        { seat: 1, card: getCard('Q-clubs') },
+        { seat: 2, card: getCard('A-hearts') },
+        { seat: 3, card: getCard('10-hearts') },
+      ],
+      winnerSeat: null,
+      points: 24,
+    },
+  };
+  const soloPickerWin = detectBanterCandidate(
+    silentSoloBefore,
+    {
+      ...silentSoloBefore,
+      phase: 'trick-over',
+      currentTrick: { ...silentSoloBefore.currentTrick, winnerSeat: 1, points: 24 },
+    },
+    { type: 'play-card', seat: 4, cardId: '7-hearts' },
+  );
+  assert.equal(soloPickerWin?.event, 'winTrick');
+  assert.equal(soloPickerWin?.context.speakerRole, 'picker');
+  for (let seed = 0; seed < 30; seed++) {
+    const line = getBotBanterLine(players[1], 'winTrick', seed, soloPickerWin?.context);
+    assert.ok(line);
+    assert.ok(
+      !/our side|\bours\b|solo|alone|J♦|Jack/i.test(line),
+      `Silent J♦ solo picker winTrick leaked info: "${line}"`,
+    );
+  }
+
+  // 5P AFTER partnerRevealed: partner -> 'partner', defender -> 'defender', both confirmed-ally schmears fire
+  const revealedBase: GameState = {
+    ...preRevealBase,
+    partnerRevealed: true,
+  };
+  const partnerWinPost = detectBanterCandidate(
+    revealedBase,
+    {
+      ...revealedBase,
+      phase: 'trick-over',
+      currentTrick: { ...revealedBase.currentTrick, winnerSeat: 2, points: 24 },
+    },
+    { type: 'play-card', seat: 1, cardId: '7-hearts' },
+  );
+  assert.equal(partnerWinPost?.context.speakerRole, 'partner');
+
+  const defenderWinPost = detectBanterCandidate(
+    revealedBase,
+    {
+      ...revealedBase,
+      phase: 'trick-over',
+      currentTrick: { ...revealedBase.currentTrick, winnerSeat: 3, points: 24 },
+    },
+    { type: 'play-card', seat: 1, cardId: '7-hearts' },
+  );
+  assert.equal(defenderWinPost?.context.speakerRole, 'defender');
+
+  const revealedDefSchmearBefore: GameState = {
+    ...revealedBase,
+    currentTrick: {
+      number: 2,
+      leadSeat: 3,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 3, card: getCard('Q-clubs') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const defSchmearPost = detectBanterCandidate(
+    revealedDefSchmearBefore,
+    {
+      ...revealedDefSchmearBefore,
+      currentTrick: {
+        ...revealedDefSchmearBefore.currentTrick,
+        plays: [
+          ...revealedDefSchmearBefore.currentTrick.plays,
+          { seat: 4, card: getCard('A-hearts') },
+        ],
+        points: 14,
+      },
+    },
+    { type: 'play-card', seat: 4, cardId: 'A-hearts' },
+  );
+  assert.equal(defSchmearPost?.event, 'schmear');
+  assert.equal(defSchmearPost?.context.schmearCardPoints, 11);
+
+  // 3P: defender winning emits 'defender' and defender-to-defender schmear fires
+  const base3p = startNewHand({
+    players: players.slice(0, 3),
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 },
+    dealerSeat: 2,
+    handNumber: 1,
+    scores: [0, 0, 0],
+  });
+  const state3p: GameState = {
+    ...base3p,
+    phase: 'playing',
+    pickerSeat: 0,
+    partnerSeat: null,
+    goingAlone: true,
+    partnerRevealed: true,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: 'trump',
+      plays: [{ seat: 1, card: getCard('Q-clubs') }],
+      winnerSeat: null,
+      points: 3,
+    },
+  };
+  const def3pSchmear = detectBanterCandidate(
+    state3p,
+    {
+      ...state3p,
+      currentTrick: {
+        ...state3p.currentTrick,
+        plays: [...state3p.currentTrick.plays, { seat: 2, card: getCard('10-hearts') }],
+        points: 13,
+      },
+    },
+    { type: 'play-card', seat: 2, cardId: '10-hearts' },
+  );
+  assert.equal(def3pSchmear?.event, 'schmear');
+  const def3pWin = detectBanterCandidate(
+    state3p,
+    {
+      ...state3p,
+      phase: 'trick-over',
+      currentTrick: { ...state3p.currentTrick, winnerSeat: 1, points: 18 },
+    },
+    { type: 'play-card', seat: 2, cardId: '7-hearts' },
+  );
+  assert.equal(def3pWin?.event, 'winTrick');
+  assert.equal(def3pWin?.context.speakerRole, 'defender');
 });
