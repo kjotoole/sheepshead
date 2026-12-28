@@ -22,7 +22,7 @@ import {
   isBossTrump,
   makePersonality,
 } from './ai';
-import { compareCardsInTrick, getLegalPlays, getTrickWinningPlay } from './rules';
+import { compareCardsInTrick, comparePlayAgainstBest, getLegalPlays, getTrickWinningPlay } from './rules';
 import { getSuspicionBeforePlay } from './suspicion';
 import { pluralize } from './grammar';
 import {
@@ -152,7 +152,7 @@ export function getEquivalentLegalPlays(
   const currentBest = isLeading ? null : getTrickWinningPlay(trick);
   const targetBeats =
     !isLeading && currentBest && leadSuit
-      ? compareCardsInTrick(targetCard, currentBest.card, leadSuit) > 0
+      ? comparePlayAgainstBest(targetCard, currentBest, leadSuit) > 0
       : false;
 
   const rankOrder = (c: Card) => (c.isTrump ? c.trumpOrder : c.failOrder);
@@ -175,7 +175,7 @@ export function getEquivalentLegalPlays(
 
     const candidateBeats =
       !isLeading && currentBest && leadSuit
-        ? compareCardsInTrick(candidate, currentBest.card, leadSuit) > 0
+        ? comparePlayAgainstBest(candidate, currentBest, leadSuit) > 0
         : false;
 
     if (!isLeading && currentBest && leadSuit && candidateBeats !== targetBeats) {
@@ -440,16 +440,31 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     const card = getCard(recommendedId);
 
     if (legal.length === 1) {
+      const isForcedUnder =
+        state.calledCard?.isUnknown &&
+        !state.calledSuitLed &&
+        state.pickerSeat === seat &&
+        card.id === state.calledCard.underCardId;
+      const isForcedCalledCard =
+        state.calledCard && card.id === state.calledCard.cardId;
+      const isLeadOfCard = state.currentTrick.plays.length === 0;
+      const onCalledSuitLead =
+        !isLeadOfCard &&
+        state.calledCard &&
+        state.currentTrick.leadEffectiveSuit === state.calledCard.suit;
       return {
         headline: `Forced Play: ${formatCardShort(card)}`,
-        detail:
-          state.calledCard?.isUnknown &&
-          state.pickerSeat === seat &&
-          card.id === state.calledCard.underCardId
-            ? `You must play your Card Under (${formatCardShort(card)}) on the first lead of ${formatSuitWithSymbol(state.calledCard.suit)}—it goes under and cannot win the trick.`
-            : state.calledCard && card.id === state.calledCard.cardId
+        detail: isForcedUnder && state.calledCard
+          ? isLeadOfCard
+            ? `Your final card is your Card Under (${formatCardShort(card)})—leading it calls ${formatSuitWithSymbol(state.calledCard.suit)} and cannot win the trick.`
+            : onCalledSuitLead
+              ? `You must play your Card Under (${formatCardShort(card)}) on the first lead of ${formatSuitWithSymbol(state.calledCard.suit)}—it goes under and cannot win the trick.`
+              : `Your final card is your Card Under (${formatCardShort(card)})—it goes under and cannot win the trick.`
+          : isForcedCalledCard && state.calledCard
+            ? onCalledSuitLead
               ? `You must play the called ${state.calledCard.rank === '10' ? '10' : 'Ace'} on the first lead of its suit.`
-              : 'This is your only legal play under Sheepshead follow-suit rules.',
+              : 'This is your last remaining card in hand.'
+            : 'This is your only legal play under Sheepshead follow-suit rules.',
         recommendedAction: { type: 'play', cardId: recommendedId },
         highlightedCardIds: [recommendedId],
         confidence: 'strong',
@@ -473,7 +488,18 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           ? `In Leasters you need at least 1 trick with the fewest points—${formatCardShort(card)} keeps your point exposure minimal.`
           : `In Leasters, avoid taking points—${formatCardShort(card)} safely ducks or dumps points away from your total.`;
     } else if (trick.plays.length === 0) {
-      if (card.isTrump) {
+      const isLeadingUnderCard =
+        !state.goingAlone &&
+        !state.isLeaster &&
+        state.calledCard?.isUnknown === true &&
+        !state.calledSuitLed &&
+        seat === state.pickerSeat &&
+        card.id === state.calledCard.underCardId;
+      if (isLeadingUnderCard && state.calledCard) {
+        tacticTag = 'Flush Partner';
+        coachMood = 'encouraging';
+        detail = `Lead your Card Under (${formatCardShort(card)}) as ${formatSuitWithSymbol(state.calledCard.suit)} to draw out the called ${formatCardShort(state.calledCard.cardId)}—it goes under and cannot win the trick.`;
+      } else if (card.isTrump) {
         const isPickerOpeningLowTrump =
           state.completedTricks.length === 0 &&
           seat === state.pickerSeat &&
@@ -548,7 +574,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
     } else {
       const leadSuit = trick.leadEffectiveSuit!;
       const best = getTrickWinningPlay(trick)!;
-      const beatsCurrent = compareCardsInTrick(card, best.card, leadSuit) > 0;
+      const beatsCurrent = comparePlayAgainstBest(card, best, leadSuit) > 0;
       const isPickerSide =
         seat === state.pickerSeat || (!state.goingAlone && seat === state.partnerSeat);
       const suspicionBefore =
@@ -570,13 +596,14 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
         best.seat === state.pickerSeat ||
         (!state.goingAlone && state.partnerRevealed && best.seat === state.partnerSeat);
       const friendlyWinning =
+        !best.isCardUnder &&
         !isAmbiguousDefender &&
         ((isPickerSide && bestIsPickerSide) || (!isPickerSide && !bestIsPickerSide));
 
       const calledInfo = analyzeFirstCalledSuitTrick(state, seat);
       const calledShort = calledInfo ? formatCardShort(calledInfo.calledCardId) : '';
       const calledSuitLabel = calledInfo ? formatSuitWithSymbol(calledInfo.calledSuit) : '';
-      const canBeatAny = legal.some((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
+      const canBeatAny = legal.some((c) => comparePlayAgainstBest(c, best, leadSuit) > 0);
       const minLegalPoints = Math.min(...legal.map((c) => c.points));
       const hasLowerLegal = legal.some((c) => c.points < card.points);
       const forcedHighPointPlay = card.points >= 10 && minLegalPoints >= 10;
@@ -756,7 +783,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
           const hasStrictlyCheaperNonEquivWinner = legal.some(
             (c) =>
               !equivalentIdSet.has(c.id) &&
-              compareCardsInTrick(c, best.card, leadSuit) > 0 &&
+              comparePlayAgainstBest(c, best, leadSuit) > 0 &&
               compareCardsInTrick(card, c, leadSuit) > 0,
           );
           const winDescriptor =

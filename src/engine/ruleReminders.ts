@@ -466,12 +466,12 @@ export function getRuleReminderContent(
           {
             label: 'Card Under',
             text: pickerUnder
-              ? `Your reserved Card Under is ${pickerUnder}. You must hold it until the called suit is led.`
-              : `${formatSubjectVerb(pickerName, 'hold', 'holds')} 1 secret card face-down until the called suit is led.`,
+              ? `Your reserved Card Under is ${pickerUnder}. You may lead it as the called suit or hold it until that suit is led.`
+              : `${formatSubjectVerb(pickerName, 'hold', 'holds')} 1 secret card face-down. The Picker may lead it as the called suit or must play it when that suit is led.`,
           },
           {
             label: 'Cannot Win That Trick',
-            text: 'When the called suit is first led, the Picker plays the Card Under face-up—it goes "under" and loses the trick (even if trump), though its points still count.',
+            text: 'Whether led, played on the first lead of the called suit, or played on the final trick, the Card Under goes "under" and loses the trick (even if trump), though its points still count.',
           },
           {
             label: 'Partner Rule',

@@ -8,6 +8,13 @@ import {
   TRUMP_RANKING,
 } from '../cards';
 import {
+  chooseBury,
+  chooseCallOption,
+  choosePlayCard,
+  decideCrack,
+  decidePick,
+} from '../ai';
+import {
   advanceAfterTrick,
   analyzeBuryGoAloneWarning,
   analyzeHandForcedGoAlone,
@@ -18,6 +25,7 @@ import {
   applyPickDecision,
   applyPlayCard,
   compareCardsInTrick,
+  comparePlayAgainstBest,
   DEFAULT_HOUSE_RULES,
   getCallableOptions,
   getForcedSoloCallOption,
@@ -1468,4 +1476,343 @@ test('5P Jack of Diamonds allows Going It Alone even when Picker does not hold J
   state = applyCallDecision(state, 0, aloneOpt!);
   assert.equal(state.goingAlone, true);
   assert.equal(state.partnerSeat, null);
+});
+
+test('comparePlayAgainstBest treats Card Under as always losing and beaten by any non-under card', () => {
+  const queenClubs = getCard('Q-clubs');
+  const sevenHearts = getCard('7-hearts');
+  const tenDiamonds = getCard('10-diamonds');
+
+  // Card Under challenger never beats even a low fail card
+  assert.ok(
+    comparePlayAgainstBest(
+      queenClubs,
+      { seat: 1, card: sevenHearts },
+      'hearts',
+      true,
+    ) < 0,
+  );
+  // Any non-Card-Under card beats a leading Card Under (even 7♥ over Q♣/10♦)
+  assert.ok(
+    comparePlayAgainstBest(
+      sevenHearts,
+      { seat: 0, card: tenDiamonds, isCardUnder: true },
+      'clubs',
+      false,
+    ) > 0,
+  );
+  assert.ok(
+    comparePlayAgainstBest(
+      sevenHearts,
+      { seat: 0, card: queenClubs, isCardUnder: true },
+      'clubs',
+      false,
+    ) > 0,
+  );
+  // Normal cards still compare using standard trick rules
+  assert.ok(
+    comparePlayAgainstBest(
+      queenClubs,
+      { seat: 1, card: tenDiamonds },
+      'clubs',
+      false,
+    ) > 0,
+  );
+});
+
+test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 1 sets lead suit to called suit and cannot win', () => {
+  const players = makePlayers(5);
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'A-spades'], // seat 0 (Picker, void in clubs & hearts)
+    ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'], // seat 1 (Partner with A♣)
+    ['K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts', '7-hearts'], // seat 2
+    ['Q-hearts', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'], // seat 3
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '8-diamonds', '10-hearts', 'K-clubs'], // seat 4
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-clubs'];
+
+  // Part A: Leading 10♦ Card Under on Trick 1
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 4, // seat 0 leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-clubs']);
+  const callUnknownClubs = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs' && o.isUnknown,
+  );
+  assert.ok(callUnknownClubs && callUnknownClubs.type === 'call');
+  state = applyCallDecision(state, 0, {
+    ...callUnknownClubs,
+    underCardId: '10-diamonds',
+  });
+
+  // Picker IS allowed to lead their Card Under on Trick 1
+  assert.ok(getLegalPlays(state, 0).some((c) => c.id === '10-diamonds'));
+  state = applyPlayCard(state, 0, '10-diamonds');
+  assert.equal(state.currentTrick.leadEffectiveSuit, 'clubs');
+  assert.equal(state.currentTrick.plays[0].isCardUnder, true);
+  assert.ok(state.actionLog.some((e) => e.text.includes('Card Under (10♦) as ♣ Clubs')));
+
+  // Partner (seat 1) MUST play called A♣!
+  assert.deepEqual(
+    getLegalPlays(state, 1).map((c) => c.id),
+    ['A-clubs'],
+  );
+  state = applyPlayCard(state, 1, 'A-clubs');
+  assert.equal(state.partnerRevealed, true);
+  state = applyPlayCard(state, 2, 'K-spades');
+  state = applyPlayCard(state, 3, '9-hearts');
+  state = applyPlayCard(state, 4, 'K-clubs');
+  // A♣ wins Trick 1 even though Picker led 10♦ (trump) as Card Under
+  assert.equal(state.currentTrick.winnerSeat, 1);
+  state = advanceAfterTrick(state);
+  assert.equal(state.calledSuitLed, true);
+
+  // Part B: Exact screenshot regression — Picker leads trump Card Under 10♦ on Trick 6 with A♣ still unplayed
+  let t6State = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        [getCard('10-diamonds')], // seat 0 (Picker)
+        [getCard('A-clubs')], // seat 1 (Partner)
+        [getCard('K-spades')], // seat 2
+        [getCard('10-hearts')], // seat 3
+        [getCard('10-spades')], // seat 4
+      ],
+      blind: [getCard('7-diamonds'), getCard('10-clubs')],
+    },
+  });
+  t6State = {
+    ...t6State,
+    phase: 'playing',
+    turnSeat: 0,
+    pickerSeat: 0,
+    partnerSeat: 1,
+    partnerRevealed: false,
+    goingAlone: false,
+    buried: [getCard('7-diamonds'), getCard('10-clubs')],
+    calledCard: {
+      suit: 'clubs',
+      rank: 'A',
+      cardId: 'A-clubs',
+      isUnknown: true,
+      underCardId: '10-diamonds',
+    },
+    calledPartnerCardId: 'A-clubs',
+    calledSuitLed: false,
+    currentTrick: {
+      number: 6,
+      leadSeat: 0,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  t6State = applyPlayCard(t6State, 0, '10-diamonds');
+  assert.equal(t6State.currentTrick.leadEffectiveSuit, 'clubs');
+  assert.equal(t6State.currentTrick.plays[0].isCardUnder, true);
+  t6State = applyPlayCard(t6State, 1, 'A-clubs');
+  t6State = applyPlayCard(t6State, 2, 'K-spades');
+  t6State = applyPlayCard(t6State, 3, '10-hearts');
+  t6State = applyPlayCard(t6State, 4, '10-spades');
+  assert.equal(t6State.currentTrick.winnerSeat, 1, 'Partner A♣ must beat leading 10♦ Card Under on Trick 6');
+
+  // Part C: Following a non-called suit on Trick 6 with a trump Card Under (9♦) cannot trump/win
+  let followT6: typeof t6State = {
+    ...t6State,
+    phase: 'playing',
+    hands: [
+      [getCard('9-diamonds')], // seat 0 (Picker)
+      [getCard('A-clubs')], // seat 1 (Partner)
+      [getCard('K-spades')], // seat 2 (leads spades)
+      [getCard('10-hearts')], // seat 3
+      [getCard('10-spades')], // seat 4
+    ],
+    partnerRevealed: false,
+    calledCard: {
+      suit: 'clubs' as const,
+      rank: 'A' as const,
+      cardId: 'A-clubs' as const,
+      isUnknown: true,
+      underCardId: '9-diamonds' as const,
+    },
+    turnSeat: 2,
+    currentTrick: {
+      number: 6,
+      leadSeat: 2,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  followT6 = applyPlayCard(followT6, 2, 'K-spades');
+  followT6 = applyPlayCard(followT6, 3, '10-hearts');
+  followT6 = applyPlayCard(followT6, 4, '10-spades');
+  followT6 = applyPlayCard(followT6, 0, '9-diamonds');
+  assert.equal(followT6.currentTrick.plays[3].isCardUnder, true);
+  followT6 = applyPlayCard(followT6, 1, 'A-clubs');
+  assert.equal(followT6.currentTrick.winnerSeat, 4, '10♠ must beat off-suit 9♦ Card Under on Trick 6');
+});
+
+test('Multi-mode invariant fuzzer verifies Called Ace, Unknown, Call-10, J♦, 3P, Cracking, Leasters, and Doublers', () => {
+  const configs: { name: string; rules: HouseRules; hands: number }[] = [
+    { name: '5P-CalledAce', rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: false, allowCallTen: true, allowCracking: true }, hands: 500 },
+    { name: '5P-Unknown', rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCallTen: true, allowCracking: true }, hands: 500 },
+    { name: '5P-JD', rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: true }, hands: 500 },
+    { name: '5P-Doublers', rules: { ...DEFAULT_HOUSE_RULES, allPassRule: 'doublers', allowUnknown: true, allowCracking: true }, hands: 500 },
+    { name: '3P', rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: true }, hands: 500 },
+  ];
+
+  for (const cfg of configs) {
+    const players = makePlayers(cfg.rules.playerCount);
+    for (let seed = 1; seed <= cfg.hands; seed++) {
+      const rng = createSeededRng(seed * 7919 + cfg.name.length * 131);
+      let state = startNewHand({
+        players,
+        rules: cfg.rules,
+        dealerSeat: seed % cfg.rules.playerCount,
+        rng,
+      });
+
+      while (state.phase !== 'hand-over') {
+        if (state.phase === 'picking') {
+          const s = state.turnSeat;
+          state = applyPickDecision(state, s, decidePick(state, s, players[s].personality, rng));
+        } else if (state.phase === 'burying') {
+          const s = state.turnSeat;
+          state = applyBury(state, s, chooseBury(state, s, players[s].personality, rng));
+        } else if (state.phase === 'calling') {
+          const s = state.turnSeat;
+          state = applyCallDecision(state, s, chooseCallOption(state, s, players[s].personality));
+        } else if (state.phase === 'cracking') {
+          const s = state.turnSeat;
+          state = applyCrackDecision(state, s, decideCrack(state, s, players[s].personality));
+        } else if (state.phase === 'playing') {
+          const s = state.turnSeat;
+          const handBefore = state.hands[s];
+          const trickBefore = state.currentTrick;
+          const called = !state.goingAlone && !state.isLeaster ? state.calledCard : null;
+
+          // Verify getIllegalPlayReasons is exact complement of getLegalPlays
+          const legal = getLegalPlays(state, s);
+          const legalSet = new Set(legal.map((c) => c.id));
+          const reasons = getIllegalPlayReasons(state, s);
+          for (const card of handBefore) {
+            if (legalSet.has(card.id)) {
+              assert.equal(reasons[card.id], undefined, `${cfg.name} seed ${seed}: legal ${card.id} has illegal reason`);
+            } else {
+              assert.ok(reasons[card.id], `${cfg.name} seed ${seed}: illegal ${card.id} missing reason`);
+            }
+          }
+
+          if (called && !state.calledSuitLed) {
+            if (!called.isUnknown && s === state.pickerSeat) {
+              assert.ok(
+                handBefore.some((c) => c.effectiveSuit === called.suit),
+                `${cfg.name} seed ${seed}: picker missing hold card for ${called.suit}`,
+              );
+            }
+            if (called.isUnknown && s === state.pickerSeat) {
+              assert.ok(
+                handBefore.some((c) => c.id === called.underCardId),
+                `${cfg.name} seed ${seed}: picker missing Card Under ${called.underCardId}`,
+              );
+            }
+            if (s === state.partnerSeat && trickBefore.number < 6) {
+              assert.ok(
+                handBefore.some((c) => c.id === called.cardId),
+                `${cfg.name} seed ${seed}: partner lost called card ${called.cardId} early`,
+              );
+            }
+          }
+
+          const cardId = choosePlayCard(state, s, players[s].personality, rng);
+          const card = handBefore.find((c) => c.id === cardId)!;
+
+          // Partner must play called card on first lead of called suit
+          if (
+            called &&
+            !state.calledSuitLed &&
+            s === state.partnerSeat &&
+            trickBefore.plays.length > 0 &&
+            trickBefore.leadEffectiveSuit === called.suit
+          ) {
+            assert.equal(cardId, called.cardId, `${cfg.name} seed ${seed}: partner did not play ${called.cardId}`);
+          }
+
+          // Standard Picker leading Trick 6 with !calledSuitLed must lead called suit
+          if (
+            called &&
+            !called.isUnknown &&
+            !state.calledSuitLed &&
+            trickBefore.number === 6 &&
+            trickBefore.plays.length === 0 &&
+            s === state.pickerSeat
+          ) {
+            assert.equal(card.effectiveSuit, called.suit, `${cfg.name} seed ${seed}: picker T6 lead mismatch`);
+          }
+
+          const next = applyPlayCard(state, s, cardId);
+          const playedEntry = next.currentTrick.plays[next.currentTrick.plays.length - 1];
+
+          if (
+            called &&
+            called.isUnknown &&
+            !state.calledSuitLed &&
+            s === state.pickerSeat &&
+            cardId === called.underCardId
+          ) {
+            assert.equal(playedEntry.isCardUnder, true, `${cfg.name} seed ${seed}: Card Under missing flag`);
+            if (trickBefore.plays.length === 0) {
+              assert.equal(
+                next.currentTrick.leadEffectiveSuit,
+                called.suit,
+                `${cfg.name} seed ${seed}: leading Card Under must set leadEffectiveSuit to ${called.suit}`,
+              );
+            }
+          }
+
+          if (next.phase === 'trick-over' && called && called.isUnknown && !state.calledSuitLed) {
+            const underPlay = next.currentTrick.plays.find(
+              (p) => p.seat === state.pickerSeat && p.card.id === called.underCardId,
+            );
+            if (underPlay) {
+              assert.notEqual(
+                next.currentTrick.winnerSeat,
+                state.pickerSeat,
+                `${cfg.name} seed ${seed}: Card Under must never win the trick`,
+              );
+            }
+          }
+
+          state = next;
+        } else if (state.phase === 'trick-over') {
+          state = advanceAfterTrick(state);
+        }
+      }
+
+      const res = state.lastHandResult!;
+      if (!res.isDoublerRedeal) {
+        assert.equal(
+          res.seatDeltas.reduce((a, b) => a + b, 0),
+          0,
+          `${cfg.name} seed ${seed}: non-zero-sum deltas`,
+        );
+        const totalPts = res.isLeaster
+          ? res.leasterSeatPoints.reduce((a, b) => a + b, 0)
+          : res.pickerPoints + res.defenderPoints;
+        assert.equal(totalPts, 120, `${cfg.name} seed ${seed}: total points != 120`);
+      }
+    }
+  }
 });

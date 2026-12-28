@@ -15,7 +15,7 @@ import {
 } from '../ai';
 import { getStrategicAdvice } from '../advisor';
 import { createSeededRng, getCard } from '../cards';
-import { evaluateHumanDecision } from '../coachReview';
+import { buildTrickReviewSnapshot, evaluateHumanDecision } from '../coachReview';
 import {
   advanceAfterTrick,
   applyBury,
@@ -1256,4 +1256,59 @@ test('Played-card awareness: boss 10, void-aware Ace lead, isBossTrump with hand
   assert.equal(riskyRev?.classification, 'mistake');
   assert.ok(riskyRev?.coachComment.includes('Danny'), riskyRev?.coachComment);
   assert.ok(riskyRev?.coachComment.includes('void in ♣ Clubs'), riskyRev?.coachComment);
+});
+
+test('AI does not lead a trump Card Under as a normal Trick-1 low-trump lead, and Coach Review marks Card Under accurately', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', '7-diamonds'], // seat 0 (Picker, void in clubs & hearts)
+    ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'], // seat 1 (Partner)
+    ['A-spades', 'K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts'],
+    ['Q-hearts', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'],
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '8-diamonds', '10-hearts', 'K-clubs'],
+  ];
+  const blind: CardId[] = ['7-hearts', '10-clubs'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 4, // seat 0 leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-hearts', '10-clubs']);
+  const callUnknownClubs = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs' && o.isUnknown,
+  );
+  assert.ok(callUnknownClubs && callUnknownClubs.type === 'call');
+  state = applyCallDecision(state, 0, {
+    ...callUnknownClubs,
+    underCardId: '7-diamonds', // lowest trump!
+  });
+
+  // On Trick 1, AI Picker with Q♣/Q♠/J♣/A♦/10♦ + 7♦(Card Under) must NOT confuse 7♦ with a low-trump invite lead
+  const led = choosePlayCard(state, 0, players[0].personality, () => 0.5);
+  assert.notEqual(led, '7-diamonds', 'AI must not lead Card Under 7♦ as a Trick-1 low-trump lead');
+
+  // If the human Picker leads Card Under 7♦, snapshot marks isCardUnder=true and not wasWinningBeforePlayer
+  let underLeadState = applyPlayCard(state, 0, '7-diamonds');
+  const partnerAdvice = getStrategicAdvice(underLeadState, 1);
+  assert.ok(partnerAdvice && partnerAdvice.recommendedAction?.type === 'play');
+  assert.equal(partnerAdvice.recommendedAction.cardId, 'A-clubs');
+  assert.ok(partnerAdvice.detail.includes('first lead of its suit'), partnerAdvice.detail);
+
+  underLeadState = applyPlayCard(underLeadState, 1, 'A-clubs');
+  underLeadState = applyPlayCard(underLeadState, 2, 'A-spades');
+  underLeadState = applyPlayCard(underLeadState, 3, '9-hearts');
+  underLeadState = applyPlayCard(underLeadState, 4, 'K-clubs');
+  underLeadState = advanceAfterTrick(underLeadState);
+
+  const snapshot = buildTrickReviewSnapshot(underLeadState, 1, null, 1);
+  assert.ok(snapshot);
+  assert.equal(snapshot.plays[0].isCardUnder, true);
+  assert.equal(snapshot.plays[0].wasWinningBeforePlayer, false);
+  assert.equal(snapshot.winnerSeat, 1);
 });

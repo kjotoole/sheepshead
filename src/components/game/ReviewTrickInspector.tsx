@@ -334,8 +334,19 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                   ) : null}
                 </View>
 
-                <Text style={styles.orderTag}>
-                  {play.orderIndex === 0 ? 'LEAD' : `#${play.orderIndex + 1}`}
+                <Text
+                  style={[
+                    styles.orderTag,
+                    play.isCardUnder && { color: THEME.goldLight },
+                  ]}
+                >
+                  {play.isCardUnder
+                    ? play.orderIndex === 0
+                      ? 'LEAD · UNDER'
+                      : 'UNDER'
+                    : play.orderIndex === 0
+                      ? 'LEAD'
+                      : `#${play.orderIndex + 1}`}
                 </Text>
 
                 <SvgCard
@@ -429,12 +440,13 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
               const prefix = p.orderIndex === 0 ? 'Lead' : `#${p.orderIndex + 1}`;
               const roleLabel = roleStr ? ` (${roleStr})` : '';
               const ptsStr = p.card.points > 0 ? `+${pluralize(p.card.points, 'pt')}` : '0 pts';
+              const underTag = p.isCardUnder ? ' [Card Under]' : '';
               const winTag = p.wasWinningBeforePlayer ? ' · Winning before you' : '';
 
               return (
                 <SuitText
                   key={`${p.seat}-${p.card.id}`}
-                  text={`${prefix} · ${p.playerName}${roleLabel} played ${formatCardShort(p.card)} (${ptsStr})${winTag}`}
+                  text={`${prefix} · ${p.playerName}${roleLabel} played ${formatCardShort(p.card)} (${ptsStr})${underTag}${winTag}`}
                   colorMode={colorMode}
                   style={[
                     styles.priorLine,

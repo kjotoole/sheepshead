@@ -6,7 +6,7 @@ import {
   possessiveName,
   subjectName,
 } from './grammar';
-import { compareCardsInTrick, getTrickWinningPlay } from './rules';
+import { comparePlayAgainstBest, getTrickWinningPlay } from './rules';
 import { Card, CardId, GameState, Trick } from './types';
 
 export type SuspicionLevel =
@@ -415,10 +415,11 @@ function evaluatePlayTell(ctx: PlayEvaluationContext): SuspicionTell | null {
         ...trick,
         plays: trick.plays.slice(0, playIndex),
       });
-  const pickerWinningBefore = winningBefore !== null && winningBefore.seat === pickerSeat;
+  const pickerWinningBefore =
+    winningBefore !== null && !winningBefore.isCardUnder && winningBefore.seat === pickerSeat;
   const beatsWinningBefore =
     winningBefore !== null && leadSuit !== null
-      ? compareCardsInTrick(card, winningBefore.card, leadSuit) > 0
+      ? comparePlayAgainstBest(card, winningBefore, leadSuit) > 0
       : false;
 
   // 1. Definite rule-based Defender clears in Called Ace mode
@@ -635,6 +636,7 @@ function evaluatePlayTell(ctx: PlayEvaluationContext): SuspicionTell | null {
   // 7. Feeding big points (≥10 pts) off-suit / trump-pointer onto a cleared/likely Defender
   if (
     winningBefore !== null &&
+    !winningBefore.isCardUnder &&
     !pickerWinningBefore &&
     !beatsWinningBefore &&
     card.points >= 10 &&
@@ -789,7 +791,7 @@ export function analyzeSuspicionThroughTrick(
         state.calledCard !== null &&
         !calledSuitLed &&
         i === 0 &&
-        play.card.effectiveSuit === state.calledCard.suit
+        trick.leadEffectiveSuit === state.calledCard.suit
       ) {
         calledSuitLed = true;
       }
@@ -889,7 +891,7 @@ export function getSuspicionBeforePlay(
         state.calledCard !== null &&
         !calledSuitLed &&
         i === 0 &&
-        play.card.effectiveSuit === state.calledCard.suit
+        trick.leadEffectiveSuit === state.calledCard.suit
       ) {
         calledSuitLed = true;
       }

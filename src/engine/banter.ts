@@ -1,7 +1,7 @@
 import { getCard } from './cards';
 import type { PlayerHandHighlight } from './playerMemory';
 import type { GameAction } from './protocol';
-import { compareCardsInTrick, getCallableOptions, getTrickWinningPlay } from './rules';
+import { comparePlayAgainstBest, getCallableOptions, getTrickWinningPlay } from './rules';
 import type { GameState, PartnerRule, PlayerCount } from './types';
 
 export type BotBanterEvent =
@@ -191,9 +191,13 @@ export function detectBanterCandidate(
       card.points >= 10
     ) {
       const priorBest = getTrickWinningPlay(before.currentTrick);
-      if (priorBest && isConfirmedAllyForSeat(before, action.seat, priorBest.seat)) {
+      if (
+        priorBest &&
+        !priorBest.isCardUnder &&
+        isConfirmedAllyForSeat(before, action.seat, priorBest.seat)
+      ) {
         const playedBeats =
-          compareCardsInTrick(card, priorBest.card, before.currentTrick.leadEffectiveSuit) > 0;
+          comparePlayAgainstBest(card, priorBest, before.currentTrick.leadEffectiveSuit) > 0;
         if (!playedBeats) {
           return {
             seat: action.seat,

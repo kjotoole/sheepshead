@@ -2,6 +2,7 @@ import { BOT_CATALOG, createPlayerFromBot } from './bots';
 import { formatCardShort, formatSuitWithSymbol, MASTER_DECK, TRUMP_CARDS_DESC } from './cards';
 import {
   compareCardsInTrick,
+  comparePlayAgainstBest,
   getCallableOptions,
   getLegalPlays,
   getTrickWinningPlay,
@@ -801,15 +802,16 @@ function buildPlayedTracker(state: GameState, viewerSeat: number): PlayedTracker
 
       if (pi === 0) {
         bestSoFar = play;
-        pickerWinningSoFar = play.seat === state.pickerSeat;
+        pickerWinningSoFar = !play.isCardUnder && play.seat === state.pickerSeat;
       } else if (
         !play.isCardUnder &&
         leadSuit &&
-        compareCardsInTrick(play.card, bestSoFar.card, leadSuit) > 0
+        comparePlayAgainstBest(play.card, bestSoFar, leadSuit) > 0
       ) {
         // Only infer Defender when overtaking a high Picker trump (Q/high J),
         // NOT when overtaking a low Picker trump lead (which invites the secret partner to step up!).
         if (
+          !bestSoFar.isCardUnder &&
           pickerWinningSoFar &&
           play.card.isTrump &&
           play.card.trumpOrder >= 7 &&
@@ -1251,6 +1253,20 @@ function assessAllyTrickSafetyWithTracker(
 
   const leadSuit = trick.leadEffectiveSuit!;
   const currentBest = getTrickWinningPlay(trick)!;
+  if (currentBest.isCardUnder) {
+    return {
+      safeWin: false,
+      canSchmearFail: false,
+      canSchmearDiamond: false,
+      blockReason: 'non-boss-fail',
+      threatsBehind,
+      pickerBehind,
+      soloPickerBehind,
+      anyThreatKnownVoid: false,
+      unseenInLeadSuit: 0,
+      suitPlayedEarlier: false,
+    };
+  }
   const viewerHand = state.hands[seat] ?? [];
 
   // On the first lead of the called suit, neither Picker nor Partner can trump behind a Defender.
@@ -1570,14 +1586,14 @@ export function choosePlayCard(
   );
 
   const winningCards = legal.filter(
-    (c) => compareCardsInTrick(c, currentBest.card, leadSuit) > 0,
+    (c) => comparePlayAgainstBest(c, currentBest, leadSuit) > 0,
   );
   const losingCards = legal.filter(
-    (c) => compareCardsInTrick(c, currentBest.card, leadSuit) <= 0,
+    (c) => comparePlayAgainstBest(c, currentBest, leadSuit) <= 0,
   );
 
   // Case A: Confirmed ally is currently winning the trick -> schmear or duck cheaply
-  if (relation === 'confirmed-ally') {
+  if (relation === 'confirmed-ally' && !currentBest.isCardUnder) {
     // MC-verified (+0.0004 EV/hand): on Trick 1 in 5P when Picker leads low trump unrevealed,
     // secret partner holding Q♣ or Q♠ steps up to protect the trick from threats behind.
     if (
@@ -1765,8 +1781,21 @@ function chooseLeadCard(
   isPickerSide: boolean,
   tracker: PlayedTracker,
 ): CardId {
-  const trumps = legal.filter((c) => c.isTrump).sort((a, b) => b.trumpOrder - a.trumpOrder);
-  const fails = legal.filter((c) => !c.isTrump);
+  const underCard =
+    seat === state.pickerSeat &&
+    !state.goingAlone &&
+    !state.isLeaster &&
+    state.calledCard?.isUnknown &&
+    !state.calledSuitLed &&
+    state.calledCard.underCardId
+      ? legal.find((c) => c.id === state.calledCard!.underCardId) ?? null
+      : null;
+  const normalLegal =
+    underCard && legal.length > 1
+      ? legal.filter((c) => c.id !== underCard.id)
+      : legal;
+  const trumps = normalLegal.filter((c) => c.isTrump).sort((a, b) => b.trumpOrder - a.trumpOrder);
+  const fails = normalLegal.filter((c) => !c.isTrump);
   const failAces = fails.filter((c) => c.rank === 'A');
 
   // 1. On Hard, if all opposing trumps are already out, cash unbeatable boss fail pointers immediately!
@@ -1869,6 +1898,7 @@ function chooseLeadCard(
 
     // Picker leading called suit to find Partner
     if (seat === state.pickerSeat && state.calledCard && !state.calledSuitLed) {
+      if (state.calledCard.isUnknown && underCard) return underCard.id;
       const holdCard = fails.find((c) => c.effectiveSuit === state.calledCard!.suit);
       if (holdCard) return holdCard.id;
     }
@@ -1897,7 +1927,7 @@ function chooseLeadCard(
       : trumps[trumps.length - 1].id;
   }
   const sortedFails = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
-  return (sortedFails[0] ?? legal[0]).id;
+  return (sortedFails[0] ?? normalLegal[0] ?? legal[0]).id;
 }
 
 function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardId {

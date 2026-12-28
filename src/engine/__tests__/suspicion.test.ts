@@ -790,3 +790,60 @@ test('Clears Defender who follows the called suit with a non-called card before 
   assert.ok(beforeMap[3].primaryTell?.shortLabel.includes('K♥'));
   assert.ok(beforeMap[3].primaryTell?.reason.includes('A♥'));
 });
+
+test('Leading a trump Card Under flips calledSuitLed using leadEffectiveSuit and never fires overtook-picker-trump', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Klara', 'Otto', 'Greta'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'A-spades'], // You (0, Picker)
+    ['K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts', '7-hearts'], // Danny (1, void clubs)
+    ['Q-hearts', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'], // Klara (2, void clubs, plays Q♥)
+    ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'], // Otto (3, Partner w/ A♣)
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '8-diamonds', '10-hearts', 'K-clubs'], // Greta (4)
+  ];
+  const blind: CardId[] = ['7-diamonds', '10-clubs'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 4, // seat 0 leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['7-diamonds', '10-clubs']);
+  const callUnknownClubs = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-clubs' && o.isUnknown,
+  );
+  assert.ok(callUnknownClubs && callUnknownClubs.type === 'call');
+  state = applyCallDecision(state, 0, {
+    ...callUnknownClubs,
+    underCardId: '10-diamonds',
+  });
+
+  // Picker leads 10♦ Card Under -> leadEffectiveSuit is 'clubs'!
+  state = applyPlayCard(state, 0, '10-diamonds');
+  state = applyPlayCard(state, 1, 'K-spades'); // Danny void in clubs
+  state = applyPlayCard(state, 2, 'Q-hearts'); // Klara trumps Q♥ over Card Under (must NOT fire overtook-picker-trump)
+  const beforeOtto = getSuspicionBeforePlay(state, 0);
+  assert.ok(beforeOtto);
+  assert.equal(beforeOtto[1].primaryTell?.kind, 'void-called-suit');
+  assert.notEqual(beforeOtto[2].primaryTell?.kind, 'overtook-picker-trump');
+  assert.equal(beforeOtto[2].primaryTell?.kind, 'void-called-suit');
+
+  state = applyPlayCard(state, 3, 'A-clubs');
+  state = applyPlayCard(state, 4, 'K-clubs');
+  state = advanceAfterTrick(state);
+  assert.equal(state.calledSuitLed, true);
+
+  const t1 = analyzeSuspicionThroughTrick(state, 1, 0)!;
+  assert.equal(
+    t1.currentTrickTells.some((t) => t.kind === 'overtook-picker-trump'),
+    false,
+  );
+  assert.equal(t1.afterBySeat[3].isRevealed, true);
+});

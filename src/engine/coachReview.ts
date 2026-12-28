@@ -23,6 +23,7 @@ import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
 import { GameAction } from './protocol';
 import {
   compareCardsInTrick,
+  comparePlayAgainstBest,
   getCallableOptions,
   getLegalPlays,
   getTrickWinningPlay,
@@ -609,6 +610,24 @@ function buildPlayComparisonComment(
       seat === stateBefore.pickerSeat ||
       (!stateBefore.goingAlone && seat === stateBefore.partnerSeat);
     const knowledge = getPlayedCardKnowledge(stateBefore, seat, 'hard');
+    const isLeadingUnderCard =
+      !stateBefore.goingAlone &&
+      !stateBefore.isLeaster &&
+      stateBefore.calledCard?.isUnknown === true &&
+      !stateBefore.calledSuitLed &&
+      seat === stateBefore.pickerSeat &&
+      stateBefore.calledCard.underCardId;
+    if (isLeadingUnderCard && stateBefore.calledCard) {
+      const underId = stateBefore.calledCard.underCardId;
+      const calledSuitLabel = getSuitLabel(stateBefore.calledCard.suit);
+      const calledShort = formatCardShort(stateBefore.calledCard.cardId);
+      if (playedCard.id === underId) {
+        return `${leadLabel}—leading your Card Under (${formatCardShort(playedCard)}) calls ${calledSuitLabel} to draw out ${calledShort}, though ${bestActionLabel} kept stronger control here.`;
+      }
+      if (recCard.id === underId) {
+        return `${leadLabel}—leading your Card Under (${formatCardShort(recCard)}) calls ${calledSuitLabel} to draw out ${calledShort} instead of leading ${formatCardShort(playedCard)}.`;
+      }
+    }
 
     if (recCard.isTrump && playedCard.isTrump) {
       if (knowledge.enemyTrumpsRemaining === 0) {
@@ -720,16 +739,17 @@ function buildPlayComparisonComment(
     `Seat ${currentBest.seat + 1}`,
   );
   const knowledge = getPlayedCardKnowledge(stateBefore, seat, 'hard');
-  const playedBeats = compareCardsInTrick(playedCard, currentBest.card, leadSuit) > 0;
-  const recBeats = compareCardsInTrick(recCard, currentBest.card, leadSuit) > 0;
+  const playedBeats = comparePlayAgainstBest(playedCard, currentBest, leadSuit) > 0;
+  const recBeats = comparePlayAgainstBest(recCard, currentBest, leadSuit) > 0;
   const isPickerSide =
     seat === stateBefore.pickerSeat ||
     (!stateBefore.goingAlone && seat === stateBefore.partnerSeat);
   const bestIsPickerSide =
-    currentBest.seat === stateBefore.pickerSeat ||
-    (!stateBefore.goingAlone &&
-      stateBefore.partnerRevealed &&
-      currentBest.seat === stateBefore.partnerSeat);
+    !currentBest.isCardUnder &&
+    (currentBest.seat === stateBefore.pickerSeat ||
+      (!stateBefore.goingAlone &&
+        stateBefore.partnerRevealed &&
+        currentBest.seat === stateBefore.partnerSeat));
   const suspicionBefore =
     !stateBefore.isLeaster &&
     !stateBefore.goingAlone &&
@@ -746,6 +766,7 @@ function buildPlayComparisonComment(
     currentBest.seat !== stateBefore.crackedBySeat &&
     !suspicionBefore?.[currentBest.seat]?.isCleared;
   const friendlyWinning =
+    !currentBest.isCardUnder &&
     !isAmbiguousDefender &&
     ((isPickerSide && bestIsPickerSide) || (!isPickerSide && !bestIsPickerSide));
 
@@ -929,9 +950,10 @@ function buildPlayContext(
     leadSeat: trick.leadSeat,
     leadEffectiveSuit: trick.leadEffectiveSuit,
     playsBefore,
-    winningPlayBefore: winningPlay
-      ? { seat: winningPlay.seat, cardId: winningPlay.card.id }
-      : null,
+    winningPlayBefore:
+      winningPlay && !winningPlay.isCardUnder
+        ? { seat: winningPlay.seat, cardId: winningPlay.card.id }
+        : null,
     trickPointsBefore: trick.points,
     handBeforeIds: (stateBefore.hands[seat] ?? []).map((c) => c.id),
     legalPlayIds: legal.map((c) => c.id),
@@ -1324,8 +1346,8 @@ export function evaluateHumanDecision(
     const currentBest = getTrickWinningPlay(trick)!;
     const knowledge = getPlayedCardKnowledge(stateBefore, seat, 'hard');
     const hand = stateBefore.hands[seat] ?? [];
-    const playedBeats = compareCardsInTrick(playedCard, currentBest.card, leadSuit) > 0;
-    const recBeats = compareCardsInTrick(recCard, currentBest.card, leadSuit) > 0;
+    const playedBeats = comparePlayAgainstBest(playedCard, currentBest, leadSuit) > 0;
+    const recBeats = comparePlayAgainstBest(recCard, currentBest, leadSuit) > 0;
 
     const isPickerSide =
       seat === stateBefore.pickerSeat ||
@@ -1340,11 +1362,13 @@ export function evaluateHumanDecision(
       currentBest.seat !== stateBefore.crackedBySeat &&
       !winnerSuspicion?.isCleared;
     const bestIsKnownPickerSide =
-      currentBest.seat === stateBefore.pickerSeat ||
-      (!stateBefore.goingAlone &&
-        (stateBefore.partnerRevealed || seat === stateBefore.partnerSeat) &&
-        currentBest.seat === stateBefore.partnerSeat);
+      !currentBest.isCardUnder &&
+      (currentBest.seat === stateBefore.pickerSeat ||
+        (!stateBefore.goingAlone &&
+          (stateBefore.partnerRevealed || seat === stateBefore.partnerSeat) &&
+          currentBest.seat === stateBefore.partnerSeat));
     const bestIsKnownDefender =
+      !currentBest.isCardUnder &&
       currentBest.seat !== stateBefore.pickerSeat &&
       (stateBefore.goingAlone ||
         stateBefore.partnerRevealed ||
@@ -1892,7 +1916,12 @@ export function evaluateHumanDecision(
     const isPickerSide =
       seat === stateBefore.pickerSeat ||
       (!stateBefore.goingAlone && seat === stateBefore.partnerSeat);
-    if (currentBest && !isPickerSide && currentBest.seat !== stateBefore.pickerSeat) {
+    if (
+      currentBest &&
+      !currentBest.isCardUnder &&
+      !isPickerSide &&
+      currentBest.seat !== stateBefore.pickerSeat
+    ) {
       const winnerSusp = suspicionBefore[currentBest.seat];
       if (
         winnerSusp &&
@@ -1981,6 +2010,7 @@ export interface TrickReviewPlayItem {
   seat: number;
   playerName: string;
   card: Card;
+  isCardUnder: boolean;
   timing: 'before' | 'player' | 'after' | 'all';
   wasWinningBeforePlayer: boolean;
   isFinalWinner: boolean;
@@ -2067,7 +2097,8 @@ export function buildTrickReviewSnapshot(
       ...trick,
       plays: trick.plays.slice(0, actorIdx),
     };
-    return getTrickWinningPlay(priorTrick)?.seat ?? null;
+    const priorWinning = getTrickWinningPlay(priorTrick);
+    return priorWinning && !priorWinning.isCardUnder ? priorWinning.seat : null;
   })();
 
   const trickPointsBefore = ctx
@@ -2120,6 +2151,7 @@ export function buildTrickReviewSnapshot(
       seat: play.seat,
       playerName,
       card: play.card,
+      isCardUnder: Boolean(play.isCardUnder),
       timing,
       wasWinningBeforePlayer:
         timing === 'before' &&

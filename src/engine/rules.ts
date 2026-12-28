@@ -88,6 +88,22 @@ export function compareCardsInTrick(
   return -1;
 }
 
+/**
+ * Compares a challenger card against the current best PlayedCard in a trick,
+ * honoring the Unknown / Card Under rule (a Card Under can never win a trick,
+ * and any non-Card-Under card beats a Card Under).
+ */
+export function comparePlayAgainstBest(
+  challenger: Card,
+  currentBest: PlayedCard,
+  leadEffectiveSuit: EffectiveSuit,
+  challengerIsCardUnder = false,
+): number {
+  if (challengerIsCardUnder) return -1;
+  if (currentBest.isCardUnder) return 1;
+  return compareCardsInTrick(challenger, currentBest.card, leadEffectiveSuit);
+}
+
 export function getTrickWinningPlay(trick: Trick): PlayedCard | null {
   if (trick.plays.length === 0) return null;
   const leadSuit = trick.leadEffectiveSuit ?? trick.plays[0].card.effectiveSuit;
@@ -845,7 +861,7 @@ export function applyCallDecision(
         ...state,
         goingAlone: partnerSeat < 0,
         partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
-        partnerRevealed: false,
+        partnerRevealed: partnerSeat < 0,
         calledCard: null,
         calledPartnerCardId: 'J-diamonds',
         actionLog: appendLog(
@@ -866,7 +882,7 @@ export function applyCallDecision(
         ...state,
         goingAlone: partnerSeat < 0,
         partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
-        partnerRevealed: false,
+        partnerRevealed: partnerSeat < 0,
         calledCard: null,
         calledPartnerCardId: 'J-hearts',
         actionLog: appendLog(
@@ -903,7 +919,7 @@ export function applyCallDecision(
       ...state,
       goingAlone: partnerSeat < 0,
       partnerSeat: partnerSeat >= 0 ? partnerSeat : null,
-      partnerRevealed: false,
+      partnerRevealed: partnerSeat < 0,
       calledCard,
       calledPartnerCardId: matched.cardId,
       actionLog: appendLog(
@@ -1152,14 +1168,17 @@ function evaluateLegalPlays(
           }
           return { legal: [underCard], reasons };
         }
-        // Any other lead (or leading) -> Picker cannot play Card Under while another legal card exists
-        const withoutUnder = candidates.filter((c) => c.id !== underCard.id);
-        if (withoutUnder.length > 0) {
-          if (collectReasons && candidates.some((c) => c.id === underCard.id)) {
-            reasons[underCard.id] =
-              `Reserved face-down as your Card Under for called ${calledShort}.`;
+        // When following a non-called suit -> Picker cannot play Card Under while another legal card exists.
+        // When leading -> Picker IS allowed to lead their Card Under as a lead of the called suit.
+        if (!isLeading) {
+          const withoutUnder = candidates.filter((c) => c.id !== underCard.id);
+          if (withoutUnder.length > 0) {
+            if (collectReasons && candidates.some((c) => c.id === underCard.id)) {
+              reasons[underCard.id] =
+                `Reserved face-down as your Card Under for called ${calledShort}.`;
+            }
+            candidates = withoutUnder;
           }
-          candidates = withoutUnder;
         }
       }
     } else {
@@ -1234,20 +1253,19 @@ export function applyPlayCard(
     i === seat ? h.filter((c) => c.id !== cardId) : h,
   );
   const isLead = state.currentTrick.plays.length === 0;
-  const leadEffectiveSuit = isLead
-    ? card.effectiveSuit
-    : state.currentTrick.leadEffectiveSuit;
-
   const isCardUnder = Boolean(
     !state.goingAlone &&
       !state.isLeaster &&
       state.calledCard?.isUnknown &&
       !state.calledSuitLed &&
       seat === state.pickerSeat &&
-      card.id === state.calledCard.underCardId &&
-      !isLead &&
-      leadEffectiveSuit === state.calledCard.suit,
+      card.id === state.calledCard.underCardId,
   );
+  const leadEffectiveSuit = isLead
+    ? isCardUnder && state.calledCard
+      ? state.calledCard.suit
+      : card.effectiveSuit
+    : state.currentTrick.leadEffectiveSuit;
 
   const updatedTrick: Trick = {
     ...state.currentTrick,
@@ -1262,6 +1280,17 @@ export function applyPlayCard(
   let partnerRevealed = state.partnerRevealed;
   const calledSuitLed = state.calledSuitLed;
   let log = state.actionLog;
+
+  if (isCardUnder && isLead && state.calledCard) {
+    log = appendLog(
+      log,
+      makeLog(
+        `${formatSubjectVerb(state.players[seat].name, 'lead', 'leads')} Card Under (${formatCardShort(card)}) as ${formatSuitWithSymbol(state.calledCard.suit)}.`,
+        seat,
+        'highlight',
+      ),
+    );
+  }
 
   if (
     !partnerRevealed &&
@@ -1345,7 +1374,9 @@ export function advanceAfterTrick(state: GameState): GameState {
     state.calledSuitLed ||
     (state.calledCard !== null &&
       (state.currentTrick.leadEffectiveSuit === state.calledCard.suit ||
-        state.currentTrick.plays.some((p) => p.card.id === state.calledCard!.cardId)));
+        state.currentTrick.plays.some(
+          (p) => p.card.id === state.calledCard!.cardId || p.isCardUnder,
+        )));
 
   if (completedTricks.length < totalTricks) {
     return {

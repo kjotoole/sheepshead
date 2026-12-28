@@ -1,4 +1,4 @@
-import { choosePlayCard, makePersonality } from './ai';
+import { choosePlayCard, chooseUnderCard, makePersonality } from './ai';
 import { createSeededRng, formatCardShort, MASTER_DECK } from './cards';
 import {
   advanceAfterTrick,
@@ -196,7 +196,7 @@ export function sampleDeterminizedHands(
   state: GameState,
   viewerSeat: number,
   rng: () => number,
-): { hands: Card[][]; buried: Card[]; partnerSeat: number | null } {
+): { hands: Card[][]; buried: Card[]; partnerSeat: number | null; underCardId?: CardId } {
   const count = state.rules.playerCount;
   const knownIds = new Set<CardId>();
   const viewerHand = state.hands[viewerSeat] ?? [];
@@ -417,7 +417,23 @@ export function sampleDeterminizedHands(
     }
   }
 
-  return { hands: bestHands, buried: bestBuried, partnerSeat };
+  let underCardId: CardId | undefined;
+  if (
+    state.calledCard?.isUnknown &&
+    !state.calledSuitLed &&
+    state.pickerSeat !== null &&
+    state.pickerSeat !== viewerSeat &&
+    bestHands[state.pickerSeat]?.length > 0
+  ) {
+    underCardId = chooseUnderCard(bestHands[state.pickerSeat]);
+  }
+
+  return {
+    hands: bestHands,
+    buried: bestBuried,
+    partnerSeat,
+    ...(underCardId ? { underCardId } : {}),
+  };
 }
 
 function rolloutFromSeat(
@@ -490,6 +506,9 @@ export function evaluatePlayWithMonteCarlo(
       hands: det.hands,
       buried: det.buried,
       partnerSeat: det.partnerSeat,
+      ...(det.underCardId && stateBefore.calledCard?.isUnknown
+        ? { calledCard: { ...stateBefore.calledCard, underCardId: det.underCardId } }
+        : {}),
     };
     const rPlayed = rolloutFromSeat(detState, seat, playedCardId, rng);
     const rBest = rolloutFromSeat(detState, seat, bestCardId, rng);
