@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createIsolatedPlaywrightEnv } from './playwright-env.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -201,6 +202,7 @@ async function main() {
     for (const mutant of MUTANTS) {
       const start = Date.now();
       const project = mutant.project || 'chromium';
+      const isolated = createIsolatedPlaywrightEnv({ prefix: `mutate-${mutant.id}` });
       const args = [
         PLAYWRIGHT_CLI,
         'test',
@@ -210,15 +212,21 @@ async function main() {
         '--retries=0',
         '--workers=2',
       ];
-      const run = await runCommand(process.execPath, args, {
-        capture: true,
-        timeoutMs: 90_000,
-        env: {
-          E2E_BASE_URL: BASE_URL,
-          E2E_MUTANT: mutant.id,
-          CI: '1',
-        },
-      });
+      let run;
+      try {
+        run = await runCommand(process.execPath, args, {
+          capture: true,
+          timeoutMs: 90_000,
+          env: {
+            ...isolated.runnerEnv,
+            E2E_BASE_URL: BASE_URL,
+            E2E_MUTANT: mutant.id,
+            CI: '1',
+          },
+        });
+      } finally {
+        await isolated.cleanup();
+      }
       const durationMs = Date.now() - start;
       const status = run.timedOut ? 'TIMEOUT' : run.code !== 0 ? 'KILLED' : 'SURVIVED';
       results.push({

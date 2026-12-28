@@ -77,7 +77,7 @@
     "perf:web": "node scripts/run-perf.mjs --suite=web",
     "perf:live": "node scripts/run-perf.mjs --suite=live",
     "test:perf": "node --test perf/__tests__/*.test.mjs",
-    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs",
+    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs scripts/__tests__/playwright-env.test.mjs",
     "test:wcag:unit": "node --test scripts/__tests__/wcag-lib.test.mjs",
     "test:wcag:tokens": "node scripts/validate-wcag-tokens.mjs",
     "test:wcag:web": "node scripts/run-wcag.mjs --web-only",

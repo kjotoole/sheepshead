@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createIsolatedPlaywrightEnv } from './playwright-env.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,12 +29,12 @@ async function waitForHealth(url, timeoutMs = 15_000) {
   return false;
 }
 
-function runPlaywright(baseURL) {
+function runPlaywright(baseURL, runnerEnv) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [PLAYWRIGHT_CLI, 'test', ...extraArgs], {
       cwd: ROOT_DIR,
       stdio: 'inherit',
-      env: { ...process.env, E2E_BASE_URL: baseURL },
+      env: { ...runnerEnv, E2E_BASE_URL: baseURL },
     });
     child.on('close', (code) => resolve(code ?? 1));
     child.on('error', () => resolve(1));
@@ -41,18 +42,27 @@ function runPlaywright(baseURL) {
 }
 
 async function main() {
+  const isolated = createIsolatedPlaywrightEnv({ prefix: 'e2e' });
+
   if (externalBaseURL) {
-    const code = await runPlaywright(externalBaseURL);
-    process.exit(code);
+    try {
+      const code = await runPlaywright(externalBaseURL, isolated.runnerEnv);
+      process.exitCode = code;
+    } finally {
+      await isolated.cleanup();
+    }
+    return;
   }
 
   const distIndex = path.join(ROOT_DIR, 'dist', 'index.html');
   if (!fs.existsSync(distIndex)) {
+    await isolated.cleanup();
     console.error(`[run-e2e] Missing ${distIndex}. Run "npm run build:web" first.`);
     process.exit(1);
   }
   const serverEngineEntry = path.join(ROOT_DIR, '.server-dist', 'engine', 'online.js');
   if (!fs.existsSync(serverEngineEntry)) {
+    await isolated.cleanup();
     console.error(`[run-e2e] Missing ${serverEngineEntry}. Run "npm run build:server" first.`);
     process.exit(1);
   }
@@ -78,11 +88,11 @@ async function main() {
 
   process.on('SIGINT', () => {
     stopServer();
-    process.exit(130);
+    void isolated.cleanup().finally(() => process.exit(130));
   });
   process.on('SIGTERM', () => {
     stopServer();
-    process.exit(143);
+    void isolated.cleanup().finally(() => process.exit(143));
   });
 
   try {
@@ -92,10 +102,11 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const code = await runPlaywright(localBaseURL);
+    const code = await runPlaywright(localBaseURL, isolated.runnerEnv);
     process.exitCode = code;
   } finally {
     stopServer();
+    await isolated.cleanup();
   }
 }
 

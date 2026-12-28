@@ -40,6 +40,7 @@ yarn-error.*
 .android-export-check/
 .auth-data/
 .stryker-tmp/
+.playwright-tmp/
 reports/
 playwright-report/
 test-results/
