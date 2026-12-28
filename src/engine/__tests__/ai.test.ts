@@ -1258,12 +1258,12 @@ test('Played-card awareness: boss 10, void-aware Ace lead, isBossTrump with hand
   assert.ok(riskyRev?.coachComment.includes('void in ♣ Clubs'), riskyRev?.coachComment);
 });
 
-test('AI does not lead a trump Card Under as a normal Trick-1 low-trump lead, and Coach Review marks Card Under accurately', () => {
+test('AI respects fail-only Card Under, prefers fewest-buried void suit, goes alone on 3Q+5T Unknown-only, and Coach Review marks Card Under accurately', () => {
   const players = createDefaultPlayers(5, 'hard');
   const hands: CardId[][] = [
-    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', '7-diamonds'], // seat 0 (Picker, void in clubs & hearts)
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'A-spades'], // seat 0 (Picker, void in clubs & hearts)
     ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'], // seat 1 (Partner)
-    ['A-spades', 'K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts'],
+    ['K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts', '7-diamonds'],
     ['Q-hearts', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'],
     ['Q-diamonds', 'J-hearts', 'J-diamonds', '8-diamonds', '10-hearts', 'K-clubs'],
   ];
@@ -1286,22 +1286,22 @@ test('AI does not lead a trump Card Under as a normal Trick-1 low-trump lead, an
   assert.ok(callUnknownClubs && callUnknownClubs.type === 'call');
   state = applyCallDecision(state, 0, {
     ...callUnknownClubs,
-    underCardId: '7-diamonds', // lowest trump!
+    underCardId: 'A-spades', // legal fail card!
   });
 
-  // On Trick 1, AI Picker with Q♣/Q♠/J♣/A♦/10♦ + 7♦(Card Under) must NOT confuse 7♦ with a low-trump invite lead
+  // On Trick 1, AI Picker with Q♣/Q♠/J♣/A♦/10♦ + A♠(Card Under) bleeds trump instead of leading Card Under
   const led = choosePlayCard(state, 0, players[0].personality, () => 0.5);
-  assert.notEqual(led, '7-diamonds', 'AI must not lead Card Under 7♦ as a Trick-1 low-trump lead');
+  assert.notEqual(led, 'A-spades', 'AI must not lead Card Under A♠ early on Trick 1');
 
-  // If the human Picker leads Card Under 7♦, snapshot marks isCardUnder=true and not wasWinningBeforePlayer
-  let underLeadState = applyPlayCard(state, 0, '7-diamonds');
+  // If the human Picker leads Card Under A♠, snapshot marks isCardUnder=true and not wasWinningBeforePlayer
+  let underLeadState = applyPlayCard(state, 0, 'A-spades');
   const partnerAdvice = getStrategicAdvice(underLeadState, 1);
   assert.ok(partnerAdvice && partnerAdvice.recommendedAction?.type === 'play');
   assert.equal(partnerAdvice.recommendedAction.cardId, 'A-clubs');
   assert.ok(partnerAdvice.detail.includes('first lead of its suit'), partnerAdvice.detail);
 
   underLeadState = applyPlayCard(underLeadState, 1, 'A-clubs');
-  underLeadState = applyPlayCard(underLeadState, 2, 'A-spades');
+  underLeadState = applyPlayCard(underLeadState, 2, 'K-spades');
   underLeadState = applyPlayCard(underLeadState, 3, '9-hearts');
   underLeadState = applyPlayCard(underLeadState, 4, 'K-clubs');
   underLeadState = advanceAfterTrick(underLeadState);
@@ -1311,4 +1311,50 @@ test('AI does not lead a trump Card Under as a normal Trick-1 low-trump lead, an
   assert.equal(snapshot.plays[0].isCardUnder, true);
   assert.equal(snapshot.plays[0].wasWinningBeforePlayer, false);
   assert.equal(snapshot.winnerSeat, 1);
+
+  // Void-suit choice: when clubs has 1 buried card (10♣) and hearts has 0 buried cards, Hard AI calls A♥ (Unknown)
+  const suitHands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'A-spades'],
+    ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'],
+    ['K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts', '7-hearts'],
+    ['Q-hearts', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'],
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '8-diamonds', '10-hearts', 'K-clubs'],
+  ];
+  const suitState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: suitHands.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', '10-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  const pickedSuit = applyBury(applyPickDecision(suitState, 0, true), 0, ['7-diamonds', '10-clubs']);
+  const suitCall = chooseCallOption(pickedSuit, 0, players[0].personality);
+  assert.equal(suitCall.type, 'call');
+  if (suitCall.type === 'call') {
+    assert.equal(suitCall.cardId, 'A-hearts', 'Bot must prefer void suit with fewer buried cards');
+    assert.equal(suitCall.isUnknown, true);
+    assert.equal(suitCall.underCardId, 'A-spades');
+  }
+
+  // Monte Carlo (15k hands, z=15.93): 3Q+5T with only Unknown options goes Alone on Medium/Hard
+  const q3t5Hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'A-diamonds', '10-diamonds', 'A-spades'],
+    ['A-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'],
+    ['K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts', '7-hearts'],
+    ['Q-diamonds', 'J-spades', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'],
+    ['J-clubs', 'J-hearts', 'J-diamonds', '8-diamonds', '10-hearts', 'K-clubs'],
+  ];
+  const q3t5State = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: q3t5Hands.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', '10-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  const pickedQ3T5 = applyBury(applyPickDecision(q3t5State, 0, true), 0, ['7-diamonds', '10-clubs']);
+  assert.equal(chooseCallOption(pickedQ3T5, 0, players[0].personality).type, 'alone');
 });

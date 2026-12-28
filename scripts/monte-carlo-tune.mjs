@@ -12,6 +12,7 @@ const {
   DEFAULT_HOUSE_RULES,
   getCallableOptions,
   getLegalPlays,
+  getLegalUnderCards,
   getTrickWinningPlay,
   startNewHand,
 } = require('../.test-dist/engine/rules.js');
@@ -34,7 +35,8 @@ const ARGS = new Set(process.argv.slice(2));
 const MODE_TABLES = ARGS.has('--tables');
 const MODE_AB = ARGS.has('--ab');
 const MODE_TOURNAMENT = ARGS.has('--tournament');
-const RUN_ALL = !MODE_TABLES && !MODE_AB && !MODE_TOURNAMENT;
+const MODE_CARD_UNDER = ARGS.has('--card-under');
+const RUN_ALL = !MODE_TABLES && !MODE_AB && !MODE_TOURNAMENT && !MODE_CARD_UNDER;
 
 function makeBotRoster(defs) {
   return defs.map((d, seat) => ({
@@ -722,6 +724,518 @@ function runEmpiricalTables(numHands = 30000) {
   console.log(JSON.stringify({ t5CalledAce: t5CA, t5JackDiamonds: t5JD, t3Player: t3P }, null, 2));
 }
 
+function runCardUnderSuite(targetHands = 5000) {
+  console.log(`\n=== Monte Carlo Card Under Strategy Study (target ${targetHands.toLocaleString()} trigger hands) ===\n`);
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 5,
+    partnerRule: 'called-ace',
+    allowCallTen: true,
+    allowUnknown: true,
+    allowCracking: false,
+  };
+  const players = makeBotRoster(
+    Array.from({ length: 5 }, (_, i) => ({
+      id: `cu-${i}`,
+      name: `P${i}`,
+      personality: makePersonality('balanced', 'hard'),
+    })),
+  );
+
+  // Collect exact post-bury Card Under states where Picker faces an Unknown call decision
+  const triggerStates = [];
+  let dealt = 0;
+  while (triggerStates.length < targetHands && dealt < 600000) {
+    dealt++;
+    const seed = 9000000 + dealt * 7919;
+    const rng = createSeededRng(seed);
+    let state = startNewHand({
+      players,
+      rules,
+      dealerSeat: dealt % 5,
+      handNumber: 1,
+      scores: [0, 0, 0, 0, 0],
+      doublerMultiplier: 1,
+      rng,
+    });
+    let guard = 0;
+    while (state.phase === 'picking' || state.phase === 'burying') {
+      guard++;
+      if (guard > 30) break;
+      const s = state.turnSeat;
+      const p = players[s].personality;
+      if (state.phase === 'picking') {
+        state = applyPickDecision(state, s, decidePick(state, s, p, rng));
+      } else {
+        state = applyBury(state, s, chooseBury(state, s, p, rng));
+      }
+    }
+    if (state.phase !== 'calling') continue;
+    const opts = getCallableOptions(state.hands[state.turnSeat], state.rules, state.buried);
+    const unknownOpts = opts.filter((o) => o.type === 'call' && o.isUnknown);
+    if (unknownOpts.length > 0) {
+      triggerStates.push({ state, seed, unknownOpts, pickerSeat: state.turnSeat });
+    }
+  }
+
+  console.log(
+    `Found ${triggerStates.length.toLocaleString()} Card Under trigger hands out of ${dealt.toLocaleString()} dealt (${((100 * triggerStates.length) / dealt).toFixed(2)}%).\n`,
+  );
+
+  function finishFromState(startState, seed, chooseCallFn, choosePlayFn) {
+    let state = startState;
+    const rng = createSeededRng(seed + 100003);
+    const pickerSeat = state.pickerSeat;
+    let guard = 0;
+    while (state.phase !== 'hand-over') {
+      guard++;
+      if (guard > 200) throw new Error('Infinite loop in Card Under MC');
+      if (state.phase === 'calling') {
+        const opt = chooseCallFn(state, pickerSeat, players[pickerSeat].personality);
+        state = applyCallDecision(state, pickerSeat, opt);
+      } else if (state.phase === 'cracking') {
+        const s = state.turnSeat;
+        state = applyCrackDecision(state, s, decideCrack(state, s, players[s].personality));
+      } else if (state.phase === 'playing') {
+        const s = state.turnSeat;
+        const cardId = choosePlayFn
+          ? choosePlayFn(state, s, players[s].personality, rng)
+          : choosePlayCard(state, s, players[s].personality, rng);
+        state = applyPlayCard(state, s, cardId);
+      } else if (state.phase === 'trick-over') {
+        state = advanceAfterTrick(state);
+      } else {
+        throw new Error(`Unexpected phase: ${state.phase}`);
+      }
+    }
+    return {
+      pickerWon: Boolean(state.lastHandResult?.pickerWon),
+      pickerDelta: state.lastHandResult?.seatDeltas[pickerSeat] ?? 0,
+    };
+  }
+
+  function summarizePaired(label, samples, fnA, fnB, playFnA = null, playFnB = null) {
+    let sumDiff = 0;
+    let sumDiffSq = 0;
+    let sumA = 0;
+    let sumB = 0;
+    let winsA = 0;
+    let winsB = 0;
+    for (const item of samples) {
+      const a = finishFromState(item.state, item.seed, fnA, playFnA);
+      const b = finishFromState(item.state, item.seed, fnB, playFnB);
+      const diff = b.pickerDelta - a.pickerDelta;
+      sumDiff += diff;
+      sumDiffSq += diff * diff;
+      sumA += a.pickerDelta;
+      sumB += b.pickerDelta;
+      if (a.pickerWon) winsA++;
+      if (b.pickerWon) winsB++;
+    }
+    const n = samples.length;
+    if (n === 0) {
+      console.log(`${label}: 0 samples`);
+      return;
+    }
+    const meanDiff = sumDiff / n;
+    const variance = Math.max(0, sumDiffSq / n - meanDiff * meanDiff);
+    const se = Math.sqrt(variance / n);
+    const z = se > 0 ? meanDiff / se : 0;
+    console.log(
+      `${label.padEnd(46)} | n=${String(n).padStart(5)} | A:${(sumA / n).toFixed(3)} (${((100 * winsA) / n).toFixed(1)}%) | B:${(sumB / n).toFixed(3)} (${((100 * winsB) / n).toFixed(1)}%) | Δ=${(meanDiff >= 0 ? '+' : '') + meanDiff.toFixed(4)} ± ${se.toFixed(4)} (z=${z.toFixed(2)})`,
+    );
+  }
+
+  // Helpers for under-card selection
+  const pickCheapest = (hand) => {
+    const fails = getLegalUnderCards(hand).toSorted(
+      (a, b) => a.points - b.points || a.failOrder - b.failOrder,
+    );
+    return fails[0].id;
+  };
+  const pickHighestPts = (hand) => {
+    const fails = getLegalUnderCards(hand).toSorted(
+      (a, b) => b.points - a.points || b.failOrder - a.failOrder,
+    );
+    return fails[0].id;
+  };
+  const pickCheapestVoidTie = (hand) => {
+    const fails = getLegalUnderCards(hand);
+    const counts = new Map();
+    for (const c of fails) counts.set(c.effectiveSuit, (counts.get(c.effectiveSuit) ?? 0) + 1);
+    const sorted = fails.toSorted((a, b) => {
+      if (a.points !== b.points) return a.points - b.points;
+      const ca = counts.get(a.effectiveSuit) ?? 9;
+      const cb = counts.get(b.effectiveSuit) ?? 9;
+      const va = ca === 1 ? 0 : 1;
+      const vb = cb === 1 ? 0 : 1;
+      if (va !== vb) return va - vb;
+      return a.failOrder - b.failOrder;
+    });
+    return sorted[0].id;
+  };
+  const pickVoidKingOverZero = (hand) => {
+    const fails = getLegalUnderCards(hand);
+    const counts = new Map();
+    for (const c of fails) counts.set(c.effectiveSuit, (counts.get(c.effectiveSuit) ?? 0) + 1);
+    // Prefer creating a void with a non-point or K (<= 4 pts) before non-void 0-pt card
+    const sorted = fails.toSorted((a, b) => {
+      const sa = a.points === 11 ? 100 : a.points === 10 ? 50 : ((counts.get(a.effectiveSuit) === 1 ? -5 : 0) + a.points);
+      const sb = b.points === 11 ? 100 : b.points === 10 ? 50 : ((counts.get(b.effectiveSuit) === 1 ? -5 : 0) + b.points);
+      return sa - sb || a.failOrder - b.failOrder;
+    });
+    return sorted[0].id;
+  };
+
+  const makeCallWithUnder = (underFn, suitFn = null) => (state, seat) => {
+    const opts = getCallableOptions(state.hands[seat], state.rules, state.buried).filter(
+      (o) => o.type === 'call' && o.isUnknown,
+    );
+    const chosen = suitFn ? suitFn(state, seat, opts) : opts[0];
+    return { ...chosen, underCardId: underFn(state.hands[seat]) };
+  };
+
+  // Helper: pick suit with fewest buried cards in that suit (most opponent cards -> safer Ace)
+  const pickSuitFewestBuried = (state, _seat, opts) => {
+    return opts.toSorted((a, b) => {
+      const ba = state.buried.filter((c) => c.effectiveSuit === a.suit).length;
+      const bb = state.buried.filter((c) => c.effectiveSuit === b.suit).length;
+      return ba - bb;
+    })[0];
+  };
+  const pickSuitMostBuried = (state, _seat, opts) => {
+    return opts.toSorted((a, b) => {
+      const ba = state.buried.filter((c) => c.effectiveSuit === a.suit).length;
+      const bb = state.buried.filter((c) => c.effectiveSuit === b.suit).length;
+      return bb - ba;
+    })[0];
+  };
+  // Helper: pick suit preferring the suit matching the under card's buried Ace (if any)? Or fewest high buried points
+  const pickSuitFewestBuriedPts = (state, _seat, opts) => {
+    return opts.toSorted((a, b) => {
+      const pa = state.buried.filter((c) => c.effectiveSuit === a.suit).reduce((s, c) => s + c.points, 0);
+      const pb = state.buried.filter((c) => c.effectiveSuit === b.suit).reduce((s, c) => s + c.points, 0);
+      return pa - pb;
+    })[0];
+  };
+
+  // 1. Under-card selection
+  const multiFail = triggerStates.filter(
+    (t) => getLegalUnderCards(t.state.hands[t.pickerSeat]).length >= 2,
+  );
+  const diffChoiceVoidTie = multiFail.filter((t) => {
+    const h = t.state.hands[t.pickerSeat];
+    return pickCheapest(h) !== pickCheapestVoidTie(h);
+  });
+  const diffChoiceVoidK = multiFail.filter((t) => {
+    const h = t.state.hands[t.pickerSeat];
+    return pickCheapest(h) !== pickVoidKingOverZero(h);
+  });
+  const diffPointsChoice = multiFail.filter((t) => {
+    const h = t.state.hands[t.pickerSeat];
+    return pickCheapest(h) !== pickHighestPts(h);
+  });
+
+  console.log('--- 1. Under-Card Selection (Picker EV in chips) ---');
+  summarizePaired(
+    'Highest pts vs Cheapest fail (sanity check)',
+    diffPointsChoice,
+    makeCallWithUnder(pickHighestPts),
+    makeCallWithUnder(pickCheapest),
+  );
+  summarizePaired(
+    'Cheapest vs Cheapest+VoidTie (diff only)',
+    diffChoiceVoidTie,
+    makeCallWithUnder(pickCheapest),
+    makeCallWithUnder(pickCheapestVoidTie),
+  );
+  summarizePaired(
+    'Cheapest vs VoidKing<=4 (diff only)',
+    diffChoiceVoidK,
+    makeCallWithUnder(pickCheapest),
+    makeCallWithUnder(pickVoidKingOverZero),
+  );
+  const pickAvoidAceVsCheapest = (hand) => {
+    const fails = getLegalUnderCards(hand);
+    const sorted = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+    return sorted[0].id;
+  };
+  const pickAceOverLow = (hand) => {
+    const fails = getLegalUnderCards(hand);
+    const ace = fails.find((c) => c.rank === 'A');
+    return ace ? ace.id : pickCheapest(hand);
+  };
+  const hasAceAndOther = multiFail.filter((t) => {
+    const fails = getLegalUnderCards(t.state.hands[t.pickerSeat]);
+    return fails.some((c) => c.rank === 'A') && fails.some((c) => c.rank !== 'A');
+  });
+  summarizePaired(
+    'Ace under vs Cheapest fail',
+    hasAceAndOther,
+    makeCallWithUnder(pickAceOverLow),
+    makeCallWithUnder(pickAvoidAceVsCheapest),
+  );
+
+  // Compare keeping an Ace vs putting a 10 under when holding ONLY Ace + 10
+  const onlyAceAndTen = multiFail.filter((t) => {
+    const fails = getLegalUnderCards(t.state.hands[t.pickerSeat]);
+    return fails.length === 2 && fails.some((c) => c.rank === 'A') && fails.some((c) => c.rank === '10');
+  });
+  if (onlyAceAndTen.length > 0) {
+    summarizePaired(
+      'Only A+10: A under vs 10 under',
+      onlyAceAndTen,
+      makeCallWithUnder(pickAceOverLow),
+      makeCallWithUnder(pickCheapest),
+    );
+  }
+
+  // Compare void-creation with King vs keeping King with another card (e.g. K vs 10)
+  const kingVsTen = multiFail.filter((t) => {
+    const fails = getLegalUnderCards(t.state.hands[t.pickerSeat]);
+    const hasK = fails.some((c) => c.rank === 'K');
+    const has10 = fails.some((c) => c.rank === '10');
+    const hasLow = fails.some((c) => c.points === 0);
+    return hasK && has10 && !hasLow;
+  });
+  if (kingVsTen.length > 0) {
+    summarizePaired(
+      'K+10 (no 0-pt): 10 under vs K under',
+      kingVsTen,
+      makeCallWithUnder(pickHighestPts),
+      makeCallWithUnder(pickCheapest),
+    );
+  }
+
+  // Compare putting 0-pt of non-ace suit (e.g. voiding) vs 0-pt of ace-held suit
+  const twoZeroDiffAce = multiFail.filter((t) => {
+    const h = t.state.hands[t.pickerSeat];
+    const fails = getLegalUnderCards(h);
+    const hasOtherZero = fails.filter((c) => c.points === 0);
+    if (hasOtherZero.length < 2) return false;
+    const suits = new Set(hasOtherZero.map((c) => c.effectiveSuit));
+    return suits.size >= 2;
+  });
+  if (twoZeroDiffAce.length > 0) {
+    const pickVoidingZero = (hand) => {
+      const fails = getLegalUnderCards(hand);
+      const counts = new Map();
+      for (const c of fails) counts.set(c.effectiveSuit, (counts.get(c.effectiveSuit) ?? 0) + 1);
+      return fails
+        .filter((c) => c.points === 0)
+        .toSorted((a, b) => (counts.get(a.effectiveSuit) ?? 9) - (counts.get(b.effectiveSuit) ?? 9))[0].id;
+    };
+    const pickNonVoidingZero = (hand) => {
+      const fails = getLegalUnderCards(hand);
+      const counts = new Map();
+      for (const c of fails) counts.set(c.effectiveSuit, (counts.get(c.effectiveSuit) ?? 0) + 1);
+      return fails
+        .filter((c) => c.points === 0)
+        .toSorted((a, b) => (counts.get(b.effectiveSuit) ?? 9) - (counts.get(a.effectiveSuit) ?? 9))[0].id;
+    };
+    const diffVoid0 = twoZeroDiffAce.filter((t) => {
+      const h = t.state.hands[t.pickerSeat];
+      return pickVoidingZero(h) !== pickNonVoidingZero(h);
+    });
+    summarizePaired(
+      '0-pt keep-suit vs 0-pt void-suit',
+      diffVoid0,
+      makeCallWithUnder(pickNonVoidingZero),
+      makeCallWithUnder(pickVoidingZero),
+    );
+  }
+
+  // 1b. Specific check: when holding 2+ fail cards in same suit (e.g. A+K or A+10), K/10 vs 0-pt in another suit?
+  // Wait - since Card Under is ONLY triggered when Picker holds NO callable Ace, every fail suit in Picker's hand
+  // has its Ace either in Picker's hand or in Picker's bury!
+  const aceInHandVsBuried = multiFail.filter((t) => {
+    const h = t.state.hands[t.pickerSeat];
+    const fails = getLegalUnderCards(h);
+    const hasAceHandSuit = (c) => h.some((x) => x.effectiveSuit === c.effectiveSuit && x.rank === 'A');
+    const zeros = fails.filter((c) => c.points === 0);
+    return zeros.some(hasAceHandSuit) && zeros.some((c) => !hasAceHandSuit(c));
+  });
+  if (aceInHandVsBuried.length > 0) {
+    const pick0AceBuried = (hand) =>
+      getLegalUnderCards(hand)
+        .filter((c) => c.points === 0)
+        .find((c) => !hand.some((x) => x.effectiveSuit === c.effectiveSuit && x.rank === 'A')).id;
+    const pick0AceInHand = (hand) =>
+      getLegalUnderCards(hand)
+        .filter((c) => c.points === 0)
+        .find((c) => hand.some((x) => x.effectiveSuit === c.effectiveSuit && x.rank === 'A')).id;
+    summarizePaired(
+      '0-pt (Ace in hand) vs 0-pt (Ace buried)',
+      aceInHandVsBuried,
+      makeCallWithUnder(pick0AceInHand),
+      makeCallWithUnder(pick0AceBuried),
+    );
+  }
+
+  // 2. Unknown Ace suit selection when void in >= 2 suits
+  const multiVoid = triggerStates.filter((t) => t.unknownOpts.length >= 2);
+  const diffBuriedCount = multiVoid.filter((t) => {
+    const a = pickSuitFewestBuried(t.state, t.pickerSeat, t.unknownOpts);
+    const b = pickSuitMostBuried(t.state, t.pickerSeat, t.unknownOpts);
+    return a.suit !== b.suit;
+  });
+  console.log('\n--- 2. Unknown Ace Suit Selection (when void in 2+ fail suits) ---');
+  summarizePaired(
+    'Most buried in suit vs Fewest buried in suit',
+    diffBuriedCount,
+    makeCallWithUnder(pickCheapest, pickSuitMostBuried),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+  );
+  summarizePaired(
+    'First void suit vs Fewest buried in suit',
+    diffBuriedCount,
+    makeCallWithUnder(pickCheapest),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+  );
+  summarizePaired(
+    'First void suit vs Fewest buried pts in suit',
+    multiVoid,
+    makeCallWithUnder(pickCheapest),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuriedPts),
+  );
+
+  // 3. Leading Card Under strategy
+  console.log('\n--- 3. Leading Card Under Strategy ---');
+  const leadDefault = (state, seat, personality, rng) =>
+    choosePlayCard(state, seat, personality, rng);
+  const leadUnderTrick1 = (state, seat, personality, rng) => {
+    if (
+      state.completedTricks.length === 0 &&
+      state.currentTrick.plays.length === 0 &&
+      seat === state.pickerSeat &&
+      state.calledCard?.isUnknown &&
+      !state.calledSuitLed &&
+      state.calledCard.underCardId
+    ) {
+      return state.calledCard.underCardId;
+    }
+    return choosePlayCard(state, seat, personality, rng);
+  };
+  const leadUnderWeakTrump = (state, seat, personality, rng) => {
+    if (
+      state.currentTrick.plays.length === 0 &&
+      seat === state.pickerSeat &&
+      state.calledCard?.isUnknown &&
+      !state.calledSuitLed &&
+      state.calledCard.underCardId
+    ) {
+      const trumps = state.hands[seat].filter((c) => c.isTrump);
+      if (trumps.length <= 3) {
+        return state.calledCard.underCardId;
+      }
+    }
+    return choosePlayCard(state, seat, personality, rng);
+  };
+  const leadUnderAnyLead = (state, seat, personality, rng) => {
+    if (
+      state.currentTrick.plays.length === 0 &&
+      seat === state.pickerSeat &&
+      state.calledCard?.isUnknown &&
+      !state.calledSuitLed &&
+      state.calledCard.underCardId
+    ) {
+      return state.calledCard.underCardId;
+    }
+    return choosePlayCard(state, seat, personality, rng);
+  };
+  const leadUnderNeverEarly = (state, seat, personality, rng) => {
+    // Only lead under card when no trumps/fail aces remain
+    if (
+      state.currentTrick.plays.length === 0 &&
+      seat === state.pickerSeat &&
+      state.calledCard?.isUnknown &&
+      !state.calledSuitLed &&
+      state.calledCard.underCardId
+    ) {
+      const legal = getLegalPlays(state, seat);
+      const others = legal.filter((c) => c.id !== state.calledCard.underCardId);
+      if (others.some((c) => c.isTrump)) {
+        const bestTrump = others.filter((c) => c.isTrump).toSorted((a, b) => b.trumpOrder - a.trumpOrder)[0];
+        return bestTrump.id;
+      }
+    }
+    return choosePlayCard(state, seat, personality, rng);
+  };
+
+  const pickerLeadsT1 = triggerStates.filter((t) => (t.state.dealerSeat + 1) % 5 === t.pickerSeat);
+  summarizePaired(
+    'Default lead vs Always lead Under on T1',
+    pickerLeadsT1,
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    leadDefault,
+    leadUnderTrick1,
+  );
+  summarizePaired(
+    'Default lead vs Always lead Under on any lead',
+    triggerStates,
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    leadDefault,
+    leadUnderAnyLead,
+  );
+  summarizePaired(
+    'Default lead vs Lead Under if <=3 trumps',
+    triggerStates,
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    leadDefault,
+    leadUnderWeakTrump,
+  );
+  summarizePaired(
+    'Default lead vs Hold Under while holding trump',
+    triggerStates,
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    leadDefault,
+    leadUnderNeverEarly,
+  );
+
+  // 4. Calling Unknown vs Going Alone by hand strength bucket
+  console.log('\n--- 4. Unknown Partner vs Go It Alone by Hand Strength ---');
+  const buckets = new Map();
+  for (const item of triggerStates) {
+    const h = item.state.hands[item.pickerSeat];
+    const m = evaluateHandStrength(h, 5);
+    const key = `${Math.min(3, m.queenCount)}Q_${Math.min(5, m.trumpCount)}T`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { n: 0, unkDelta: 0, unkWins: 0, aloneDelta: 0, aloneWins: 0 };
+      buckets.set(key, b);
+    }
+    const unkRes = finishFromState(
+      item.state,
+      item.seed,
+      makeCallWithUnder(pickCheapest, pickSuitFewestBuried),
+    );
+    const aloneRes = finishFromState(item.state, item.seed, () => ({
+      type: 'alone',
+      label: 'Go It Alone',
+      description: '',
+    }));
+    b.n++;
+    b.unkDelta += unkRes.pickerDelta;
+    if (unkRes.pickerWon) b.unkWins++;
+    b.aloneDelta += aloneRes.pickerDelta;
+    if (aloneRes.pickerWon) b.aloneWins++;
+  }
+  for (const [key, b] of Array.from(buckets.entries()).sort()) {
+    if (b.n < 20) continue;
+    const unkEV = b.unkDelta / b.n;
+    const aloneEV = b.aloneDelta / b.n;
+    const better = aloneEV > unkEV ? 'ALONE' : 'UNKNOWN';
+    console.log(
+      `${key.padEnd(8)} | n=${String(b.n).padStart(4)} | Unknown: ${unkEV.toFixed(2).padStart(5)} (${((100 * b.unkWins) / b.n).toFixed(1)}%) | Alone: ${aloneEV.toFixed(2).padStart(5)} (${((100 * b.aloneWins) / b.n).toFixed(1)}%) | Better: ${better}`,
+    );
+  }
+}
+
 if (MODE_AB || RUN_ALL) runABSuite();
 if (MODE_TOURNAMENT || RUN_ALL) runSevenBotTournament(35000);
 if (MODE_TABLES || RUN_ALL) runEmpiricalTables(25000);
+if (MODE_CARD_UNDER || RUN_ALL) runCardUnderSuite(5000);

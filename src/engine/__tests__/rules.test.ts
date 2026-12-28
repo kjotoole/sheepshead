@@ -24,6 +24,7 @@ import {
   applyCrackDecision,
   applyPickDecision,
   applyPlayCard,
+  chooseDefaultUnderCard,
   compareCardsInTrick,
   comparePlayAgainstBest,
   DEFAULT_HOUSE_RULES,
@@ -32,6 +33,7 @@ import {
   getIllegalPlayReason,
   getIllegalPlayReasons,
   getLegalPlays,
+  getLegalUnderCards,
   getTrickWinningPlay,
   scoreHand,
   startNewHand,
@@ -364,7 +366,7 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-fail-cards',
     remainingFailCount: 0,
     canAvoidGoAlone: true,
-    canUseUnknownRule: true,
+    canUseUnknownRule: false,
     canUseCallTenRule: false,
   });
 
@@ -398,7 +400,7 @@ test('analyzeBuryGoAloneWarning detects no-fail-cards and no-callable-partner bu
     reason: 'no-fail-cards',
     remainingFailCount: 0,
     canAvoidGoAlone: false,
-    canUseUnknownRule: true,
+    canUseUnknownRule: false,
     canUseCallTenRule: false,
   });
 
@@ -1098,7 +1100,33 @@ test('Call-10 only triggers when holding all 3 fail Aces, and Unknown / Card Und
   );
   assert.deepEqual(allAcesAndTens.map((o) => o.type), ['alone']);
 
-  // 3. Full Unknown / Card Under play test: picker puts Q♣ (highest trump!) under for A♥ (Unknown)
+  // All-trump 6-card hand has NO fail card to place under -> forced alone even when allowUnknown: true
+  const allTrumpRemain: CardId[] = [
+    'Q-clubs',
+    'Q-spades',
+    'J-clubs',
+    'J-spades',
+    'A-diamonds',
+    '7-diamonds',
+  ];
+  assert.deepEqual(
+    getCallableOptions(allTrumpRemain.map(getCard), {
+      ...DEFAULT_HOUSE_RULES,
+      allowCallTen: true,
+      allowUnknown: true,
+    }).map((o) => o.type),
+    ['alone'],
+  );
+  assert.deepEqual(getLegalUnderCards(allTrumpRemain.map(getCard)), []);
+  assert.equal(chooseDefaultUnderCard(allTrumpRemain.map(getCard)), null);
+
+  // chooseDefaultUnderCard picks cheapest fail card (points first, then fail rank: 7 < 8 < 9 < K < 10 < A)
+  const mixedUnderHand: CardId[] = ['Q-clubs', '7-diamonds', '10-spades', 'K-hearts', '8-clubs', '7-spades'];
+  assert.equal(chooseDefaultUnderCard(mixedUnderHand.map(getCard)), '7-spades');
+  const onlyHighFails: CardId[] = ['Q-clubs', '7-diamonds', 'A-spades', '10-spades'];
+  assert.equal(chooseDefaultUnderCard(onlyHighFails.map(getCard)), '10-spades');
+
+  // 3. Full Unknown / Card Under play test: picker puts A♠ (highest fail!) under for A♥ (Unknown)
   const players = makePlayers(5);
   const hands: CardId[][] = [
     ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', 'A-spades', 'K-spades'], // seat 0 (picker, void in hearts & clubs)
@@ -1136,33 +1164,41 @@ test('Call-10 only triggers when holding all 3 fail Aces, and Unknown / Card Und
     threw = true;
   }
   assert.equal(threw, true);
-  // Call A♥ (Unknown) placing Q♣ as the face-down Card Under!
+  // Placing a TRUMP card as Card Under is strictly rejected
+  let trumpUnderThrew = false;
+  try {
+    applyCallDecision(state, 0, { ...callUnknownHearts, underCardId: 'Q-clubs' });
+  } catch {
+    trumpUnderThrew = true;
+  }
+  assert.equal(trumpUnderThrew, true);
+  // Call A♥ (Unknown) placing K♠ (a legal fail card) as the face-down Card Under!
   state = applyCallDecision(state, 0, {
     ...callUnknownHearts,
-    underCardId: 'Q-clubs',
+    underCardId: 'K-spades',
   });
   assert.equal(state.calledCard?.isUnknown, true);
-  assert.equal(state.calledCard?.underCardId, 'Q-clubs');
+  assert.equal(state.calledCard?.underCardId, 'K-spades');
   assert.equal(state.partnerSeat, 1);
 
   // Trick 1: seat 2 leads 7♥ (the called suit). Seat 3 follows 8♥, seat 4 sloughs 10♣.
   state = applyPlayCard(state, 2, '7-hearts');
   state = applyPlayCard(state, 3, '8-hearts');
   state = applyPlayCard(state, 4, '10-clubs');
-  // Picker MUST play Q♣ (their Card Under), even though they hold A♠/K♠/other trumps!
+  // Picker MUST play K♠ (their Card Under), even though they hold A♠/trumps!
   const pickerLegal = getLegalPlays(state, 0).map((c) => c.id);
-  assert.deepEqual(pickerLegal, ['Q-clubs']);
+  assert.deepEqual(pickerLegal, ['K-spades']);
   assert.ok(/Card Under/.test(getIllegalPlayReason(state, 0, 'Q-spades') ?? ''));
 
-  state = applyPlayCard(state, 0, 'Q-clubs');
+  state = applyPlayCard(state, 0, 'K-spades');
   const underPlay = state.currentTrick.plays.find((p) => p.seat === 0);
   assert.equal(underPlay?.isCardUnder, true);
 
-  // Partner plays A♥ -> partner wins the trick even though Picker played Q♣!
+  // Partner plays A♥ -> partner wins the trick
   state = applyPlayCard(state, 1, 'A-hearts');
   assert.equal(state.currentTrick.winnerSeat, 1);
   assert.equal(getTrickWinningPlay(state.currentTrick)?.seat, 1);
-  assert.equal(state.currentTrick.points, 24); // 10♣ + Q♣(3) + A♥(11)
+  assert.equal(state.currentTrick.points, 25); // 10♣ + K♠(4) + A♥(11)
   assert.equal(state.partnerRevealed, true);
 
   // Verify Picker cannot play their Card Under off-suit on a non-called lead
@@ -1182,14 +1218,14 @@ test('Call-10 only triggers when holding all 3 fail Aces, and Unknown / Card Und
   offSuitState = applyBury(offSuitState, 0, ['7-diamonds', '10-hearts']);
   offSuitState = applyCallDecision(offSuitState, 0, {
     ...callUnknownHearts,
-    underCardId: 'Q-clubs',
+    underCardId: 'K-spades',
   });
   offSuitState = applyPlayCard(offSuitState, 2, 'K-clubs');
   offSuitState = applyPlayCard(offSuitState, 3, 'A-clubs');
   offSuitState = applyPlayCard(offSuitState, 4, '10-clubs');
   const offSuitLegal = getLegalPlays(offSuitState, 0).map((c) => c.id);
-  assert.ok(!offSuitLegal.includes('Q-clubs'));
-  assert.ok(/Reserved face-down/.test(getIllegalPlayReason(offSuitState, 0, 'Q-clubs') ?? ''));
+  assert.ok(!offSuitLegal.includes('K-spades'));
+  assert.ok(/Reserved face-down/.test(getIllegalPlayReason(offSuitState, 0, 'K-spades') ?? ''));
 });
 
 test('analyzeHandForcedGoAlone works for Called Ace and Jack of Diamonds post-pick hands', () => {
@@ -1444,19 +1480,19 @@ test('Unknown / Card Under: partner leading called Ace before Picker acts still 
   }
   assert.equal(spoofThrew, true);
 
-  state = applyCallDecision(state, 0, { ...callUnknownHearts, underCardId: 'Q-clubs' });
+  state = applyCallDecision(state, 0, { ...callUnknownHearts, underCardId: 'K-spades' });
   // Partner (seat 1) leads A♥ BEFORE Picker acts in Trick 1
   state = applyPlayCard(state, 1, 'A-hearts');
   state = applyPlayCard(state, 2, '7-hearts');
   state = applyPlayCard(state, 3, '8-hearts');
   state = applyPlayCard(state, 4, 'K-hearts');
 
-  // Picker MUST still play Q-clubs (Card Under) and it MUST be marked isCardUnder so A♥ wins!
+  // Picker MUST still play K-spades (Card Under) and it MUST be marked isCardUnder so A♥ wins!
   assert.deepEqual(
     getLegalPlays(state, 0).map((c) => c.id),
-    ['Q-clubs'],
+    ['K-spades'],
   );
-  state = applyPlayCard(state, 0, 'Q-clubs');
+  state = applyPlayCard(state, 0, 'K-spades');
   assert.equal(state.currentTrick.plays.find((p) => p.seat === 0)?.isCardUnder, true);
   assert.equal(state.currentTrick.winnerSeat, 1);
   state = advanceAfterTrick(state);
@@ -1656,7 +1692,7 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
   ];
   const blind: CardId[] = ['7-diamonds', '10-clubs'];
 
-  // Part A: Leading 10♦ Card Under on Trick 1
+  // Part A: Leading A♠ (fail Ace!) Card Under on Trick 1 for called A♣
   let state = startNewHand({
     players,
     rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
@@ -1674,15 +1710,15 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
   assert.ok(callUnknownClubs && callUnknownClubs.type === 'call');
   state = applyCallDecision(state, 0, {
     ...callUnknownClubs,
-    underCardId: '10-diamonds',
+    underCardId: 'A-spades',
   });
 
   // Picker IS allowed to lead their Card Under on Trick 1
-  assert.ok(getLegalPlays(state, 0).some((c) => c.id === '10-diamonds'));
-  state = applyPlayCard(state, 0, '10-diamonds');
+  assert.ok(getLegalPlays(state, 0).some((c) => c.id === 'A-spades'));
+  state = applyPlayCard(state, 0, 'A-spades');
   assert.equal(state.currentTrick.leadEffectiveSuit, 'clubs');
   assert.equal(state.currentTrick.plays[0].isCardUnder, true);
-  assert.ok(state.actionLog.some((e) => e.text.includes('Card Under (10♦) as ♣ Clubs')));
+  assert.ok(state.actionLog.some((e) => e.text.includes('Card Under (A♠) as ♣ Clubs')));
 
   // Partner (seat 1) MUST play called A♣!
   assert.deepEqual(
@@ -1694,19 +1730,19 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
   state = applyPlayCard(state, 2, 'K-spades');
   state = applyPlayCard(state, 3, '9-hearts');
   state = applyPlayCard(state, 4, 'K-clubs');
-  // A♣ wins Trick 1 even though Picker led 10♦ (trump) as Card Under
+  // A♣ wins Trick 1 even though Picker led A♠ as Card Under
   assert.equal(state.currentTrick.winnerSeat, 1);
   state = advanceAfterTrick(state);
   assert.equal(state.calledSuitLed, true);
 
-  // Part B: Exact screenshot regression — Picker leads trump Card Under 10♦ on Trick 6 with A♣ still unplayed
+  // Part B: Leading fail Ace Card Under A♠ on Trick 6 with A♣ still unplayed
   let t6State = startNewHand({
     players,
     rules: { ...DEFAULT_HOUSE_RULES, allowUnknown: true, allowCracking: false },
     dealerSeat: 4,
     customDeal: {
       hands: [
-        [getCard('10-diamonds')], // seat 0 (Picker)
+        [getCard('A-spades')], // seat 0 (Picker)
         [getCard('A-clubs')], // seat 1 (Partner)
         [getCard('K-spades')], // seat 2
         [getCard('10-hearts')], // seat 3
@@ -1729,7 +1765,7 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
       rank: 'A',
       cardId: 'A-clubs',
       isUnknown: true,
-      underCardId: '10-diamonds',
+      underCardId: 'A-spades',
     },
     calledPartnerCardId: 'A-clubs',
     calledSuitLed: false,
@@ -1742,21 +1778,21 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
       points: 0,
     },
   };
-  t6State = applyPlayCard(t6State, 0, '10-diamonds');
+  t6State = applyPlayCard(t6State, 0, 'A-spades');
   assert.equal(t6State.currentTrick.leadEffectiveSuit, 'clubs');
   assert.equal(t6State.currentTrick.plays[0].isCardUnder, true);
   t6State = applyPlayCard(t6State, 1, 'A-clubs');
   t6State = applyPlayCard(t6State, 2, 'K-spades');
   t6State = applyPlayCard(t6State, 3, '10-hearts');
   t6State = applyPlayCard(t6State, 4, '10-spades');
-  assert.equal(t6State.currentTrick.winnerSeat, 1, 'Partner A♣ must beat leading 10♦ Card Under on Trick 6');
+  assert.equal(t6State.currentTrick.winnerSeat, 1, 'Partner A♣ must beat leading A♠ Card Under on Trick 6');
 
-  // Part C: Following a non-called suit on Trick 6 with a trump Card Under (9♦) cannot trump/win
+  // Part C: Following a non-called suit on Trick 6 with a fail Ace Card Under (A♠) cannot win even when its printed suit is led
   let followT6: typeof t6State = {
     ...t6State,
     phase: 'playing',
     hands: [
-      [getCard('9-diamonds')], // seat 0 (Picker)
+      [getCard('A-spades')], // seat 0 (Picker)
       [getCard('A-clubs')], // seat 1 (Partner)
       [getCard('K-spades')], // seat 2 (leads spades)
       [getCard('10-hearts')], // seat 3
@@ -1768,7 +1804,7 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
       rank: 'A' as const,
       cardId: 'A-clubs' as const,
       isUnknown: true,
-      underCardId: '9-diamonds' as const,
+      underCardId: 'A-spades' as const,
     },
     turnSeat: 2,
     currentTrick: {
@@ -1783,10 +1819,10 @@ test('Unknown / Card Under: Picker leading trump Card Under on Trick 6 or Trick 
   followT6 = applyPlayCard(followT6, 2, 'K-spades');
   followT6 = applyPlayCard(followT6, 3, '10-hearts');
   followT6 = applyPlayCard(followT6, 4, '10-spades');
-  followT6 = applyPlayCard(followT6, 0, '9-diamonds');
+  followT6 = applyPlayCard(followT6, 0, 'A-spades');
   assert.equal(followT6.currentTrick.plays[3].isCardUnder, true);
   followT6 = applyPlayCard(followT6, 1, 'A-clubs');
-  assert.equal(followT6.currentTrick.winnerSeat, 4, '10♠ must beat off-suit 9♦ Card Under on Trick 6');
+  assert.equal(followT6.currentTrick.winnerSeat, 4, '10♠ must beat off-suit A♠ Card Under on Trick 6');
 });
 
 test('Multi-mode invariant fuzzer verifies Called Ace, Unknown, Call-10, J♦, 3P, Cracking, Leasters, and Doublers', () => {
@@ -1858,6 +1894,11 @@ test('Multi-mode invariant fuzzer verifies Called Ace, Unknown, Call-10, J♦, 3
               assert.ok(
                 handBefore.some((c) => c.id === called.underCardId),
                 `${cfg.name} seed ${seed}: picker missing Card Under ${called.underCardId}`,
+              );
+              assert.equal(
+                getCard(called.underCardId!).isTrump,
+                false,
+                `${cfg.name} seed ${seed}: Card Under ${called.underCardId} must be a fail card`,
               );
             }
             if (s === state.partnerSeat && trickBefore.number < 6) {

@@ -1,4 +1,4 @@
-import { MASTER_DECK } from './cards';
+import { getCard, MASTER_DECK } from './cards';
 import { canSeatSeeGoingAlone, getIllegalPlayReasons, getLegalPlays } from './rules';
 import { FORBIDDEN_KEYS, isPlainObject } from './settingsValidation';
 import {
@@ -413,6 +413,9 @@ export function validateClientGameAction(
       if (isUnknown) {
         if (!isValidCardId(opt.underCardId)) {
           return { ok: false, error: 'Unknown call requires a valid underCardId' };
+        }
+        if (getCard(opt.underCardId).isTrump) {
+          return { ok: false, error: 'Unknown call Card Under must be a fail card' };
         }
         underCardId = opt.underCardId;
       }

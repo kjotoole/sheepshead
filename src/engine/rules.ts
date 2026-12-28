@@ -249,6 +249,29 @@ export function canSeatSeeGoingAlone(
   return viewerSeat >= 0 && state.pickerSeat === viewerSeat;
 }
 
+/**
+ * Returns all fail (non-trump) cards in `hand` that are legally eligible
+ * to be placed face-down as the Picker's Card Under.
+ */
+export function getLegalUnderCards(hand: readonly Card[]): Card[] {
+  return hand.filter((c) => !c.isTrump);
+}
+
+/**
+ * Selects the default Card Under for a human player following
+ * sheepsheadclub.com/card-under.html advice: the cheapest fail card
+ * (lowest points first, then lowest fail rank: 7 < 8 < 9 < K < 10 < A).
+ * Returns null if `hand` contains no fail cards.
+ */
+export function chooseDefaultUnderCard(hand: readonly Card[]): CardId | null {
+  const failCards = getLegalUnderCards(hand);
+  if (failCards.length === 0) return null;
+  const sorted = failCards.toSorted(
+    (a, b) => a.points - b.points || a.failOrder - b.failOrder,
+  );
+  return sorted[0].id;
+}
+
 export function getCallableOptions(
   hand: readonly Card[],
   rules: HouseRules,
@@ -313,9 +336,15 @@ export function getCallableOptions(
     }
   }
 
-  // Unknown / Card Under house rule: when picker does NOT hold all 3 fail Aces and has no standard callable Ace,
-  // allow calling an Ace of a fail suit they are void in by placing 1 card face-down as their Card Under.
-  if (options.length === 0 && rules.allowUnknown && !holdsAllThreeFailAces) {
+  // Unknown / Card Under house rule: when picker does NOT hold all 3 fail Aces, has no standard
+  // callable Ace, and holds at least 1 fail card to place face-down (all-trump must go alone).
+  const hasFailCardToPutUnder = hand.some((c) => !c.isTrump);
+  if (
+    options.length === 0 &&
+    rules.allowUnknown &&
+    !holdsAllThreeFailAces &&
+    hasFailCardToPutUnder
+  ) {
     for (const suit of FAIL_SUITS) {
       const aceId = ACE_CARD_IDS[suit];
       const hasAce = hand.some((c) => c.id === aceId) || buried.some((c) => c.id === aceId);
@@ -328,7 +357,7 @@ export function getCallableOptions(
           cardId: aceId,
           isUnknown: true,
           label: `Call A${SUIT_SYMBOLS[suit]} (Unknown)`,
-          description: `Void in ${SUIT_NAMES[suit]} — call A${SUIT_SYMBOLS[suit]} and place 1 card face-down as your Card Under.`,
+          description: `Void in ${SUIT_NAMES[suit]} — call A${SUIT_SYMBOLS[suit]} and place 1 fail card face-down as your Card Under.`,
         });
       }
     }
@@ -417,7 +446,8 @@ export function analyzePrePickGoAloneWarning(
     };
   }
 
-  const canUseUnknownRule = !rules.allowUnknown && !holdsAllThreeFailAces;
+  const canUseUnknownRule =
+    !rules.allowUnknown && !holdsAllThreeFailAces && initialFailCount > 0;
   const canUseCallTenRule =
     !rules.allowCallTen &&
     holdsAllThreeFailAces &&
@@ -496,7 +526,8 @@ export function analyzeHandForcedGoAlone(
     }
   }
 
-  const canUseUnknownRule = !rules.allowUnknown && !holdsAllThreeFailAces;
+  const canUseUnknownRule =
+    !rules.allowUnknown && !holdsAllThreeFailAces && initialFailCount > 0;
   const canUseCallTenRule =
     !rules.allowCallTen &&
     holdsAllThreeFailAces &&
@@ -613,7 +644,8 @@ export function analyzeBuryGoAloneWarning(
   const holdsAllThreeFailAces = FAIL_SUITS.every((s) =>
     hand.some((c) => c.id === ACE_CARD_IDS[s]),
   );
-  const canUseUnknownRule = !rules.allowUnknown && !holdsAllThreeFailAces;
+  const canUseUnknownRule =
+    !rules.allowUnknown && !holdsAllThreeFailAces && remainingFailCount > 0;
   const canUseCallTenRule =
     !rules.allowCallTen &&
     holdsAllThreeFailAces &&
@@ -861,8 +893,13 @@ export function applyCallDecision(
   // Standard Called Ace (or Called 10 / Unknown) — construct calledCard from canonical `matched`
   const underCardId = option.type === 'call' ? option.underCardId : undefined;
   if (matched.isUnknown) {
-    if (!underCardId || !state.hands[seat].some((c) => c.id === underCardId)) {
-      throw new Error(`Unknown call ${matched.label} requires a valid Card Under from hand`);
+    const underCard = underCardId
+      ? state.hands[seat].find((c) => c.id === underCardId)
+      : undefined;
+    if (!underCard || underCard.isTrump) {
+      throw new Error(
+        `Unknown call ${matched.label} requires a fail card from hand as Card Under`,
+      );
     }
   }
 

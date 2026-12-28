@@ -36,6 +36,7 @@ import { getPlayerHandSlots } from '../../engine/protocol';
 import {
   analyzeBuryGoAloneWarning,
   analyzePrePickGoAloneWarning,
+  chooseDefaultUnderCard,
   getTrickWinningPlay,
 } from '../../engine/rules';
 import {
@@ -819,8 +820,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     if (opt.type === 'call' && opt.isUnknown) {
       triggerLightHaptic();
       playSound('select', { pitchJitter: 0.06 });
+      const hand = roomRef.current?.game?.hands[roomRef.current.viewerSeat] ?? [];
       setPendingUnknownOption(opt);
-      setSelectedUnderCardId(null);
+      setSelectedUnderCardId(chooseDefaultUnderCard(hand));
       return;
     }
     triggerMediumHaptic();
@@ -857,6 +859,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       }
 
       if (gs.phase === 'calling' && isMyTurn && pendingUnknownOptionRef.current) {
+        const tapped = (gs.hands[curRoom.viewerSeat] ?? []).find((c) => c.id === cardId);
+        if (!tapped || tapped.isTrump) {
+          flashError('Only fail cards (non-trump) can be placed as Card Under.');
+          return;
+        }
         triggerLightHaptic();
         playSound('select', { pitchJitter: 0.06 });
         setSelectedUnderCardId((prev) => (prev === cardId ? null : cardId));
@@ -1375,18 +1382,40 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     gs.phase === 'calling' && isMyTurn && pendingUnknownOption?.type === 'call'
       ? pendingUnknownOption
       : null;
+  const activeSelectedUnderCardId =
+    activePendingUnknown &&
+    selectedUnderCardId &&
+    (gs.hands[viewerSeat] ?? []).some((c) => c.id === selectedUnderCardId && !c.isTrump)
+      ? selectedUnderCardId
+      : null;
   const seatReadyMap: Record<number, boolean> = {};
   for (const s of room.seats) {
     if (s.seatType === 'remote-human' && s.readyForNextHand) {
       seatReadyMap[s.seat] = true;
     }
   }
-  const illegalPlayReasons = room.viewerPrivate?.illegalPlayReasons ?? {};
+  const underCardIllegalReasons: Partial<Record<CardId, string>> = activePendingUnknown
+    ? Object.fromEntries(
+        (gs.hands[viewerSeat] ?? [])
+          .filter((c) => c.isTrump)
+          .map((c) => [c.id, 'Only fail cards (non-trump) can be placed as Card Under.']),
+      )
+    : {};
+  const underCardLegalSet = activePendingUnknown
+    ? new Set(
+        (gs.hands[viewerSeat] ?? [])
+          .filter((c) => !c.isTrump)
+          .map((c) => c.id),
+      )
+    : null;
+  const illegalPlayReasons = activePendingUnknown
+    ? underCardIllegalReasons
+    : (room.viewerPrivate?.illegalPlayReasons ?? {});
   const activeIllegalTooltip = (() => {
     if (
       !hoveredHandCardId ||
       !isMyTurn ||
-      gs.phase !== 'playing' ||
+      (gs.phase !== 'playing' && !activePendingUnknown) ||
       rulesVisible ||
       showMobileMenu ||
       lastTrickVisible ||
@@ -1887,7 +1916,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           selectedBuryPoints={selectedBuryPoints}
           selectedBuryWarning={selectedBuryWarning}
           activePendingUnknownOption={activePendingUnknown}
-          activeSelectedUnderCardId={selectedUnderCardId}
+          activeSelectedUnderCardId={activeSelectedUnderCardId}
           callOptions={callOptions}
           onPick={(pick) => {
             if (pick && settings.confirmSoloBury && prePickGoAloneWarning?.forcesGoAlone) {
@@ -1992,9 +2021,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             )}
             onCardPress={handleCardPress}
             selectedCardIds={selectedOnlineCardIds}
-            legalPlayIds={legalPlaySet}
+            legalPlayIds={underCardLegalSet ?? legalPlaySet}
             illegalPlayReasons={illegalPlayReasons}
-            isPlayDisabledActive={gs.phase === 'playing' && isMyTurn}
+            isPlayDisabledActive={
+              Boolean(isMyTurn && (gs.phase === 'playing' || activePendingUnknown !== null))
+            }
             optimisticallyPlayedCardId={activeOptimistic?.cardId ?? null}
             onHandFanLayout={handleHandFanLayout}
             onCardSlotLayout={handleCardSlotLayout}

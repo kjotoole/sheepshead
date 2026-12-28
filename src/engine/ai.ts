@@ -529,6 +529,7 @@ export function chooseBury(
         let callableTenCount = 0;
         let callableUnknownCount = 0;
         const holdsAllThreeFailAces = hasAce[0] && hasAce[1] && hasAce[2];
+        const remFailCount = remBySuit[0] + remBySuit[1] + remBySuit[2];
 
         for (let s = 0; s < 3; s++) {
           if (remBySuit[s] > 0 && !hasAce[s]) {
@@ -544,7 +545,7 @@ export function chooseBury(
           if (holdsAllThreeFailAces && remAceBySuit[s] && !hasTen[s]) {
             callableTenCount++;
           }
-          if (!holdsAllThreeFailAces && !hasAce[s] && remBySuit[s] === 0) {
+          if (!holdsAllThreeFailAces && remFailCount > 0 && !hasAce[s] && remBySuit[s] === 0) {
             callableUnknownCount++;
           }
         }
@@ -581,21 +582,16 @@ export function chooseBury(
 }
 
 /**
- * Picks the safest low-value card in `hand` to place face-down as the Picker's
- * Card Under for an Unknown Ace call.
+ * Picks the safest fail (non-trump) card in `hand` to place face-down as the
+ * Picker's Card Under for an Unknown Ace call.
+ * Only fail cards are legal under the Card Under rule.
  */
 export function chooseUnderCard(hand: readonly Card[]): CardId {
-  const scored = hand.toSorted((a, b) => {
-    // Prefer expendable non-Ace fail cards first, then low trumps; avoid Queens, Jacks, and fail Aces
-    const penalty = (c: Card): number => {
-      if (!c.isTrump && c.rank === 'A') return 120;
-      if (!c.isTrump) return c.points * 3;
-      if (c.trumpOrder >= 11) return 200 + c.trumpOrder; // Queens
-      if (c.trumpOrder >= 7) return 140 + c.trumpOrder; // Jacks
-      return 30 + c.points * 4 + c.trumpOrder; // Diamonds (lowest first: 7♦, 8♦, 9♦, K♦, 10♦, A♦)
-    };
-    return penalty(a) - penalty(b);
-  });
+  const failCards = hand.filter((c) => !c.isTrump);
+  if (failCards.length === 0) {
+    throw new Error('Cannot choose Card Under from a hand with no fail cards');
+  }
+  const scored = failCards.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
   return scored[0].id;
 }
 
@@ -634,6 +630,11 @@ export function chooseCallOption(
   // - 1Q_4T/1Q_5T/2Q_4T win only 11.8%-27.9% and bleed chips at 4x stakes.
   const isMonsterAllTrump =
     m.trumpCount >= 6 && (m.queenCount >= 3 || (m.queenCount >= 2 && (m.hasQueenClubs || m.jackCount >= 2)));
+  // Monte Carlo (15k Card Under hands, out-of-sample): 3Q+5T holding only Unknown options
+  // earns +5.94 EV Alone (93.5% win) vs +4.31 EV Unknown (Δ=+1.63, z=15.93).
+  const isUnknownOnly = partnerOpts.every((o) => o.type === 'call' && o.isUnknown);
+  const isStrongUnknownSolo =
+    isUnknownOnly && m.trumpCount >= 5 && m.queenCount >= 3 && personality.difficulty !== 'easy';
   const isStrongJDSolo =
     state.rules.partnerRule === 'jack-of-diamonds' &&
     m.trumpCount >= 6 &&
@@ -642,6 +643,7 @@ export function chooseCallOption(
 
   if (
     isMonsterAllTrump ||
+    isStrongUnknownSolo ||
     (isStrongJDSolo && personality.goAloneTendency >= 25)
   ) {
     return aloneOpt;
@@ -657,25 +659,42 @@ export function chooseCallOption(
     return aloneOpt;
   }
 
-  // Otherwise pick the best fail Ace/10 to call: prefer clean singleton low hold card
+  // Otherwise pick the best fail Ace/10 to call:
+  // - Standard call: prefer clean singleton low hold card.
+  // - Unknown call (Monte Carlo 20k+15k hands, z=3.91): prefer the void suit with the
+  //   fewest buried cards (tie-break: fewest buried points) so more cards remain in play
+  //   and defenders are less likely to be void and trump the partner's Ace.
   let bestOpt = partnerOpts[0];
   let bestScore = -Infinity;
   for (let i = 0; i < partnerOpts.length; i++) {
     const opt = partnerOpts[i];
     if (opt.type !== 'call') continue;
-    let inSuitCount = 0;
-    let maxPts = 0;
-    for (let k = 0; k < hand.length; k++) {
-      const c = hand[k];
-      if (c.effectiveSuit === opt.suit) {
-        inSuitCount++;
-        if (c.points > maxPts) maxPts = c.points;
-      }
-    }
     let score = 0;
-    if (inSuitCount === 1) score += 20;
-    else if (inSuitCount === 2) score += 8;
-    score -= maxPts * 0.8;
+    if (opt.isUnknown) {
+      let buriedCount = 0;
+      let buriedPts = 0;
+      for (let k = 0; k < state.buried.length; k++) {
+        const c = state.buried[k];
+        if (c.effectiveSuit === opt.suit) {
+          buriedCount++;
+          buriedPts += c.points;
+        }
+      }
+      score -= buriedCount * 100 + buriedPts;
+    } else {
+      let inSuitCount = 0;
+      let maxPts = 0;
+      for (let k = 0; k < hand.length; k++) {
+        const c = hand[k];
+        if (c.effectiveSuit === opt.suit) {
+          inSuitCount++;
+          if (c.points > maxPts) maxPts = c.points;
+        }
+      }
+      if (inSuitCount === 1) score += 20;
+      else if (inSuitCount === 2) score += 8;
+      score -= maxPts * 0.8;
+    }
     if (opt.rank === 'A') score += 6;
     if (score > bestScore) {
       bestScore = score;

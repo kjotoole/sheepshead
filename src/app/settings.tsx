@@ -930,7 +930,7 @@ export default function SettingsScreen() {
                 />
                 <ToggleRow
                   label="Call Unknown (Card Under)"
-                  sub="Called Ace only: when void in an unheld fail Ace suit (and not holding all 3 fail Aces), call that Ace and put 1 card face-down that cannot win that trick."
+                  sub="Called Ace only: when void in an unheld fail Ace suit (not holding all 3 fail Aces) and holding at least 1 fail card, call that Ace and place 1 fail card face-down that cannot win that trick."
                   value={settings.rules.allowUnknown}
                   onValueChange={(v) => updateRules({ allowUnknown: v })}
                 />

@@ -190,9 +190,9 @@ export async function seedHandResultModal(
 
 /**
  * Seeds a deterministic 5-player match paused in `phase: 'calling'` where Seat 0 (You)
- * is the Picker with `allowUnknown: true`, holds 6 trump (void in all 3 fail suits),
- * and has buried 2 low fail cards — producing the 4 options:
- * `Call A♣ (Unknown)`, `Call A♠ (Unknown)`, `Call A♥ (Unknown)`, and `Go It Alone`.
+ * is the Picker with `allowUnknown: true`, holds one low fail card in each fail suit,
+ * and has buried 2 trump cards — producing the 4 options:
+ * `Call A♣`, `Call A♠`, `Call A♥`, and `Go It Alone`.
  */
 export async function seedPartnerCallScreen(page: Page): Promise<ActiveMatchSnapshot> {
   const players = buildFivePlayerRoster();
@@ -217,8 +217,8 @@ export async function seedPartnerCallScreen(page: Page): Promise<ActiveMatchSnap
     'A-hearts', '10-hearts', 'K-hearts', '9-hearts', '8-hearts', '7-hearts',
   ] as const;
 
-  const pickerHandIds = ['Q-clubs', 'Q-spades', 'Q-hearts', 'J-clubs', 'A-diamonds', '10-diamonds'] as const;
-  const buriedIds = ['7-clubs', '8-spades'] as const;
+  const pickerHandIds = ['Q-clubs', 'Q-spades', 'Q-hearts', '7-clubs', '8-spades', '9-hearts'] as const;
+  const buriedIds = ['A-diamonds', '10-diamonds'] as const;
   const used = new Set<string>([...pickerHandIds, ...buriedIds]);
   const remaining = allIds.filter((id) => !used.has(id));
 

@@ -390,7 +390,7 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       detail:
         opt.type === 'call'
           ? opt.isUnknown
-            ? `Void in ${formatSuitWithSymbol(opt.suit)}—call ${formatCardShort(opt.cardId)} (Unknown) and put ${opt.underCardId ? formatCardShort(opt.underCardId) : 'a low card'} face-down as your Card Under.`
+            ? `Void in ${formatSuitWithSymbol(opt.suit)}—call ${formatCardShort(opt.cardId)} (Unknown) and put ${opt.underCardId ? formatCardShort(opt.underCardId) : 'a low fail card'} face-down as your Card Under.`
             : `Calling ${formatCardShort(opt.cardId)} pairs you with a strong fail ${opt.rank === '10' ? '10' : 'Ace'} and helps clear your ${formatSuitWithSymbol(opt.suit)} hold card cleanly.`
           : 'Go It Alone for 4x stakes.',
       badges:

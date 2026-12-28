@@ -148,7 +148,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
               ? `Tap 2 cards in your hand to bury (${selectedBuryCount}/2 selected). Buried points count for you!`
               : phase === 'calling'
                 ? activePendingUnknownOption
-                  ? `Tap 1 card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknownOption.cardId)} (loses when ${SUIT_NAMES[activePendingUnknownOption.suit]} is led).`
+                  ? `Tap 1 fail card in your hand as your face-down Card Under for ${formatCardShort(activePendingUnknownOption.cardId)} (counts as lowest ${SUIT_NAMES[activePendingUnknownOption.suit]} and cannot win that trick).`
                   : callOptions.some((o) => o.type === 'call' && o.rank === '10')
                       ? 'You hold all 3 fail Aces — call a fail 10 as your secret partner, or Go It Alone!'
                       : callOptions.some((o) => o.type === 'call' && o.isUnknown)

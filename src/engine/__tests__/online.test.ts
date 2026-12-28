@@ -384,6 +384,13 @@ test('validateClientGameAction enforces strict schema, seat, depth, and call val
     ),
     { ok: false, error: 'Unknown call requires a valid underCardId' },
   );
+  assert.deepEqual(
+    validateClientGameAction(
+      { type: 'call', option: { type: 'call', suit: 'clubs', rank: 'A', isUnknown: true, underCardId: 'Q-clubs' } },
+      0,
+    ),
+    { ok: false, error: 'Unknown call Card Under must be a fail card' },
+  );
 
   // call: all valid fail suits, A and 10, exact matching cardId, normal & unknown
   for (const suit of ['clubs', 'spades', 'hearts'] as const) {

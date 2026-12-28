@@ -38,7 +38,6 @@ import {
   chooseBury,
   chooseCallOption,
   choosePlayCard,
-  chooseUnderCard,
   decideCrack,
   decidePick,
   makePersonality,
@@ -97,6 +96,7 @@ import {
   analyzeBuryGoAloneWarning,
   analyzePrePickGoAloneWarning,
   canSeatSeeGoingAlone,
+  chooseDefaultUnderCard,
   getCallableOptions,
   getForcedSoloCallOption,
   isGoingAlonePublic,
@@ -914,7 +914,7 @@ function PlayTable({
   const activeSelectedUnderCardId =
     activePendingUnknownOption &&
     selectedUnderCardId &&
-    (state.hands[viewerSeat] ?? []).some((c) => c.id === selectedUnderCardId)
+    (state.hands[viewerSeat] ?? []).some((c) => c.id === selectedUnderCardId && !c.isTrump)
       ? selectedUnderCardId
       : null;
 
@@ -1482,7 +1482,7 @@ function PlayTable({
         playSound('select', { pitchJitter: 0.05 });
         const hand = cur.hands[viewerSeat] ?? [];
         setPendingUnknownOption(opt);
-        setSelectedUnderCardId(hand.length > 0 ? chooseUnderCard(hand) : null);
+        setSelectedUnderCardId(chooseDefaultUnderCard(hand));
         return;
       }
       triggerMediumHaptic();
@@ -1553,6 +1553,8 @@ function PlayTable({
       if (state.phase === 'burying') {
         handleToggleBuryCard(cardId);
       } else if (state.phase === 'calling' && activePendingUnknownOption) {
+        const tapped = (state.hands[viewerSeat] ?? []).find((c) => c.id === cardId);
+        if (!tapped || tapped.isTrump) return;
         triggerLightHaptic();
         playSound('select', { pitchJitter: 0.06 });
         setSelectedUnderCardId(cardId);
@@ -1564,6 +1566,8 @@ function PlayTable({
       autoPlay,
       isHumanTurn,
       state.phase,
+      state.hands,
+      viewerSeat,
       activePendingUnknownOption,
       view.legalPlayIds,
       handleToggleBuryCard,
@@ -2091,11 +2095,13 @@ function PlayTable({
   }, []);
 
   const activeIllegalTooltip = useMemo(() => {
+    const isSelectingUnderCard =
+      !autoPlay && isHumanTurn && state.phase === 'calling' && activePendingUnknownOption !== null;
     if (
       !hoveredHandCardId ||
       autoPlay ||
       !isHumanTurn ||
-      state.phase !== 'playing' ||
+      (state.phase !== 'playing' && !isSelectingUnderCard) ||
       showRulesModal ||
       showMobileMenu ||
       lastTrickModalVisible ||
@@ -2105,7 +2111,23 @@ function PlayTable({
     ) {
       return null;
     }
-    const reason = view.illegalPlayReasons[hoveredHandCardId];
+    const effectiveIllegalReasons =
+      state.phase === 'calling' && activePendingUnknownOption !== null
+        ? (() => {
+            const reasons: Partial<Record<CardId, string>> = {};
+            for (const c of state.hands[viewerSeat] ?? []) {
+              if (c.isTrump) {
+                reasons[c.id] = 'Only fail cards (non-trump) can be placed as Card Under.';
+              }
+            }
+            return reasons;
+          })()
+        : view.illegalPlayReasons;
+    const reason = (
+      state.phase === 'calling' && activePendingUnknownOption !== null
+        ? effectiveIllegalReasons
+        : view.illegalPlayReasons
+    )[hoveredHandCardId];
     if (!reason) return null;
     const slotLayout = handSlotLayouts[hoveredHandCardId];
     if (!humanZoneLayout || !handFanLayout || !slotLayout) return null;
@@ -2132,6 +2154,9 @@ function PlayTable({
     ruleReminderModalVisible,
     showLeaveModal,
     view.illegalPlayReasons,
+    state.hands,
+    viewerSeat,
+    activePendingUnknownOption,
     handSlotLayouts,
     humanZoneLayout,
     handFanLayout,
@@ -2955,9 +2980,39 @@ function PlayTable({
                 canInteract={canInteractWithHand}
                 onCardPress={handleHandCardPress}
                 selectedCardIds={selectedHandCardIds}
-                legalPlayIds={view.legalPlayIds}
-                illegalPlayReasons={view.illegalPlayReasons}
-                isPlayDisabledActive={!autoPlay && isHumanTurn && state.phase === 'playing'}
+                legalPlayIds={
+                  !autoPlay &&
+                  isHumanTurn &&
+                  state.phase === 'calling' &&
+                  activePendingUnknownOption !== null
+                    ? new Set(
+                        (state.hands[viewerSeat] ?? [])
+                          .filter((c) => !c.isTrump)
+                          .map((c) => c.id),
+                      )
+                    : view.legalPlayIds
+                }
+                illegalPlayReasons={
+                  !autoPlay &&
+                  isHumanTurn &&
+                  state.phase === 'calling' &&
+                  activePendingUnknownOption !== null
+                    ? Object.fromEntries(
+                        (state.hands[viewerSeat] ?? [])
+                          .filter((c) => c.isTrump)
+                          .map((c) => [
+                            c.id,
+                            'Only fail cards (non-trump) can be placed as Card Under.',
+                          ]),
+                      )
+                    : view.illegalPlayReasons
+                }
+                isPlayDisabledActive={
+                  !autoPlay &&
+                  isHumanTurn &&
+                  (state.phase === 'playing' ||
+                    (state.phase === 'calling' && activePendingUnknownOption !== null))
+                }
                 suggestedCardIds={showCoachAdvice && !autoPlay ? highlightedIds : undefined}
                 onHandFanLayout={handleHandFanLayout}
                 onCardSlotLayout={handleCardSlotLayout}

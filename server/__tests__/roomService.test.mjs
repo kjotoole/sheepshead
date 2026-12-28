@@ -849,6 +849,15 @@ test('createRoomService unit coverage: gameplay, phases, disconnect bank, fallba
       { type: 'call', suit: 'clubs', rank: 'A', cardId: 'A-clubs', isUnknown: true, label: 'Unknown A♣', description: '' },
     ];
     engine.protocol.dispatchGameAction = (gs) => ({ ...gs, phase: 'cracking', turnSeat: 0 });
+    const trumpUnderCall = await svc.submitAction(code, 'gp-alice', {
+      action: {
+        type: 'call',
+        option: { type: 'call', suit: 'clubs', rank: 'A', isUnknown: true, underCardId: '7-diamonds' },
+      },
+    });
+    assert.equal(trumpUnderCall.ok, false);
+    assert.match(trumpUnderCall.error, /fail card/i);
+
     const unkCall = await svc.submitAction(code, 'gp-alice', {
       action: {
         type: 'call',

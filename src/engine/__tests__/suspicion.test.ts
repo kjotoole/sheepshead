@@ -791,7 +791,7 @@ test('Clears Defender who follows the called suit with a non-called card before 
   assert.ok(beforeMap[3].primaryTell?.reason.includes('A♥'));
 });
 
-test('Leading a trump Card Under flips calledSuitLed using leadEffectiveSuit and never fires overtook-picker-trump', () => {
+test('Leading a Card Under flips calledSuitLed using leadEffectiveSuit and never fires overtook-picker-trump', () => {
   const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
     ...p,
     name: ['You', 'Danny', 'Klara', 'Otto', 'Greta'][idx],
@@ -822,11 +822,11 @@ test('Leading a trump Card Under flips calledSuitLed using leadEffectiveSuit and
   assert.ok(callUnknownClubs && callUnknownClubs.type === 'call');
   state = applyCallDecision(state, 0, {
     ...callUnknownClubs,
-    underCardId: '10-diamonds',
+    underCardId: 'A-spades',
   });
 
-  // Picker leads 10♦ Card Under -> leadEffectiveSuit is 'clubs'!
-  state = applyPlayCard(state, 0, '10-diamonds');
+  // Picker leads A♠ Card Under -> leadEffectiveSuit is 'clubs'!
+  state = applyPlayCard(state, 0, 'A-spades');
   state = applyPlayCard(state, 1, 'K-spades'); // Danny void in clubs
   state = applyPlayCard(state, 2, 'Q-hearts'); // Klara trumps Q♥ over Card Under (must NOT fire overtook-picker-trump)
   const beforeOtto = getSuspicionBeforePlay(state, 0);
