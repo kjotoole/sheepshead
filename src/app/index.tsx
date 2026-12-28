@@ -20,6 +20,11 @@ import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
 import { VersionFooter } from '../components/ui/VersionInfoCard';
+import {
+  ACADEMY_LESSON_SUMMARIES,
+  getFirstUncompletedLessonSummary,
+  normalizeCompletedLessonIds,
+} from '../engine/academyMeta';
 import { getBotPlayStyleShort, getPlayerAvatarId } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
@@ -102,8 +107,11 @@ export default function HomeScreen() {
         ? 'Hints Only'
         : 'Challenge';
 
-  const completedCount = settings.completedLessons.length;
-  const lessonPct = Math.round((completedCount / 5) * 100);
+  const normalizedLessons = normalizeCompletedLessonIds(settings.completedLessons);
+  const completedCount = normalizedLessons.length;
+  const totalLessons = ACADEMY_LESSON_SUMMARIES.length;
+  const lessonPct = Math.round((completedCount / totalLessons) * 100);
+  const nextAcademyLesson = getFirstUncompletedLessonSummary(normalizedLessons);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -523,21 +531,25 @@ export default function HomeScreen() {
             <Pressable
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/training');
+                router.push('/play?mode=academy');
               }}
               accessibilityRole="button"
-              accessibilityLabel={`Coach Academy: ${completedCount} of 5 lessons completed`}
+              accessibilityLabel={`Coach Academy: ${completedCount} of ${totalLessons} lessons completed`}
               style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
                 <PlayerAvatar avatarId="coach" size={34} badge="COACH" />
                 <View style={styles.progressBadge}>
-                  <Text style={styles.progressBadgeText}>{completedCount}/5 Lessons</Text>
+                  <Text style={styles.progressBadgeText}>
+                    {completedCount}/{totalLessons} Lessons
+                  </Text>
                 </View>
               </View>
               <Heading level={2} style={styles.navTitle}>Coach Academy</Heading>
               <Text style={styles.navDesc}>
-                Interactive walkthrough of the 14 trumps, point math, void burying, calling Aces, and schmearing.
+                {completedCount >= totalLessons
+                  ? 'All 15 live-table deals mastered! Replay any rule, tactic, or house rule anytime.'
+                  : `Live-table tutorial from first trick to house rules. Next: ${nextAcademyLesson.number}. ${nextAcademyLesson.shortTitle}.`}
               </Text>
               <View style={styles.lessonTrack}>
                 <View style={[styles.lessonFill, { width: `${lessonPct}%` }]} />

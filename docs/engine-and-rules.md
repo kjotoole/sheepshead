@@ -1,4 +1,4 @@
-# Engine & Rules Reference
+ï»¿# Engine & Rules Reference
 
 All domain logic lives in `src/engine/` with zero React Native dependencies.
 
@@ -37,6 +37,8 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 | `src/engine/logging.ts` | Shared client/server structured log sanitizer and secret/token redaction (`QUERY_SECRET_RE`, `sanitizeLogText`, `isChunkLoadError`) |
 | `src/engine/tableLayout.ts` | Shared responsive table geometry (`computeTableLayout`), contract status formatters (`formatContractStatus`, `formatCompactContractStatus`), and trailing replay yield helper |
 | `src/engine/handResultLayout.ts` | Pure content-aware 4-tier density budget (`computeHandResultLayout`, `formatHandResultReasons`) for `HandResultModal` Summary so all real-game optional sections fit without scrolling across mobile/desktop viewports (including Gecko safety buffer) |
+| `src/engine/academyMeta.ts` | Lightweight Academy lesson summary metadata, IDs, legacy ID migration map, and `normalizeCompletedLessonIds` helper (zero engine/deal imports so Lobby and `settingsValidation.ts` stay lean) |
+| `src/engine/academy.ts` | Preset-deal interactive Coach Academy curriculum (4 chapters, 15 unique 32-card deals spanning trick-taking basics, core rules, strategy/tactics, and every house rule), checkpoint matcher, wrong-move feedback evaluator, scripted bot actions, legacy lesson ID migration, and deal validator (`validateAcademyDeal`) |
 | `src/engine/profileSync.ts` | Pure 3-way profile sync reconciliation (`ProfileSyncBaseline`, `validateSyncBaseline`, `mergeCareerStatsThreeWay`, `mergePlayerMemoryThreeWay`, `mergeSettingsThreeWay`, `mergeActiveMatchThreeWay`, `reconcileProfileConflict`, `shouldPushLocalOverEmptyServer`) so concurrent multi-browser/tab edits merge without losing hands or rating |
 
 ---
@@ -88,4 +90,4 @@ All domain logic lives in `src/engine/` with zero React Native dependencies.
 - **Game simulator**: `npm.cmd run simulate` executes `scripts/simulate-game.mjs` against the compiled engine.
 - **RNG & Security**: `cards.ts` provides `createSecureRng` / `secureRandomInt` using `globalThis.crypto.getRandomValues` with rejection sampling (with `Math.random` fallback if Web Crypto is unavailable). `security.test.ts` verifies name sanitization, tampered settings/snapshot validation, prototype-pollution guards, and CSPRNG shuffle invariants.
 
-- `playerNames.ts` — `disambiguateNames` / `disambiguatePlayers`: duplicate human players sharing a name (case-insensitive) get numeric suffixes (`Sam (1)`, `Sam (2)`); first `You` stays second-person. Duplicate bots (or bots colliding with a human name) receive natural alternate heritage names from `BOT_CATALOG` (e.g., `Otto` -> `Oskar` -> `Ernst` -> `Herman`). Applied in `play.tsx` `activePlayers`, `index.tsx`, and `settings.tsx`.
+- `playerNames.ts` ï¿½ `disambiguateNames` / `disambiguatePlayers`: duplicate human players sharing a name (case-insensitive) get numeric suffixes (`Sam (1)`, `Sam (2)`); first `You` stays second-person. Duplicate bots (or bots colliding with a human name) receive natural alternate heritage names from `BOT_CATALOG` (e.g., `Otto` -> `Oskar` -> `Ernst` -> `Herman`). Applied in `play.tsx` `activePlayers`, `index.tsx`, and `settings.tsx`.

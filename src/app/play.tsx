@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DECK_STYLES } from '../components/cards/deckStyles';
+import { AcademyTableView } from '../components/game/AcademyTableView';
 import { CoachPanel } from '../components/game/AdviceBanner';
 import {
   BotBanterBubble,
@@ -241,7 +242,6 @@ function PlaySessionResolver({
 }
 
 export default function PlayScreen() {
-  usePageTitle('Play | The Sheepshead Fold');
   const styles = useThemedStyles(createStyles);
   const { hydrated: settingsHydrated } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, createMatchId } = useActiveMatch();
@@ -251,10 +251,18 @@ export default function PlayScreen() {
     fresh?: string;
     nonce?: string;
     code?: string;
+    lesson?: string;
   }>();
+  const isAcademy = params.mode === 'academy';
+  usePageTitle(isAcademy ? 'Academy | The Sheepshead Fold' : 'Play | The Sheepshead Fold');
 
   if (!settingsHydrated || !matchHydrated) {
     return <SafeAreaView style={styles.safe} edges={['top', 'bottom']} />;
+  }
+
+  if (isAcademy) {
+    const safeLesson = typeof params.lesson === 'string' ? params.lesson : undefined;
+    return <AcademyTableView key={safeLesson ?? 'academy'} initialLessonId={safeLesson} />;
   }
 
   if (params.mode === 'online-multiplayer') {
@@ -1847,6 +1855,15 @@ function PlayTable({
     exitToLobby();
   }, [saveActiveMatch, buildSnapshot, exitToLobby]);
 
+  const handleOpenAcademyFromTable = useCallback(() => {
+    saveActiveMatch(buildSnapshot(), { immediate: true });
+    isExitingRef.current = true;
+    setIsExiting(true);
+    disarmSoloBackGuard();
+    disablePreventionRef.current();
+    router.push('/play?mode=academy');
+  }, [saveActiveMatch, buildSnapshot]);
+
   const handleAbandonMatch = useCallback(() => {
     abandonedRef.current = true;
     isExitingRef.current = true;
@@ -3102,6 +3119,7 @@ function PlayTable({
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}
         onClose={handleCloseRules}
+        onOpenAcademy={handleOpenAcademyFromTable}
       />
 
       {/* Previous Completed Trick Inspector Modal */}
@@ -3192,6 +3210,7 @@ function PlayTable({
         onCycleAnimationSpeed={handleCycleAnimationSpeed}
         onCycleDeckStyle={handleCycleDeck}
         onOpenRules={() => setShowRulesModal(true)}
+        onOpenAcademy={handleOpenAcademyFromTable}
         onOpenSettings={() => {
           suspendSoloBackGuard();
           router.push('/settings?from=play');

@@ -151,7 +151,7 @@ test('validatePersistedSettings handles null, schema v1 migration, leaster flag,
   assert.equal(v1.coachMode, 'challenge');
   assert.equal(v1.showLeasterRules, false);
   assert.ok(v1.disabledRuleReminders.includes('leaster'));
-  assert.deepEqual(v1.completedLessons, ['deck-points']);
+  assert.deepEqual(v1.completedLessons, ['basics-tricks-and-points']);
   assert.equal(v1.deckStyle, 'jumbo');
   assert.equal(v1.deckColorMode, '2-color');
   assert.equal(v1.themeMode, 'dark');

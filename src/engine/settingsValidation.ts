@@ -1,3 +1,4 @@
+import { normalizeCompletedLessonIds } from './academyMeta';
 import { createDefaultPlayers } from './ai';
 import { getBotById } from './bots';
 import {
@@ -101,13 +102,6 @@ const VALID_PRESETS = new Set<AIPersonalityPreset>([
   'cautious',
   'rock',
   'custom',
-]);
-const VALID_LESSON_IDS = new Set<string>([
-  'deck-points',
-  'trump-order',
-  'follow-suit',
-  'pick-bury-call',
-  'schmear-scoring',
 ]);
 
 // Strip ASCII C0/C1 control characters and Unicode bidi override / zero-width spoofing marks
@@ -319,15 +313,7 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
       ? (raw.animationSpeed as AnimationSpeed)
       : 'normal';
 
-  const completedLessons = Array.isArray(raw.completedLessons)
-    ? Array.from(
-        new Set(
-          raw.completedLessons.filter(
-            (id): id is string => typeof id === 'string' && VALID_LESSON_IDS.has(id),
-          ),
-        ),
-      )
-    : [];
+  const completedLessons = normalizeCompletedLessonIds(raw.completedLessons);
 
   const hasCurrentAutoAdvanceSchema = raw.settingsVersion === SETTINGS_SCHEMA_VERSION;
   const autoAdvanceTricks =

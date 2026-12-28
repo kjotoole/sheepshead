@@ -15,6 +15,7 @@ interface QuickRulesModalProps {
   deckStyle: DeckStyleId;
   colorMode?: DeckColorMode;
   onClose: () => void;
+  onOpenAcademy?: () => void;
 }
 
 const TRUMP_CARDS = TRUMP_RANKING.map(getCard);
@@ -24,6 +25,7 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
   deckStyle,
   colorMode = '4-color',
   onClose,
+  onOpenAcademy,
 }: QuickRulesModalProps) {
   const styles = useThemedStyles(createStyles);
   if (!visible) return null;
@@ -129,6 +131,20 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
                 </Text>
               </>
             )}
+
+            {onOpenAcademy && (
+              <View style={styles.academyCtaWrap}>
+                <ChessButton
+                  title="🎓 Learn in Coach Academy (15 Live Deals)"
+                  onPress={() => {
+                    onClose();
+                    onOpenAcademy();
+                  }}
+                  size="sm"
+                  variant="secondary"
+                />
+              </View>
+            )}
           </ScrollView>
         </View>
       </View>
@@ -210,5 +226,11 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     paddingVertical: 4,
+  },
+  academyCtaWrap: {
+    marginTop: 8,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: THEME.borderSubtle,
   },
 });

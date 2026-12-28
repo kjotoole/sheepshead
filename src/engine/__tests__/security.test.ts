@@ -99,7 +99,7 @@ test('validatePersistedSettings rejects malformed root and hardens tampered fiel
   assert.equal(validated.showTrumpBadges, true);
   assert.equal(validated.showPointBadges, true);
   assert.equal(validated.showLeasterRules, true);
-  assert.deepEqual(validated.completedLessons, ['deck-points']);
+  assert.deepEqual(validated.completedLessons, ['basics-tricks-and-points']);
   assert.equal(({} as Record<string, unknown>).polluted, undefined);
 
   const explicitOff = validatePersistedSettings({ showPointBadges: false, showLeasterRules: false });

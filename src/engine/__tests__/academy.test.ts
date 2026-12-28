@@ -1,0 +1,319 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  ACADEMY_CHAPTERS,
+  ACADEMY_LESSON_IDS,
+  ACADEMY_LESSON_SUMMARIES,
+  ACADEMY_LESSONS,
+  createAcademyLessonState,
+  createAcademyPlayers,
+  evaluateCheckpointAction,
+  findActiveCheckpoint,
+  getAcademyLessonById,
+  getExpectedGameAction,
+  getFirstUncompletedLesson,
+  getNextAcademyLesson,
+  getPostTrickNote,
+  getScriptedBotAction,
+  LEGACY_LESSON_ID_MAP,
+  normalizeCompletedLessonIds,
+  validateAcademyDeal,
+} from '../academy';
+import { chooseBotBury, chooseBotCallOption, chooseBotCrack, chooseBotPick, chooseBotPlayCard } from '../botSearch';
+import { dispatchGameAction, GameAction } from '../protocol';
+import { getLegalPlays } from '../rules';
+import { GameState } from '../types';
+
+function pickBotAction(state: GameState, seat: number): GameAction {
+  const persona = { ...state.players[seat].personality, difficulty: 'hard' as const };
+  switch (state.phase) {
+    case 'picking':
+      return { type: 'pick', seat, pick: chooseBotPick(state, seat, persona, undefined, { profile: 'solo' }) };
+    case 'burying':
+      return { type: 'bury', seat, cardIds: chooseBotBury(state, seat, persona, undefined, { profile: 'solo' }) };
+    case 'calling':
+      return { type: 'call', seat, option: chooseBotCallOption(state, seat, persona, undefined, { profile: 'solo' }) };
+    case 'cracking':
+      return { type: 'crack', seat, crack: chooseBotCrack(state, seat, persona, undefined, { profile: 'solo' }) };
+    case 'playing':
+      return { type: 'play-card', seat, cardId: chooseBotPlayCard(state, seat, persona, undefined, { profile: 'solo' }) };
+    case 'trick-over':
+      return { type: 'advance-trick' };
+    case 'hand-over':
+      throw new Error('Unexpected hand-over');
+  }
+}
+
+test('academy curriculum has 4 chapters and 15 valid unique 32-card deals', () => {
+  assert.equal(ACADEMY_CHAPTERS.length, 4);
+  assert.equal(ACADEMY_LESSONS.length, 15);
+  assert.equal(new Set(ACADEMY_LESSON_IDS).size, 15);
+  assert.deepEqual(
+    ACADEMY_LESSON_SUMMARIES,
+    ACADEMY_LESSONS.map((l) => ({
+      id: l.id,
+      number: l.number,
+      shortTitle: l.shortTitle,
+    })),
+  );
+
+  ACADEMY_LESSONS.forEach((lesson, idx) => {
+    assert.equal(lesson.number, idx + 1, `Lesson ${lesson.id} number mismatch`);
+    const dealErrors = validateAcademyDeal(lesson);
+    assert.deepEqual(dealErrors, [], `Invalid deal in ${lesson.id}: ${dealErrors.join('; ')}`);
+    assert.ok(lesson.checkpoints.length >= 2, `Lesson ${lesson.id} should have >= 2 checkpoints`);
+    assert.ok(lesson.keyTakeaways.length >= 3, `Lesson ${lesson.id} should have >= 3 takeaways`);
+  });
+
+  // Verify invalid deals are caught with specific diagnostics
+  const dupBlind = structuredClone(ACADEMY_LESSONS[0]);
+  dupBlind.deal.hands[0][0] = dupBlind.deal.blind[0];
+  assert.ok(validateAcademyDeal(dupBlind).some((e) => e.includes('Duplicate card') && e.includes('blind')));
+
+  const dupHands = structuredClone(ACADEMY_LESSONS[0]);
+  dupHands.deal.hands[1][0] = dupHands.deal.hands[0][0];
+  assert.ok(validateAcademyDeal(dupHands).some((e) => e.includes('Duplicate card') && e.includes('Seat 0')));
+
+  const badCounts = structuredClone(ACADEMY_LESSONS[0]);
+  badCounts.deal.hands.pop();
+  assert.ok(validateAcademyDeal(badCounts).some((e) => e.includes('Expected 5 hands')));
+
+  const badBlind = structuredClone(ACADEMY_LESSONS[0]);
+  (badBlind.deal.blind as string[]).pop();
+  assert.ok(validateAcademyDeal(badBlind).some((e) => e.includes('Expected 2 blind cards')));
+
+  const shortHand = structuredClone(ACADEMY_LESSONS[0]);
+  shortHand.deal.hands[0].pop();
+  assert.ok(validateAcademyDeal(shortHand).some((e) => e.includes('Seat 0 has 5 cards')));
+
+  const missingCard = structuredClone(ACADEMY_LESSONS[0]);
+  missingCard.deal.blind[0] = 'Q-clubs';
+  assert.ok(validateAcademyDeal(missingCard).some((e) => e.includes('missing:')));
+});
+
+test('all 15 academy lessons play cleanly through real dispatchGameAction to hand-over', () => {
+  for (const lesson of ACADEMY_LESSONS) {
+    let state = createAcademyLessonState(lesson);
+    if (lesson.id === 'house-cracking-doublers') {
+      assert.equal(state.doublerMultiplier, 2);
+    }
+    const seenCheckpointIds = new Set<string>();
+    let steps = 0;
+
+    while (state.phase !== 'hand-over' && steps < 200) {
+      steps++;
+      if (state.phase === 'trick-over') {
+        state = dispatchGameAction(state, { type: 'advance-trick' });
+        continue;
+      }
+
+      if (state.turnSeat === 0) {
+        const cp = findActiveCheckpoint(lesson, state, 0);
+        if (cp) {
+          seenCheckpointIds.add(cp.id);
+          const expectedAction = getExpectedGameAction(cp, state, 0);
+          assert.ok(expectedAction, `No expected action for ${lesson.id}:${cp.id}`);
+          const evalOk = evaluateCheckpointAction(cp, expectedAction);
+          assert.equal(
+            evalOk.ok,
+            true,
+            `Expected action rejected for ${lesson.id}:${cp.id}: ${evalOk.feedback}`,
+          );
+          state = dispatchGameAction(state, expectedAction);
+          continue;
+        }
+        const legal = getLegalPlays(state, 0);
+        if (state.phase === 'playing' && legal.length > 0) {
+          state = dispatchGameAction(state, { type: 'play-card', seat: 0, cardId: legal[0].id });
+        } else {
+          state = dispatchGameAction(state, pickBotAction(state, 0));
+        }
+        continue;
+      }
+
+      const scripted = getScriptedBotAction(lesson, state, state.turnSeat);
+      const action = scripted ?? pickBotAction(state, state.turnSeat);
+      state = dispatchGameAction(state, action);
+    }
+
+    assert.equal(state.phase, 'hand-over', `Lesson ${lesson.id} did not reach hand-over`);
+    assert.ok(state.lastHandResult, `Lesson ${lesson.id} missing lastHandResult`);
+
+    const missingCheckpoints = lesson.checkpoints
+      .map((cp) => cp.id)
+      .filter((id) => !seenCheckpointIds.has(id));
+    assert.deepEqual(
+      missingCheckpoints,
+      [],
+      `Lesson ${lesson.id} did not hit checkpoints: ${missingCheckpoints.join(', ')}`,
+    );
+
+    // Assert key rule invariants per special lesson
+    if (lesson.id === 'house-leasters') {
+      assert.equal(state.isLeaster, true);
+      assert.equal(state.lastHandResult.isLeaster, true);
+    }
+    if (lesson.id === 'house-cracking-doublers') {
+      assert.ok(state.lastHandResult.multiplier >= 4, `Expected >=4x multiplier, got ${state.lastHandResult.multiplier}`);
+      assert.notEqual(state.crackedBySeat, null);
+      assert.equal(state.rules.doubleOnTheBump, true);
+    }
+    if (lesson.id === 'house-jack-of-diamonds') {
+      assert.equal(state.rules.partnerRule, 'jack-of-diamonds');
+      assert.equal(state.partnerSeat, 0);
+    }
+    if (lesson.id === 'house-call-ten') {
+      assert.equal(state.calledCard?.rank, '10');
+      assert.equal(state.calledCard?.cardId, '10-hearts');
+    }
+    if (lesson.id === 'house-unknown-card-under') {
+      assert.equal(state.calledCard?.isUnknown, true);
+      assert.equal(state.calledCard?.cardId, 'A-spades');
+      assert.equal(state.calledCard?.underCardId, '7-clubs');
+    }
+    if (lesson.id === 'house-three-player') {
+      assert.equal(state.rules.playerCount, 3);
+      assert.equal(state.completedTricks.length, 10);
+    }
+    if (lesson.id === 'core-scoring-schneider') {
+      assert.ok(
+        state.lastHandResult.multiplier >= 2,
+        `Expected Schneider/Schwarz multiplier >= 2 in ${lesson.id}, got ${state.lastHandResult.multiplier}`,
+      );
+    }
+    if (lesson.id === 'tactics-go-alone') {
+      assert.equal(state.goingAlone, true);
+    }
+  }
+});
+
+test('wrong-move evaluation returns tailored feedback across action types', () => {
+  const l1 = getAcademyLessonById('basics-tricks-and-points');
+  const cp1 = l1.checkpoints[0];
+  const wrongPlay = evaluateCheckpointAction(cp1, { type: 'play-card', seat: 0, cardId: '7-clubs' });
+  assert.equal(wrongPlay.ok, false);
+  assert.ok(/7♣/.test(wrongPlay.feedback));
+
+  const l2 = getAcademyLessonById('basics-trump-power');
+  const wrongTrump = evaluateCheckpointAction(l2.checkpoints[0], { type: 'play-card', seat: 0, cardId: 'Q-spades' });
+  assert.equal(wrongTrump.ok, false);
+  assert.ok(/Q♠/.test(wrongTrump.feedback));
+
+  const l4 = getAcademyLessonById('core-pick-bury-call');
+  const wrongPick = evaluateCheckpointAction(l4.checkpoints[0], { type: 'pick', seat: 0, pick: false });
+  assert.equal(wrongPick.ok, false);
+  const wrongBury = evaluateCheckpointAction(l4.checkpoints[1], {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['7-hearts', '10-spades'],
+  });
+  assert.equal(wrongBury.ok, false);
+  assert.ok(/7♥/.test(wrongBury.feedback));
+  const okBuryReversed = evaluateCheckpointAction(l4.checkpoints[1], {
+    type: 'bury',
+    seat: 0,
+    cardIds: ['K-spades', '10-spades'],
+  });
+  assert.equal(okBuryReversed.ok, true);
+  const wrongCall = evaluateCheckpointAction(l4.checkpoints[2], {
+    type: 'call',
+    seat: 0,
+    option: { type: 'alone', label: 'Go It Alone', description: '' },
+  });
+  assert.equal(wrongCall.ok, false);
+
+  const l11 = getAcademyLessonById('house-cracking-doublers');
+  const wrongCrack = evaluateCheckpointAction(l11.checkpoints[0], { type: 'crack', seat: 0, crack: false });
+  assert.equal(wrongCrack.ok, false);
+
+  const l14 = getAcademyLessonById('house-unknown-card-under');
+  const wrongUnder = evaluateCheckpointAction(l14.checkpoints[2], {
+    type: 'call',
+    seat: 0,
+    option: {
+      type: 'call',
+      suit: 'spades',
+      rank: 'A',
+      cardId: 'A-spades',
+      label: 'Call A♠ (Unknown)',
+      description: '',
+      isUnknown: true,
+      underCardId: 'K-diamonds',
+    },
+  });
+  assert.equal(wrongUnder.ok, false);
+  assert.ok(/7♣/.test(wrongUnder.feedback));
+
+  // Wrong play-card with no matching rule uses defaultWrongFeedback
+  const defaultWrong = evaluateCheckpointAction(l1.checkpoints[0], { type: 'play-card', seat: 0, cardId: '9-hearts' });
+  assert.equal(defaultWrong.ok, false);
+  assert.equal(defaultWrong.feedback, l1.checkpoints[0].defaultWrongFeedback);
+
+  // Wrong action type mismatch
+  const mismatch = evaluateCheckpointAction(cp1, { type: 'pick', seat: 0, pick: true });
+  assert.equal(mismatch.ok, false);
+
+  // getExpectedGameAction returns null when play-card checkpoint checked outside playing phase
+  const wrongPhaseState = createAcademyLessonState(l4);
+  assert.equal(getExpectedGameAction(l1.checkpoints[0], wrongPhaseState, 0), null);
+});
+
+test('lesson lookup, legacy migration, players, and post-trick notes work cleanly', () => {
+  assert.equal(getAcademyLessonById(null).id, 'basics-tricks-and-points');
+  assert.equal(getAcademyLessonById('deck-points').id, 'basics-tricks-and-points');
+  assert.equal(getAcademyLessonById('nonexistent').id, 'basics-tricks-and-points');
+
+  assert.equal(getNextAcademyLesson('basics-tricks-and-points')?.id, 'basics-trump-power');
+  assert.equal(getNextAcademyLesson('house-three-player'), null);
+  assert.equal(getNextAcademyLesson('missing'), null);
+
+  assert.deepEqual(
+    normalizeCompletedLessonIds([
+      'deck-points',
+      'trump-order',
+      'follow-suit',
+      'pick-bury-call',
+      'schmear-scoring',
+      'basics-tricks-and-points',
+      'bad-id',
+      99,
+    ]),
+    [
+      'basics-tricks-and-points',
+      'basics-trump-power',
+      'basics-follow-suit',
+      'core-pick-bury-call',
+      'tactics-schmearing',
+    ],
+  );
+  assert.deepEqual(normalizeCompletedLessonIds('not-an-array'), []);
+  assert.equal(Object.keys(LEGACY_LESSON_ID_MAP).length, 5);
+
+  assert.equal(getFirstUncompletedLesson([]).id, 'basics-tricks-and-points');
+  assert.equal(getFirstUncompletedLesson(['deck-points']).id, 'basics-trump-power');
+  assert.equal(getFirstUncompletedLesson(ACADEMY_LESSON_IDS).id, 'basics-tricks-and-points');
+
+  const p5 = createAcademyPlayers(5);
+  assert.equal(p5.length, 5);
+  assert.equal(p5[0].name, 'You');
+  assert.equal(p5[0].isHuman, true);
+  assert.equal(p5[0].seatType, 'local-human');
+  assert.equal(p5[1].isHuman, false);
+
+  const customState = createAcademyLessonState(getAcademyLessonById('basics-tricks-and-points'), p5);
+  assert.equal(customState.players[0].isHuman, true);
+  assert.equal(customState.players[1].seat, 1);
+
+  const l1 = getAcademyLessonById('basics-tricks-and-points');
+  assert.ok(getPostTrickNote(l1, 1));
+  assert.equal(getPostTrickNote(l1, 99), null);
+  const l3 = getAcademyLessonById('basics-follow-suit');
+  assert.equal(getPostTrickNote(l3, 1), null);
+
+  // Scripted bot lookup respects seat & passedCount mismatch
+  const l10 = getAcademyLessonById('house-leasters');
+  const l10State = createAcademyLessonState(l10);
+  assert.equal(getScriptedBotAction(l10, l10State, 1), null);
+  assert.equal(getScriptedBotAction(l10, { ...l10State, passedSeats: [1, 2] }, 1), null);
+  assert.equal(getScriptedBotAction(l10, l10State, 9), null);
+});

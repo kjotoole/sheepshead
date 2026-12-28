@@ -43,6 +43,15 @@ interface MobileTableMenuModalProps {
   onCycleDeckStyle: () => void;
   onOpenRules: () => void;
   onOpenSettings: () => void;
+  onOpenAcademy?: () => void;
+  academyMenu?: {
+    lessonLabel: string;
+    guidedMode: boolean;
+    onOpenCurriculum: () => void;
+    onOpenGuide: () => void;
+    onToggleGuidedMode: () => void;
+    onReplayLesson: () => void;
+  };
 }
 
 function MenuRow({
@@ -133,6 +142,8 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
   onCycleDeckStyle,
   onOpenRules,
   onOpenSettings,
+  onOpenAcademy,
+  academyMenu,
 }: MobileTableMenuModalProps) {
   const styles = useThemedStyles(createStyles);
   const { themeMode, resolvedTheme, cycleThemeMode } = useTheme();
@@ -182,6 +193,45 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
           </View>
 
           <ScrollView contentContainerStyle={styles.body} bounces={false}>
+            {academyMenu && (
+              <>
+                <MenuRow
+                  icon="🎓"
+                  label="All Academy Lessons"
+                  value={academyMenu.lessonLabel}
+                  active
+                  onPress={() => {
+                    onClose();
+                    academyMenu.onOpenCurriculum();
+                  }}
+                />
+                <MenuRow
+                  icon="📘"
+                  label="Lesson Guide & Visual Aid"
+                  onPress={() => {
+                    onClose();
+                    academyMenu.onOpenGuide();
+                  }}
+                />
+                <MenuRow
+                  icon="🧭"
+                  label="Guided Mode"
+                  value={academyMenu.guidedMode ? 'On' : 'Free Play'}
+                  active={academyMenu.guidedMode}
+                  onPress={academyMenu.onToggleGuidedMode}
+                />
+                <MenuRow
+                  icon="↺"
+                  label="Replay This Lesson"
+                  onPress={() => {
+                    onClose();
+                    academyMenu.onReplayLesson();
+                  }}
+                />
+                <View style={styles.divider} />
+              </>
+            )}
+
             {canCustomizeProgression && !autoPlay && (
               <>
                 <MenuRow
@@ -269,6 +319,17 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
                 onOpenRules();
               }}
             />
+
+            {onOpenAcademy && !academyMenu && (
+              <MenuRow
+                icon="🎓"
+                label="Coach Academy (Tutorial)"
+                onPress={() => {
+                  onClose();
+                  onOpenAcademy();
+                }}
+              />
+            )}
 
             <MenuRow
               icon="⚙️"
