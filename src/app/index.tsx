@@ -203,7 +203,7 @@ export default function HomeScreen() {
 
           {/* Active Match Resume Card */}
           {matchHydrated && activeMatch && activeSummary && (
-            <View style={styles.resumeCard}>
+            <View testID="home-resume-card" style={styles.resumeCard}>
               <View style={styles.resumeTopRow}>
                 <View style={styles.resumeKickerWrap}>
                   <View style={styles.resumeLiveDot} />
@@ -211,7 +211,7 @@ export default function HomeScreen() {
                     MATCH IN PROGRESS · {activeSummary.modeLabel.toUpperCase()}
                   </Text>
                 </View>
-                <View style={styles.resumeRulesBadge}>
+                <View testID="home-resume-rules-badge" style={styles.resumeRulesBadge}>
                   <Text style={styles.resumeRulesText}>{activeSummary.rulesSummary}</Text>
                 </View>
               </View>
@@ -942,31 +942,39 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   resumeLiveDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
     backgroundColor: THEME.accentEmeraldText,
+    flexShrink: 0,
   },
   resumeKicker: {
     color: THEME.accentEmeraldText,
     fontSize: 11.5,
     fontWeight: '900',
     letterSpacing: 0.9,
+    flexShrink: 1,
   },
   resumeRulesBadge: {
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
     borderColor: THEME.borderSubtle,
-    borderRadius: 999,
+    borderRadius: 12,
     paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 4,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   resumeRulesText: {
     color: THEME.textSecondary,
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
+    flexShrink: 1,
   },
   resumeBodyRow: {
     flexDirection: 'row',
@@ -989,6 +997,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.goldLight,
     fontSize: 13,
     fontWeight: '800',
+    flexShrink: 1,
   },
   resumeActions: {
     flexDirection: 'row',

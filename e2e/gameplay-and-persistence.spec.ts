@@ -1,5 +1,13 @@
 import { expect, test } from './fixtures';
 import { seedHandResultModal } from './handResultFixture';
+import { createDefaultPlayers } from '../src/engine/ai';
+import { createSeededRng } from '../src/engine/cards';
+import {
+  ACTIVE_MATCH_SCHEMA_VERSION,
+  isValidActiveMatchSnapshot,
+  type ActiveMatchSnapshot,
+} from '../src/engine/matchSession';
+import { DEFAULT_HOUSE_RULES, startNewHand } from '../src/engine/rules';
 
 test.describe('Gameplay & match persistence', () => {
   test('launches solo match, saves to lobby, persists across reload, resumes, and abandons', async ({
@@ -214,5 +222,83 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByText(/Private Online Table/i).first()).toBeVisible();
     await expect(page.getByText(/Table Bots/i).first()).toBeVisible();
     await expect(page.getByText(/Pass & Play/i)).toHaveCount(0);
+  });
+
+  test('wraps long active match rules badge cleanly inside resume card on narrow mobile viewports', async ({
+    page,
+  }) => {
+    const players = createDefaultPlayers(5);
+    const rules = {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 5 as const,
+      partnerRule: 'called-ace' as const,
+      allPassRule: 'leasters' as const,
+      allowCracking: true,
+      allowUnknown: true,
+      doubleOnTheBump: true,
+    };
+    const state = startNewHand({
+      handNumber: 1,
+      dealerSeat: 4,
+      players,
+      rules,
+      rng: createSeededRng(2026),
+    });
+    const snapshot: ActiveMatchSnapshot = {
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId: 'e2e_overflow_rules_badge_1',
+      mode: 'solo-bots',
+      localSeats: [0],
+      viewerSeat: 0,
+      state,
+      handReviewEntries: [],
+      lastMoveReview: null,
+      suspectsState: { handNumber: 1, byViewer: {} },
+      ratingChange: null,
+      savedAt: Date.now(),
+    };
+    expect(isValidActiveMatchSnapshot(snapshot)).toBe(true);
+
+    await page.addInitScript(
+      ({ key, value }) => {
+        localStorage.setItem(key, value);
+      },
+      { key: 'sheepshead_club_active_match_v1', value: JSON.stringify(snapshot) },
+    );
+
+    for (const vp of [
+      { width: 360, height: 640 },
+      { width: 384, height: 780 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/');
+
+      const card = page.getByTestId('home-resume-card');
+      const badge = page.getByTestId('home-resume-rules-badge');
+      await expect(card).toBeVisible();
+      await expect(badge).toBeVisible();
+      await expect(badge).toContainText('Cracking On');
+      await expect(badge).toContainText('Unknown On');
+      await expect(badge).toContainText('Double on Bump');
+
+      const cardBox = await card.boundingBox();
+      const badgeBox = await badge.boundingBox();
+      expect(cardBox).not.toBeNull();
+      expect(badgeBox).not.toBeNull();
+      expect(badgeBox!.x).toBeGreaterThanOrEqual(cardBox!.x - 1);
+      expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 1);
+
+      const badgeOverflow = await badge.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(badgeOverflow.scrollWidth).toBeLessThanOrEqual(badgeOverflow.clientWidth + 1);
+
+      const pageOverflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(pageOverflow.scrollWidth).toBeLessThanOrEqual(pageOverflow.innerWidth);
+    }
   });
 });

@@ -318,12 +318,15 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderColor: THEME.borderGold,
     paddingHorizontal: 8,
     paddingVertical: 2.5,
-    borderRadius: 999,
+    borderRadius: 12,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   handBadgeText: {
     color: THEME.goldLight,
     fontSize: 11,
     fontWeight: '800',
+    flexShrink: 1,
   },
   statusRules: {
     color: THEME.textMuted,
