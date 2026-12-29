@@ -84,15 +84,17 @@ export interface TrickSuspicionAnalysis {
 
 /**
  * Partner suspicion applies to 5-player partner hands (Called Ace or J♦).
- * In J♦ mode, defenders do not know whether the Picker is secretly alone until J♦ is played.
+ * In J♦ mode, defenders do not know whether the Picker is secretly alone until J♦ is played;
+ * the Picker always knows they hold or buried J♦, so suspicion never applies to the Picker.
  */
-export function isSuspicionApplicable(state: GameState): boolean {
-  return (
-    state.rules.playerCount === 5 &&
-    !state.isLeaster &&
-    state.pickerSeat !== null &&
-    (!state.goingAlone || state.rules.partnerRule === 'jack-of-diamonds')
-  );
+export function isSuspicionApplicable(state: GameState, viewerSeat?: number): boolean {
+  if (state.rules.playerCount !== 5 || state.isLeaster || state.pickerSeat === null) {
+    return false;
+  }
+  if (!state.goingAlone) return true;
+  if (state.rules.partnerRule !== 'jack-of-diamonds') return false;
+  if (viewerSeat === state.pickerSeat) return false;
+  return true;
 }
 
 function getRevealCardId(state: GameState): CardId | null {
@@ -681,7 +683,7 @@ export function analyzeSuspicionThroughTrick(
   trickNumber: number,
   viewerSeat?: number,
 ): TrickSuspicionAnalysis | null {
-  if (!isSuspicionApplicable(state)) return null;
+  if (!isSuspicionApplicable(state, viewerSeat)) return null;
 
   const pickerSeat = state.pickerSeat!;
   const revealCardId = getRevealCardId(state);
@@ -826,7 +828,7 @@ export function getSuspicionBeforePlay(
   state: GameState,
   viewerSeat?: number,
 ): Record<number, SeatSuspicionSummary> | null {
-  if (!isSuspicionApplicable(state)) return null;
+  if (!isSuspicionApplicable(state, viewerSeat)) return null;
   if (state.partnerRevealed) return null;
 
   const pickerSeat = state.pickerSeat!;

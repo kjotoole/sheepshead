@@ -19,7 +19,7 @@ import {
   getSuspicionBeforePlay,
   isSuspicionApplicable,
 } from '../suspicion';
-import { CardId } from '../types';
+import { CardId, GameState } from '../types';
 
 function makeScreenshotHand() {
   // Seats: 0=You, 1=Danny (Picker), 2=Klara (Partner, holds A♠ called or J♦), 3=Otto (Lead), 4=Greta
@@ -883,4 +883,322 @@ test('suspicion stays active during silent J♦ solo and keeps Picker level as p
   assert.equal(t1.partnerRevealedInTrick, true);
   assert.equal(t1.afterBySeat[0].level, 'picker');
   assert.equal(t1.afterBySeat[0].isRevealed, false);
+});
+
+test('3-player mode hides suspicion for both Picker and Defender', () => {
+  const players3 = createDefaultPlayers(3, 'hard');
+  const hands3: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'Q-hearts', 'J-clubs', 'J-spades', 'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds'],
+    ['Q-diamonds', 'J-hearts', 'J-diamonds', '7-diamonds', 'A-clubs', '10-clubs', 'K-clubs', '9-clubs', '8-clubs', '7-clubs'],
+    ['A-spades', '10-spades', 'K-spades', '9-spades', '8-spades', '7-spades', 'A-hearts', '10-hearts', 'K-hearts', '9-hearts'],
+  ];
+  let state = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: false },
+    dealerSeat: 2,
+    customDeal: {
+      hands: hands3.map((h) => h.map(getCard)),
+      blind: (['8-hearts', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['8-hearts', '7-hearts']);
+  assert.equal(state.goingAlone, true);
+
+  // Before play
+  for (const viewer of [0, 1]) {
+    assert.equal(isSuspicionApplicable(state, viewer), false);
+    assert.equal(getSuspicionBeforePlay(state, viewer), null);
+  }
+
+  // Trick 1: Picker leads 8♦, Defender 1 overtakes with Q♦ (would be an overtake tell in 5P)
+  state = applyPlayCard(state, 0, '8-diamonds');
+  state = applyPlayCard(state, 1, 'Q-diamonds');
+  state = applyPlayCard(state, 2, '7-spades');
+  state = advanceAfterTrick(state);
+
+  for (const viewer of [0, 1]) {
+    assert.equal(isSuspicionApplicable(state, viewer), false);
+    assert.equal(getSuspicionBeforePlay(state, viewer), null);
+    assert.equal(analyzeSuspicionThroughTrick(state, 1, viewer), null);
+    const snap = buildTrickReviewSnapshot(state, 1, null, viewer)!;
+    assert.equal(snap.suspicion, null);
+    assert.ok(snap.plays.every((p) => p.suspicionTell === null));
+  }
+});
+
+test('5-player Called Ace voluntary go-alone hides suspicion for Picker and Defenders', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Klara', 'Otto', 'Greta'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['Q-spades', 'J-clubs', '8-diamonds', '7-diamonds', 'K-spades', '8-spades'], // You (0, Picker)
+    ['Q-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'], // Otto-like overtaker
+    ['A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', 'A-hearts', '9-hearts'],
+    ['J-hearts', 'Q-hearts', 'A-clubs', '10-clubs', 'K-clubs', '7-spades'],
+    ['Q-diamonds', 'J-spades', 'J-diamonds', 'A-spades', '10-hearts', 'K-hearts'],
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'called-ace', allowCracking: false },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['8-hearts', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 0, true);
+  state = applyBury(state, 0, ['K-spades', '8-spades']);
+  const aloneOpt = getCallableOptions(state.hands[0], state.rules, state.buried).find(
+    (o) => o.type === 'alone',
+  )!;
+  state = applyCallDecision(state, 0, aloneOpt);
+  assert.equal(state.goingAlone, true);
+  assert.equal(state.partnerRevealed, true);
+
+  for (const viewer of [0, 1]) {
+    assert.equal(isSuspicionApplicable(state, viewer), false);
+    assert.equal(getSuspicionBeforePlay(state, viewer), null);
+  }
+
+  state = applyPlayCard(state, 0, '8-diamonds');
+  state = applyPlayCard(state, 1, 'Q-clubs'); // overtakes Picker
+  state = applyPlayCard(state, 2, 'A-diamonds');
+  state = applyPlayCard(state, 3, 'J-hearts');
+  state = applyPlayCard(state, 4, 'Q-diamonds');
+  state = advanceAfterTrick(state);
+
+  const handOverState = { ...state, phase: 'hand-over' as const };
+  for (const s of [state, handOverState]) {
+    for (const viewer of [0, 1]) {
+      assert.equal(isSuspicionApplicable(s, viewer), false);
+      assert.equal(getSuspicionBeforePlay(s, viewer), null);
+      assert.equal(analyzeSuspicionThroughTrick(s, 1, viewer), null);
+      const snap = buildTrickReviewSnapshot(s, 1, null, viewer)!;
+      assert.equal(snap.suspicion, null);
+      assert.ok(snap.plays.every((p) => p.suspicionTell === null));
+    }
+  }
+});
+
+test('5-player Called Ace own/buried card solo hides suspicion for Picker and Defenders', () => {
+  let state = makeScreenshotHand();
+  // Picker is seat 1 (Danny) in makeScreenshotHand(); simulate called own/buried Ace solo state
+  state = {
+    ...state,
+    goingAlone: true,
+    partnerSeat: null,
+    partnerRevealed: true,
+    calledCard: { suit: 'spades', rank: 'A', cardId: 'A-spades' },
+    calledPartnerCardId: 'A-spades',
+    turnSeat: 3,
+    currentTrick: {
+      number: 1,
+      leadSeat: 3,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+
+  state = applyPlayCard(state, 3, '8-hearts');
+  state = applyPlayCard(state, 4, '9-hearts');
+  state = applyPlayCard(state, 0, '7-hearts');
+  state = applyPlayCard(state, 1, 'J-hearts');
+  state = applyPlayCard(state, 2, 'A-clubs'); // off-suit 11p schmear
+  state = advanceAfterTrick(state);
+
+  for (const viewer of [1, 0]) {
+    assert.equal(isSuspicionApplicable(state, viewer), false);
+    assert.equal(getSuspicionBeforePlay(state, viewer), null);
+    assert.equal(analyzeSuspicionThroughTrick(state, 1, viewer), null);
+    const snap = buildTrickReviewSnapshot(state, 1, null, viewer)!;
+    assert.equal(snap.suspicion, null);
+    assert.ok(snap.plays.every((p) => p.suspicionTell === null));
+  }
+});
+
+test('5-player J♦ holding J♦ solo: hides suspicion for Picker (mid-hand & hand-over) while keeping pre-reveal tells for Defenders', () => {
+  // Mirrors the screenshot scenario: Heidi (1) leads A♦, Loren (2) plays J♥, You (3, Picker holding J♦) play Q♥, Otto (4) overtakes w/ Q♣, Karl (0) plays J♠
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['Karl', 'Heidi', 'Loren', 'You', 'Otto'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['J-spades', '10-clubs', '10-diamonds', 'K-diamonds', 'Q-diamonds', 'A-clubs'], // Karl (0)
+    ['A-diamonds', 'K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts'], // Heidi (1)
+    ['J-hearts', 'A-spades', '9-diamonds', 'A-hearts', '9-hearts', '7-hearts'], // Loren (2)
+    ['Q-hearts', 'Q-spades', 'J-clubs', '8-diamonds', '7-diamonds', 'J-diamonds'], // You (3, Picker holding J♦)
+    ['Q-clubs', '9-clubs', '7-clubs', '8-clubs', '9-spades', '10-spades'], // Otto (4) - overtakes You w/ Q♣
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 0, // Heidi (1) leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['K-clubs', '10-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  for (const s of [1, 2]) {
+    state = applyPickDecision(state, s, false);
+  }
+  state = applyPickDecision(state, 3, true);
+  state = applyBury(state, 3, ['K-clubs', '10-hearts']);
+  assert.equal(state.goingAlone, true);
+  assert.equal(state.partnerRevealed, false);
+
+  // Neutral call (no viewerSeat) remains true for J♦ Defenders/table perspective
+  assert.equal(isSuspicionApplicable(state), true);
+  // Picker knows they hold J♦ -> false / null
+  assert.equal(isSuspicionApplicable(state, 3), false);
+  assert.equal(getSuspicionBeforePlay(state, 3), null);
+  // Defender does NOT know Picker is alone yet -> true
+  assert.equal(isSuspicionApplicable(state, 1), true);
+
+  // Trick 1: Heidi plays A♦, Loren plays J♥, You play Q♥ (winning), Otto overtakes w/ Q♣, Karl plays J♠
+  state = applyPlayCard(state, 1, 'A-diamonds');
+  state = applyPlayCard(state, 2, 'J-hearts');
+  state = applyPlayCard(state, 3, 'Q-hearts');
+  state = applyPlayCard(state, 4, 'Q-clubs');
+  const beforeKarlState = state;
+  // Mid-trick check before Karl plays
+  assert.equal(getSuspicionBeforePlay(beforeKarlState, 3), null);
+  assert.ok(getSuspicionBeforePlay(beforeKarlState, 1));
+  state = applyPlayCard(state, 0, 'J-spades');
+  state = advanceAfterTrick(state);
+
+  // Trick 2: Picker (3) plays J♦ -> reveals solo to Defenders
+  state = {
+    ...state,
+    turnSeat: 3,
+    currentTrick: {
+      number: 2,
+      leadSeat: 3,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  state = applyPlayCard(state, 3, 'J-diamonds');
+  state = applyPlayCard(state, 4, '7-clubs');
+  state = applyPlayCard(state, 0, '10-diamonds');
+  state = applyPlayCard(state, 1, '8-hearts');
+  state = applyPlayCard(state, 2, '9-diamonds');
+  state = advanceAfterTrick(state);
+
+  const handOverState = { ...state, phase: 'hand-over' as const };
+  for (const s of [state, handOverState]) {
+    // Picker (seat 3): ZERO suspicion in both Trick 1 and Trick 2, mid-hand and hand-over
+    assert.equal(isSuspicionApplicable(s, 3), false);
+    assert.equal(getSuspicionBeforePlay(s, 3), null);
+    assert.equal(analyzeSuspicionThroughTrick(s, 1, 3), null);
+    assert.equal(analyzeSuspicionThroughTrick(s, 2, 3), null);
+    for (const trickNum of [1, 2]) {
+      const pickerSnap = buildTrickReviewSnapshot(s, trickNum, null, 3)!;
+      assert.equal(pickerSnap.suspicion, null);
+      assert.ok(pickerSnap.plays.every((p) => p.suspicionTell === null));
+    }
+
+    // Defender (seat 1): Trick 1 keeps pre-reveal overtake tell; Trick 2 is revealed at start -> no current tells
+    assert.equal(isSuspicionApplicable(s, 1), true);
+    const defT1 = analyzeSuspicionThroughTrick(s, 1, 1)!;
+    assert.ok(defT1.currentTrickTells.some((t) => t.kind === 'overtook-picker-trump' && t.seat === 4));
+    const defT2 = analyzeSuspicionThroughTrick(s, 2, 1)!;
+    assert.equal(defT2.partnerRevealedInTrick, true);
+    assert.equal(defT2.currentTrickTells.length, 0);
+  }
+
+  // Trick 3 after J♦ was revealed in Trick 2: Defender sees partnerUnrevealedAtStart === false
+  let s3: GameState = {
+    ...state,
+    turnSeat: 3,
+    currentTrick: {
+      number: 3,
+      leadSeat: 3,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  s3 = applyPlayCard(s3, 3, 'Q-spades');
+  s3 = applyPlayCard(s3, 4, '8-clubs');
+  s3 = applyPlayCard(s3, 0, 'Q-diamonds');
+  s3 = applyPlayCard(s3, 1, 'K-hearts');
+  s3 = applyPlayCard(s3, 2, 'A-hearts');
+  s3 = advanceAfterTrick(s3);
+  const defT3 = analyzeSuspicionThroughTrick(s3, 3, 1)!;
+  assert.equal(defT3.partnerUnrevealedAtStart, false);
+  assert.equal(defT3.currentTrickTells.length, 0);
+});
+
+test('5-player J♦ burying J♦ solo: hides suspicion for Picker at hand-over while keeping Defender tells', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['Karl', 'Heidi', 'Loren', 'You', 'Otto'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['J-spades', '10-clubs', '10-diamonds', 'K-diamonds', 'Q-diamonds', 'A-clubs'], // Karl (0)
+    ['A-diamonds', 'K-spades', '8-spades', '7-spades', 'K-hearts', '8-hearts'], // Heidi (1)
+    ['J-hearts', '9-spades', '9-diamonds', 'A-hearts', '9-hearts', '7-hearts'], // Loren (2)
+    ['Q-hearts', 'Q-spades', 'J-clubs', '8-diamonds', '7-diamonds', 'A-spades'], // You (3, Picker)
+    ['Q-clubs', '9-clubs', '7-clubs', '8-clubs', '10-spades', 'K-clubs'], // Otto (4)
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 0,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['J-diamonds', '10-hearts'] as CardId[]).map(getCard), // J♦ in blind, Picker buries it
+    },
+  });
+  for (const s of [1, 2]) {
+    state = applyPickDecision(state, s, false);
+  }
+  state = applyPickDecision(state, 3, true);
+  state = applyBury(state, 3, ['J-diamonds', '10-hearts']);
+  assert.equal(state.goingAlone, true);
+  assert.equal(state.partnerRevealed, false);
+
+  // Trick 1: Heidi leads A♦, Loren plays J♥, You play Q♥, Otto overtakes w/ Q♣, Karl plays J♠
+  state = applyPlayCard(state, 1, 'A-diamonds');
+  state = applyPlayCard(state, 2, 'J-hearts');
+  state = applyPlayCard(state, 3, 'Q-hearts');
+  state = applyPlayCard(state, 4, 'Q-clubs');
+  state = applyPlayCard(state, 0, 'J-spades');
+  state = advanceAfterTrick(state);
+
+  const handOverState = { ...state, phase: 'hand-over' as const };
+  // Picker (3) knows they buried J♦ -> null at both mid-hand and hand-over
+  for (const s of [state, handOverState]) {
+    assert.equal(isSuspicionApplicable(s, 3), false);
+    assert.equal(getSuspicionBeforePlay(s, 3), null);
+    assert.equal(analyzeSuspicionThroughTrick(s, 1, 3), null);
+    const pickerSnap = buildTrickReviewSnapshot(s, 1, null, 3)!;
+    assert.equal(pickerSnap.suspicion, null);
+    assert.ok(pickerSnap.plays.every((p) => p.suspicionTell === null));
+
+    // Defender (1) did NOT know Picker buried J♦ -> suspicion remains active with Otto's overtake tell
+    assert.equal(isSuspicionApplicable(s, 1), true);
+    const defSnap = buildTrickReviewSnapshot(s, 1, null, 1)!;
+    assert.ok(defSnap.suspicion);
+    assert.ok(
+      defSnap.suspicion.currentTrickTells.some(
+        (t) => t.kind === 'overtook-picker-trump' && t.seat === 4,
+      ),
+    );
+  }
+});
+
+test('isSuspicionApplicable and getSuspicionBeforePlay guard individual rule flags', () => {
+  const base = makeScreenshotHand();
+  assert.equal(isSuspicionApplicable({ ...base, rules: { ...base.rules, playerCount: 3 } }), false);
+  assert.equal(isSuspicionApplicable({ ...base, isLeaster: true }), false);
+  assert.equal(isSuspicionApplicable({ ...base, pickerSeat: null }), false);
+  assert.equal(getSuspicionBeforePlay({ ...base, partnerRevealed: true }, 0), null);
 });

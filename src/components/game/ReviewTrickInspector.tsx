@@ -68,15 +68,16 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   const eqIds = entry?.playContext?.equivalentBestCardIds ?? [];
   const suspicion = snapshot.suspicion;
   const currentTells = suspicion?.currentTrickTells ?? [];
-  const priorNotableSeats: SeatSuspicionSummary[] = suspicion
-    ? Object.values(suspicion.priorBySeat).filter(
-        (s) =>
-          s.level === 'high' ||
-          s.level === 'moderate' ||
-          s.level === 'cleared' ||
-          s.level === 'low',
-      )
-    : [];
+  const priorNotableSeats: SeatSuspicionSummary[] =
+    suspicion && suspicion.partnerUnrevealedAtStart
+      ? Object.values(suspicion.priorBySeat).filter(
+          (s) =>
+            s.level === 'high' ||
+            s.level === 'moderate' ||
+            s.level === 'cleared' ||
+            s.level === 'low',
+        )
+      : [];
   const hasSuspicionPanel = currentTells.length > 0 || priorNotableSeats.length > 0;
   const timingBySeat = new Map<number, (typeof snapshot.plays)[number]['timing']>();
   for (const p of snapshot.plays) {
