@@ -929,10 +929,10 @@ export const HandResultModal = React.memo(function HandResultModal({
                   );
 
                   return (
-                    <View style={styles.reviewWrap}>
+                    <View testID="coach-review-panel" style={styles.reviewWrap}>
                       <View style={styles.reviewHero}>
                         <PlayerAvatar avatarId="coach" size={46} badge="COACH" />
-                        <View style={{ flex: 1 }}>
+                        <View style={styles.reviewHeroBody}>
                           <View style={styles.accuracyTop}>
                             <Text style={styles.reviewHeroTitle}>Coach Game Review</Text>
                             <Text style={styles.accuracyPct}>{reviewSummary.accuracy}%</Text>
@@ -985,7 +985,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                           const rowContent = (
                             <>
                               <MoveBadge classification={entry.classification} size="md" />
-                              <View style={{ flex: 1 }}>
+                              <View style={styles.reviewRowBody}>
                                 <View style={styles.reviewRowTop}>
                                   <SuitText
                                     text={entry.playerActionLabel}
@@ -1011,7 +1011,6 @@ export const HandResultModal = React.memo(function HandResultModal({
                                     text={trickPreview.playsBeforeSummary}
                                     colorMode={colorMode}
                                     style={styles.reviewContextLine}
-                                    numberOfLines={1}
                                   />
                                 )}
                                 {trickPreview?.suspicion &&
@@ -1054,7 +1053,6 @@ export const HandResultModal = React.memo(function HandResultModal({
                                               ? styles.suspicionMiniPillTextWarn
                                               : styles.suspicionMiniPillTextDef,
                                           ]}
-                                          numberOfLines={1}
                                         />
                                       </View>
                                     );
@@ -1871,6 +1869,14 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     lineHeight: 20,
     fontWeight: '900',
   },
+  reviewHeroBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  reviewRowBody: {
+    flex: 1,
+    minWidth: 0,
+  },
   reviewSummaryText: {
     color: THEME.textSecondary,
     fontSize: 12,
@@ -1952,18 +1958,21 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 8,
   },
   reviewMoveText: {
+    flexShrink: 1,
     color: THEME.textPrimary,
     fontSize: 13.5,
     lineHeight: 19,
     fontWeight: '800',
   },
   reviewPhaseTag: {
+    flexShrink: 0,
     color: THEME.textMuted,
     fontSize: 11.5,
     lineHeight: 15,
     fontWeight: '800',
   },
   inspectPill: {
+    flexShrink: 0,
     backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
     borderColor: THEME.accentEmeraldBorder,
@@ -1988,8 +1997,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignSelf: 'flex-start',
     borderWidth: 1,
     borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     marginTop: 3,
     maxWidth: '100%',
   },
@@ -2003,7 +2012,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   suspicionMiniPillText: {
     fontSize: 11.5,
-    lineHeight: 15,
+    lineHeight: 16,
     fontWeight: '800',
   },
   suspicionMiniPillTextWarn: {

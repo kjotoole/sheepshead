@@ -1004,4 +1004,106 @@ test.describe('Visual & layout verification matrix', () => {
       }
     }
   });
+
+  test('Game Review and Trick Inspector never truncate suspicion pills or context lines', async ({
+    page,
+  }) => {
+    const collectTruncationIssues = async (selector: string) => {
+      return page.evaluate((rootSelector) => {
+        const root = document.querySelector(rootSelector) as HTMLElement | null;
+        if (!root) return [`Missing container: ${rootSelector}`];
+        const problems: string[] = [];
+        const modal = document.querySelector('[data-testid="hand-result-modal"]') as HTMLElement | null;
+        if (modal) {
+          const modalRect = modal.getBoundingClientRect();
+          const rootRect = root.getBoundingClientRect();
+          if (rootRect.right > modalRect.right + 1.5) {
+            problems.push(`Root extends past modal right (${Math.round(rootRect.right)}>${Math.round(modalRect.right)})`);
+          }
+        }
+        const elements = [root, ...Array.from(root.querySelectorAll('*'))] as HTMLElement[];
+        for (const el of elements) {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          if (el.getAttribute('aria-hidden') === 'true') continue;
+          // Skip horizontal ScrollView tracks (they intentionally scroll horizontally)
+          if (style.overflowX === 'auto' || style.overflowX === 'scroll') continue;
+          const text = (el.innerText || '').trim();
+          if (!text) continue;
+          if (style.webkitLineClamp && style.webkitLineClamp !== 'none') {
+            problems.push(`Line clamp (${style.webkitLineClamp}) on: "${text.slice(0, 80)}"`);
+          }
+          const clipsX = style.overflowX === 'hidden' || style.overflowX === 'clip';
+          const clipsY = style.overflowY === 'hidden' || style.overflowY === 'clip';
+          if (clipsX && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) {
+            problems.push(`Clipped X (${el.scrollWidth}>${el.clientWidth}): "${text.slice(0, 80)}"`);
+          }
+          if (clipsY && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1) {
+            problems.push(`Clipped Y (${el.scrollHeight}>${el.clientHeight}): "${text.slice(0, 80)}"`);
+          }
+          if (
+            style.textOverflow === 'ellipsis' &&
+            el.clientWidth > 0 &&
+            el.scrollWidth > el.clientWidth + 1
+          ) {
+            problems.push(`Ellipsis overflow: "${text.slice(0, 80)}"`);
+          }
+        }
+        return problems;
+      }, selector);
+    };
+
+    await seedHandResultModal(page, 'review-suspicion');
+    await page.getByRole('tab', { name: /Coach Review/i }).click();
+    await expect(page.getByTestId('coach-review-panel')).toBeVisible();
+
+    const reviewText = await page.getByTestId('coach-review-panel').innerText();
+    expect(
+      reviewText,
+      'Fixture must render a real suspicion pill on Coach Review',
+    ).toMatch(/High suspicion|Likely partner|Suspicious|Unlikely partner|Defender tell/);
+    expect(
+      reviewText,
+      'Fixture must render a multi-player Before you context line on Coach Review',
+    ).toMatch(/Before you:\s.*,/);
+
+    const viewports = [
+      { width: 320, height: 568 },
+      { width: 360, height: 640 },
+      { width: 384, height: 735 },
+      { width: 1280, height: 800 },
+    ];
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      await page.waitForTimeout(100);
+      await assertNoHorizontalOverflow(page);
+      const issues = await collectTruncationIssues('[data-testid="coach-review-panel"]');
+      expect(
+        issues,
+        `Truncated text in Coach Review at ${vp.width}x${vp.height}: ${issues.join(' | ')}`,
+      ).toEqual([]);
+    }
+
+    // Inspect Trick 1 (High suspicion tell) and Trick 3 (4-player prior context)
+    for (const trickNum of [1, 3]) {
+      if (trickNum === 1) {
+        await page.getByRole('button', { name: 'Inspect Trick 1' }).click();
+      } else {
+        await page.getByRole('button', { name: 'Inspect Trick 3' }).click();
+      }
+      await expect(page.getByTestId('review-trick-inspector')).toBeVisible();
+
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(100);
+        await assertNoHorizontalOverflow(page);
+        const issues = await collectTruncationIssues('[data-testid="review-trick-inspector"]');
+        expect(
+          issues,
+          `Truncated text in Trick ${trickNum} Inspector at ${vp.width}x${vp.height}: ${issues.join(' | ')}`,
+        ).toEqual([]);
+      }
+    }
+  });
 });

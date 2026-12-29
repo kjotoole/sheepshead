@@ -173,7 +173,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
   };
 
   return (
-    <View style={styles.container}>
+    <View testID="review-trick-inspector" style={styles.container}>
       {/* Top Navigation Bar */}
       <View style={styles.navBar}>
         <Pressable
@@ -193,7 +193,6 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
             text={`Led by ${objectName(snapshot.leadPlayerName)} · ${snapshot.leadSuitLabel}`}
             colorMode={colorMode}
             style={styles.navSub}
-            numberOfLines={1}
           />
         </View>
 
@@ -366,10 +365,9 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                 <Text
                   style={[
                     styles.playerTag,
-                    { maxWidth: Math.max(trickCardWidth + 8, 62) },
+                    { maxWidth: Math.max(trickCardWidth + 14, 72) },
                     play.isFinalWinner && styles.playerTagWinner,
                   ]}
-                  numberOfLines={1}
                 >
                   {play.isFinalWinner ? '★ ' : ''}
                   {play.playerName}
@@ -735,8 +733,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   navSub: {
     color: THEME.textSecondary,
     fontSize: 12.5,
+    lineHeight: 16,
     fontWeight: '600',
     marginTop: 1,
+    textAlign: 'center',
   },
   stepperRow: {
     flexDirection: 'row',
@@ -846,6 +846,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.textSecondary,
     fontSize: 12,
     fontWeight: '700',
+    textAlign: 'center',
   },
   playerTagWinner: {
     color: THEME.goldLight,
@@ -921,7 +922,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   suspicionRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 7,
   },
   suspicionLevelChip: {
@@ -937,6 +938,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   suspicionPriorText: {
     flex: 1,
+    minWidth: 0,
     color: THEME.textSecondary,
     fontSize: 12.5,
     fontWeight: '600',
@@ -1040,6 +1042,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 8,
   },
   coachActionTitle: {
+    flex: 1,
+    minWidth: 0,
     color: THEME.textPrimary,
     fontSize: 13.5,
     fontWeight: '900',
@@ -1051,6 +1055,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   equivChip: {
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     backgroundColor: THEME.accentEmeraldSubtle,
     borderWidth: 1,
     borderColor: THEME.accentEmeraldBorder,

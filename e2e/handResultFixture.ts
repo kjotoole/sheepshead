@@ -19,7 +19,7 @@ import {
 } from '../src/engine/rules';
 import type { GameState, MoveReviewEntry, PlayerConfig } from '../src/engine/types';
 
-export type HandResultScenario = 'worst-case' | 'leaster';
+export type HandResultScenario = 'worst-case' | 'leaster' | 'review-suspicion';
 
 function buildFivePlayerRoster(): PlayerConfig[] {
   const players = createDefaultPlayers(5);
@@ -171,11 +171,190 @@ function playDeterministicHand(scenario: HandResultScenario): ActiveMatchSnapsho
   return snapshot;
 }
 
+function buildReviewSuspicionHand(): ActiveMatchSnapshot {
+  const players: PlayerConfig[] = [
+    { ...createDefaultPlayers(5)[0], name: 'You', isHuman: true, rating: 1642 },
+    { ...createDefaultPlayers(5)[1], name: 'Otto', botId: 'otto', rating: 1917, avatarId: 'bot-otto' },
+    { ...createDefaultPlayers(5)[2], name: 'Karl', botId: 'karl', rating: 2200, avatarId: 'bot-karl' },
+    { ...createDefaultPlayers(5)[3], name: 'Heidi', botId: 'heidi', rating: 1983, avatarId: 'bot-heidi' },
+    { ...createDefaultPlayers(5)[4], name: 'Loren', botId: 'loren', rating: 1875, avatarId: 'bot-loren' },
+  ];
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 5 as const,
+    partnerRule: 'called-ace' as const,
+    allPassRule: 'leasters' as const,
+    allowCracking: true,
+    allowCallTen: false,
+    allowUnknown: false,
+    doubleOnTheBump: true,
+    schneiderBonus: true,
+    noTrickerBonus: true,
+  };
+
+  // Dealer = seat 3 (Heidi) -> seat 4 (Loren) leads picking & Trick 1.
+  // Loren picks and calls A♣ (held by Heidi, seat 3).
+  // Trick 1: Heidi drops A♦ (+11p) onto Loren's winning Q♣ before reveal -> High suspicion tell.
+  // Trick 2: You overtake Loren's J♠ with Q♠ -> Unlikely partner tell.
+  // Trick 3: Otto leads, 4 players act before You -> long "Before you:" context line.
+  const baseState = startNewHand({
+    handNumber: 3,
+    dealerSeat: 3,
+    players,
+    rules,
+    rng: createSeededRng(31415),
+  });
+
+  let state: GameState = {
+    ...baseState,
+    hands: [
+      (['J-clubs', 'Q-hearts', '8-clubs', '10-diamonds', 'K-diamonds', '8-spades'] as const).map((id) => getCard(id)),
+      (['Q-spades', '10-clubs', '9-diamonds', '8-diamonds', '7-diamonds', 'A-hearts'] as const).map((id) => getCard(id)),
+      (['Q-diamonds', 'J-diamonds', 'K-clubs', '7-clubs', 'A-spades', '10-spades'] as const).map((id) => getCard(id)),
+      (['A-diamonds', 'A-clubs', 'J-hearts', '10-hearts', 'K-spades', '9-spades'] as const).map((id) => getCard(id)),
+      (['Q-clubs', 'J-spades', '9-clubs', 'K-hearts', '9-hearts', '8-hearts'] as const).map((id) => getCard(id)),
+    ],
+    blind: (['7-spades', '7-hearts'] as const).map((id) => getCard(id)),
+    buried: [],
+    phase: 'picking',
+    turnSeat: 4,
+  };
+
+  const reviewEntries: MoveReviewEntry[] = [];
+  const dispatch = (action: Parameters<typeof evaluateHumanDecision>[1], actorSeat: number) => {
+    if (actorSeat === 0) {
+      const entry = evaluateHumanDecision(state, action);
+      if (entry) reviewEntries.push(entry);
+    }
+    if (action.type === 'pick') {
+      state = applyPickDecision(state, action.seat, action.pick);
+    } else if (action.type === 'bury') {
+      state = applyBury(state, action.seat, action.cardIds);
+    } else if (action.type === 'call') {
+      state = applyCallDecision(state, action.seat, action.option);
+    } else if (action.type === 'crack') {
+      state = applyCrackDecision(state, action.seat, action.crack);
+    } else if (action.type === 'play-card') {
+      state = applyPlayCard(state, action.seat, action.cardId);
+    } else if (action.type === 'advance-trick') {
+      state = advanceAfterTrick(state);
+    }
+  };
+
+  // Picking -> Burying -> Calling -> Cracking
+  dispatch({ type: 'pick', seat: 4, pick: true }, 4);
+  dispatch({ type: 'bury', seat: 4, cardIds: ['7-spades', '7-hearts'] }, 4);
+  dispatch(
+    {
+      type: 'call',
+      seat: 4,
+      option: {
+        type: 'call',
+        suit: 'clubs',
+        rank: 'A',
+        cardId: 'A-clubs',
+        label: 'Call A♣',
+        description: 'Call the Ace of Clubs.',
+      },
+    },
+    4,
+  );
+  // Cracking order starts left of picker (0, 1, 2, 3)
+  while (state.phase === 'cracking') {
+    const crackSeat = state.turnSeat;
+    dispatch({ type: 'crack', seat: crackSeat, crack: false }, crackSeat);
+  }
+
+  const tricks: [number, Parameters<typeof getCard>[0]][][] = [
+    // Trick 1: Loren leads Q♣, Heidi drops A♦ (+11p) -> High suspicion
+    [
+      [4, 'Q-clubs'],
+      [0, 'J-clubs'],
+      [1, '7-diamonds'],
+      [2, 'J-diamonds'],
+      [3, 'A-diamonds'],
+    ],
+    // Trick 2: Loren leads J♠, You overtake w/ Q♥ -> Unlikely partner, Otto wins w/ Q♠
+    [
+      [4, 'J-spades'],
+      [0, 'Q-hearts'],
+      [1, 'Q-spades'],
+      [2, 'Q-diamonds'],
+      [3, 'J-hearts'],
+    ],
+    // Trick 3: Otto leads A♥, 4 players play before You -> long "Before you:" line
+    [
+      [1, 'A-hearts'],
+      [2, 'A-spades'],
+      [3, '10-hearts'],
+      [4, 'K-hearts'],
+      [0, '10-diamonds'],
+    ],
+    // Trick 4: You lead 8♣, Heidi reveals A♣
+    [
+      [0, '8-clubs'],
+      [1, '10-clubs'],
+      [2, 'K-clubs'],
+      [3, 'A-clubs'],
+      [4, '9-clubs'],
+    ],
+    // Trick 5: Heidi leads K♠
+    [
+      [3, 'K-spades'],
+      [4, '9-hearts'],
+      [0, '8-spades'],
+      [1, '8-diamonds'],
+      [2, '10-spades'],
+    ],
+    // Trick 6: Otto leads 9♦
+    [
+      [1, '9-diamonds'],
+      [2, '7-clubs'],
+      [3, '9-spades'],
+      [4, '8-hearts'],
+      [0, 'K-diamonds'],
+    ],
+  ];
+
+  for (const trickPlays of tricks) {
+    for (const [seat, cardId] of trickPlays) {
+      dispatch({ type: 'play-card', seat, cardId }, seat);
+    }
+    if (state.phase === 'trick-over') {
+      dispatch({ type: 'advance-trick' }, -1);
+    }
+  }
+
+  const snapshot: ActiveMatchSnapshot = {
+    version: ACTIVE_MATCH_SCHEMA_VERSION,
+    matchId: 'e2e-hand-result-review-suspicion',
+    mode: 'solo-bots',
+    localSeats: [0],
+    viewerSeat: 0,
+    confirmedSeat: 0,
+    state,
+    handReviewEntries: reviewEntries,
+    lastMoveReview: reviewEntries[reviewEntries.length - 1] ?? null,
+    suspectsState: { handNumber: state.handNumber, byViewer: {} },
+    ratingChange: null,
+    savedAt: Date.now(),
+  };
+
+  if (!isValidActiveMatchSnapshot(snapshot)) {
+    throw new Error('Generated invalid ActiveMatchSnapshot for scenario "review-suspicion"');
+  }
+
+  return snapshot;
+}
+
 export async function seedHandResultModal(
   page: Page,
   scenario: HandResultScenario = 'worst-case',
 ): Promise<ActiveMatchSnapshot> {
-  const snapshot = playDeterministicHand(scenario);
+  const snapshot =
+    scenario === 'review-suspicion'
+      ? buildReviewSuspicionHand()
+      : playDeterministicHand(scenario);
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   // Wait for the lobby route chunk to finish loading so navigating to /play never
   // aborts an in-flight lazy JS chunk request in Firefox (which logs chunk_load_error).
