@@ -786,6 +786,13 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
               detail = `Hold your ${heldLabel}—higher trumps are still out with opponents acting behind you. ${playAction}`;
             }
           }
+        } else if (beatsCurrent && card.isTrump && card.trumpOrder >= 7) {
+          tacticTag = 'Take Control';
+          coachMood = 'encouraging';
+          detail =
+            !knowledge.isLastToAct && knowledge.threatsBehind.length > 0
+              ? `Take control with ${formatCardShort(card)}—${formatCardShort(best.card)} is vulnerable with opponents still acting behind you.`
+              : `Overtake with ${formatCardShort(card)} to lock in control of the trick.`;
         } else {
           tacticTag = 'Conserve';
           detail =

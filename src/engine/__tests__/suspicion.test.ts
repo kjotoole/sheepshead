@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDefaultPlayers } from '../ai';
-import { getCard } from '../cards';
+import {
+  chooseBury,
+  chooseCallOption,
+  choosePlayCard,
+  createDefaultPlayers,
+  decideCrack,
+  decidePick,
+} from '../ai';
+import { createSeededRng, getCard } from '../cards';
 import { buildTrickReviewSnapshot, evaluateHumanDecision } from '../coachReview';
 import {
   advanceAfterTrick,
@@ -685,7 +692,7 @@ test('Partner viewer is not misled by 2 other defenders; 3 defenders point to th
       points: 0,
     },
   };
-  state = applyPlayCard(state, 1, '10-diamonds');
+  state = applyPlayCard(state, 1, 'J-spades');
   state = applyPlayCard(state, 2, 'Q-spades');
   state = applyPlayCard(state, 3, 'K-hearts');
   state = applyPlayCard(state, 4, '9-diamonds');
@@ -1201,4 +1208,342 @@ test('isSuspicionApplicable and getSuspicionBeforePlay guard individual rule fla
   assert.equal(isSuspicionApplicable({ ...base, isLeaster: true }), false);
   assert.equal(isSuspicionApplicable({ ...base, pickerSeat: null }), false);
   assert.equal(getSuspicionBeforePlay({ ...base, partnerRevealed: true }, 0), null);
+});
+
+test('Low-diamond trump lead overtaken before last seat is NOT a Defender signal (screenshot regression)', () => {
+  // Mirrors the exact screenshot: Loren (1, Picker) leads 8♦, You (2, Partner) play Q♣ at #2
+  // with 3 players still acting behind (Otto, Karl, Heidi).
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['Heidi', 'Loren', 'You', 'Otto', 'Karl'][idx],
+  }));
+
+  for (const lowTrumpId of [
+    '7-diamonds',
+    '8-diamonds',
+    '9-diamonds',
+    'K-diamonds',
+    '10-diamonds',
+    'A-diamonds',
+  ] as CardId[]) {
+    const remainingDiamonds = (
+      ['7-diamonds', '8-diamonds', '9-diamonds', 'K-diamonds', '10-diamonds', 'A-diamonds'] as CardId[]
+    ).filter((id) => id !== lowTrumpId);
+    const hands: CardId[][] = [
+      [remainingDiamonds[0], 'A-spades', '10-spades', 'K-spades', '8-spades', '7-spades'], // Heidi (0)
+      ['Q-spades', lowTrumpId, 'J-clubs', 'J-spades', 'K-clubs', '7-clubs'], // Loren (1, Picker)
+      ['Q-clubs', 'Q-hearts', 'J-diamonds', 'A-clubs', '8-clubs', '9-clubs'], // You (2, Partner)
+      ['J-hearts', '10-clubs', 'A-hearts', '10-hearts', 'K-hearts', '9-hearts'], // Otto (3)
+      ['Q-diamonds', remainingDiamonds[1], remainingDiamonds[2], '8-hearts', '7-hearts', '9-spades'], // Karl (4)
+    ];
+    let state = startNewHand({
+      players,
+      rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+      dealerSeat: 0, // Loren (1) leads Trick 1
+      customDeal: {
+        hands: hands.map((h) => h.map(getCard)),
+        blind: [remainingDiamonds[3], remainingDiamonds[4]].map(getCard),
+      },
+    });
+    state = applyPickDecision(state, 1, true);
+    state = applyBury(state, 1, [remainingDiamonds[3], remainingDiamonds[4]]);
+
+    state = applyPlayCard(state, 1, lowTrumpId);
+    state = applyPlayCard(state, 2, 'Q-clubs');
+    state = applyPlayCard(state, 3, 'J-hearts');
+    state = applyPlayCard(state, 4, remainingDiamonds[1]);
+    state = applyPlayCard(state, 0, remainingDiamonds[0]);
+    state = advanceAfterTrick(state);
+
+    const analysis = analyzeSuspicionThroughTrick(state, 1, 0);
+    assert.ok(analysis);
+    assert.equal(
+      analysis.tellBySeatInTrick[2],
+      undefined,
+      `Expected no Defender tell when overtaking Picker's ${lowTrumpId} with Q♣ at #2`,
+    );
+    assert.equal(analysis.afterBySeat[2].level, 'none');
+    assert.equal(
+      analysis.currentTrickTells.some((t) => t.kind === 'overtook-picker-trump'),
+      false,
+    );
+  }
+});
+
+test('Overtake tell fires for last-to-act low-trump steal and face-trump overtake (including J♦ boundary)', () => {
+  // 1) Last-to-act (seat #5) steals Picker's winning 8♦:
+  //    - A♦ (trumpOrder === 6 < 7) must NOT fire
+  //    - J♦ (trumpOrder === 7) fires with scoreDelta = -30
+  //    - J♥ (trumpOrder === 8) fires with scoreDelta = -30
+  //    - Q♦ (trumpOrder === 11) fires with scoreDelta = -40
+  //    - Q♣ (trumpOrder === 14) fires with scoreDelta = -40
+  for (const [stealCard, expectedDelta] of [
+    ['A-diamonds', null],
+    ['J-diamonds', -30],
+    ['J-hearts', -30],
+    ['Q-diamonds', -40],
+    ['Q-clubs', -40],
+  ] as [CardId, number | null][]) {
+    let state = makeScreenshotHand();
+    state = {
+      ...state,
+      turnSeat: 1,
+      currentTrick: {
+        number: 1,
+        leadSeat: 1,
+        leadEffectiveSuit: null,
+        plays: [],
+        winnerSeat: null,
+        points: 0,
+      },
+      hands: state.hands.map((h, i) => {
+        if (i === 1) return [getCard('8-diamonds'), getCard('Q-clubs'), getCard('10-diamonds'), getCard('9-clubs'), getCard('7-spades'), getCard('K-diamonds')];
+        if (i === 2) return [getCard('7-diamonds'), getCard('A-spades'), getCard('A-clubs'), getCard('8-clubs'), getCard('9-spades'), getCard('K-diamonds')];
+        if (i === 3) return [getCard('K-hearts'), getCard('9-hearts'), getCard('10-clubs'), getCard('8-hearts'), getCard('7-hearts'), getCard('9-clubs')];
+        if (i === 4) return [getCard('9-hearts'), getCard('8-hearts'), getCard('7-hearts'), getCard('K-clubs'), getCard('7-clubs'), getCard('10-hearts')];
+        if (i === 0) return [getCard(stealCard), getCard('Q-spades'), getCard('K-spades'), getCard('8-spades'), getCard('7-clubs'), getCard('K-clubs')];
+        return h;
+      }),
+    };
+    state = applyPlayCard(state, 1, '8-diamonds');
+    state = applyPlayCard(state, 2, '7-diamonds');
+    state = applyPlayCard(state, 3, 'K-hearts');
+    state = applyPlayCard(state, 4, '9-hearts');
+    state = applyPlayCard(state, 0, stealCard);
+    state = advanceAfterTrick(state);
+
+    const a = analyzeSuspicionThroughTrick(state, 1, 3)!;
+    const tell = a.tellBySeatInTrick[0];
+    if (expectedDelta === null) {
+      assert.equal(tell, undefined, `Expected no overtake tell for last-to-act ${stealCard}`);
+      continue;
+    }
+    assert.ok(tell, `Expected last-to-act overtake tell for ${stealCard}`);
+    assert.equal(tell.kind, 'overtook-picker-trump');
+    assert.equal(tell.polarity, 'unlikely');
+    assert.equal(tell.level, 'unlikely');
+    assert.equal(tell.isLastToAct, true);
+    assert.equal(tell.scoreDelta, expectedDelta);
+    assert.ok(tell.shortLabel.startsWith('Overtook Danny w/ '), tell.shortLabel);
+    assert.ok(tell.reason.includes('overtook'), tell.reason);
+    assert.ok(tell.reason.includes('as last to act'), tell.reason);
+  }
+
+  // 2) Picker leads J♦ (trumpOrder === 7, lowest face trump), seat #2 overtakes with J♥ (not last, not Queen) -> scoreDelta -40
+  let sFace = makeScreenshotHand();
+  sFace = {
+    ...sFace,
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+    hands: sFace.hands.map((h, i) => {
+      if (i === 1) return [getCard('J-diamonds'), getCard('Q-clubs'), getCard('A-diamonds'), getCard('10-diamonds'), getCard('9-clubs'), getCard('7-spades')];
+      if (i === 2) return [getCard('J-hearts'), getCard('A-spades'), getCard('A-clubs'), getCard('8-clubs'), getCard('9-spades'), getCard('K-diamonds')];
+      return h;
+    }),
+  };
+  sFace = applyPlayCard(sFace, 1, 'J-diamonds');
+  sFace = applyPlayCard(sFace, 2, 'J-hearts');
+  sFace = applyPlayCard(sFace, 3, 'Q-hearts');
+  sFace = applyPlayCard(sFace, 4, '9-diamonds');
+  sFace = applyPlayCard(sFace, 0, '7-hearts');
+  sFace = advanceAfterTrick(sFace);
+
+  const aFace = analyzeSuspicionThroughTrick(sFace, 1, 0)!;
+  const tellFace = aFace.tellBySeatInTrick[2];
+  assert.ok(tellFace);
+  assert.equal(tellFace.kind, 'overtook-picker-trump');
+  assert.equal(tellFace.scoreDelta, -40);
+  assert.equal(tellFace.isLastToAct, false);
+  assert.equal(tellFace.reason, "Klara overtook Danny's winning J♦ with J♥—strong Defender signal (unlikely to be the partner).");
+
+  // Verify second-person wording uses 'trumped' vs 'overtook'
+  let sYou = makeScreenshotHand();
+  sYou = {
+    ...sYou,
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+    hands: sYou.hands.map((h, i) => {
+      if (i === 1) return [getCard('A-clubs'), getCard('Q-clubs'), getCard('A-diamonds'), getCard('10-diamonds'), getCard('9-clubs'), getCard('7-spades')];
+      if (i === 0) return [getCard('8-diamonds'), getCard('7-hearts'), getCard('10-hearts'), getCard('K-spades'), getCard('8-spades'), getCard('7-diamonds')];
+      return h;
+    }),
+  };
+  sYou = applyPlayCard(sYou, 1, 'A-clubs');
+  sYou = applyPlayCard(sYou, 2, '8-clubs');
+  sYou = applyPlayCard(sYou, 3, '10-clubs');
+  sYou = applyPlayCard(sYou, 4, '9-hearts');
+  sYou = applyPlayCard(sYou, 0, '8-diamonds');
+  sYou = advanceAfterTrick(sYou);
+
+  const aYou = analyzeSuspicionThroughTrick(sYou, 1, 0)!;
+  assert.equal(aYou.tellBySeatInTrick[0]?.kind, 'overtook-picker-trump');
+  assert.equal(aYou.tellBySeatInTrick[0]?.scoreDelta, -40);
+  assert.ok(aYou.tellBySeatInTrick[0]?.reason.includes('You trumped'), aYou.tellBySeatInTrick[0]?.reason);
+});
+
+test('Fail-trick trumping and overruffing distinguish low-trump overruff vs Jack/Queen overruff', () => {
+  // 1) Picker leads fail 7♣ (points < 10 -> -30) vs 10♣ (points === 10 -> -40) when void seat trumps with 8♦ (trumpOrder < 7)
+  for (const [leadFail, expectedDelta] of [
+    ['7-clubs', -30],
+    ['10-clubs', -40],
+  ] as [CardId, number][]) {
+    let sTrumpFail = makeScreenshotHand();
+    sTrumpFail = {
+      ...sTrumpFail,
+      turnSeat: 1,
+      currentTrick: {
+        number: 1,
+        leadSeat: 1,
+        leadEffectiveSuit: null,
+        plays: [],
+        winnerSeat: null,
+        points: 0,
+      },
+      hands: sTrumpFail.hands.map((h, i) => {
+        if (i === 1) return [getCard(leadFail), getCard('Q-clubs'), getCard('A-diamonds'), getCard('10-diamonds'), getCard('J-hearts'), getCard('7-spades')];
+        if (i === 2) return [getCard('8-diamonds'), getCard('A-spades'), getCard('Q-spades'), getCard('9-spades'), getCard('K-diamonds'), getCard('9-hearts')];
+        if (i === 3) return [getCard('9-clubs'), getCard('Q-hearts'), getCard('J-clubs'), getCard('J-spades'), getCard('K-hearts'), getCard('8-hearts')];
+        return h;
+      }),
+    };
+    sTrumpFail = applyPlayCard(sTrumpFail, 1, leadFail);
+    sTrumpFail = applyPlayCard(sTrumpFail, 2, '8-diamonds');
+    sTrumpFail = applyPlayCard(sTrumpFail, 3, '9-clubs');
+    sTrumpFail = applyPlayCard(sTrumpFail, 4, '9-diamonds');
+    sTrumpFail = applyPlayCard(sTrumpFail, 0, 'K-clubs');
+    sTrumpFail = advanceAfterTrick(sTrumpFail);
+
+    const a1 = analyzeSuspicionThroughTrick(sTrumpFail, 1, 0)!;
+    assert.equal(a1.tellBySeatInTrick[2]?.kind, 'overtook-picker-trump');
+    assert.equal(a1.tellBySeatInTrick[2]?.scoreDelta, expectedDelta);
+    assert.ok(a1.tellBySeatInTrick[2]?.reason.includes('trumped'), a1.tellBySeatInTrick[2]?.reason);
+  }
+
+  // 2) Picker ruffs fail lead with 8♦:
+  //    - overruffing with 9♦ (trumpOrder < 7) does NOT fire
+  //    - overruffing with J♥ (trumpOrder === 7+1) DOES fire with 'overtook' and scoreDelta -30
+  for (const [overruffCard, shouldFire] of [
+    ['9-diamonds', false],
+    ['J-diamonds', true],
+  ] as [CardId, boolean][]) {
+    let sRuff = makeScreenshotHand();
+    sRuff = {
+      ...sRuff,
+      turnSeat: 3,
+      currentTrick: {
+        number: 1,
+        leadSeat: 3,
+        leadEffectiveSuit: null,
+        plays: [],
+        winnerSeat: null,
+        points: 0,
+      },
+      hands: sRuff.hands.map((h, i) => {
+        if (i === 3) return [getCard('8-hearts'), getCard('Q-hearts'), getCard('J-clubs'), getCard('J-spades'), getCard('10-clubs'), getCard('K-hearts')];
+        if (i === 4) return [getCard('9-hearts'), getCard('Q-diamonds'), getCard('7-diamonds'), getCard('8-clubs'), getCard('9-clubs'), getCard('7-clubs')];
+        if (i === 0) return [getCard('7-hearts'), getCard('10-hearts'), getCard('K-spades'), getCard('8-spades'), getCard('9-spades'), getCard('K-clubs')];
+        if (i === 1) return [getCard('8-diamonds'), getCard('Q-clubs'), getCard('A-diamonds'), getCard('10-diamonds'), getCard('J-hearts'), getCard('7-spades')];
+        if (i === 2) return [getCard(overruffCard), getCard('Q-spades'), getCard('A-clubs'), getCard('A-spades'), getCard('K-diamonds'), getCard('7-diamonds')];
+        return h;
+      }),
+    };
+    sRuff = applyPlayCard(sRuff, 3, '8-hearts');
+    sRuff = applyPlayCard(sRuff, 4, '9-hearts');
+    sRuff = applyPlayCard(sRuff, 0, '7-hearts');
+    sRuff = applyPlayCard(sRuff, 1, '8-diamonds');
+    sRuff = applyPlayCard(sRuff, 2, overruffCard);
+    sRuff = advanceAfterTrick(sRuff);
+
+    const aRuff = analyzeSuspicionThroughTrick(sRuff, 1, 0)!;
+    if (shouldFire) {
+      assert.equal(aRuff.tellBySeatInTrick[2]?.kind, 'overtook-picker-trump');
+      assert.equal(aRuff.tellBySeatInTrick[2]?.scoreDelta, -30);
+      assert.ok(aRuff.tellBySeatInTrick[2]?.reason.includes('overtook'), aRuff.tellBySeatInTrick[2]?.reason);
+    } else {
+      assert.equal(aRuff.tellBySeatInTrick[2], undefined);
+    }
+  }
+});
+
+test('Empirical 250-hand simulation confirms calibrated overtake precision and 100% clear accuracy', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  let overtakeTotal = 0;
+  let overtakeDefenders = 0;
+  let clearsTotal = 0;
+  let clearsDefenders = 0;
+
+  for (let h = 0; h < 250; h++) {
+    const rng = createSeededRng(202601 + h * 7919);
+    const rules = {
+      ...DEFAULT_HOUSE_RULES,
+      allowCracking: true,
+      partnerRule: h % 3 === 0 ? ('jack-of-diamonds' as const) : ('called-ace' as const),
+    };
+    let state = startNewHand({ players, rules, dealerSeat: h % 5, handNumber: h + 1, rng });
+    let guard = 0;
+    while (state.phase !== 'hand-over' && guard++ < 250) {
+      const s = state.turnSeat;
+      const p = players[s].personality;
+      if (state.phase === 'picking') state = applyPickDecision(state, s, decidePick(state, s, p, rng));
+      else if (state.phase === 'burying') state = applyBury(state, s, chooseBury(state, s, p, rng));
+      else if (state.phase === 'calling') state = applyCallDecision(state, s, chooseCallOption(state, s, p));
+      else if (state.phase === 'cracking') state = applyCrackDecision(state, s, decideCrack(state, s, p));
+      else if (state.phase === 'playing') state = applyPlayCard(state, s, choosePlayCard(state, s, p, rng));
+      else if (state.phase === 'trick-over') state = advanceAfterTrick(state);
+    }
+    if (state.isLeaster || state.goingAlone || state.pickerSeat === null || state.partnerSeat === null) {
+      continue;
+    }
+    for (let t = 1; t <= state.completedTricks.length; t++) {
+      const analysis = analyzeSuspicionThroughTrick(state, t);
+      if (!analysis) continue;
+      const trick = state.completedTricks.find((tr) => tr.number === t)!;
+      for (const tell of analysis.currentTrickTells) {
+        if (tell.kind === 'overtook-picker-trump') {
+          overtakeTotal++;
+          if (tell.seat !== state.partnerSeat) overtakeDefenders++;
+          if (trick.leadEffectiveSuit === 'trump' && !tell.isLastToAct) {
+            const winningBefore = trick.plays
+              .slice(0, tell.orderIndex)
+              .find((pl) => pl.seat === state.pickerSeat);
+            if (winningBefore) {
+              assert.ok(
+                winningBefore.card.trumpOrder >= 7,
+                `Overtake tell must never fire on Picker's low trump (${winningBefore.card.id}) before last seat`,
+              );
+            }
+          }
+        } else if (
+          tell.kind === 'led-called-suit-non-card' ||
+          tell.kind === 'followed-called-suit-non-card' ||
+          tell.kind === 'void-called-suit'
+        ) {
+          clearsTotal++;
+          if (tell.seat !== state.partnerSeat) clearsDefenders++;
+        }
+      }
+    }
+  }
+
+  assert.ok(overtakeTotal >= 30, `Expected sufficient overtake samples, got ${overtakeTotal}`);
+  assert.ok(
+    overtakeDefenders / overtakeTotal >= 0.85,
+    `Expected overtake Defender precision >= 85%, got ${((100 * overtakeDefenders) / overtakeTotal).toFixed(1)}%`,
+  );
+  assert.ok(clearsTotal >= 50, `Expected sufficient clear samples, got ${clearsTotal}`);
+  assert.equal(clearsDefenders, clearsTotal, 'Rule-based clears must be 100% Defender accurate');
 });

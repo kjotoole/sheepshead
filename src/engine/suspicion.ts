@@ -611,29 +611,49 @@ function evaluatePlayTell(ctx: PlayEvaluationContext): SuspicionTell | null {
     };
   }
 
-  // 6. Overtaking the Picker's winning trick with a Jack or Queen -> unlikely to be partner
-  if (pickerWinningBefore && beatsWinningBefore && card.isTrump && card.trumpOrder >= 7) {
-    const winCardLabel = formatCardShort(winningBefore!.card);
-    const scoreDelta =
-      card.trumpOrder >= 11 || winningBefore!.card.trumpOrder >= 7 ? -40 : -30;
-    return {
-      seat,
-      playerName,
-      trickNumber: trick.number,
-      orderIndex: playIndex,
-      kind: 'overtook-picker-trump',
-      polarity: 'unlikely',
-      level: 'unlikely',
-      scoreDelta,
-      cardId: card.id,
-      points: card.points,
-      isOffSuit,
-      isLastToAct,
-      shortLabel: `Overtook ${pickerName} w/ ${cardLabel}`,
-      reason: actorIsYou
-        ? `You overtook ${pickerPoss} winning ${winCardLabel} with ${cardLabel}—signals to the table that you're likely a Defender.`
-        : `${playerName} overtook ${pickerPoss} winning ${winCardLabel} with ${cardLabel}—strong Defender signal (unlikely to be the partner).`,
-    };
+  // 6. Overtaking the Picker's winning trick -> unlikely to be partner.
+  // On a trump trick when players still remain behind (!isLastToAct), overtaking Picker's
+  // low diamond trump (7♦–A♦, trumpOrder <= 6) is expected partner play to take control
+  // (not a valid Defender signal). Flag only:
+  // - Fail tricks: trumping Picker's winning fail card (any trump), or overruffing Picker's
+  //   trump with a Jack/Queen;
+  // - Trump tricks: overtaking Picker with a Jack/Queen when last to act (stealing a won trick)
+  //   or when Picker is already winning with a face trump (Jack or Queen, trumpOrder >= 7).
+  if (pickerWinningBefore && beatsWinningBefore && card.isTrump) {
+    const winningCard = winningBefore!.card;
+    const isTrumpLead = leadSuit === 'trump';
+    const isValidOvertakeSignal = !isTrumpLead
+      ? !winningCard.isTrump || card.trumpOrder >= 7
+      : card.trumpOrder >= 7 && (isLastToAct || winningCard.trumpOrder >= 7);
+    if (isValidOvertakeSignal) {
+      const winCardLabel = formatCardShort(winningCard);
+      const scoreDelta =
+        card.trumpOrder >= 11 ||
+        winningCard.trumpOrder >= 7 ||
+        (!winningCard.isTrump && winningCard.points >= 10)
+          ? -40
+          : -30;
+      const actionVerb = !isTrumpLead && !winningCard.isTrump ? 'trumped' : 'overtook';
+      const lastClause = isLastToAct ? ' as last to act' : '';
+      return {
+        seat,
+        playerName,
+        trickNumber: trick.number,
+        orderIndex: playIndex,
+        kind: 'overtook-picker-trump',
+        polarity: 'unlikely',
+        level: 'unlikely',
+        scoreDelta,
+        cardId: card.id,
+        points: card.points,
+        isOffSuit,
+        isLastToAct,
+        shortLabel: `Overtook ${pickerName} w/ ${cardLabel}`,
+        reason: actorIsYou
+          ? `You ${actionVerb} ${pickerPoss} winning ${winCardLabel} with ${cardLabel}${lastClause}—signals to the table that you're likely a Defender.`
+          : `${playerName} ${actionVerb} ${pickerPoss} winning ${winCardLabel} with ${cardLabel}${lastClause}—strong Defender signal (unlikely to be the partner).`,
+      };
+    }
   }
 
   // 7. Feeding big points (≥10 pts) off-suit / trump-pointer onto a cleared/likely Defender

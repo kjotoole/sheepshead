@@ -1395,3 +1395,37 @@ test('Coach review gives unambiguous explanations across burying, picking, calli
     }
   }
 });
+
+test('Partner overtaking Picker low 8♦ with Q♣ uses Take Control copy instead of Conserve', () => {
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['Heidi', 'Loren', 'You', 'Otto', 'Karl'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['9-diamonds', 'A-spades', '10-spades', 'K-spades', '8-spades', '7-spades'], // Heidi (0)
+    ['Q-spades', '8-diamonds', 'J-clubs', 'J-spades', 'K-clubs', '7-clubs'], // Loren (1, Picker)
+    ['Q-clubs', 'Q-hearts', 'J-diamonds', 'A-clubs', '8-clubs', '9-clubs'], // You (2, Partner)
+    ['J-hearts', '10-clubs', 'A-hearts', '10-hearts', 'K-hearts', '9-hearts'], // Otto (3)
+    ['Q-diamonds', '7-diamonds', 'K-diamonds', '8-hearts', '7-hearts', '9-spades'], // Karl (4)
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: false },
+    dealerSeat: 0, // Loren (1) leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['10-diamonds', 'A-diamonds'] as CardId[]).map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['10-diamonds', 'A-diamonds']);
+  state = applyPlayCard(state, 1, '8-diamonds');
+
+  const advice = getStrategicAdvice(state, 2);
+  assert.ok(advice);
+  assert.ok(advice.recommendedAction?.type === 'play');
+  assert.equal(advice.recommendedAction.cardId, 'Q-clubs');
+  assert.equal(advice.tacticTag, 'Take Control');
+  assert.ok(!/cheaply to conserve stronger cards/i.test(advice.detail), advice.detail);
+  assert.ok(/take control/i.test(advice.detail), advice.detail);
+});
