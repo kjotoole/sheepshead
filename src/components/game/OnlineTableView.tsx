@@ -46,6 +46,7 @@ import {
   shouldYieldTrailingReplayFrame,
 } from '../../engine/tableLayout';
 import {
+  canMarkSeatAsSuspect,
   canUsePartnerSuspects,
   togglePartnerSuspect,
 } from '../../engine/tableRoles';
@@ -1664,7 +1665,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           {opponentSeats.map((seat) => {
             const p = gs.players[seat];
             if (!p) return null;
-            const isSuspect = suspectSet.has(seat);
+            const canToggleOppSuspect = canMarkSeatAsSuspect(displayState, viewerSeat, seat);
+            const isSuspect = canToggleOppSuspect && suspectSet.has(seat);
             const seatSummary = room.seats[seat];
             const dcSecondsLeft =
               seatSummary &&
@@ -1688,7 +1690,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 botReplacedHuman={Boolean(seatSummary?.botReplacedHuman)}
                 isThinking={!isMyTurn && displayActiveSeat === seat && p.seatType === 'bot' && isTrickPhase}
                 isPartnerSuspect={isSuspect}
-                canToggleSuspect={canToggleSuspects && seat !== viewerSeat}
+                canToggleSuspect={canToggleOppSuspect}
                 onToggleSuspect={(targetSeat) => {
                   triggerLightHaptic();
                   setSuspectSeats((prev) => togglePartnerSuspect(prev, displayState, viewerSeat, targetSeat));

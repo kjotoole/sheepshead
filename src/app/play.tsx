@@ -111,7 +111,6 @@ import {
 } from '../engine/rules';
 import {
   canMarkSeatAsSuspect,
-  canUsePartnerSuspects,
   togglePartnerSuspect,
 } from '../engine/tableRoles';
 import {
@@ -1317,7 +1316,6 @@ function PlayTable({
     }
     return new Set(suspectsState.byViewer[viewerSeat] ?? []);
   }, [suspectsState, state.handNumber, state.partnerRevealed, viewerSeat]);
-  const suspectMarkingEnabled = canUsePartnerSuspects(state, viewerSeat);
 
   const handleTogglePartnerSuspect = useCallback(
     (targetSeat: number) => {
@@ -2555,47 +2553,50 @@ function PlayTable({
             (isMobile || isLandscapeShort) && styles.opponentsRowMobile,
           ]}
         >
-          {opponents.map((opp) => (
-            <View
-              key={opp.seat}
-              onLayout={(e: LayoutChangeEvent) => {
-                const { x, y, width: w, height: h } = e.nativeEvent.layout;
-                setOpponentSeatLayouts((prev) => {
-                  const cur = prev[opp.seat];
-                  if (cur && cur.x === x && cur.y === y && cur.width === w && cur.height === h) {
-                    return prev;
+          {opponents.map((opp) => {
+            const canToggleOppSuspect = canMarkSeatAsSuspect(state, viewerSeat, opp.seat);
+            return (
+              <View
+                key={opp.seat}
+                onLayout={(e: LayoutChangeEvent) => {
+                  const { x, y, width: w, height: h } = e.nativeEvent.layout;
+                  setOpponentSeatLayouts((prev) => {
+                    const cur = prev[opp.seat];
+                    if (cur && cur.x === x && cur.y === y && cur.width === w && cur.height === h) {
+                      return prev;
+                    }
+                    return { ...prev, [opp.seat]: { x, y, width: w, height: h } };
+                  });
+                }}
+              >
+                <PlayerSeatBadge
+                  player={opp}
+                  state={state}
+                  viewerSeat={viewerSeat}
+                  compact={!isWide}
+                  ultraCompact={isMobile}
+                  slim={isLandscapeShort}
+                  width={opponentBadgeWidth}
+                  isThinking={
+                    !opp.isHuman &&
+                    state.turnSeat === opp.seat &&
+                    state.phase !== 'trick-over' &&
+                    state.phase !== 'hand-over'
                   }
-                  return { ...prev, [opp.seat]: { x, y, width: w, height: h } };
-                });
-              }}
-            >
-              <PlayerSeatBadge
-                player={opp}
-                state={state}
-                viewerSeat={viewerSeat}
-                compact={!isWide}
-                ultraCompact={isMobile}
-                slim={isLandscapeShort}
-                width={opponentBadgeWidth}
-                isThinking={
-                  !opp.isHuman &&
-                  state.turnSeat === opp.seat &&
-                  state.phase !== 'trick-over' &&
-                  state.phase !== 'hand-over'
-                }
-                isPartnerSuspect={suspectMarkingEnabled && viewerSuspectSeats.has(opp.seat)}
-                canToggleSuspect={canMarkSeatAsSuspect(state, viewerSeat, opp.seat)}
-                onToggleSuspect={handleTogglePartnerSuspect}
-                onHoverChange={
-                  !opp.isHuman &&
-                  transport.capabilities.supportsBotBanter &&
-                  settings.showBotBanter
-                    ? handleSeatHoverChange
-                    : undefined
-                }
-              />
-            </View>
-          ))}
+                  isPartnerSuspect={canToggleOppSuspect && viewerSuspectSeats.has(opp.seat)}
+                  canToggleSuspect={canToggleOppSuspect}
+                  onToggleSuspect={handleTogglePartnerSuspect}
+                  onHoverChange={
+                    !opp.isHuman &&
+                    transport.capabilities.supportsBotBanter &&
+                    settings.showBotBanter
+                      ? handleSeatHoverChange
+                      : undefined
+                  }
+                />
+              </View>
+            );
+          })}
         </View>
 
         {/* Center Felt Surface (Blind or Current Trick) */}
