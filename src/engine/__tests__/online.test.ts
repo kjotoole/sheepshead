@@ -1683,3 +1683,232 @@ test('online mutation guards: validation, invite parsing, viewer bounds, and rep
   assert.equal(nextTrickFrames[1].phase, 'playing');
   assert.equal(nextTrickFrames[1].plays.length, 1);
 });
+
+test('buildOnlineDisplayGameState syncs handCounts to cards visible in each replay frame', () => {
+  // 5-player state where server has already advanced through multiple bot plays
+  const players5 = createDefaultPlayers(5, 'hard');
+  const base5 = sanitizeOnlineGameState(
+    startNewHand({ players: players5, rules: { ...DEFAULT_HOUSE_RULES, playerCount: 5 }, dealerSeat: 4 }),
+    0,
+  );
+  const progressed5 = {
+    ...base5,
+    pickerSeat: 2,
+    handCounts: [3, 3, 2, 2, 2],
+  };
+
+  // null replayFrame preserves server handCounts unchanged
+  assert.equal(buildOnlineDisplayGameState(progressed5, null, 0), progressed5);
+  assert.deepEqual(buildOnlineDisplayGameState(progressed5, null, 0).handCounts, [3, 3, 2, 2, 2]);
+
+  const baseFrame = {
+    trickNumber: 1,
+    plays: [] as { seat: number; card: Card }[],
+    phase: 'picking' as const,
+    winnerSeat: null,
+    trickPoints: 0,
+    activeSeat: 0,
+    partnerRevealed: false,
+    durationMs: 640,
+  };
+
+  // picking / calling / cracking return initialHandSize (6) for all 5 seats
+  for (const phase of ['picking', 'calling', 'cracking'] as const) {
+    assert.deepEqual(
+      buildOnlineDisplayGameState(progressed5, { ...baseFrame, phase }, 0).handCounts,
+      [6, 6, 6, 6, 6],
+    );
+  }
+
+  // burying: just picked blind (sound !== 'bury') gives pickerSeat +2 cards
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      { ...baseFrame, phase: 'burying', sound: 'select' },
+      0,
+    ).handCounts,
+    [6, 6, 8, 6, 6],
+  );
+  // burying: sound === 'bury' gives all seats initialHandSize
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      { ...baseFrame, phase: 'burying', sound: 'bury' },
+      0,
+    ).handCounts,
+    [6, 6, 6, 6, 6],
+  );
+  // burying with pickerSeat: null gives all seats initialHandSize
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      { ...progressed5, pickerSeat: null },
+      { ...baseFrame, phase: 'burying', sound: 'select' },
+      0,
+    ).handCounts,
+    [6, 6, 6, 6, 6],
+  );
+
+  // playing trick 1: pre-bot beat (empty plays) keeps everyone at 6
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      { ...baseFrame, phase: 'playing', trickNumber: 1, plays: [] },
+      0,
+    ).handCounts,
+    [6, 6, 6, 6, 6],
+  );
+
+  // playing trick 1: incremental plays decrement ONLY seats shown in replayFrame.plays
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      {
+        ...baseFrame,
+        phase: 'playing',
+        trickNumber: 1,
+        plays: [{ seat: 3, card: getCard('A-clubs') }],
+      },
+      0,
+    ).handCounts,
+    [6, 6, 6, 5, 6],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      {
+        ...baseFrame,
+        phase: 'playing',
+        trickNumber: 1,
+        plays: [
+          { seat: 3, card: getCard('A-clubs') },
+          { seat: 4, card: getCard('9-clubs') },
+        ],
+      },
+      0,
+    ).handCounts,
+    [6, 6, 6, 5, 5],
+  );
+
+  // playing trick 2: pre-bot beat shows 5 each, single play decrements only that seat to 4
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      { ...baseFrame, phase: 'playing', trickNumber: 2, plays: [] },
+      0,
+    ).handCounts,
+    [5, 5, 5, 5, 5],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      {
+        ...baseFrame,
+        phase: 'playing',
+        trickNumber: 2,
+        plays: [{ seat: 2, card: getCard('Q-clubs') }],
+      },
+      0,
+    ).handCounts,
+    [5, 5, 4, 5, 5],
+  );
+
+  // trick-over on trick 6 decrements all playing seats to 0
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      {
+        ...baseFrame,
+        phase: 'trick-over',
+        trickNumber: 6,
+        plays: [
+          { seat: 0, card: getCard('7-clubs') },
+          { seat: 1, card: getCard('8-clubs') },
+          { seat: 2, card: getCard('9-clubs') },
+          { seat: 3, card: getCard('10-clubs') },
+          { seat: 4, card: getCard('K-clubs') },
+        ],
+        winnerSeat: 4,
+      },
+      0,
+    ).handCounts,
+    [0, 0, 0, 0, 0],
+  );
+
+  // Clamping guards: trickNumber 0 clamps playedBeforeTrick to 0; > initialHandSize clamps to 0
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      { ...baseFrame, phase: 'playing', trickNumber: 0, plays: [] },
+      0,
+    ).handCounts,
+    [6, 6, 6, 6, 6],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed5,
+      { ...baseFrame, phase: 'playing', trickNumber: 9, plays: [{ seat: 0, card: getCard('7-clubs') }] },
+      0,
+    ).handCounts,
+    [0, 0, 0, 0, 0],
+  );
+
+  // 3-player game uses initialHandSize = 10
+  const players3 = createDefaultPlayers(3, 'hard');
+  const base3 = sanitizeOnlineGameState(
+    startNewHand({ players: players3, rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 }, dealerSeat: 2 }),
+    0,
+  );
+  const progressed3 = { ...base3, pickerSeat: 1, handCounts: [6, 6, 5] };
+
+  assert.deepEqual(
+    buildOnlineDisplayGameState(progressed3, { ...baseFrame, phase: 'picking' }, 0).handCounts,
+    [10, 10, 10],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed3,
+      { ...baseFrame, phase: 'burying', sound: 'select' },
+      0,
+    ).handCounts,
+    [10, 12, 10],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed3,
+      { ...baseFrame, phase: 'burying', sound: 'bury' },
+      0,
+    ).handCounts,
+    [10, 10, 10],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed3,
+      {
+        ...baseFrame,
+        phase: 'playing',
+        trickNumber: 3,
+        plays: [{ seat: 1, card: getCard('A-spades') }],
+      },
+      0,
+    ).handCounts,
+    [8, 7, 8],
+  );
+  assert.deepEqual(
+    buildOnlineDisplayGameState(
+      progressed3,
+      {
+        ...baseFrame,
+        phase: 'trick-over',
+        trickNumber: 10,
+        plays: [
+          { seat: 0, card: getCard('7-spades') },
+          { seat: 1, card: getCard('8-spades') },
+          { seat: 2, card: getCard('9-spades') },
+        ],
+        winnerSeat: 2,
+      },
+      0,
+    ).handCounts,
+    [0, 0, 0],
+  );
+});

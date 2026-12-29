@@ -698,6 +698,27 @@ export function buildOnlineDisplayGameState(
   const completedTricks = state.completedTricks.filter(
     (t) => t.number < replayFrame.trickNumber,
   );
+  const playerCount = state.rules.playerCount;
+  const initialHandSize = playerCount === 5 ? 6 : 10;
+  const seatCount = state.handCounts.length;
+  let handCounts: number[];
+  if (replayFrame.phase === 'playing' || replayFrame.phase === 'trick-over') {
+    const playedBeforeTrick = Math.max(0, replayFrame.trickNumber - 1);
+    const playedInFrameSeats = new Set(replayFrame.plays.map((p) => p.seat));
+    handCounts = Array.from({ length: seatCount }, (_, seat) =>
+      Math.max(0, initialHandSize - playedBeforeTrick - (playedInFrameSeats.has(seat) ? 1 : 0)),
+    );
+  } else if (
+    replayFrame.phase === 'burying' &&
+    replayFrame.sound !== 'bury' &&
+    state.pickerSeat !== null
+  ) {
+    handCounts = Array.from({ length: seatCount }, (_, seat) =>
+      seat === state.pickerSeat ? initialHandSize + 2 : initialHandSize,
+    );
+  } else {
+    handCounts = Array.from({ length: seatCount }, () => initialHandSize);
+  }
   return {
     ...state,
     phase: replayFrame.phase,
@@ -712,6 +733,7 @@ export function buildOnlineDisplayGameState(
     crackedBySeat: isPreCall ? null : state.crackedBySeat,
     recracked: isPreCall ? false : state.recracked,
     completedTricks,
+    handCounts,
   };
 }
 

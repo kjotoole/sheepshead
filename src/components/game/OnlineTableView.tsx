@@ -1683,7 +1683,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 slim={isLandscapeShort}
                 compact={!isMobile && !isWide}
                 width={opponentBadgeWidth}
-                cardsLeftOverride={gs.handCounts[seat]}
+                cardsLeftOverride={displayState.handCounts[seat]}
                 disconnectSecondsLeft={dcSecondsLeft}
                 botReplacedHuman={Boolean(seatSummary?.botReplacedHuman)}
                 isThinking={!isMyTurn && displayActiveSeat === seat && p.seatType === 'bot' && isTrickPhase}
@@ -1972,7 +1972,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               slim={isMobile || isVeryShort}
               showPillsInSlim={isMobile}
               width={isMobile ? Math.min(242, Math.max(196, width - 126)) : 176}
-              cardsLeftOverride={gs.handCounts[viewerSeat]}
+              cardsLeftOverride={
+                activeOptimistic && activeOptimistic.seat === viewerSeat
+                  ? Math.max(0, (displayState.handCounts[viewerSeat] ?? 0) - 1)
+                  : displayState.handCounts[viewerSeat]
+              }
             />
             {isMyTurn ? (
               <View style={[styles.yourTurnPill, isMobile && styles.yourTurnPillMobile]}>
