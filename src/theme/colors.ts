@@ -84,6 +84,12 @@ export const DARK_THEME = {
   infoSubtle: 'rgba(147, 197, 253, 0.16)',
   infoBorder: 'rgba(147, 197, 253, 0.45)',
 
+  // Active Turn Indicator (Teal — distinct from Picker gold & Partner emerald)
+  turnActive: '#2AB5AE',
+  turnActiveText: '#7CEBE4',
+  turnActiveSubtle: 'rgba(42, 181, 174, 0.16)',
+  turnActiveBorder: 'rgba(42, 181, 174, 0.58)',
+
   // Semantic Badges & Brand Buttons
   badgeNeutral: '#48524A',
   badgeHostBg: '#9A5B13',
@@ -192,6 +198,12 @@ export const LIGHT_THEME: ThemePalette = {
   coachBlue: '#2B5B88',
   infoSubtle: 'rgba(37, 99, 235, 0.10)',
   infoBorder: 'rgba(37, 99, 235, 0.38)',
+
+  // Active Turn Indicator (Teal — distinct from Picker gold & Partner emerald)
+  turnActive: '#0E7470',
+  turnActiveText: '#0B635F',
+  turnActiveSubtle: 'rgba(14, 116, 112, 0.12)',
+  turnActiveBorder: 'rgba(14, 116, 112, 0.48)',
 
   // Semantic Badges & Brand Buttons
   badgeNeutral: '#4B554D',

@@ -195,6 +195,7 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     'accentEmeraldText',
     'dangerText',
     'coachTealText',
+    'turnActiveText',
   ];
   for (const s of darkSurfaces) {
     if (!T[s]) continue;
@@ -252,6 +253,8 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['dangerText on dangerSubtle+bgCard', T.dangerText, T.dangerSubtle, T.bgCard, 4.5],
     ['textPrimary on dangerSubtle+bgCard', T.textPrimary, T.dangerSubtle, T.bgCard, 4.5],
     ['coachTealText on coachSubtle+bgCard', T.coachTealText, T.coachSubtle, T.bgCard, 4.5],
+    ['turnActiveText on turnActiveSubtle+bgCard', T.turnActiveText, T.turnActiveSubtle, T.bgCard, 4.5],
+    ['turnActiveText on turnActiveSubtle+bgFeltLight', T.turnActiveText, T.turnActiveSubtle, T.bgFeltLight, 4.5],
   ];
   for (const [name, fg, tint, base, min] of tintedPairs) {
     if (fg && tint && base) addComposite(name, fg, tint, base, min);
@@ -267,6 +270,10 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['gold focus ring on bgCard', T.gold, T.bgCard, 3.0],
     ['gold focus ring on bgFeltLight', T.gold, T.bgFeltLight, 3.0],
     ['coachTeal on bgCard', T.coachTeal, T.bgCard, 3.0],
+    ['turnActive ring on bgDeep', T.turnActive, T.bgDeep, 3.0],
+    ['turnActive ring on bgCard', T.turnActive, T.bgCard, 3.0],
+    ['turnActive ring on bgCardElevated', T.turnActive, T.bgCardElevated, 3.0],
+    ['turnActive ring on bgFeltLight', T.turnActive, T.bgFeltLight, 3.0],
   ];
   for (const [name, fg, bg, min] of nonTextPairs) {
     if (fg && bg) add(name, fg, bg, min);

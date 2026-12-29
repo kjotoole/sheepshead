@@ -513,12 +513,13 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderRadius: 10,
   },
   activeTurn: {
-    borderColor: THEME.gold,
+    borderColor: THEME.turnActive,
+    borderWidth: 2,
     backgroundColor: THEME.bgCardElevated,
-    shadowColor: THEME.gold,
+    shadowColor: THEME.turnActive,
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.45,
-    shadowRadius: 7,
+    shadowOpacity: 0.55,
+    shadowRadius: 8,
     elevation: 6,
   },
   pickerHighlight: {
@@ -692,7 +693,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   thinkingStacked: {
-    color: THEME.goldLight,
+    color: THEME.turnActiveText,
     fontSize: 10.5,
     fontStyle: 'italic',
   },
@@ -719,8 +720,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderRadius: 7,
   },
   actOrderCurrent: {
-    backgroundColor: THEME.goldSubtle,
-    borderColor: THEME.borderGold,
+    backgroundColor: THEME.turnActiveSubtle,
+    borderColor: THEME.turnActiveBorder,
   },
   actOrderUpcoming: {
     backgroundColor: THEME.bgInset,
@@ -740,7 +741,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     lineHeight: 11,
   },
   actOrderTextCurrent: {
-    color: THEME.goldLight,
+    color: THEME.turnActiveText,
     fontWeight: '900',
   },
   actOrderTextUpcoming: {
@@ -854,7 +855,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 3,
   },
   thinkingText: {
-    color: THEME.goldLight,
+    color: THEME.turnActiveText,
     fontSize: 11.5,
     fontWeight: '700',
     fontStyle: 'italic',

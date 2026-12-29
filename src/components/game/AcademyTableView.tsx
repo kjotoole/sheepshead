@@ -1879,9 +1879,9 @@ const createStyles = (THEME: ThemePalette) =>
       marginBottom: 0,
     },
     yourTurnPill: {
-      backgroundColor: THEME.goldSubtle,
+      backgroundColor: THEME.turnActiveSubtle,
       borderWidth: 1,
-      borderColor: THEME.borderGold,
+      borderColor: THEME.turnActiveBorder,
       borderRadius: 999,
       paddingHorizontal: 10,
       paddingVertical: 4,
@@ -1892,7 +1892,7 @@ const createStyles = (THEME: ThemePalette) =>
       flexShrink: 0,
     },
     yourTurnText: {
-      color: THEME.goldLight,
+      color: THEME.turnActiveText,
       fontSize: 12.5,
       fontWeight: '900',
       letterSpacing: 0.4,

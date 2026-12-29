@@ -9,6 +9,7 @@ interface PlayerAvatarProps {
   avatarId?: AvatarId;
   size?: number;
   active?: boolean;
+  activeColor?: string;
   badge?: 'BOT' | 'COACH' | 'YOU' | 'HUMAN' | 'HOST' | 'PLAY';
   connectionStatus?: ConnectionStatus;
 }
@@ -193,6 +194,7 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
   avatarId = 'human-classic',
   size = 44,
   active = false,
+  activeColor,
   badge,
   connectionStatus,
 }: PlayerAvatarProps) {
@@ -200,6 +202,7 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
   const styles = useThemedStyles(createStyles);
   const spec = PORTRAITS[avatarId] ?? PORTRAITS['human-classic'];
   const radius = Math.max(8, Math.round(size * 0.2));
+  const ringColor = activeColor ?? THEME.turnActive;
 
   return (
     <View
@@ -209,9 +212,9 @@ export const PlayerAvatar = React.memo(function PlayerAvatar({
           width: size,
           height: size,
           borderRadius: radius,
-          borderColor: active ? THEME.gold : THEME.borderStrong,
+          borderColor: active ? ringColor : THEME.borderStrong,
         },
-        active && styles.activeGlow,
+        active && [styles.activeGlow, { shadowColor: ringColor }],
       ]}
     >
       <View style={[styles.clip, { borderRadius: Math.max(6, radius - 2) }]}>
@@ -438,9 +441,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     overflow: 'hidden',
   },
   activeGlow: {
-    shadowColor: THEME.gold,
+    shadowColor: THEME.turnActive,
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
+    shadowOpacity: 0.65,
     shadowRadius: 6,
     elevation: 6,
   },

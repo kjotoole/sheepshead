@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   buildDesignSystemContrastAudit,
   compositeOver,
   contrastRatio,
   parseColor,
+  parseThemeTokensFromSource,
   scanHardcodedUiColors,
   validateThemeMetadataSync,
 } from '../wcag-lib.mjs';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 describe('wcag-lib', () => {
   it('computes accurate contrast ratios including legacy vs unified green', () => {
@@ -83,5 +89,32 @@ describe('wcag-lib', () => {
     });
     assert.equal(bad.passed, false);
     assert.ok(bad.failures.length > 0);
+  });
+
+  it('keeps active-turn tokens distinct from Picker gold and Partner emerald in both themes', () => {
+    const colorsSource = fs.readFileSync(path.join(ROOT_DIR, 'src/theme/colors.ts'), 'utf8');
+    for (const block of ['DARK_THEME', 'LIGHT_THEME']) {
+      const theme = parseThemeTokensFromSource(colorsSource, block);
+      assert.ok(theme.turnActive, `${block} must define turnActive`);
+      assert.ok(theme.turnActiveText, `${block} must define turnActiveText`);
+      assert.ok(theme.turnActiveSubtle, `${block} must define turnActiveSubtle`);
+      assert.ok(theme.turnActiveBorder, `${block} must define turnActiveBorder`);
+      assert.notEqual(
+        theme.turnActive.toLowerCase(),
+        theme.gold.toLowerCase(),
+        `${block}.turnActive must differ from Picker gold`,
+      );
+      assert.notEqual(
+        theme.turnActive.toLowerCase(),
+        theme.accentEmerald.toLowerCase(),
+        `${block}.turnActive must differ from Partner emerald`,
+      );
+      const audit = buildDesignSystemContrastAudit(theme);
+      assert.equal(
+        audit.passed,
+        true,
+        `${block} contrast audit failed: ${JSON.stringify(audit.failures)}`,
+      );
+    }
   });
 });
