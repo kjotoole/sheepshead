@@ -32,6 +32,8 @@ export interface PlayerHandFanProps {
   legalPlayIds: Set<CardId>;
   illegalPlayReasons: Partial<Record<CardId, string>>;
   isPlayDisabledActive: boolean;
+  /** Optional handler invoked when a disabled card is tapped/clicked (e.g. to show a tooltip). */
+  onDisabledCardPress?: (cardId: CardId) => void;
   /** Optional Coach-suggested card IDs (omitted in online multiplayer). */
   suggestedCardIds?: Set<CardId>;
   /** Optional card ID played optimistically before server confirmation. */
@@ -64,6 +66,7 @@ export const PlayerHandFan = React.memo(function PlayerHandFan({
   isLandscapeShort,
   canInteract,
   onCardPress,
+  onDisabledCardPress,
   selectedCardIds,
   legalPlayIds,
   illegalPlayReasons,
@@ -183,6 +186,9 @@ export const PlayerHandFan = React.memo(function PlayerHandFan({
                   showPointBadge={showPointBadges}
                   leftAlignedIndices={useLeftAlignedHandIndices}
                   onPressCard={canInteract ? onCardPress : undefined}
+                  onDisabledPressCard={
+                    canInteract && isDisabled && illegalReason ? onDisabledCardPress : undefined
+                  }
                 />
                 {isReservedUnderCard && (
                   <View pointerEvents="none" style={styles.handUnderPill}>

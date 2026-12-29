@@ -112,8 +112,8 @@ function AcademyTableInner({
     createAcademyLessonState,
     evaluateCheckpointAction,
     findActiveCheckpoint,
+    getAcademyCardLockState,
     getAcademyLessonById,
-    getExpectedGameAction,
     getFirstUncompletedLesson,
     getNextAcademyLesson,
     getPostTrickNote,
@@ -174,6 +174,11 @@ function AcademyTableInner({
   const [showMobileMenu, setShowMobileMenu] = useState(false);
 
   const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
+  const [tappedBlocked, setTappedBlocked] = useState<{ cardId: CardId; turnKey: string } | null>(null);
+  const blockedTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blockedTurnKey = `${lesson.id}:${state.phase}:${state.turnSeat}:${state.currentTrick.number}:${state.currentTrick.plays.length}`;
+  const tappedBlockedCardId =
+    tappedBlocked && tappedBlocked.turnKey === blockedTurnKey ? tappedBlocked.cardId : null;
   const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
   const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
   const [handSlotLayouts, setHandSlotLayouts] = useState<Partial<Record<CardId, RectLayout>>>({});
@@ -184,7 +189,20 @@ function AcademyTableInner({
     stateRef.current = state;
   }, [state]);
 
+  const clearBlockedTooltip = useCallback(() => {
+    if (blockedTooltipTimerRef.current) {
+      clearTimeout(blockedTooltipTimerRef.current);
+      blockedTooltipTimerRef.current = null;
+    }
+    setTappedBlocked(null);
+  }, []);
+
+  useEffect(() => () => {
+    if (blockedTooltipTimerRef.current) clearTimeout(blockedTooltipTimerRef.current);
+  }, []);
+
   const loadLesson = useCallback((nextLesson: AcademyLesson) => {
+    clearBlockedTooltip();
     completedRef.current = null;
     setLesson(nextLesson);
     const freshState = createAcademyLessonState(nextLesson);
@@ -199,7 +217,7 @@ function AcademyTableInner({
     setSelectedUnderCardId(null);
     setShowLastTrickModal(false);
     playShuffleAndDeal(nextLesson.rules.playerCount === 5 ? 6 : 8);
-  }, [createAcademyLessonState]);
+  }, [clearBlockedTooltip, createAcademyLessonState]);
 
   const handleSelectLessonById = useCallback(
     (lessonId: string) => {
@@ -396,9 +414,10 @@ function AcademyTableInner({
     if (stateRef.current.phase !== 'trick-over') return;
     triggerLightHaptic();
     playSound('sweep', { pitchJitter: 0.04 });
+    clearBlockedTooltip();
     setCoachFeedback(null);
     commitAction({ type: 'advance-trick' });
-  }, [commitAction]);
+  }, [clearBlockedTooltip, commitAction]);
 
   const handleToggleBuryCard = useCallback((cardId: CardId) => {
     triggerLightHaptic();
@@ -458,9 +477,57 @@ function AcademyTableInner({
     });
   }, [activePendingUnknownOption, activeSelectedUnderCardId, submitHumanAction]);
 
+  const fallbackAdvice = useMemo(() => {
+    if (activeCheckpoint && guidedMode) return null;
+    if (!isHumanTurn) return null;
+    return getStrategicAdvice(state, VIEWER_SEAT);
+  }, [activeCheckpoint, guidedMode, isHumanTurn, state]);
+
+  const cardLock = useMemo(
+    () =>
+      getAcademyCardLockState({
+        state,
+        viewerSeat: VIEWER_SEAT,
+        guidedMode,
+        isHumanTurn,
+        activeCheckpoint,
+        fallbackAdvice,
+        legalPlayIds: view.legalPlayIds,
+        illegalPlayReasons: view.illegalPlayReasons,
+        isSelectingUnderCard: activePendingUnknownOption !== null,
+      }),
+    [
+      getAcademyCardLockState,
+      state,
+      guidedMode,
+      isHumanTurn,
+      activeCheckpoint,
+      fallbackAdvice,
+      view.legalPlayIds,
+      view.illegalPlayReasons,
+      activePendingUnknownOption,
+    ],
+  );
+
+  const handleDisabledCardPress = useCallback((cardId: CardId) => {
+    triggerLightHaptic();
+    playSound('pass', { volumeScale: 0.55 });
+    setTappedBlocked({ cardId, turnKey: blockedTurnKey });
+    if (blockedTooltipTimerRef.current) clearTimeout(blockedTooltipTimerRef.current);
+    blockedTooltipTimerRef.current = setTimeout(() => {
+      setTappedBlocked(null);
+      blockedTooltipTimerRef.current = null;
+    }, 5000);
+  }, [blockedTurnKey]);
+
   const handleHandCardPress = useCallback(
     (cardId: CardId) => {
       if (!isHumanTurn) return;
+      if (cardLock.allowedCardIds && !cardLock.allowedCardIds.has(cardId)) {
+        handleDisabledCardPress(cardId);
+        return;
+      }
+      clearBlockedTooltip();
       if (state.phase === 'burying') {
         handleToggleBuryCard(cardId);
       } else if (state.phase === 'calling' && activePendingUnknownOption) {
@@ -475,6 +542,9 @@ function AcademyTableInner({
     },
     [
       isHumanTurn,
+      cardLock.allowedCardIds,
+      handleDisabledCardPress,
+      clearBlockedTooltip,
       state.phase,
       state.hands,
       activePendingUnknownOption,
@@ -483,36 +553,6 @@ function AcademyTableInner({
       submitHumanAction,
     ],
   );
-
-  const fallbackAdvice = useMemo(() => {
-    if (activeCheckpoint && guidedMode) return null;
-    if (!isHumanTurn) return null;
-    return getStrategicAdvice(state, VIEWER_SEAT);
-  }, [activeCheckpoint, guidedMode, isHumanTurn, state]);
-
-  const handlePlayExpected = useMemo(() => {
-    if (!isHumanTurn) return null;
-    if (activeCheckpoint && guidedMode) {
-      const action = getExpectedGameAction(activeCheckpoint, state, VIEWER_SEAT);
-      if (!action) return null;
-      return () => {
-        submitHumanAction(action);
-      };
-    }
-    if (fallbackAdvice?.recommendedAction) {
-      const rec = fallbackAdvice.recommendedAction;
-      return () => {
-        if (rec.type === 'pick') submitHumanAction({ type: 'pick', seat: VIEWER_SEAT, pick: true });
-        else if (rec.type === 'pass') submitHumanAction({ type: 'pick', seat: VIEWER_SEAT, pick: false });
-        else if (rec.type === 'bury') submitHumanAction({ type: 'bury', seat: VIEWER_SEAT, cardIds: rec.cardIds });
-        else if (rec.type === 'call') submitHumanAction({ type: 'call', seat: VIEWER_SEAT, option: rec.option });
-        else if (rec.type === 'crack') submitHumanAction({ type: 'crack', seat: VIEWER_SEAT, crack: true });
-        else if (rec.type === 'no-crack') submitHumanAction({ type: 'crack', seat: VIEWER_SEAT, crack: false });
-        else if (rec.type === 'play') submitHumanAction({ type: 'play-card', seat: VIEWER_SEAT, cardId: rec.cardId });
-      };
-    }
-    return null;
-  }, [isHumanTurn, activeCheckpoint, guidedMode, state, fallbackAdvice, submitHumanAction, getExpectedGameAction]);
 
   const handSlots = useMemo(() => getPlayerHandSlots(state, VIEWER_SEAT), [state]);
   const callOptions = useMemo(() => {
@@ -553,7 +593,7 @@ function AcademyTableInner({
   const isShort = height < 790;
   const isVeryShort = height < 680;
   const isLandscapeShort = height < 520;
-  const coachSlotHeightOverride = isVeryShort ? 80 : isMobile ? 96 : isWide ? 112 : 104;
+  const coachSlotHeightOverride = isVeryShort ? 92 : isMobile ? 112 : isWide ? 96 : 102;
 
   const handSlotCount = Math.max(handSlots.length, state.rules.playerCount === 5 ? 6 : 10);
   const layout = useMemo(
@@ -637,9 +677,10 @@ function AcademyTableInner({
 
   const handleToggleGuidedMode = useCallback(() => {
     triggerLightHaptic();
+    clearBlockedTooltip();
     setGuidedMode((prev) => !prev);
     setCoachFeedback(null);
-  }, []);
+  }, [clearBlockedTooltip]);
 
   const handleBackToLobby = useCallback(() => {
     triggerLightHaptic();
@@ -746,42 +787,34 @@ function AcademyTableInner({
   }, []);
 
   const activeIllegalTooltip = useMemo(() => {
-    const isSelectingUnderCard =
-      isHumanTurn && state.phase === 'calling' && activePendingUnknownOption !== null;
-    if (
-      !hoveredHandCardId ||
-      !isHumanTurn ||
-      (state.phase !== 'playing' && !isSelectingUnderCard) ||
-      anyModalOpen
-    ) {
-      return null;
-    }
-    const reasons =
-      state.phase === 'calling' && activePendingUnknownOption !== null
-        ? Object.fromEntries(
-            (state.hands[VIEWER_SEAT] ?? [])
-              .filter((c) => c.isTrump)
-              .map((c) => [c.id, 'Only fail cards (non-trump) can be placed as Card Under.']),
-          )
-        : view.illegalPlayReasons;
-    const reason = reasons[hoveredHandCardId];
-    if (!reason) return null;
-    const slotLayout = handSlotLayouts[hoveredHandCardId];
-    if (!humanZoneLayout || !handFanLayout || !slotLayout) return null;
+    if (!isHumanTurn || anyModalOpen || cardLock.allowedCardIds === null) return null;
+    const tooltipCardId =
+      hoveredHandCardId && cardLock.blockedReasons[hoveredHandCardId]
+        ? hoveredHandCardId
+        : tappedBlockedCardId;
+    if (!tooltipCardId) return null;
+    const reason = cardLock.blockedReasons[tooltipCardId];
+    if (!reason || !humanZoneLayout || !handFanLayout) return null;
+    const slotLayout = handSlotLayouts[tooltipCardId];
     const arenaBottomPad = isShort ? 5 : 8;
+    if (slotLayout) {
+      return {
+        reason,
+        anchorCenterX: humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2,
+        anchorBottomOffset: arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6,
+      };
+    }
     return {
       reason,
-      anchorCenterX: humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2,
-      anchorBottomOffset: arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6,
+      anchorCenterX: humanZoneLayout.x + handFanLayout.x + handFanLayout.width / 2,
+      anchorBottomOffset: arenaBottomPad + humanZoneLayout.height - handFanLayout.y + 6,
     };
   }, [
-    hoveredHandCardId,
     isHumanTurn,
-    state.phase,
-    state.hands,
-    activePendingUnknownOption,
     anyModalOpen,
-    view.illegalPlayReasons,
+    cardLock,
+    hoveredHandCardId,
+    tappedBlockedCardId,
     handSlotLayouts,
     humanZoneLayout,
     handFanLayout,
@@ -1194,11 +1227,11 @@ function AcademyTableInner({
           onCrack={(crack) => submitHumanAction({ type: 'crack', seat: VIEWER_SEAT, crack })}
         />
 
-        {/* Fixed-Height Academy Coach Slot */}
+        {/* Academy Coach Slot */}
         {!isLandscapeShort && (
           <View
             testID="play-coach-slot"
-            style={[styles.coachSlot, isTrickPhase && { height: coachSlotHeight }]}
+            style={[styles.coachSlot, isTrickPhase && { minHeight: coachSlotHeight }]}
           >
             <AcademyCoachPanel
               checkpoint={activeCheckpoint}
@@ -1210,7 +1243,6 @@ function AcademyTableInner({
               fallbackLastReview={lastMoveReview}
               colorMode={settings.deckColorMode}
               isHumanTurn={isHumanTurn}
-              onPlayExpected={handlePlayExpected}
               onOpenGuide={() => setShowGuideModal(true)}
               compact={isShort || isMobile}
               tight={isVeryShort}
@@ -1302,28 +1334,11 @@ function AcademyTableInner({
             isLandscapeShort={isLandscapeShort}
             canInteract={canInteractWithHand}
             onCardPress={handleHandCardPress}
+            onDisabledCardPress={handleDisabledCardPress}
             selectedCardIds={selectedHandCardIds}
-            legalPlayIds={
-              isHumanTurn && state.phase === 'calling' && activePendingUnknownOption !== null
-                ? new Set(
-                    (state.hands[VIEWER_SEAT] ?? []).filter((c) => !c.isTrump).map((c) => c.id),
-                  )
-                : view.legalPlayIds
-            }
-            illegalPlayReasons={
-              isHumanTurn && state.phase === 'calling' && activePendingUnknownOption !== null
-                ? Object.fromEntries(
-                    (state.hands[VIEWER_SEAT] ?? [])
-                      .filter((c) => c.isTrump)
-                      .map((c) => [c.id, 'Only fail cards (non-trump) can be placed as Card Under.']),
-                  )
-                : view.illegalPlayReasons
-            }
-            isPlayDisabledActive={
-              isHumanTurn &&
-              (state.phase === 'playing' ||
-                (state.phase === 'calling' && activePendingUnknownOption !== null))
-            }
+            legalPlayIds={cardLock.allowedCardIds ?? view.legalPlayIds}
+            illegalPlayReasons={cardLock.blockedReasons}
+            isPlayDisabledActive={cardLock.allowedCardIds !== null}
             suggestedCardIds={suggestedCardIds}
             onHandFanLayout={setHandFanLayout}
             onCardSlotLayout={(cardId, l) =>
@@ -1825,7 +1840,6 @@ const createStyles = (THEME: ThemePalette) =>
       width: '100%',
       justifyContent: 'center',
       alignItems: 'center',
-      overflow: 'hidden',
     },
     humanZone: {
       paddingHorizontal: 10,

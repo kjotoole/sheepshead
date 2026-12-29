@@ -23,7 +23,6 @@ interface AcademyCoachPanelProps {
   fallbackLastReview: MoveReviewEntry | null;
   colorMode: DeckColorMode;
   isHumanTurn: boolean;
-  onPlayExpected: (() => void) | null;
   onOpenGuide: () => void;
   compact?: boolean;
   tight?: boolean;
@@ -40,7 +39,6 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
   fallbackLastReview,
   colorMode,
   isHumanTurn,
-  onPlayExpected,
   onOpenGuide,
   compact = false,
   tight = false,
@@ -68,35 +66,57 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
             tight && styles.bubbleTight,
           ]}
         >
-          <View style={styles.headerRow}>
-            <View style={styles.titleWrap}>
-              <View style={styles.warnPill}>
-                <Text style={styles.warnPillText}>TRY AGAIN</Text>
+          {compact ? (
+            <>
+              <View style={styles.metaRow}>
+                <View style={styles.warnPill}>
+                  <Text style={styles.warnPillText}>TRY AGAIN</Text>
+                </View>
+                {!tight && (
+                  <Pressable
+                    key="academy-open-guide-warn"
+                    onPress={onOpenGuide}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open lesson guide"
+                    style={({ pressed }) => [styles.guideBtn, pressed && styles.btnPressed]}
+                  >
+                    <Text style={styles.guideBtnText}>Guide</Text>
+                  </Pressable>
+                )}
               </View>
               <SuitText
                 text={checkpoint.headline}
                 colorMode={colorMode}
                 style={[styles.headline, tight && styles.headlineTight]}
-                numberOfLines={1}
               />
-            </View>
-            {onPlayExpected && (
+            </>
+          ) : (
+            <View style={styles.headerRow}>
+              <View style={styles.titleWrap}>
+                <View style={styles.warnPill}>
+                  <Text style={styles.warnPillText}>TRY AGAIN</Text>
+                </View>
+                <SuitText
+                  text={checkpoint.headline}
+                  colorMode={colorMode}
+                  style={styles.headline}
+                />
+              </View>
               <Pressable
-                key="academy-play-best-warn"
-                onPress={onPlayExpected}
+                key="academy-open-guide-warn"
+                onPress={onOpenGuide}
                 accessibilityRole="button"
-                accessibilityLabel={`Play best move: ${checkpoint.headline}`}
-                style={({ pressed }) => [styles.applyBtn, pressed && styles.btnPressed]}
+                accessibilityLabel="Open lesson guide"
+                style={({ pressed }) => [styles.guideBtn, pressed && styles.btnPressed]}
               >
-                <Text style={styles.applyText}>Play Best</Text>
+                <Text style={styles.guideBtnText}>Guide</Text>
               </Pressable>
-            )}
-          </View>
+            </View>
+          )}
           <SuitText
             text={feedback.text}
             colorMode={colorMode}
             style={[styles.detail, styles.detailWarn, compact && styles.detailCompact]}
-            numberOfLines={tight ? 2 : 3}
           />
         </View>
       </View>
@@ -126,48 +146,57 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
             tight && styles.bubbleTight,
           ]}
         >
-          <View style={styles.headerRow}>
-            <View style={styles.titleWrap}>
-              <View style={styles.tagPill}>
-                <Text style={styles.tagText}>{checkpoint.tacticTag}</Text>
+          {compact ? (
+            <>
+              <View style={styles.metaRow}>
+                <View style={styles.tagPill}>
+                  <Text style={styles.tagText}>{checkpoint.tacticTag}</Text>
+                </View>
+                {!tight && (
+                  <Pressable
+                    key="academy-open-guide-active"
+                    onPress={onOpenGuide}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open lesson guide"
+                    style={({ pressed }) => [styles.guideBtn, pressed && styles.btnPressed]}
+                  >
+                    <Text style={styles.guideBtnText}>Guide</Text>
+                  </Pressable>
+                )}
               </View>
               <SuitText
                 text={checkpoint.headline}
                 colorMode={colorMode}
                 style={[styles.headline, tight && styles.headlineTight]}
-                numberOfLines={1}
               />
+            </>
+          ) : (
+            <View style={styles.headerRow}>
+              <View style={styles.titleWrap}>
+                <View style={styles.tagPill}>
+                  <Text style={styles.tagText}>{checkpoint.tacticTag}</Text>
+                </View>
+                <SuitText
+                  text={checkpoint.headline}
+                  colorMode={colorMode}
+                  style={styles.headline}
+                />
+              </View>
+              <Pressable
+                key="academy-open-guide-active"
+                onPress={onOpenGuide}
+                accessibilityRole="button"
+                accessibilityLabel="Open lesson guide"
+                style={({ pressed }) => [styles.guideBtn, pressed && styles.btnPressed]}
+              >
+                <Text style={styles.guideBtnText}>Guide</Text>
+              </Pressable>
             </View>
-            <View style={styles.btnGroup}>
-              {!tight && (
-                <Pressable
-                  key="academy-open-guide-active"
-                  onPress={onOpenGuide}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open lesson guide"
-                  style={({ pressed }) => [styles.guideBtn, pressed && styles.btnPressed]}
-                >
-                  <Text style={styles.guideBtnText}>Guide</Text>
-                </Pressable>
-              )}
-              {onPlayExpected && (
-                <Pressable
-                  key="academy-play-best-active"
-                  onPress={onPlayExpected}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Play best move: ${checkpoint.headline}`}
-                  style={({ pressed }) => [styles.applyBtn, pressed && styles.btnPressed]}
-                >
-                  <Text style={styles.applyText}>Play Best</Text>
-                </Pressable>
-              )}
-            </View>
-          </View>
+          )}
           <SuitText
             text={checkpoint.why}
             colorMode={colorMode}
             style={[styles.detail, compact && styles.detailCompact]}
-            numberOfLines={tight ? 2 : 3}
           />
         </View>
       </View>
@@ -195,18 +224,42 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
             tight && styles.bubbleTight,
           ]}
         >
-          <View style={styles.headerRow}>
-            <View style={styles.titleWrap}>
-              <View style={styles.successPill}>
-                <Text style={styles.successPillText}>
-                  {feedback?.ok ? '✓ GREAT MOVE' : 'COACH NOTE'}
-                </Text>
+          {compact ? (
+            <>
+              <View style={styles.metaRow}>
+                <View style={styles.successPill}>
+                  <Text style={styles.successPillText}>
+                    {feedback?.ok ? '✓ GREAT MOVE' : 'COACH NOTE'}
+                  </Text>
+                </View>
+                {!tight && (
+                  <Pressable
+                    key="academy-open-guide-success"
+                    onPress={onOpenGuide}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open lesson guide"
+                    style={({ pressed }) => [styles.guideBtn, pressed && styles.btnPressed]}
+                  >
+                    <Text style={styles.guideBtnText}>Guide</Text>
+                  </Pressable>
+                )}
               </View>
-              <Text style={[styles.headline, tight && styles.headlineTight]} numberOfLines={1}>
+              <Text style={[styles.headline, tight && styles.headlineTight]}>
                 {allCheckpointsPassed ? 'Play out the rest of the hand!' : 'Watch how the trick unfolds'}
               </Text>
-            </View>
-            {!tight && (
+            </>
+          ) : (
+            <View style={styles.headerRow}>
+              <View style={styles.titleWrap}>
+                <View style={styles.successPill}>
+                  <Text style={styles.successPillText}>
+                    {feedback?.ok ? '✓ GREAT MOVE' : 'COACH NOTE'}
+                  </Text>
+                </View>
+                <Text style={styles.headline}>
+                  {allCheckpointsPassed ? 'Play out the rest of the hand!' : 'Watch how the trick unfolds'}
+                </Text>
+              </View>
               <Pressable
                 key="academy-open-guide-success"
                 onPress={onOpenGuide}
@@ -216,13 +269,12 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
               >
                 <Text style={styles.guideBtnText}>Guide</Text>
               </Pressable>
-            )}
-          </View>
+            </View>
+          )}
           <SuitText
             text={noteText}
             colorMode={colorMode}
             style={[styles.detail, compact && styles.detailCompact]}
-            numberOfLines={tight ? 2 : 3}
           />
         </View>
       </View>
@@ -239,10 +291,10 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
           colorMode={colorMode}
           lastReview={fallbackLastReview}
           isHumanTurn={isHumanTurn}
-          onApply={onPlayExpected ?? undefined}
           compact={compact}
           tight={tight}
           hideAvatar={hideAvatar}
+          untruncated
         />
       </View>
     );
@@ -257,7 +309,7 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
     >
       {!hideAvatar && <PlayerAvatar avatarId="coach" size={tight ? 30 : compact ? 34 : 38} />}
       <View style={[styles.bubble, compact && styles.bubbleCompact, styles.waitRow]}>
-        <Text style={styles.waitText} numberOfLines={2}>
+        <Text style={styles.waitText}>
           {guidedMode
             ? 'Watch the cards hit the felt—Coach will pause at your next teaching moment.'
             : 'Free Play mode: play freely and tap Guide anytime for the lesson notes.'}
@@ -323,25 +375,26 @@ const createStyles = (THEME: ThemePalette) =>
       paddingHorizontal: 8,
       paddingVertical: 4,
     },
-    headerRow: {
+    metaRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
+      gap: 6,
+      marginBottom: 2,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
       gap: 8,
     },
     titleWrap: {
       flexDirection: 'row',
       alignItems: 'center',
-      flexWrap: 'nowrap',
+      flexWrap: 'wrap',
       gap: 6,
       flex: 1,
       minWidth: 0,
-    },
-    btnGroup: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      flexShrink: 0,
     },
     tagPill: {
       backgroundColor: THEME.coachSubtle,
@@ -390,7 +443,6 @@ const createStyles = (THEME: ThemePalette) =>
       color: THEME.textPrimary,
       fontSize: 13.5,
       fontWeight: '800',
-      flexShrink: 1,
     },
     headlineTight: {
       fontSize: 12.5,
@@ -409,30 +461,16 @@ const createStyles = (THEME: ThemePalette) =>
       lineHeight: 15.5,
       marginTop: 2,
     },
-    applyBtn: {
-      backgroundColor: THEME.actionPrimary,
-      borderBottomWidth: 2,
-      borderBottomColor: THEME.actionPrimaryLip,
-      paddingHorizontal: 9,
-      paddingVertical: 4.5,
-      minHeight: 28,
-      justifyContent: 'center',
-      borderRadius: 6,
-      flexShrink: 0,
-    },
-    applyText: {
-      color: THEME.textOnAccent,
-      fontSize: 12,
-      fontWeight: '900',
-    },
     guideBtn: {
       backgroundColor: THEME.bgInset,
       borderWidth: 1,
       borderColor: THEME.borderStrong,
       paddingHorizontal: 8,
-      paddingVertical: 4,
-      minHeight: 28,
+      paddingVertical: 3,
+      minHeight: 26,
+      minWidth: 28,
       justifyContent: 'center',
+      alignItems: 'center',
       borderRadius: 6,
       flexShrink: 0,
     },

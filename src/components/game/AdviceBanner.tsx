@@ -28,6 +28,7 @@ interface AdviceBannerProps {
   compact?: boolean;
   tight?: boolean;
   hideAvatar?: boolean;
+  untruncated?: boolean;
 }
 
 function getBadgeStyle(
@@ -96,6 +97,7 @@ export const CoachPanel = React.memo(function CoachPanel({
   compact = false,
   tight = false,
   hideAvatar = false,
+  untruncated = false,
 }: AdviceBannerProps) {
   const { theme, resolvedTheme } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -115,7 +117,7 @@ export const CoachPanel = React.memo(function CoachPanel({
 
         <View style={[styles.bubble, compact && styles.bubbleCompact, tight && styles.bubbleTight]}>
           <View style={styles.headerRow}>
-            <View style={styles.titleWrap}>
+            <View style={[styles.titleWrap, untruncated && styles.titleWrapUntruncated]}>
               {advice.tacticTag && !tight ? (
                 <View style={styles.tagPill}>
                   <Text style={styles.tagText}>{advice.tacticTag.toUpperCase()}</Text>
@@ -125,7 +127,7 @@ export const CoachPanel = React.memo(function CoachPanel({
                 text={cleanHeadline}
                 colorMode={colorMode}
                 style={[styles.headline, tight && styles.headlineTight]}
-                numberOfLines={1}
+                numberOfLines={untruncated ? undefined : 1}
               />
             </View>
             {onApply && advice.recommendedAction && (
@@ -168,7 +170,7 @@ export const CoachPanel = React.memo(function CoachPanel({
             text={advice.detail}
             colorMode={colorMode}
             style={[styles.detail, compact && styles.detailCompact, tight && styles.detailTight]}
-            numberOfLines={tight ? 1 : compact ? 2 : 3}
+            numberOfLines={untruncated ? undefined : tight ? 1 : compact ? 2 : 3}
           />
         </View>
       </View>
@@ -220,13 +222,13 @@ export const CoachPanel = React.memo(function CoachPanel({
         {!hideAvatar && <PlayerAvatar avatarId="coach" size={tight ? 30 : compact ? 34 : 38} />}
         <View style={[styles.bubble, compact && styles.bubbleCompact, tight && styles.bubbleTight]}>
           <View style={styles.headerRow}>
-            <View style={styles.titleWrap}>
+            <View style={[styles.titleWrap, untruncated && styles.titleWrapUntruncated]}>
               <MoveBadge classification={lastReview.classification} showLabel size="sm" />
               <SuitText
                 text={lastReview.playerActionLabel}
                 colorMode={colorMode}
                 style={[styles.headline, tight && styles.headlineTight]}
-                numberOfLines={1}
+                numberOfLines={untruncated ? undefined : 1}
               />
             </View>
           </View>
@@ -234,7 +236,7 @@ export const CoachPanel = React.memo(function CoachPanel({
             text={lastReview.coachComment}
             colorMode={colorMode}
             style={[styles.detail, compact && styles.detailCompact]}
-            numberOfLines={tight ? 1 : 2}
+            numberOfLines={untruncated ? undefined : tight ? 1 : 2}
           />
         </View>
       </View>
@@ -313,6 +315,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 6,
     flex: 1,
     minWidth: 0,
+  },
+  titleWrapUntruncated: {
+    flexWrap: 'wrap',
   },
   tagPill: {
     backgroundColor: THEME.coachSubtle,

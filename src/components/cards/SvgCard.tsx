@@ -1,5 +1,5 @@
 import React, { useCallback, useId } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -35,6 +35,7 @@ export interface SvgCardProps {
   selectedLift?: number;
   onPress?: () => void;
   onPressCard?: (cardId: CardId) => void;
+  onDisabledPressCard?: (cardId: CardId) => void;
 }
 
 /**
@@ -329,21 +330,39 @@ export const SvgCard = React.memo(function SvgCard({
   selectedLift = -14,
   onPress,
   onPressCard,
+  onDisabledPressCard,
 }: SvgCardProps) {
   const styles = useThemedStyles(createStyles);
   const height = Math.round(width * 1.4);
   const meta = getDeckStyleMeta(deckStyle);
 
+  const canClickWhenDisabled = Boolean(disabled && onDisabledPressCard);
+
   const handlePress = useCallback(() => {
-    if (disabled) return;
+    if (disabled) {
+      if (onDisabledPressCard && card) {
+        onDisabledPressCard(card.id);
+      }
+      return;
+    }
     if (onPressCard && card) {
       onPressCard(card.id);
     } else {
       onPress?.();
     }
-  }, [disabled, onPressCard, card, onPress]);
+  }, [disabled, onDisabledPressCard, onPressCard, card, onPress]);
 
-  const interactive = Boolean(onPress || onPressCard);
+  const handleDisabledKeyDown = useCallback(
+    (e: { key?: string; preventDefault?: () => void }) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault?.();
+        handlePress();
+      }
+    },
+    [handlePress],
+  );
+
+  const interactive = Boolean(onPress || onPressCard || canClickWhenDisabled);
 
   const content = faceDown || !card ? (
     <CardBackSvg deckStyle={deckStyle} width={width} height={height} />
@@ -392,6 +411,49 @@ export const SvgCard = React.memo(function SvgCard({
     );
   }
 
+  if (canClickWhenDisabled) {
+    if (Platform.OS === 'web') {
+      return React.createElement(
+        'div',
+        {
+          role: 'button',
+          tabIndex: 0,
+          'aria-disabled': 'true',
+          'aria-pressed': selected ? 'true' : 'false',
+          'aria-label': cardLabel,
+          'aria-description': disabledReason,
+          onClick: handlePress,
+          onKeyDown: handleDisabledKeyDown,
+          style: {
+            width,
+            height,
+            position: 'relative',
+            display: 'flex',
+            cursor: 'not-allowed',
+            outlineOffset: 2,
+            borderRadius: 8,
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+          },
+        },
+        cardNode,
+      );
+    }
+    return (
+      <View
+        style={containerStyle}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: true }}
+        accessibilityLabel={cardLabel}
+        accessibilityHint={disabledReason}
+        onStartShouldSetResponder={() => true}
+        onResponderRelease={handlePress}
+      >
+        {cardNode}
+      </View>
+    );
+  }
+
   return (
     <Pressable
       onPress={disabled ? undefined : handlePress}
@@ -403,6 +465,7 @@ export const SvgCard = React.memo(function SvgCard({
       ]}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
+      aria-disabled={disabled}
       aria-pressed={selected}
       accessibilityLabel={cardLabel}
       accessibilityHint={disabled && disabledReason ? disabledReason : undefined}

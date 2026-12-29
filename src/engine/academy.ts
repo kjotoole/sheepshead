@@ -7,11 +7,14 @@ import {
   normalizeCompletedLessonIds,
   VALID_ACADEMY_LESSON_ID_SET,
 } from './academyMeta';
+import { getEquivalentLegalPlays } from './advisor';
 import { createDefaultPlayers } from './ai';
 import { formatCardShort, getCard, MASTER_DECK } from './cards';
+import { evaluateHumanDecision } from './coachReview';
 import { dispatchGameAction, GameAction } from './protocol';
 import { DEFAULT_HOUSE_RULES, startNewHand } from './rules';
 import {
+  AdviceSuggestion,
   CardId,
   GamePhase,
   GameState,
@@ -1871,4 +1874,211 @@ export function getPostTrickNote(
   trickNumber: number,
 ): string | null {
   return lesson.postTrickNotes?.find((n) => n.trickNumber === trickNumber)?.text ?? null;
+}
+
+export interface AcademyCardLockState {
+  allowedCardIds: Set<CardId> | null;
+  blockedReasons: Partial<Record<CardId, string>>;
+}
+
+const UNDER_TRUMP_BLOCKED_REASON = 'Only fail cards (non-trump) can be placed as Card Under.';
+
+/**
+ * Computes which cards in the learner's hand are playable/selectable in Coach Academy
+ * and explains why every locked card shouldn't be played, buried, or chosen as Card Under.
+ */
+export function getAcademyCardLockState(params: {
+  state: GameState;
+  viewerSeat: number;
+  guidedMode: boolean;
+  isHumanTurn: boolean;
+  activeCheckpoint: AcademyCheckpoint | null;
+  fallbackAdvice: AdviceSuggestion | null;
+  legalPlayIds: ReadonlySet<CardId>;
+  illegalPlayReasons: Partial<Record<CardId, string>>;
+  isSelectingUnderCard: boolean;
+}): AcademyCardLockState {
+  const {
+    state,
+    viewerSeat,
+    guidedMode,
+    isHumanTurn,
+    activeCheckpoint,
+    fallbackAdvice,
+    legalPlayIds,
+    illegalPlayReasons,
+    isSelectingUnderCard,
+  } = params;
+
+  if (!isHumanTurn) {
+    return { allowedCardIds: null, blockedReasons: {} };
+  }
+
+  const hand = state.hands[viewerSeat] ?? [];
+
+  if (state.phase === 'calling' && isSelectingUnderCard) {
+    if (guidedMode) {
+      const recUnderId =
+        activeCheckpoint?.expected.type === 'call'
+          ? activeCheckpoint.expected.underCardId
+          : fallbackAdvice?.recommendedAction?.type === 'call' &&
+              fallbackAdvice.recommendedAction.option.type === 'call'
+            ? fallbackAdvice.recommendedAction.option.underCardId
+            : undefined;
+      if (recUnderId && hand.some((c) => c.id === recUnderId && !c.isTrump)) {
+        const blockedReasons: Partial<Record<CardId, string>> = {};
+        for (const card of hand) {
+          if (card.id === recUnderId) continue;
+          if (card.isTrump) {
+            blockedReasons[card.id] = UNDER_TRUMP_BLOCKED_REASON;
+            continue;
+          }
+          const rule = activeCheckpoint?.wrongMoveRules?.find((r) => r.matchCardId === card.id);
+          if (rule) {
+            blockedReasons[card.id] = rule.feedback;
+            continue;
+          }
+          const suffix = activeCheckpoint?.defaultWrongFeedback ?? fallbackAdvice?.detail;
+          blockedReasons[card.id] = suffix
+            ? `Place ${formatCardShort(recUnderId)} as your Card Under instead of ${formatCardShort(card.id)}. ${suffix}`
+            : `Place ${formatCardShort(recUnderId)} as your Card Under instead of ${formatCardShort(card.id)}.`;
+        }
+        return { allowedCardIds: new Set<CardId>([recUnderId]), blockedReasons };
+      }
+    }
+
+    const failIds = new Set<CardId>();
+    const blockedReasons: Partial<Record<CardId, string>> = {};
+    for (const card of hand) {
+      if (card.isTrump) {
+        blockedReasons[card.id] = UNDER_TRUMP_BLOCKED_REASON;
+      } else {
+        failIds.add(card.id);
+      }
+    }
+    return { allowedCardIds: failIds, blockedReasons };
+  }
+
+  if (state.phase === 'burying') {
+    if (!guidedMode) {
+      return { allowedCardIds: null, blockedReasons: {} };
+    }
+
+    if (activeCheckpoint?.expected.type === 'bury') {
+      const allowed = new Set<CardId>(
+        activeCheckpoint.expected.cardIds.filter((id) => hand.some((c) => c.id === id)),
+      );
+      if (allowed.size === 2) {
+        const blockedReasons: Partial<Record<CardId, string>> = {};
+        for (const card of hand) {
+          if (allowed.has(card.id)) continue;
+          const rule = activeCheckpoint.wrongMoveRules?.find((r) => r.matchCardId === card.id);
+          if (rule) {
+            blockedReasons[card.id] = rule.feedback;
+          } else if (card.isTrump) {
+            blockedReasons[card.id] =
+              `Keep trump ${formatCardShort(card.id)} in your hand! ${activeCheckpoint.defaultWrongFeedback}`;
+          } else {
+            blockedReasons[card.id] =
+              `Keep ${formatCardShort(card.id)} in your hand. ${activeCheckpoint.defaultWrongFeedback}`;
+          }
+        }
+        return { allowedCardIds: allowed, blockedReasons };
+      }
+    } else if (!activeCheckpoint && fallbackAdvice?.recommendedAction?.type === 'bury') {
+      const rec = fallbackAdvice.recommendedAction.cardIds;
+      const allowed = new Set<CardId>(rec.filter((id) => hand.some((c) => c.id === id)));
+      if (allowed.size === 2) {
+        const blockedReasons: Partial<Record<CardId, string>> = {};
+        for (const card of hand) {
+          if (allowed.has(card.id)) continue;
+          blockedReasons[card.id] =
+            `Keep ${formatCardShort(card.id)} — bury ${formatCardShort(rec[0])} & ${formatCardShort(rec[1])} instead. ${fallbackAdvice.detail}`;
+        }
+        return { allowedCardIds: allowed, blockedReasons };
+      }
+    }
+
+    return { allowedCardIds: null, blockedReasons: {} };
+  }
+
+  if (state.phase === 'playing') {
+    if (!guidedMode) {
+      return {
+        allowedCardIds: new Set<CardId>(legalPlayIds),
+        blockedReasons: { ...illegalPlayReasons },
+      };
+    }
+
+    if (activeCheckpoint?.expected.type === 'play-card') {
+      const exp = activeCheckpoint.expected;
+      const rawAllowed = [exp.cardId, ...(exp.acceptedCardIds ?? [])].filter((id) =>
+        legalPlayIds.has(id),
+      );
+      if (rawAllowed.length > 0) {
+        const allowed = new Set<CardId>(rawAllowed);
+        const blockedReasons: Partial<Record<CardId, string>> = {};
+        for (const card of hand) {
+          if (allowed.has(card.id)) continue;
+          const ruleReason = illegalPlayReasons[card.id];
+          if (ruleReason) {
+            blockedReasons[card.id] = ruleReason;
+          } else {
+            blockedReasons[card.id] = evaluateCheckpointAction(activeCheckpoint, {
+              type: 'play-card',
+              seat: viewerSeat,
+              cardId: card.id,
+            }).feedback;
+          }
+        }
+        return { allowedCardIds: allowed, blockedReasons };
+      }
+    }
+
+    if (!activeCheckpoint && fallbackAdvice?.recommendedAction?.type === 'play') {
+      const bestCardId = fallbackAdvice.recommendedAction.cardId;
+      const equivalents = legalPlayIds.has(bestCardId)
+        ? getEquivalentLegalPlays(state, viewerSeat, getCard(bestCardId))
+            .map((c) => c.id)
+            .filter((id) => legalPlayIds.has(id))
+        : [];
+      const allowed = new Set<CardId>(
+        equivalents.length > 0 ? equivalents : legalPlayIds.has(bestCardId) ? [bestCardId] : [],
+      );
+      if (allowed.size > 0) {
+        const blockedReasons: Partial<Record<CardId, string>> = {};
+        for (const card of hand) {
+          if (allowed.has(card.id)) continue;
+          const ruleReason = illegalPlayReasons[card.id];
+          if (ruleReason) {
+            blockedReasons[card.id] = ruleReason;
+            continue;
+          }
+          const review = evaluateHumanDecision(state, {
+            type: 'play-card',
+            seat: viewerSeat,
+            cardId: card.id,
+          });
+          if (
+            review &&
+            (review.classification === 'mistake' || review.classification === 'blunder') &&
+            review.coachComment
+          ) {
+            blockedReasons[card.id] = review.coachComment;
+          } else {
+            blockedReasons[card.id] =
+              `Coach recommends ${formatCardShort(bestCardId)} instead of ${formatCardShort(card.id)} — ${fallbackAdvice.detail}`;
+          }
+        }
+        return { allowedCardIds: allowed, blockedReasons };
+      }
+    }
+
+    return {
+      allowedCardIds: new Set<CardId>(legalPlayIds),
+      blockedReasons: { ...illegalPlayReasons },
+    };
+  }
+
+  return { allowedCardIds: null, blockedReasons: {} };
 }

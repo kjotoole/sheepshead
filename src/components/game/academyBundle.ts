@@ -7,6 +7,7 @@ export {
   createAcademyPlayers,
   evaluateCheckpointAction,
   findActiveCheckpoint,
+  getAcademyCardLockState,
   getAcademyLessonById,
   getExpectedGameAction,
   getFirstUncompletedLesson,

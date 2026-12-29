@@ -9,6 +9,7 @@ import {
   createAcademyPlayers,
   evaluateCheckpointAction,
   findActiveCheckpoint,
+  getAcademyCardLockState,
   getAcademyLessonById,
   getExpectedGameAction,
   getFirstUncompletedLesson,
@@ -19,8 +20,9 @@ import {
   normalizeCompletedLessonIds,
   validateAcademyDeal,
 } from '../academy';
+import { getStrategicAdvice } from '../advisor';
 import { chooseBotBury, chooseBotCallOption, chooseBotCrack, chooseBotPick, chooseBotPlayCard } from '../botSearch';
-import { dispatchGameAction, GameAction } from '../protocol';
+import { createPlayerView, dispatchGameAction, GameAction } from '../protocol';
 import { getLegalPlays } from '../rules';
 import { GameState } from '../types';
 
@@ -316,4 +318,210 @@ test('lesson lookup, legacy migration, players, and post-trick notes work cleanl
   assert.equal(getScriptedBotAction(l10, l10State, 1), null);
   assert.equal(getScriptedBotAction(l10, { ...l10State, passedSeats: [1, 2] }, 1), null);
   assert.equal(getScriptedBotAction(l10, l10State, 9), null);
+});
+
+test('getAcademyCardLockState locks non-recommended cards with explanatory reasons', () => {
+  // 1. Not human turn -> unlocked
+  const l1 = getAcademyLessonById('basics-tricks-and-points');
+  const s1 = createAcademyLessonState(l1);
+  const v1 = createPlayerView(s1, 0);
+  const cp1 = findActiveCheckpoint(l1, s1, 0);
+  assert.ok(cp1);
+  const notMyTurn = getAcademyCardLockState({
+    state: s1,
+    viewerSeat: 0,
+    guidedMode: true,
+    isHumanTurn: false,
+    activeCheckpoint: cp1,
+    fallbackAdvice: null,
+    legalPlayIds: v1.legalPlayIds,
+    illegalPlayReasons: v1.illegalPlayReasons,
+    isSelectingUnderCard: false,
+  });
+  assert.equal(notMyTurn.allowedCardIds, null);
+  assert.deepEqual(notMyTurn.blockedReasons, {});
+
+  // 2. Scripted play-card checkpoint (Lesson 1): only A-clubs allowed; 7-clubs gets tailored reason; trump keeps rule reason
+  const lock1 = getAcademyCardLockState({
+    state: s1,
+    viewerSeat: 0,
+    guidedMode: true,
+    isHumanTurn: true,
+    activeCheckpoint: cp1,
+    fallbackAdvice: null,
+    legalPlayIds: v1.legalPlayIds,
+    illegalPlayReasons: v1.illegalPlayReasons,
+    isSelectingUnderCard: false,
+  });
+  assert.deepEqual(Array.from(lock1.allowedCardIds ?? []), ['A-clubs']);
+  assert.ok(/7♣/.test(lock1.blockedReasons['7-clubs'] ?? ''), '7-clubs should explain why not to play it');
+  for (const card of s1.hands[0]) {
+    if (card.id !== 'A-clubs') {
+      assert.ok(lock1.blockedReasons[card.id], `Missing blocked reason for ${card.id}`);
+      if (v1.illegalPlayReasons[card.id]) {
+        assert.equal(lock1.blockedReasons[card.id], v1.illegalPlayReasons[card.id]);
+      }
+    }
+  }
+
+  // 3. Free Play mode (guidedMode: false): all legal plays unlocked, only rule-illegal reasons kept
+  const free1 = getAcademyCardLockState({
+    state: s1,
+    viewerSeat: 0,
+    guidedMode: false,
+    isHumanTurn: true,
+    activeCheckpoint: cp1,
+    fallbackAdvice: null,
+    legalPlayIds: v1.legalPlayIds,
+    illegalPlayReasons: v1.illegalPlayReasons,
+    isSelectingUnderCard: false,
+  });
+  assert.deepEqual(free1.allowedCardIds, v1.legalPlayIds);
+  assert.deepEqual(free1.blockedReasons, v1.illegalPlayReasons);
+
+  // 4. Scripted play-card checkpoint with acceptedCardIds
+  const acceptedCp = {
+    ...cp1,
+    expected: { type: 'play-card' as const, cardId: 'A-clubs' as const, acceptedCardIds: ['7-clubs' as const] },
+  };
+  const lockAccepted = getAcademyCardLockState({
+    state: s1,
+    viewerSeat: 0,
+    guidedMode: true,
+    isHumanTurn: true,
+    activeCheckpoint: acceptedCp,
+    fallbackAdvice: null,
+    legalPlayIds: v1.legalPlayIds,
+    illegalPlayReasons: v1.illegalPlayReasons,
+    isSelectingUnderCard: false,
+  });
+  assert.ok(lockAccepted.allowedCardIds?.has('A-clubs'));
+  assert.ok(lockAccepted.allowedCardIds?.has('7-clubs'));
+  assert.equal(lockAccepted.allowedCardIds?.size, 2);
+
+  // 5. Scripted bury checkpoint (Lesson 4): only 10-spades & K-spades allowed; 7-hearts gets rule feedback; trumps get keep-trump note
+  const l4 = getAcademyLessonById('core-pick-bury-call');
+  let s4 = createAcademyLessonState(l4);
+  s4 = dispatchGameAction(s4, { type: 'pick', seat: 0, pick: true });
+  const cp4Bury = findActiveCheckpoint(l4, s4, 0);
+  assert.ok(cp4Bury && cp4Bury.expected.type === 'bury');
+  const v4 = createPlayerView(s4, 0);
+  const lock4Bury = getAcademyCardLockState({
+    state: s4,
+    viewerSeat: 0,
+    guidedMode: true,
+    isHumanTurn: true,
+    activeCheckpoint: cp4Bury,
+    fallbackAdvice: null,
+    legalPlayIds: v4.legalPlayIds,
+    illegalPlayReasons: v4.illegalPlayReasons,
+    isSelectingUnderCard: false,
+  });
+  assert.equal(lock4Bury.allowedCardIds?.size, 2);
+  assert.ok(lock4Bury.allowedCardIds?.has('10-spades'));
+  assert.ok(lock4Bury.allowedCardIds?.has('K-spades'));
+  assert.ok(/7♥/.test(lock4Bury.blockedReasons['7-hearts'] ?? ''));
+  assert.ok(/Keep trump/i.test(lock4Bury.blockedReasons['Q-clubs'] ?? ''));
+
+  // Free Play burying stays unlocked
+  const free4Bury = getAcademyCardLockState({
+    state: s4,
+    viewerSeat: 0,
+    guidedMode: false,
+    isHumanTurn: true,
+    activeCheckpoint: cp4Bury,
+    fallbackAdvice: null,
+    legalPlayIds: v4.legalPlayIds,
+    illegalPlayReasons: v4.illegalPlayReasons,
+    isSelectingUnderCard: false,
+  });
+  assert.equal(free4Bury.allowedCardIds, null);
+
+  // 6. Calling Unknown Card Under (Lesson 14): only 7-clubs allowed in Guided Mode; trump blocked with rule reason
+  const l14 = getAcademyLessonById('house-unknown-card-under');
+  let s14 = createAcademyLessonState(l14);
+  s14 = dispatchGameAction(s14, { type: 'pick', seat: 0, pick: true });
+  s14 = dispatchGameAction(s14, { type: 'bury', seat: 0, cardIds: ['A-clubs', '10-clubs'] });
+  const cp14Call = findActiveCheckpoint(l14, s14, 0);
+  assert.ok(cp14Call && cp14Call.expected.type === 'call');
+  const v14 = createPlayerView(s14, 0);
+  const lock14Under = getAcademyCardLockState({
+    state: s14,
+    viewerSeat: 0,
+    guidedMode: true,
+    isHumanTurn: true,
+    activeCheckpoint: cp14Call,
+    fallbackAdvice: null,
+    legalPlayIds: v14.legalPlayIds,
+    illegalPlayReasons: v14.illegalPlayReasons,
+    isSelectingUnderCard: true,
+  });
+  assert.deepEqual(Array.from(lock14Under.allowedCardIds ?? []), ['7-clubs']);
+  assert.ok(/fail cards/i.test(lock14Under.blockedReasons['Q-clubs'] ?? ''));
+  assert.ok(/7♣/.test(lock14Under.blockedReasons['K-diamonds'] ?? '') || /fail cards/i.test(lock14Under.blockedReasons['K-diamonds'] ?? ''));
+
+  // Free Play Card Under selection allows all non-trump fail cards
+  const free14Under = getAcademyCardLockState({
+    state: s14,
+    viewerSeat: 0,
+    guidedMode: false,
+    isHumanTurn: true,
+    activeCheckpoint: cp14Call,
+    fallbackAdvice: null,
+    legalPlayIds: v14.legalPlayIds,
+    illegalPlayReasons: v14.illegalPlayReasons,
+    isSelectingUnderCard: true,
+  });
+  assert.ok(free14Under.allowedCardIds?.has('7-clubs'));
+  assert.ok(!free14Under.allowedCardIds?.has('Q-clubs'));
+  assert.ok(/fail cards/i.test(free14Under.blockedReasons['Q-clubs'] ?? ''));
+
+  // 7. Post-checkpoint live fallback play in Guided Mode locks non-recommended legal cards with explanations
+  let sFallback = dispatchGameAction(s1, { type: 'play-card', seat: 0, cardId: 'A-clubs' });
+  let guard = 0;
+  while (sFallback.phase !== 'hand-over' && guard < 120) {
+    guard++;
+    if (sFallback.phase === 'trick-over') {
+      sFallback = dispatchGameAction(sFallback, { type: 'advance-trick' });
+      continue;
+    }
+    if (sFallback.turnSeat === 0) {
+      const cp = findActiveCheckpoint(l1, sFallback, 0);
+      if (!cp && sFallback.phase === 'playing') {
+        const fbAdvice = getStrategicAdvice(sFallback, 0);
+        const vFb = createPlayerView(sFallback, 0);
+        if (fbAdvice?.recommendedAction?.type === 'play' && vFb.legalPlayIds.size > 1) {
+          const lockFb = getAcademyCardLockState({
+            state: sFallback,
+            viewerSeat: 0,
+            guidedMode: true,
+            isHumanTurn: true,
+            activeCheckpoint: null,
+            fallbackAdvice: fbAdvice,
+            legalPlayIds: vFb.legalPlayIds,
+            illegalPlayReasons: vFb.illegalPlayReasons,
+            isSelectingUnderCard: false,
+          });
+          assert.ok(lockFb.allowedCardIds?.has(fbAdvice.recommendedAction.cardId));
+          for (const card of sFallback.hands[0]) {
+            if (!lockFb.allowedCardIds?.has(card.id)) {
+              assert.ok(
+                (lockFb.blockedReasons[card.id] ?? '').length > 0,
+                `Fallback missing blocked reason for ${card.id}`,
+              );
+            }
+          }
+          break;
+        }
+      }
+      sFallback = dispatchGameAction(
+        sFallback,
+        cp ? getExpectedGameAction(cp, sFallback, 0)! : pickBotAction(sFallback, 0),
+      );
+      continue;
+    }
+    const scripted = getScriptedBotAction(l1, sFallback, sFallback.turnSeat);
+    sFallback = dispatchGameAction(sFallback, scripted ?? pickBotAction(sFallback, sFallback.turnSeat));
+  }
+  assert.ok(guard < 120);
 });

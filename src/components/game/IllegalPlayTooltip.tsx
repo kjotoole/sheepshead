@@ -160,7 +160,7 @@ export const IllegalPlayTooltip = React.memo(function IllegalPlayTooltip({
           },
         ]}
       >
-        <View onLayout={handleLayout} style={styles.bubble}>
+        <View onLayout={handleLayout} testID="illegal-play-tooltip" style={styles.bubble}>
           <SuitText text={reason} colorMode={colorMode} style={styles.reasonText} />
         </View>
         <View
