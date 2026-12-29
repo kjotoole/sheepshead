@@ -1547,3 +1547,336 @@ test('Empirical 250-hand simulation confirms calibrated overtake precision and 1
   assert.ok(clearsTotal >= 50, `Expected sufficient clear samples, got ${clearsTotal}`);
   assert.equal(clearsDefenders, clearsTotal, 'Rule-based clears must be 100% Defender accurate');
 });
+
+test('Suppresses eliminated-by-defenders tell when partner reveals last to act on the same trick (screenshot regression)', () => {
+  // Mirrors the user screenshot: Otto (1) leads 7♠, Karl (2) plays A♣ (void),
+  // Heidi (3) plays K♠, Loren (4, Picker) plays 9♠, You (0, Partner) reveal A♠ last (#5) on Trick 3.
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Otto', 'Karl', 'Heidi', 'Loren'][idx],
+  }));
+  const hands: CardId[][] = [
+    ['A-spades', '8-spades', 'Q-hearts', '10-clubs', 'K-hearts', '9-hearts'], // You (0, Partner)
+    ['7-spades', 'Q-clubs', 'J-clubs', 'A-hearts', '10-hearts', '8-diamonds'], // Otto (1, Lead)
+    ['A-clubs', '9-clubs', '7-clubs', 'Q-diamonds', '7-diamonds', '8-hearts'], // Karl (2, void ♠)
+    ['K-spades', '10-spades', 'J-spades', 'J-diamonds', '9-diamonds', '7-hearts'], // Heidi (3)
+    ['9-spades', 'Q-spades', 'J-hearts', '10-diamonds', 'K-clubs', '8-clubs'], // Loren (4, Picker)
+  ];
+  const blind: CardId[] = ['A-diamonds', 'K-diamonds'];
+
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowCracking: false },
+    dealerSeat: 0, // Otto (1) leads Trick 1
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: blind.map(getCard),
+    },
+  });
+  state = applyPickDecision(state, 1, false);
+  state = applyPickDecision(state, 2, false);
+  state = applyPickDecision(state, 3, false);
+  state = applyPickDecision(state, 4, true);
+  state = applyBury(state, 4, ['A-diamonds', 'K-diamonds']);
+  const callSpades = getCallableOptions(state.hands[4], state.rules, state.buried).find(
+    (o) => o.type === 'call' && o.cardId === 'A-spades',
+  )!;
+  state = applyCallDecision(state, 4, callSpades);
+
+  // Trick 1: Otto leads A♥, Loren trumps J♥ and wins
+  state = applyPlayCard(state, 1, 'A-hearts');
+  state = applyPlayCard(state, 2, '8-hearts');
+  state = applyPlayCard(state, 3, '7-hearts');
+  state = applyPlayCard(state, 4, 'J-hearts');
+  state = applyPlayCard(state, 0, 'K-hearts');
+  state = advanceAfterTrick(state);
+
+  // Trick 2: Loren leads Q♠, Otto overtakes w/ Q♣ and wins
+  state = applyPlayCard(state, 4, 'Q-spades');
+  state = applyPlayCard(state, 0, 'Q-hearts');
+  state = applyPlayCard(state, 1, 'Q-clubs');
+  state = applyPlayCard(state, 2, '7-diamonds');
+  state = applyPlayCard(state, 3, 'J-diamonds');
+  state = advanceAfterTrick(state);
+
+  // Trick 3: Otto leads 7♠, Karl plays A♣ (void), Heidi plays K♠, Loren plays 9♠
+  state = applyPlayCard(state, 1, '7-spades');
+  state = applyPlayCard(state, 2, 'A-clubs');
+  state = applyPlayCard(state, 3, 'K-spades');
+  state = applyPlayCard(state, 4, '9-spades');
+
+  // Mid-trick before You play A♠: Defender Heidi still gets high elimination read on You
+  const beforeYouDefMap = getSuspicionBeforePlay(state, 3)!;
+  assert.equal(beforeYouDefMap[0].level, 'high');
+  assert.equal(beforeYouDefMap[0].primaryTell?.kind, 'eliminated-by-defenders');
+
+  // You reveal A♠ last to act (#5)
+  state = applyPlayCard(state, 0, 'A-spades');
+  state = advanceAfterTrick(state);
+  assert.equal(state.partnerRevealed, true);
+
+  // Partner (You, seat 0) view on Trick 3
+  const partnerT3 = analyzeSuspicionThroughTrick(state, 3, 0)!;
+  assert.equal(partnerT3.partnerRevealedInTrick, true);
+  assert.equal(
+    partnerT3.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+  assert.equal(partnerT3.tellBySeatInTrick[1]?.kind, 'led-called-suit-non-card');
+  assert.equal(partnerT3.tellBySeatInTrick[2]?.kind, 'void-called-suit');
+  assert.equal(partnerT3.tellBySeatInTrick[3]?.kind, 'followed-called-suit-non-card');
+  assert.equal(partnerT3.afterBySeat[0].level, 'revealed');
+  assert.equal(partnerT3.afterBySeat[0].isRevealed, true);
+
+  // Snapshot used by HandResultModal / ReviewTrickInspector has no elimination tell
+  const snap = buildTrickReviewSnapshot(state, 3, null, 0)!;
+  assert.equal(
+    snap.suspicion?.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+
+  // Defender (Heidi, seat 3) view on Trick 3 also suppresses redundant elimination tell
+  const defenderT3 = analyzeSuspicionThroughTrick(state, 3, 3)!;
+  assert.equal(defenderT3.partnerRevealedInTrick, true);
+  assert.equal(
+    defenderT3.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+});
+
+test('Emits upgraded high elimination tell once across Trick 1 -> Trick 2 and suppresses Trick 6 elimination', () => {
+  // Part A: Cross-trick moderate -> high upgrade (verifies orderIndex and single emission)
+  let upState = makeScreenshotHand();
+  upState = {
+    ...upState,
+    crackedBySeat: 3, // Otto cleared
+    hands: upState.hands.map((h, i) => {
+      if (i === 4) return [getCard('Q-hearts'), getCard('A-hearts'), getCard('J-diamonds'), getCard('9-diamonds'), getCard('8-diamonds'), getCard('7-diamonds')];
+      if (i === 3) return [getCard('8-hearts'), getCard('9-spades'), getCard('10-clubs'), getCard('K-hearts'), getCard('7-clubs'), getCard('8-clubs')];
+      if (i === 1) return [getCard('Q-clubs'), getCard('J-hearts'), getCard('10-diamonds'), getCard('9-clubs'), getCard('7-spades'), getCard('K-diamonds')];
+      if (i === 2) return [getCard('K-diamonds'), getCard('Q-spades'), getCard('A-spades'), getCard('J-clubs'), getCard('A-clubs'), getCard('8-spades')];
+      if (i === 0) return [getCard('7-diamonds'), getCard('9-hearts'), getCard('K-spades'), getCard('J-spades'), getCard('K-clubs'), getCard('10-hearts')];
+      return h;
+    }),
+    turnSeat: 1,
+    currentTrick: {
+      number: 1,
+      leadSeat: 1,
+      leadEffectiveSuit: null,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  // Trick 1: Greta overtakes Danny (low) -> Klara moderate elimination at playIndex 3
+  upState = applyPlayCard(upState, 1, 'J-hearts');
+  upState = applyPlayCard(upState, 2, 'K-diamonds');
+  upState = applyPlayCard(upState, 3, '8-hearts');
+  upState = applyPlayCard(upState, 4, 'Q-hearts');
+  upState = applyPlayCard(upState, 0, '7-diamonds');
+  upState = advanceAfterTrick(upState);
+
+  const upT1 = analyzeSuspicionThroughTrick(upState, 1, 0)!;
+  const t1Elims = upT1.currentTrickTells.filter((t) => t.kind === 'eliminated-by-defenders');
+  assert.equal(t1Elims.length, 1);
+  assert.equal(t1Elims[0].level, 'moderate');
+  assert.equal(t1Elims[0].orderIndex, 3);
+
+  // Synthetic Trick-2 fixture: omit Klara's play so she stays un-cleared & unrevealed
+  // when Greta clears on void-called-suit at playIndex 1, upgrading Klara moderate -> high.
+  const unrevealedT2State: GameState = {
+    ...upState,
+    partnerRevealed: false,
+    completedTricks: [
+      upState.completedTricks[0],
+      {
+        number: 2,
+        leadSeat: 3,
+        leadEffectiveSuit: 'spades',
+        plays: [
+          { seat: 3, card: getCard('9-spades') },
+          { seat: 4, card: getCard('9-diamonds') },
+          { seat: 0, card: getCard('K-spades') },
+          { seat: 1, card: getCard('7-spades') },
+        ],
+        winnerSeat: 4,
+        points: 4,
+      },
+    ],
+  };
+  const upT2 = analyzeSuspicionThroughTrick(unrevealedT2State, 2, 0)!;
+  const t2Elims = upT2.currentTrickTells.filter((t) => t.kind === 'eliminated-by-defenders');
+  assert.equal(t2Elims.length, 1);
+  assert.equal(t2Elims[0].level, 'high');
+  assert.equal(t2Elims[0].orderIndex, 1);
+
+  // Unchanged benign Trick 3 after high elimination must NOT re-emit elimination
+  const unchangedHighT3State: GameState = {
+    ...unrevealedT2State,
+    completedTricks: [
+      ...unrevealedT2State.completedTricks,
+      {
+        number: 3,
+        leadSeat: 3,
+        leadEffectiveSuit: 'hearts',
+        plays: [
+          { seat: 3, card: getCard('K-hearts') },
+          { seat: 4, card: getCard('A-hearts') },
+          { seat: 0, card: getCard('9-hearts') },
+          { seat: 1, card: getCard('9-clubs') },
+          { seat: 2, card: getCard('7-clubs') },
+        ],
+        winnerSeat: 4,
+        points: 15,
+      },
+    ],
+  };
+  const upT3Unchanged = analyzeSuspicionThroughTrick(unchangedHighT3State, 3, 0)!;
+  assert.equal(
+    upT3Unchanged.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+
+  // Unchanged benign Trick 2 after moderate elimination must NOT re-emit elimination
+  const unchangedModT2State: GameState = {
+    ...upState,
+    partnerRevealed: false,
+    completedTricks: [
+      upState.completedTricks[0],
+      {
+        number: 2,
+        leadSeat: 3,
+        leadEffectiveSuit: 'hearts',
+        plays: [
+          { seat: 3, card: getCard('K-hearts') },
+          { seat: 4, card: getCard('A-hearts') },
+          { seat: 0, card: getCard('9-hearts') },
+          { seat: 1, card: getCard('9-clubs') },
+          { seat: 2, card: getCard('7-clubs') },
+        ],
+        winnerSeat: 4,
+        points: 15,
+      },
+    ],
+  };
+  const upT2Unchanged = analyzeSuspicionThroughTrick(unchangedModT2State, 2, 0)!;
+  assert.equal(
+    upT2Unchanged.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+
+  // Part B: Silent buried-J♦ solo — Trick 5 emits elimination, Trick 6 suppresses it
+  const players = createDefaultPlayers(5, 'hard').map((p, idx) => ({
+    ...p,
+    name: ['You', 'Danny', 'Klara', 'Otto', 'Greta'][idx],
+  }));
+  const makeSilentSoloTrick5State = (): GameState => {
+    const hands: CardId[][] = [
+      ['7-hearts', '8-hearts', '9-hearts', '7-clubs', '8-clubs', '10-diamonds'], // You (0, Defender)
+      ['Q-clubs', 'Q-spades', 'J-clubs', 'J-spades', 'J-hearts', '9-clubs'], // Danny (1, Picker)
+      ['7-spades', '8-spades', '9-spades', 'K-spades', '10-spades', 'A-spades'], // Klara (2)
+      ['K-hearts', '10-hearts', 'A-hearts', 'K-clubs', '10-clubs', 'A-clubs'], // Otto (3, cracks -> cleared)
+      ['Q-hearts', 'Q-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'], // Greta (4)
+    ];
+    let s = startNewHand({
+      players,
+      rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: true },
+      dealerSeat: 0, // Danny (1) leads
+      customDeal: {
+        hands: hands.map((h) => h.map(getCard)),
+        blind: (['J-diamonds', 'A-diamonds'] as CardId[]).map(getCard),
+      },
+    });
+    s = applyPickDecision(s, 1, true);
+    s = applyBury(s, 1, ['J-diamonds', 'A-diamonds']);
+    // Otto (3) cracks -> cleared Defender pre-play
+    while (s.phase === 'cracking') {
+      s = applyCrackDecision(s, s.turnSeat, s.turnSeat === 3);
+    }
+
+    const benignOrder: [CardId, CardId, CardId, CardId, CardId][] = [
+      ['Q-clubs', '7-spades', 'K-hearts', '7-diamonds', '10-diamonds'],
+      ['Q-spades', '8-spades', '10-hearts', '8-diamonds', '7-hearts'],
+      ['J-clubs', '9-spades', 'A-hearts', '9-diamonds', '8-hearts'],
+      ['J-spades', 'K-spades', 'K-clubs', 'K-diamonds', '9-hearts'],
+    ];
+    for (const [dCard, kCard, oCard, gCard, yCard] of benignOrder) {
+      s = applyPlayCard(s, 1, dCard);
+      s = applyPlayCard(s, 2, kCard);
+      s = applyPlayCard(s, 3, oCard);
+      s = applyPlayCard(s, 4, gCard);
+      s = applyPlayCard(s, 0, yCard);
+      s = advanceAfterTrick(s);
+    }
+
+    // Trick 5: Danny leads J♥, Greta overtakes w/ Q♥ -> triggers elim on Trick 5!
+    s = applyPlayCard(s, 1, 'J-hearts');
+    s = applyPlayCard(s, 2, '10-spades');
+    s = applyPlayCard(s, 3, '10-clubs');
+    s = applyPlayCard(s, 4, 'Q-hearts');
+    s = applyPlayCard(s, 0, '7-clubs');
+    s = advanceAfterTrick(s);
+    return s;
+  };
+
+  const t5State = makeSilentSoloTrick5State();
+  const t5Analysis = analyzeSuspicionThroughTrick(t5State, 5, 0)!;
+  assert.equal(t5Analysis.partnerRevealedInTrick, false);
+  assert.equal(
+    t5Analysis.currentTrickTells.filter((t) => t.kind === 'eliminated-by-defenders').length,
+    1,
+  );
+
+  // Trick 6 boundary: 5 benign tricks, then Greta overtakes Danny's J♥ with Q♥ on Trick 6
+  const handsT6: CardId[][] = [
+    ['10-spades', '8-hearts', 'Q-diamonds', '7-clubs', '8-clubs', '10-diamonds'], // You (0, Defender)
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'J-spades', 'A-spades', 'J-hearts'], // Danny (1, Picker)
+    ['7-spades', '8-spades', '9-spades', 'K-spades', '7-hearts', '9-hearts'], // Klara (2)
+    ['K-hearts', '10-hearts', 'A-hearts', 'K-clubs', '10-clubs', 'A-clubs'], // Otto (3, cracks)
+    ['Q-hearts', '7-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '9-clubs'], // Greta (4)
+  ];
+  let t6State = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds', allowCracking: true },
+    dealerSeat: 0,
+    customDeal: {
+      hands: handsT6.map((h) => h.map(getCard)),
+      blind: (['J-diamonds', 'A-diamonds'] as CardId[]).map(getCard),
+    },
+  });
+  t6State = applyPickDecision(t6State, 1, true);
+  t6State = applyBury(t6State, 1, ['J-diamonds', 'A-diamonds']);
+  while (t6State.phase === 'cracking') {
+    t6State = applyCrackDecision(t6State, t6State.turnSeat, t6State.turnSeat === 3);
+  }
+  const benignT1To5: [CardId, CardId, CardId, CardId, CardId][] = [
+    ['Q-clubs', '7-hearts', 'K-hearts', '7-diamonds', '10-diamonds'],
+    ['Q-spades', '9-hearts', '10-hearts', '8-diamonds', 'Q-diamonds'],
+    ['J-clubs', '7-spades', 'A-hearts', '9-diamonds', '8-hearts'],
+    ['J-spades', '8-spades', 'K-clubs', 'K-diamonds', '7-clubs'],
+    ['A-spades', '9-spades', '10-clubs', '9-clubs', '10-spades'],
+  ];
+  for (const [dCard, kCard, oCard, gCard, yCard] of benignT1To5) {
+    t6State = applyPlayCard(t6State, 1, dCard);
+    t6State = applyPlayCard(t6State, 2, kCard);
+    t6State = applyPlayCard(t6State, 3, oCard);
+    t6State = applyPlayCard(t6State, 4, gCard);
+    t6State = applyPlayCard(t6State, 0, yCard);
+    t6State = advanceAfterTrick(t6State);
+  }
+  // Trick 6: Danny leads J♥, Greta overtakes w/ Q♥ (last trick of hand)
+  t6State = applyPlayCard(t6State, 1, 'J-hearts');
+  t6State = applyPlayCard(t6State, 2, 'K-spades');
+  t6State = applyPlayCard(t6State, 3, 'A-clubs');
+  t6State = applyPlayCard(t6State, 4, 'Q-hearts');
+  t6State = applyPlayCard(t6State, 0, '8-clubs');
+  t6State = advanceAfterTrick(t6State);
+
+  const t6Analysis = analyzeSuspicionThroughTrick(t6State, 6, 0)!;
+  assert.equal(t6Analysis.partnerRevealedInTrick, false);
+  assert.equal(t6Analysis.tellBySeatInTrick[4]?.kind, 'overtook-picker-trump');
+  assert.equal(
+    t6Analysis.currentTrickTells.some((t) => t.kind === 'eliminated-by-defenders'),
+    false,
+  );
+});

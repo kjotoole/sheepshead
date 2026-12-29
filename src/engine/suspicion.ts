@@ -746,6 +746,7 @@ export function analyzeSuspicionThroughTrick(
     }
 
     const calledSuitLedAtTrickStart = calledSuitLed;
+    const elimBeforeTrick = lastElimMeta;
 
     for (let i = 0; i < trick.plays.length; i++) {
       const play = trick.plays[i];
@@ -802,9 +803,6 @@ export function analyzeSuspicionThroughTrick(
                 trickNumber: trick.number,
                 orderIndex: i,
               };
-              if (isTarget) {
-                currentTrickTells.push(buildEliminationTell(baseMap, nextElim));
-              }
             }
           }
         }
@@ -817,6 +815,26 @@ export function analyzeSuspicionThroughTrick(
         trick.leadEffectiveSuit === state.calledCard.suit
       ) {
         calledSuitLed = true;
+      }
+    }
+
+    if (isTarget && !partnerRevealed && trick.number < 6) {
+      const finalElim = findEliminationCandidate(
+        state,
+        baseMap,
+        viewerSeat,
+        partnerRevealed,
+        trick.number,
+        lastElimMeta?.orderIndex ?? -1,
+      );
+      if (finalElim) {
+        const isNewOrUpgradedInTrick =
+          !elimBeforeTrick ||
+          elimBeforeTrick.seat !== finalElim.seat ||
+          (finalElim.allCleared && !elimBeforeTrick.allCleared);
+        if (isNewOrUpgradedInTrick) {
+          currentTrickTells.push(buildEliminationTell(baseMap, finalElim));
+        }
       }
     }
   }
