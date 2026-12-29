@@ -29,8 +29,11 @@ function hasSuspectMarkingContext(state: GameState, viewerSeat: number): boolean
 
 /**
  * Returns true when `seat` is definitively known NOT to be the secret partner
- * strictly from public game state and Sheepshead rules (never reads
- * `state.partnerSeat`, `state.goingAlone`, or opponents' `state.hands`).
+ * strictly from explicit public table status (invalid seat, pre-pick/leaster,
+ * picker, or cracker — never reads `state.partnerSeat`, `state.goingAlone`,
+ * or opponents' `state.hands`). Intentionally does not perform automatic
+ * card-play or void-tracking deductions so `Suspect?` stays available for
+ * non-cracking opponents until the partner is revealed.
  */
 export function isSeatKnownNotPartner(state: GameState, seat: number): boolean {
   if (seat < 0 || seat >= state.players.length) return true;
@@ -39,57 +42,6 @@ export function isSeatKnownNotPartner(state: GameState, seat: number): boolean {
 
   // Rules strictly forbid the secret partner from cracking the Picker.
   if (state.crackedBySeat === seat) return true;
-
-  const allTricks =
-    state.currentTrick.plays.length > 0
-      ? [...state.completedTricks, state.currentTrick]
-      : state.completedTricks;
-  const calledCard = state.calledCard;
-  const isJackOfDiamonds =
-    calledCard === null && state.rules.partnerRule === 'jack-of-diamonds';
-
-  let calledSuitLedBeforeTrick = false;
-  let seatPlayCount = 0;
-
-  for (const trick of allTricks) {
-    const isFirstCalledSuitTrick =
-      calledCard !== null &&
-      !calledSuitLedBeforeTrick &&
-      trick.leadEffectiveSuit === calledCard.suit;
-
-    for (const play of trick.plays) {
-      if (play.seat === seat) {
-        seatPlayCount += 1;
-
-        // Called Ace / Called 10 / Unknown (Card Under):
-        // On the first trick of the called suit, the partner must play the called card.
-        // Leading/following with another card or showing void clears this seat.
-        if (isFirstCalledSuitTrick && play.card.id !== calledCard.cardId) {
-          return true;
-        }
-
-        // Jack of Diamonds: showing void in trump proves the seat cannot hold J♦.
-        if (isJackOfDiamonds && trick.leadEffectiveSuit === 'trump' && !play.card.isTrump) {
-          return true;
-        }
-      }
-    }
-
-    if (
-      calledCard !== null &&
-      !calledSuitLedBeforeTrick &&
-      (trick.leadEffectiveSuit === calledCard.suit ||
-        trick.plays.some((p) => p.card.id === calledCard.cardId || p.isCardUnder))
-    ) {
-      calledSuitLedBeforeTrick = true;
-    }
-  }
-
-  // A seat with no cards left while the partner is still unrevealed cannot hold the partner card.
-  const totalTricks = state.rules.playerCount === 5 ? 6 : 10;
-  if (!state.partnerRevealed && seatPlayCount >= totalTricks) {
-    return true;
-  }
 
   return false;
 }

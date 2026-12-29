@@ -326,7 +326,7 @@ test('cracker cannot be marked as suspect in Called Ace or J♦ modes and stale 
   }
 });
 
-test('Called Ace / Called 10 clears seats on first called-suit lead, follow, and void (mid-trick and completed)', () => {
+test('Called Ace / Called 10 keeps Suspect? available on first called-suit lead, follow, and void until partner reveal', () => {
   const players = createDefaultPlayers(5, 'medium');
   // Picker seat 0 holds 7-hearts (called suit hold) and calls A-hearts (held by seat 3).
   // Seat 1 holds 8-hearts, seat 2 holds 9-hearts.
@@ -355,7 +355,7 @@ test('Called Ace / Called 10 clears seats on first called-suit lead, follow, and
   ).find((o) => o.type === 'call' && o.suit === 'hearts')!;
   sloughState = applyCallDecision(sloughState, 0, sloughHeartsOpt);
 
-  // Trick 1: Picker leads A-spades; seat 1 is void in spades and sloughs 8-hearts (non-called heart) -> NOT cleared!
+  // Trick 1: Picker leads A-spades; seat 1 sloughs 8-hearts -> still eligible.
   sloughState = applyPlayCard(sloughState, 0, 'A-spades');
   sloughState = applyPlayCard(sloughState, 1, '8-hearts');
   assert.equal(isSeatKnownNotPartner(sloughState, 1), false);
@@ -367,29 +367,33 @@ test('Called Ace / Called 10 clears seats on first called-suit lead, follow, and
   assert.equal(isSeatKnownNotPartner(sloughState, 1), false);
 
   // Trick 2: Seat 0 leads 7-hearts (first lead of called suit).
-  // Seat 1 is now void in hearts (plays 9-clubs) -> cleared mid-trick.
-  // Seat 2 follows with 9-hearts (not A-hearts) -> cleared mid-trick.
-  // Seat 3 plays A-hearts later (still hidden before seat 3 acts).
+  // Seat 1 is void in hearts (plays 9-clubs), seat 2 follows with 9-hearts (not A-hearts).
+  // Suspect? MUST remain available for both until partner is revealed.
   sloughState = applyPlayCard(sloughState, 0, '7-hearts');
   sloughState = applyPlayCard(sloughState, 1, '9-clubs');
-  assert.equal(isSeatKnownNotPartner(sloughState, 1), true);
-  assert.equal(canMarkSeatAsSuspect(sloughState, 0, 1), false);
-  assert.equal(getSeatRoleIndicator(sloughState, 0, 1, [1, 2]), null);
-  assert.equal(isSeatKnownNotPartner(sloughState, 2), false);
+  assert.equal(isSeatKnownNotPartner(sloughState, 1), false);
+  assert.equal(canMarkSeatAsSuspect(sloughState, 0, 1), true);
+  assert.equal(getSeatRoleIndicator(sloughState, 0, 1, [1, 2]), 'suspect');
 
   sloughState = applyPlayCard(sloughState, 2, '9-hearts');
-  assert.equal(isSeatKnownNotPartner(sloughState, 2), true);
-  assert.equal(canMarkSeatAsSuspect(sloughState, 0, 2), false);
+  assert.equal(isSeatKnownNotPartner(sloughState, 2), false);
+  assert.equal(canMarkSeatAsSuspect(sloughState, 0, 2), true);
   assert.equal(canMarkSeatAsSuspect(sloughState, 0, 3), true);
   assert.equal(canMarkSeatAsSuspect(sloughState, 0, 4), true);
 
   // Identical on sanitized online state
   const sanitized = sanitizeOnlineGameState(sloughState, 0) as unknown as GameState;
-  assert.equal(isSeatKnownNotPartner(sanitized, 1), true);
-  assert.equal(isSeatKnownNotPartner(sanitized, 2), true);
+  assert.equal(isSeatKnownNotPartner(sanitized, 1), false);
+  assert.equal(isSeatKnownNotPartner(sanitized, 2), false);
   assert.equal(isSeatKnownNotPartner(sanitized, 3), false);
 
-  // Now check leading a non-called card of the called suit clears the leader (in completedTricks too)
+  // Playing A-hearts reveals partner and disables Suspect? for all seats
+  sloughState = applyPlayCard(sloughState, 3, 'A-hearts');
+  assert.equal(sloughState.partnerRevealed, true);
+  assert.equal(canUsePartnerSuspects(sloughState, 0), false);
+  assert.equal(canMarkSeatAsSuspect(sloughState, 0, 1), false);
+
+  // Leading a non-called card of the called suit also keeps Suspect? available before reveal
   const leadHands: CardId[][] = [
     ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-hearts', '8-clubs'],
     ['Q-hearts', 'J-spades', '10-clubs', 'K-clubs', '8-hearts', '7-clubs'],
@@ -417,34 +421,20 @@ test('Called Ace / Called 10 clears seats on first called-suit lead, follow, and
   )!;
   leadState = applyCallDecision(leadState, 0, leadOpt);
 
-  // Seat 1 leads 8-hearts (not A-hearts) -> cleared immediately
   leadState = applyPlayCard(leadState, 1, '8-hearts');
-  assert.equal(isSeatKnownNotPartner(leadState, 1), true);
-  assert.equal(canMarkSeatAsSuspect(leadState, 0, 1), false);
-  // Seat 2 follows with 9-hearts -> cleared immediately
+  assert.equal(isSeatKnownNotPartner(leadState, 1), false);
+  assert.equal(canMarkSeatAsSuspect(leadState, 0, 1), true);
   leadState = applyPlayCard(leadState, 2, '9-hearts');
-  assert.equal(isSeatKnownNotPartner(leadState, 2), true);
-  // Seat 3 plays A-hearts -> reveals partner
-  // First verify completedTricks persistence on a void seat if partner hadn't played yet:
-  const trickWithCleared = {
-    ...leadState,
-    currentTrick: {
-      ...leadState.currentTrick,
-      plays: leadState.currentTrick.plays.slice(0, 2),
-    },
-    completedTricks: [],
-  };
-  assert.equal(isSeatKnownNotPartner(trickWithCleared, 1), true);
-  assert.equal(isSeatKnownNotPartner(trickWithCleared, 2), true);
-  assert.equal(isSeatKnownNotPartner(trickWithCleared, 3), false);
+  assert.equal(isSeatKnownNotPartner(leadState, 2), false);
+  assert.equal(canMarkSeatAsSuspect(leadState, 0, 2), true);
 
-  // Verify completedTricks check directly (e.g. if calledCard wasn't played on trick 1 in a synthetic state)
-  const completedCleared: GameState = {
-    ...trickWithCleared,
+  // Completed trick without reveal keeps Suspect? available
+  const completedUnrevealed: GameState = {
+    ...leadState,
     calledSuitLed: true,
     completedTricks: [
       {
-        ...trickWithCleared.currentTrick,
+        ...leadState.currentTrick,
         winnerSeat: 1,
         points: 0,
       },
@@ -458,29 +448,14 @@ test('Called Ace / Called 10 clears seats on first called-suit lead, follow, and
       points: 0,
     },
   };
-  assert.equal(isSeatKnownNotPartner(completedCleared, 1), true);
-  assert.equal(isSeatKnownNotPartner(completedCleared, 2), true);
-  assert.equal(isSeatKnownNotPartner(completedCleared, 3), false);
-  assert.equal(isSeatKnownNotPartner(completedCleared, 4), false);
-
-  // On a subsequent trick after calledSuitLedBeforeTrick flips true, playing non-called suit card does not falsely clear
-  const afterCalledTrick: GameState = {
-    ...completedCleared,
-    currentTrick: {
-      number: 2,
-      leadSeat: 3,
-      leadEffectiveSuit: 'hearts',
-      plays: [{ seat: 4, card: getCard('9-spades') }],
-      winnerSeat: null,
-      points: 0,
-    },
-  };
-  assert.equal(isSeatKnownNotPartner(afterCalledTrick, 4), false);
+  assert.equal(isSeatKnownNotPartner(completedUnrevealed, 1), false);
+  assert.equal(isSeatKnownNotPartner(completedUnrevealed, 2), false);
+  assert.equal(canMarkSeatAsSuspect(completedUnrevealed, 0, 1), true);
+  assert.equal(canMarkSeatAsSuspect(completedUnrevealed, 0, 2), true);
 });
 
-test('Unknown (Card Under) lead clears non-partner seats on first called-suit trick', () => {
+test('Unknown (Card Under) lead keeps Suspect? available for non-cracking opponents until partner reveal', () => {
   const players = createDefaultPlayers(5, 'medium');
-  // Picker seat 0 is void in hearts and calls Unknown A-hearts with 8-clubs as Card Under.
   const hands: CardId[][] = [
     ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '8-clubs', 'A-spades'],
     ['Q-hearts', 'J-spades', '10-clubs', 'K-clubs', '8-hearts', '7-clubs'],
@@ -507,104 +482,80 @@ test('Unknown (Card Under) lead clears non-partner seats on first called-suit tr
   const unknownWithUnder = { ...unknownOpt, underCardId: '8-clubs' as CardId };
   state = applyCallDecision(state, 0, unknownWithUnder);
 
-  // Picker leads Card Under (treated as hearts lead)
   state = applyPlayCard(state, 0, unknownWithUnder.underCardId);
   assert.equal(state.currentTrick.leadEffectiveSuit, 'hearts');
   assert.equal(state.currentTrick.plays[0].isCardUnder, true);
 
-  // Seat 1 follows with 8-hearts -> cleared!
   state = applyPlayCard(state, 1, '8-hearts');
-  assert.equal(isSeatKnownNotPartner(state, 1), true);
-  assert.equal(canMarkSeatAsSuspect(state, 0, 1), false);
+  assert.equal(isSeatKnownNotPartner(state, 1), false);
+  assert.equal(canMarkSeatAsSuspect(state, 0, 1), true);
 
-  // Seat 2 follows with 9-hearts -> cleared!
   state = applyPlayCard(state, 2, '9-hearts');
-  assert.equal(isSeatKnownNotPartner(state, 2), true);
-  assert.equal(canMarkSeatAsSuspect(state, 0, 2), false);
+  assert.equal(isSeatKnownNotPartner(state, 2), false);
+  assert.equal(canMarkSeatAsSuspect(state, 0, 2), true);
 
-  // Seat 3 (holds A-hearts) is still eligible until played
   assert.equal(isSeatKnownNotPartner(state, 3), false);
   assert.equal(canMarkSeatAsSuspect(state, 0, 3), true);
 
-  // Verify completedTrick with isCardUnder marks calledSuitLedBeforeTrick = true for subsequent tricks
-  const afterUnderTrick: GameState = {
-    ...state,
-    calledSuitLed: true,
-    completedTricks: [
-      {
-        number: 1,
-        leadSeat: 0,
-        leadEffectiveSuit: 'spades', // synthetic: even if leadEffectiveSuit differed, isCardUnder sets calledSuitLedBeforeTrick
-        plays: [
-          { seat: 0, card: getCard('8-clubs'), isCardUnder: true },
-          { seat: 1, card: getCard('9-spades') },
-        ],
-        winnerSeat: 0,
-        points: 0,
-      },
-    ],
-    currentTrick: {
-      number: 2,
-      leadSeat: 0,
-      leadEffectiveSuit: 'hearts',
-      plays: [{ seat: 4, card: getCard('7-hearts') }],
-      winnerSeat: null,
-      points: 0,
-    },
-  };
-  assert.equal(isSeatKnownNotPartner(afterUnderTrick, 4), false);
-
-  // Verify completedTrick containing calledCard.cardId (not all plays) also flips calledSuitLedBeforeTrick = true
-  const afterCalledCardPlay: GameState = {
-    ...state,
-    calledSuitLed: true,
-    completedTricks: [
-      {
-        number: 1,
-        leadSeat: 0,
-        leadEffectiveSuit: 'spades',
-        plays: [
-          { seat: 3, card: getCard('A-hearts') },
-          { seat: 1, card: getCard('9-spades') },
-        ],
-        winnerSeat: 0,
-        points: 0,
-      },
-    ],
-    currentTrick: {
-      number: 2,
-      leadSeat: 0,
-      leadEffectiveSuit: 'hearts',
-      plays: [{ seat: 4, card: getCard('7-hearts') }],
-      winnerSeat: null,
-      points: 0,
-    },
-  };
-  assert.equal(isSeatKnownNotPartner(afterCalledCardPlay, 4), false);
-
-  // Playing the actual calledCard on the first called-suit trick does NOT clear that seat
-  const partnerPlayedCalled: GameState = {
-    ...state,
-    partnerRevealed: false,
-    completedTricks: [],
-    currentTrick: {
-      number: 1,
-      leadSeat: 0,
-      leadEffectiveSuit: 'hearts',
-      plays: [
-        { seat: 0, card: getCard('7-hearts') },
-        { seat: 3, card: getCard('A-hearts') },
-      ],
-      winnerSeat: null,
-      points: 0,
-    },
-  };
-  assert.equal(isSeatKnownNotPartner(partnerPlayedCalled, 3), false);
+  // Playing A-hearts reveals partner and disables Suspect?
+  state = applyPlayCard(state, 3, 'A-hearts');
+  assert.equal(state.partnerRevealed, true);
+  assert.equal(canUsePartnerSuspects(state, 0), false);
+  assert.equal(canMarkSeatAsSuspect(state, 0, 1), false);
 });
 
-test('Jack of Diamonds clears seats void in trump and turns off suspect marking when all others cleared', () => {
+test('Jack of Diamonds keeps Suspect? available for trump-void non-cracking opponents until partner reveal (standard and silent solo)', () => {
   const players = createDefaultPlayers(5, 'medium');
-  // Picker seat 0 holds J-diamonds (silent solo!). Seats 1, 2, 3 have NO trump; seat 4 has 7-diamonds.
+
+  // Case 1: Standard J♦ partner hand (mirrors Karl void in trump, Otto unrevealed partner)
+  const partnerHands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', 'Q-hearts', '8-clubs'],
+    ['A-clubs', '10-clubs', 'K-clubs', '9-clubs', '8-clubs', '7-clubs'],
+    ['Q-diamonds', 'J-diamonds', '9-hearts', '10-hearts', 'K-hearts', '7-hearts'],
+    ['A-spades', '10-spades', 'K-spades', '9-spades', '8-spades', '7-spades'],
+    ['7-diamonds', '8-diamonds', '9-diamonds', 'K-diamonds', '10-diamonds', 'A-hearts'],
+  ];
+  let partnerState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'jack-of-diamonds' },
+    dealerSeat: 4,
+    customDeal: {
+      hands: partnerHands.map((h) => h.map(getCard)),
+      blind: (['J-spades', 'J-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  partnerState = applyPickDecision(partnerState, 0, true);
+  partnerState = applyBury(partnerState, 0, ['J-spades', 'J-hearts']);
+  assert.equal(partnerState.goingAlone, false);
+  assert.equal(partnerState.partnerSeat, 2);
+  assert.equal(partnerState.partnerRevealed, false);
+
+  // Picker leads Q-clubs (trump); seat 1 plays 7-clubs (void in trump), did NOT crack
+  partnerState = applyPlayCard(partnerState, 0, 'Q-clubs');
+  partnerState = applyPlayCard(partnerState, 1, '7-clubs');
+  assert.equal(isSeatKnownNotPartner(partnerState, 1), false);
+  assert.equal(canMarkSeatAsSuspect(partnerState, 4, 1), true);
+  assert.equal(canUsePartnerSuspects(partnerState, 4), true);
+
+  partnerState = applyPlayCard(partnerState, 2, 'Q-diamonds'); // partner plays trump, still unrevealed
+  partnerState = applyPlayCard(partnerState, 3, '7-spades'); // seat 3 also void in trump
+  partnerState = applyPlayCard(partnerState, 4, '7-diamonds');
+  assert.equal(isSeatKnownNotPartner(partnerState, 1), false);
+  assert.equal(isSeatKnownNotPartner(partnerState, 3), false);
+  assert.equal(canMarkSeatAsSuspect(partnerState, 4, 1), true);
+  assert.equal(canMarkSeatAsSuspect(partnerState, 4, 3), true);
+
+  const afterPartnerTrick = advanceAfterTrick(partnerState);
+  assert.equal(isSeatKnownNotPartner(afterPartnerTrick, 1), false);
+  assert.equal(isSeatKnownNotPartner(afterPartnerTrick, 3), false);
+  assert.equal(canMarkSeatAsSuspect(afterPartnerTrick, 4, 1), true);
+  assert.equal(canMarkSeatAsSuspect(afterPartnerTrick, 4, 3), true);
+
+  const sanitizedPartner = sanitizeOnlineGameState(afterPartnerTrick, 4) as unknown as GameState;
+  assert.equal(isSeatKnownNotPartner(sanitizedPartner, 1), false);
+  assert.equal(canMarkSeatAsSuspect(sanitizedPartner, 4, 1), true);
+
+  // Case 2: Silent J♦ solo (picker holds J♦; seats 1, 2, 3 all void in trump)
   const hands: CardId[][] = [
     ['Q-clubs', 'Q-spades', 'J-clubs', 'J-diamonds', 'A-diamonds', 'Q-hearts'],
     ['A-clubs', '10-clubs', 'K-clubs', '9-clubs', '8-clubs', '7-clubs'],
@@ -626,66 +577,38 @@ test('Jack of Diamonds clears seats void in trump and turns off suspect marking 
   assert.equal(state.goingAlone, true);
   assert.equal(state.partnerRevealed, false);
 
-  // Defender seat 4 starts able to suspect seats 1, 2, 3
-  assert.equal(canUsePartnerSuspects(state, 4), true);
-
-  // Trick 1: Picker leads Q-clubs (trump).
   state = applyPlayCard(state, 0, 'Q-clubs');
-
-  // Seat 1 plays fail (7-clubs) -> void in trump -> cleared mid-trick
   state = applyPlayCard(state, 1, '7-clubs');
-  assert.equal(isSeatKnownNotPartner(state, 1), true);
-  assert.equal(canMarkSeatAsSuspect(state, 4, 1), false);
-  assert.equal(canMarkSeatAsSuspect(state, 4, 2), true);
-  assert.equal(canUsePartnerSuspects(state, 4), true);
-
-  // Seat 2 plays fail (7-spades) -> cleared
   state = applyPlayCard(state, 2, '7-spades');
-  assert.equal(isSeatKnownNotPartner(state, 2), true);
+  state = applyPlayCard(state, 3, '7-hearts');
+  assert.equal(isSeatKnownNotPartner(state, 1), false);
+  assert.equal(isSeatKnownNotPartner(state, 2), false);
+  assert.equal(isSeatKnownNotPartner(state, 3), false);
+  assert.equal(canMarkSeatAsSuspect(state, 4, 1), true);
+  assert.equal(canMarkSeatAsSuspect(state, 4, 2), true);
   assert.equal(canMarkSeatAsSuspect(state, 4, 3), true);
   assert.equal(canUsePartnerSuspects(state, 4), true);
 
-  // Seat 3 plays fail (7-hearts) -> cleared! Now NO opponents remain eligible for seat 4!
-  state = applyPlayCard(state, 3, '7-hearts');
-  assert.equal(isSeatKnownNotPartner(state, 3), true);
-  assert.equal(canMarkSeatAsSuspect(state, 4, 3), false);
-  assert.equal(canUsePartnerSuspects(state, 4), false);
-
-  // Seat 4 follows trump (7-diamonds) -> NOT cleared!
   state = applyPlayCard(state, 4, '7-diamonds');
-  assert.equal(isSeatKnownNotPartner(state, 4), false);
-
-  // Persists after advanceAfterTrick (completedTricks) and matches sanitized online state
   const afterTrick = advanceAfterTrick(state);
-  assert.equal(isSeatKnownNotPartner(afterTrick, 1), true);
-  assert.equal(isSeatKnownNotPartner(afterTrick, 2), true);
-  assert.equal(isSeatKnownNotPartner(afterTrick, 3), true);
-  assert.equal(isSeatKnownNotPartner(afterTrick, 4), false);
-  assert.equal(canUsePartnerSuspects(afterTrick, 4), false);
+  assert.equal(isSeatKnownNotPartner(afterTrick, 1), false);
+  assert.equal(isSeatKnownNotPartner(afterTrick, 2), false);
+  assert.equal(isSeatKnownNotPartner(afterTrick, 3), false);
+  assert.equal(canUsePartnerSuspects(afterTrick, 4), true);
 
   const sanitized = sanitizeOnlineGameState(afterTrick, 4) as unknown as GameState;
-  assert.equal(isSeatKnownNotPartner(sanitized, 1), true);
-  assert.equal(isSeatKnownNotPartner(sanitized, 2), true);
-  assert.equal(isSeatKnownNotPartner(sanitized, 3), true);
-  assert.equal(isSeatKnownNotPartner(sanitized, 4), false);
-  assert.equal(canUsePartnerSuspects(sanitized, 4), false);
+  assert.equal(isSeatKnownNotPartner(sanitized, 1), false);
+  assert.equal(isSeatKnownNotPartner(sanitized, 2), false);
+  assert.equal(isSeatKnownNotPartner(sanitized, 3), false);
+  assert.equal(canUsePartnerSuspects(sanitized, 4), true);
 
-  // Off-suit play when a FAIL suit is led does NOT clear a seat in J♦ mode
-  const failLeadState: GameState = {
-    ...afterTrick,
-    currentTrick: {
-      number: 2,
-      leadSeat: 4,
-      leadEffectiveSuit: 'clubs',
-      plays: [{ seat: 4, card: getCard('8-spades') }],
-      winnerSeat: null,
-      points: 0,
-    },
-  };
-  assert.equal(isSeatKnownNotPartner(failLeadState, 4), false);
+  // Once J♦ is played and revealed, Suspect? turns off
+  const revealed: GameState = { ...afterTrick, partnerRevealed: true };
+  assert.equal(canUsePartnerSuspects(revealed, 4), false);
+  assert.equal(canMarkSeatAsSuspect(revealed, 4, 1), false);
 });
 
-test('exhausted hand (all 6 cards played with partner still unrevealed) clears that seat', () => {
+test('playing all 6 cards while partner is still unrevealed keeps Suspect? available until reveal', () => {
   const base = makeCalledAcePlayingState({ pickerSeat: 0, partnerRule: 'jack-of-diamonds' });
   const exhaustedState: GameState = {
     ...base,
@@ -710,26 +633,24 @@ test('exhausted hand (all 6 cards played with partner still unrevealed) clears t
       leadEffectiveSuit: 'spades',
       plays: [
         { seat: 0, card: getCard('7-spades') },
-        { seat: 1, card: getCard('8-spades') }, // 6th card played by seat 1!
+        { seat: 1, card: getCard('8-spades') }, // 6th card played by seat 1
       ],
       winnerSeat: null,
       points: 0,
     },
   };
 
-  // Seat 1 has played 6 cards (0 left) -> cleared!
-  assert.equal(isSeatKnownNotPartner(exhaustedState, 1), true);
-  assert.equal(canMarkSeatAsSuspect(exhaustedState, 0, 1), false);
-
-  // Seats 2, 3, 4 have played only 5 cards (1 left) -> still eligible!
-  assert.equal(isSeatKnownNotPartner(exhaustedState, 2), false);
-  assert.equal(isSeatKnownNotPartner(exhaustedState, 3), false);
-  assert.equal(isSeatKnownNotPartner(exhaustedState, 4), false);
+  assert.equal(isSeatKnownNotPartner(exhaustedState, 1), false);
+  assert.equal(canMarkSeatAsSuspect(exhaustedState, 0, 1), true);
   assert.equal(canMarkSeatAsSuspect(exhaustedState, 0, 3), true);
 
-  // If partnerRevealed is true, exhausted check doesn't apply directly (though suspect marking is off)
+  // Once revealed, suspect marking turns off
   assert.equal(
-    isSeatKnownNotPartner({ ...exhaustedState, partnerRevealed: true }, 1),
+    canMarkSeatAsSuspect({ ...exhaustedState, partnerRevealed: true }, 0, 1),
+    false,
+  );
+  assert.equal(
+    canUsePartnerSuspects({ ...exhaustedState, partnerRevealed: true }, 0),
     false,
   );
 });
