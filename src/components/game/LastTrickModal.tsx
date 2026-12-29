@@ -208,6 +208,7 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                       colorMode={colorMode}
                       width={cardWidth}
                       selected={isWinner}
+                      selectedLift={0}
                       showTrumpBadge={showTrumpBadges}
                       showPointBadge={showPointBadges}
                     />
@@ -377,7 +378,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'flex-start',
     gap: 10,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   cardSlotPressable: {
     alignItems: 'center',

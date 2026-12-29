@@ -321,10 +321,11 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
               ) : null;
 
             return (
-              <View key={`${play.seat}-${play.card.id}`} style={styles.playCol}>
+              <View key={`${play.seat}-${play.card.id}`} testID="review-trick-col" style={styles.playCol}>
                 <View style={styles.timingSlot}>
                   {timingLabel ? (
                     <View
+                      testID="review-trick-timing-badge"
                       style={[
                         styles.timingBadge,
                         { backgroundColor: timingBg, borderColor: timingBorder },
@@ -338,6 +339,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                 </View>
 
                 <Text
+                  testID="review-trick-order-tag"
                   style={[
                     styles.orderTag,
                     play.isCardUnder && { color: THEME.goldLight },
@@ -358,6 +360,7 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                   colorMode={colorMode}
                   width={trickCardWidth}
                   selected={play.timing === 'player' || play.isFinalWinner}
+                  selectedLift={0}
                   showTrumpBadge={showTrumpBadges}
                   showPointBadge={showPointBadges}
                 />
@@ -652,10 +655,11 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                       ? 'BEST'
                       : null;
               return (
-                <View key={item.card.id} style={styles.handCardCol}>
+                <View key={item.card.id} testID="review-hand-col" style={styles.handCardCol}>
                   <View style={styles.handTagSlot}>
                     {tagLabel ? (
                       <View
+                        testID="review-hand-tag"
                         style={[
                           styles.handTagPill,
                           isBestOrEquiv ? styles.handTagBest : styles.handTagPlayed,
@@ -672,7 +676,9 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                     width={handCardWidth}
                     disabled={!item.isLegal}
                     highlighted={isBestOrEquiv}
+                    highlightedLift={0}
                     selected={item.isPlayed}
+                    selectedLift={0}
                     showTrumpBadge={showTrumpBadges}
                     showPointBadge={showPointBadges}
                   />
@@ -815,11 +821,11 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'flex-start',
     gap: 8,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   playCol: {
     alignItems: 'center',
-    gap: 3,
+    gap: 4,
   },
   timingSlot: {
     minHeight: 19,
@@ -956,6 +962,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 8,
   },
   tellTimingTag: {
@@ -1077,6 +1084,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   handLegend: {
     color: THEME.textMuted,
@@ -1088,14 +1097,14 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'flex-start',
     gap: 6,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   handCardCol: {
     alignItems: 'center',
-    gap: 3,
+    gap: 4,
   },
   handTagSlot: {
-    minHeight: 17,
+    minHeight: 18,
     justifyContent: 'center',
     alignItems: 'center',
   },

@@ -1085,12 +1085,106 @@ test.describe('Visual & layout verification matrix', () => {
       ).toEqual([]);
     }
 
-    // Inspect Trick 1 (High suspicion tell) and Trick 3 (4-player prior context)
-    for (const trickNum of [1, 3]) {
+    // Inspect Trick 1 (High suspicion tell), Trick 2, and Trick 3 (4-player prior context)
+    const collectCardOcclusionIssues = async () => {
+      return page.evaluate(() => {
+        const problems: string[] = [];
+        let orderTagCount = 0;
+        let handTagCount = 0;
+        const distinctHandTagLabels = new Set<string>();
+
+        const horizOverlaps = (a: DOMRect, b: DOMRect) =>
+          a.left < b.right - 0.5 && a.right > b.left + 0.5;
+
+        const checkColumn = (col: HTMLElement, colLabel: string) => {
+          const card = col.querySelector('[role="img"]') as HTMLElement | null;
+          if (!card) {
+            problems.push(`Missing [role="img"] card inside ${colLabel}`);
+            return;
+          }
+          const cardRect = card.getBoundingClientRect();
+          const children = Array.from(col.children) as HTMLElement[];
+          const cardIdx = children.findIndex((child) => child === card || child.contains(card));
+          if (cardIdx === -1) {
+            problems.push(`Could not locate card index inside ${colLabel}`);
+            return;
+          }
+
+          for (let i = 0; i < children.length; i += 1) {
+            if (i === cardIdx) continue;
+            const sibling = children[i];
+            const isAbove = i < cardIdx;
+            const targets = [
+              sibling,
+              ...Array.from(sibling.querySelectorAll('[data-testid], div, span')),
+            ] as HTMLElement[];
+            const seen = new Set<HTMLElement>();
+            for (const target of targets) {
+              if (seen.has(target)) continue;
+              seen.add(target);
+              const style = window.getComputedStyle(target);
+              if (style.display === 'none' || style.visibility === 'hidden') continue;
+              const testId = target.getAttribute('data-testid');
+              const isTrackedTag =
+                testId === 'review-trick-order-tag' ||
+                testId === 'review-trick-timing-badge' ||
+                testId === 'review-hand-tag';
+              // Only measure leaf text/badge nodes (or tracked testID elements)
+              const hasDirectText = Array.from(target.childNodes).some(
+                (n) => n.nodeType === Node.TEXT_NODE && (n.textContent || '').trim().length > 0,
+              );
+              if (!isTrackedTag && !hasDirectText) continue;
+              const text = (target.innerText || '').trim();
+              if (!text) continue;
+              const rect = target.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) continue;
+
+              if (testId === 'review-trick-order-tag') orderTagCount += 1;
+              if (testId === 'review-hand-tag') {
+                handTagCount += 1;
+                distinctHandTagLabels.add(text);
+              }
+
+              if (!horizOverlaps(rect, cardRect)) continue;
+              if (isAbove && rect.bottom > cardRect.top + 0.5) {
+                problems.push(
+                  `${colLabel} label "${text}" overlaps card top (${rect.bottom.toFixed(1)}>${cardRect.top.toFixed(1)})`,
+                );
+              }
+              if (!isAbove && rect.top < cardRect.bottom - 0.5) {
+                problems.push(
+                  `${colLabel} label "${text}" overlaps card bottom (${rect.top.toFixed(1)}<${cardRect.bottom.toFixed(1)})`,
+                );
+              }
+            }
+          }
+        };
+
+        const trickCols = Array.from(
+          document.querySelectorAll('[data-testid="review-trick-col"]'),
+        ) as HTMLElement[];
+        trickCols.forEach((col, idx) => checkColumn(col, `trick-col[${idx}]`));
+
+        const handCols = Array.from(
+          document.querySelectorAll('[data-testid="review-hand-col"]'),
+        ) as HTMLElement[];
+        handCols.forEach((col, idx) => checkColumn(col, `hand-col[${idx}]`));
+
+        return {
+          problems,
+          orderTagCount,
+          handTagCount,
+          distinctHandTagLabels: Array.from(distinctHandTagLabels),
+        };
+      });
+    };
+
+    const seenHandTags = new Set<string>();
+    for (const trickNum of [1, 2, 3]) {
       if (trickNum === 1) {
         await page.getByRole('button', { name: 'Inspect Trick 1' }).click();
       } else {
-        await page.getByRole('button', { name: 'Inspect Trick 3' }).click();
+        await page.getByRole('button', { name: `Inspect Trick ${trickNum}` }).click();
       }
       await expect(page.getByTestId('review-trick-inspector')).toBeVisible();
 
@@ -1103,7 +1197,25 @@ test.describe('Visual & layout verification matrix', () => {
           issues,
           `Truncated text in Trick ${trickNum} Inspector at ${vp.width}x${vp.height}: ${issues.join(' | ')}`,
         ).toEqual([]);
+        const occlusion = await collectCardOcclusionIssues();
+        occlusion.distinctHandTagLabels.forEach((lbl) => seenHandTags.add(lbl));
+        expect(
+          occlusion.orderTagCount,
+          `Expected at least one review-trick-order-tag in Trick ${trickNum} at ${vp.width}x${vp.height}`,
+        ).toBeGreaterThanOrEqual(1);
+        expect(
+          occlusion.handTagCount,
+          `Expected at least one review-hand-tag in Trick ${trickNum} at ${vp.width}x${vp.height}`,
+        ).toBeGreaterThanOrEqual(1);
+        expect(
+          occlusion.problems,
+          `Card label overlap in Trick ${trickNum} Inspector at ${vp.width}x${vp.height}: ${occlusion.problems.join(' | ')}`,
+        ).toEqual([]);
       }
     }
+    expect(
+      seenHandTags.size,
+      'Expected hand tag labels to be measured across inspected tricks',
+    ).toBeGreaterThanOrEqual(1);
   });
 });

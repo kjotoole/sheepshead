@@ -33,6 +33,7 @@ export interface SvgCardProps {
   showPointBadge?: boolean;
   leftAlignedIndices?: boolean;
   selectedLift?: number;
+  highlightedLift?: number;
   onPress?: () => void;
   onPressCard?: (cardId: CardId) => void;
   onDisabledPressCard?: (cardId: CardId) => void;
@@ -328,6 +329,7 @@ export const SvgCard = React.memo(function SvgCard({
   showPointBadge = false,
   leftAlignedIndices = false,
   selectedLift = -14,
+  highlightedLift = -8,
   onPress,
   onPressCard,
   onDisabledPressCard,
@@ -394,8 +396,9 @@ export const SvgCard = React.memo(function SvgCard({
     styles.cardWrap,
     { width, height },
     selected && styles.selectedCard,
-    selected && selectedLift !== -14 && { transform: [{ translateY: selectedLift }] },
+    selected && selectedLift !== 0 && { transform: [{ translateY: selectedLift }] },
     highlighted && !selected && styles.highlightedCard,
+    highlighted && !selected && highlightedLift !== 0 && { transform: [{ translateY: highlightedLift }] },
   ];
 
   const cardLabel =
@@ -827,14 +830,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     elevation: 4,
   },
   selectedCard: {
-    transform: [{ translateY: -14 }],
     shadowColor: THEME.gold,
     shadowOpacity: 0.55,
     shadowRadius: 10,
     elevation: 8,
   },
   highlightedCard: {
-    transform: [{ translateY: -8 }],
     shadowColor: THEME.accentEmerald,
     shadowOpacity: 0.55,
     shadowRadius: 9,
