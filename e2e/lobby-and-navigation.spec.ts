@@ -1,13 +1,15 @@
 import { expect, test } from './fixtures';
 import { makePersonality } from '../src/engine/ai';
 import { getOnlineExpertBotProfiles } from '../src/engine/bots';
+import { getCard } from '../src/engine/cards';
+import { ONLINE_BOT_DELAY_MS, ONLINE_TRICK_PAUSE_MS } from '../src/engine/online';
 import {
   PROFILE_STORE_STORAGE_KEY,
   createInitialProfileStore,
   createProfileFromGoogleIdentity,
 } from '../src/engine/profiles';
 import { startNewHand } from '../src/engine/rules';
-import { PlayerConfig } from '../src/engine/types';
+import { CardId, PlayerConfig } from '../src/engine/types';
 
 test.describe('Lobby, navigation & API health', () => {
   test('lobby renders cleanly with quick controls @smoke', async ({ page }) => {
@@ -591,5 +593,292 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByText('Aggressive', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Schmearer', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Trump Boss', { exact: true })).toHaveCount(0);
+  });
+
+  test('online table defers +16 score and trick totals until final trick cards finish replaying', async ({
+    page,
+  }) => {
+    const roomCode = 'R2P4Y7T8S9';
+    const baseStore = createInitialProfileStore();
+    const profile = createProfileFromGoogleIdentity({
+      sub: 'e2e-replay-score-user',
+      name: 'Host Player',
+      email: 'replay@example.com',
+      verified: true,
+    });
+    const seededStore = {
+      ...baseStore,
+      activeProfileId: profile.id,
+      profiles: [...baseStore.profiles, profile],
+    };
+
+    const rules = {
+      playerCount: 5 as const,
+      partnerRule: 'called-ace' as const,
+      allPassRule: 'leasters' as const,
+      allowCracking: true,
+      allowBlitz: false,
+      doubleOnTheBump: true,
+      allowCallTen: true,
+      allowUnknown: true,
+      schneiderBonus: true,
+      noTrickerBonus: true,
+    };
+    const expertBots = getOnlineExpertBotProfiles().slice(0, 4);
+    const defaultPersonality = makePersonality('balanced', 'hard');
+    const players: PlayerConfig[] = [
+      {
+        seat: 0,
+        name: 'Host Player',
+        avatar: '🧑',
+        avatarId: 'human-classic',
+        isHuman: true,
+        seatType: 'remote-human',
+        personality: defaultPersonality,
+        rating: 1200,
+      },
+      ...expertBots.map((bot, idx) => ({
+        seat: idx + 1,
+        name: bot.name,
+        avatar: '🃏',
+        avatarId: bot.avatarId,
+        isHuman: false,
+        seatType: 'bot' as const,
+        personality: bot.personality,
+        playStyleLabel: bot.playstyleLabel,
+      })),
+    ];
+    const seats = players.map((p, i) => ({
+      seat: i,
+      occupied: true,
+      seatType: i === 0 ? 'remote-human' : 'bot',
+      userId: i === 0 ? profile.id : null,
+      displayName: p.name,
+      avatarId: p.avatarId,
+      rating: p.rating ?? 1200,
+      isHost: i === 0,
+      isReady: true,
+      isYou: i === 0,
+      hasPlayBadge: false,
+      connectionStatus: 'connected',
+      readyForNextHand: false,
+    }));
+
+    const baseGs = startNewHand({
+      players,
+      rules,
+      handNumber: 1,
+      dealerSeat: 4,
+      scores: [0, 0, 0, 0, 0],
+    });
+
+    const trick6Lead = { seat: 1, card: getCard('A-clubs') };
+    const viewerCard = getCard('Q-clubs');
+    const bot2Card = getCard('10-clubs');
+    const bot3Card = getCard('K-clubs');
+    const bot4Card = getCard('9-clubs');
+
+    const completedTricks1To5 = [
+      { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [{ seat: 0, card: getCard('J-clubs') }], winnerSeat: 0, points: 25 },
+      { number: 2, leadSeat: 0, leadEffectiveSuit: 'spades' as const, plays: [{ seat: 0, card: getCard('A-spades') }], winnerSeat: 0, points: 20 },
+      { number: 3, leadSeat: 0, leadEffectiveSuit: 'hearts' as const, plays: [{ seat: 0, card: getCard('A-hearts') }], winnerSeat: 1, points: 20 },
+      { number: 4, leadSeat: 1, leadEffectiveSuit: 'trump' as const, plays: [{ seat: 0, card: getCard('Q-spades') }], winnerSeat: 2, points: 15 },
+      { number: 5, leadSeat: 2, leadEffectiveSuit: 'trump' as const, plays: [{ seat: 0, card: getCard('J-spades') }], winnerSeat: 3, points: 12 },
+    ];
+    const trick6FullPlays = [
+      trick6Lead,
+      { seat: 0, card: viewerCard },
+      { seat: 2, card: bot2Card },
+      { seat: 3, card: bot3Card },
+      { seat: 4, card: bot4Card },
+    ];
+    const trick6Points = trick6FullPlays.reduce((s, p) => s + p.card.points, 0);
+
+    const beforeActionView = {
+      roomCode,
+      status: 'playing',
+      version: 10,
+      hostSeat: 0,
+      viewerSeat: 0,
+      rules,
+      turnTimerSeconds: 60,
+      turnDeadlineAt: Date.now() + 60000,
+      trickAdvanceAt: null,
+      nextTickAt: null,
+      serverNow: Date.now(),
+      seats,
+      readyNextHandCount: 0,
+      humanCount: 1,
+      eventSeq: 10,
+      recentEvents: [],
+      viewerPrivate: {
+        legalPlayIds: [viewerCard.id as CardId],
+        illegalPlayReasons: {},
+        callableOptions: [],
+      },
+      game: {
+        ...baseGs,
+        phase: 'playing' as const,
+        turnSeat: 0,
+        pickerSeat: 0,
+        partnerSeat: 1,
+        partnerRevealed: true,
+        goingAlone: false,
+        calledCard: { suit: 'clubs' as const, rank: 'A' as const, cardId: 'A-clubs' as const },
+        calledPartnerCardId: 'A-clubs' as const,
+        hands: [[viewerCard], [], [], [], []],
+        handCounts: [1, 0, 1, 1, 1],
+        blind: [],
+        blindCount: 0,
+        buried: [getCard('A-diamonds'), getCard('10-diamonds')],
+        buriedCount: 2,
+        scores: [0, 0, 0, 0, 0],
+        trickPoints: [45, 20, 15, 12, 0],
+        trickCounts: [2, 1, 1, 1, 0],
+        completedTricks: completedTricks1To5,
+        currentTrick: {
+          number: 6,
+          leadSeat: 1,
+          leadEffectiveSuit: 'clubs' as const,
+          plays: [trick6Lead],
+          winnerSeat: null,
+          points: trick6Lead.card.points,
+        },
+        lastHandResult: null,
+        actionLog: [{ id: 'l1', text: 'Trick 6 in progress', seat: 1 }],
+      },
+    };
+
+    const afterActionView = {
+      ...beforeActionView,
+      version: 11,
+      turnDeadlineAt: null,
+      serverNow: Date.now(),
+      eventSeq: 15,
+      recentEvents: [
+        { seq: 11, handNumber: 1, phase: 'playing', type: 'play-card', seat: 0, card: viewerCard, trickNumber: 6, leadSeat: 1, partnerRevealed: true, delayMs: 0 },
+        { seq: 12, handNumber: 1, phase: 'playing', type: 'play-card', seat: 2, card: bot2Card, trickNumber: 6, leadSeat: 1, partnerRevealed: true, delayMs: ONLINE_BOT_DELAY_MS },
+        { seq: 13, handNumber: 1, phase: 'playing', type: 'play-card', seat: 3, card: bot3Card, trickNumber: 6, leadSeat: 1, partnerRevealed: true, delayMs: ONLINE_BOT_DELAY_MS },
+        { seq: 14, handNumber: 1, phase: 'trick-over', type: 'play-card', seat: 4, card: bot4Card, trickNumber: 6, leadSeat: 1, winnerSeat: 0, trickPoints: trick6Points, partnerRevealed: true, delayMs: ONLINE_BOT_DELAY_MS },
+        { seq: 15, handNumber: 1, phase: 'hand-over', type: 'advance-trick', trickNumber: 6, partnerRevealed: true, delayMs: ONLINE_TRICK_PAUSE_MS },
+      ],
+      viewerPrivate: { legalPlayIds: [], illegalPlayReasons: {}, callableOptions: [] },
+      game: {
+        ...beforeActionView.game,
+        phase: 'hand-over' as const,
+        turnSeat: 0,
+        hands: [[], [], [], [], []],
+        handCounts: [0, 0, 0, 0, 0],
+        scores: [16, -4, -4, -4, -4],
+        trickPoints: [45 + trick6Points, 20, 15, 12, 0],
+        trickCounts: [3, 1, 1, 1, 0],
+        completedTricks: [
+          ...completedTricks1To5,
+          {
+            number: 6,
+            leadSeat: 1,
+            leadEffectiveSuit: 'clubs' as const,
+            plays: trick6FullPlays,
+            winnerSeat: 0,
+            points: trick6Points,
+          },
+        ],
+        currentTrick: {
+          number: 6,
+          leadSeat: 1,
+          leadEffectiveSuit: 'clubs' as const,
+          plays: trick6FullPlays,
+          winnerSeat: 0,
+          points: trick6Points,
+        },
+        lastHandResult: {
+          isLeaster: false,
+          isDoublerRedeal: false,
+          pickerWon: true,
+          pickerPoints: 86 + trick6Points,
+          defenderPoints: 27,
+          buryPoints: 21,
+          pickerTricks: 4,
+          defenderTricks: 2,
+          multiplier: 4,
+          reasons: ['Picker won (Schneider)', 'Doubler stakes (2x)'],
+          seatDeltas: [16, -4, -4, -4, -4],
+          leasterWinnerSeats: [],
+          leasterSeatPoints: [],
+          leasterSeatTricks: [],
+        },
+      },
+    };
+
+    await page.addInitScript(
+      ({ key, value }) => {
+        localStorage.setItem(key, value);
+      },
+      { key: PROFILE_STORE_STORAGE_KEY, value: JSON.stringify(seededStore) },
+    );
+
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      const p = url.pathname;
+      const m = route.request().method();
+      if (p.endsWith(`/rooms/${roomCode}/action`) && m === 'POST') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(afterActionView),
+        });
+      }
+      if (p.endsWith(`/rooms/${roomCode}`) && m === 'GET') {
+        const sinceVersion = url.searchParams.get('sinceVersion');
+        if (sinceVersion !== null) {
+          await new Promise((r) => setTimeout(r, 8000));
+          return route
+            .fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                unchanged: true,
+                version: Number(sinceVersion),
+                serverNow: Date.now(),
+                turnDeadlineAt: null,
+                trickAdvanceAt: null,
+                nextTickAt: null,
+                seats,
+              }),
+            })
+            .catch(() => {});
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(beforeActionView),
+        });
+      }
+      if (p.endsWith('/auth/session')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ authenticated: false }),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+
+    await page.goto(`/play?mode=online-multiplayer&code=${roomCode}`);
+    await expect(page.getByTestId('play-human-zone')).toBeVisible();
+    await expect(page.getByTestId('play-human-zone')).toContainText('2T·45p');
+
+    // Play the final card (Q of clubs) to trigger the batched bot chain -> hand-over (+16).
+    await page.getByRole('button', { name: /Q of clubs/i }).click();
+
+    // Immediately while bots are still replaying on the table, NO premature +16 or 3T total may appear.
+    await expect(page.getByTestId('hand-result-modal')).toHaveCount(0);
+    await expect(page.getByTestId('play-human-zone')).not.toContainText('+16');
+    await expect(page.getByTestId('play-human-zone')).toContainText('2T·45p');
+
+    // Once every bot card and trick sweep have played out, scores update and the result modal opens.
+    await expect(page.getByTestId('hand-result-modal')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('play-human-zone')).toContainText('+16');
+    await expect(page.getByTestId('play-human-zone')).toContainText(`3T·${45 + trick6Points}p`);
   });
 });

@@ -1912,3 +1912,388 @@ test('buildOnlineDisplayGameState syncs handCounts to cards visible in each repl
     [0, 0, 0],
   );
 });
+
+test('buildOnlineDisplayGameState rewinds scores, trickPoints, trickCounts, currentTrick, doublerMultiplier, blindCount, buried, and lastHandResult', () => {
+  const players5 = createDefaultPlayers(5, 'hard');
+  const base5 = sanitizeOnlineGameState(
+    startNewHand({
+      players: players5,
+      rules: { ...DEFAULT_HOUSE_RULES, playerCount: 5 },
+      dealerSeat: 4,
+    }),
+    0,
+  );
+  const handOverResult = {
+    isLeaster: false,
+    isDoublerRedeal: false,
+    pickerWon: true,
+    pickerPoints: 92,
+    defenderPoints: 28,
+    buryPoints: 10,
+    pickerTricks: 5,
+    defenderTricks: 1,
+    multiplier: 4,
+    reasons: ['Picker won (Schneider)', 'Doubler stakes (2x)'],
+    seatDeltas: [16, -4, -4, -4, -4],
+    leasterWinnerSeats: [],
+    leasterSeatPoints: [],
+    leasterSeatTricks: [],
+  };
+  const handOverState = {
+    ...base5,
+    phase: 'hand-over' as const,
+    dealerSeat: 4,
+    pickerSeat: 0,
+    partnerSeat: 1,
+    partnerRevealed: true,
+    goingAlone: false,
+    isLeaster: false,
+    doublerMultiplier: 1,
+    scores: [16, -4, -4, -4, -4],
+    buried: [getCard('A-diamonds'), getCard('10-diamonds')],
+    buriedCount: 2,
+    blindCount: 0,
+    trickPoints: [60, 22, 28, 0, 0],
+    trickCounts: [4, 1, 1, 0, 0],
+    completedTricks: [
+      { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: 0, points: 20 },
+      { number: 2, leadSeat: 0, leadEffectiveSuit: 'spades' as const, plays: [], winnerSeat: 2, points: 28 },
+      { number: 3, leadSeat: 2, leadEffectiveSuit: 'hearts' as const, plays: [], winnerSeat: 1, points: 22 },
+      { number: 4, leadSeat: 1, leadEffectiveSuit: 'trump' as const, plays: [], winnerSeat: 0, points: 10 },
+      { number: 5, leadSeat: 0, leadEffectiveSuit: 'trump' as const, plays: [], winnerSeat: 0, points: 15 },
+      { number: 6, leadSeat: 0, leadEffectiveSuit: 'trump' as const, plays: [], winnerSeat: 0, points: 15 },
+    ],
+    currentTrick: {
+      number: 6,
+      leadSeat: 0,
+      leadEffectiveSuit: 'trump' as const,
+      plays: [],
+      winnerSeat: 0,
+      points: 15,
+    },
+    lastHandResult: handOverResult,
+  };
+
+  // null replayFrame returns authoritative hand-over state unchanged (exact reference)
+  assert.equal(buildOnlineDisplayGameState(handOverState, null, 0), handOverState);
+  assert.deepEqual(buildOnlineDisplayGameState(handOverState, null, 0).scores, [16, -4, -4, -4, -4]);
+
+  const baseFrame = {
+    trickNumber: 2,
+    plays: [] as { seat: number; card: Card }[],
+    phase: 'playing' as const,
+    winnerSeat: null as number | null,
+    trickPoints: 0,
+    activeSeat: 0 as number | null,
+    partnerRevealed: false,
+    durationMs: 640,
+  };
+
+  // During Trick 2 in-progress replay: scores are rewound to [0,0,0,0,0], lastHandResult is null,
+  // doublerMultiplier is rewound to 2, and ONLY Trick 1 is counted in trickPoints/trickCounts.
+  const duringTrick2 = buildOnlineDisplayGameState(handOverState, baseFrame, 0);
+  assert.deepEqual(duringTrick2.scores, [0, 0, 0, 0, 0]);
+  assert.equal(duringTrick2.lastHandResult, null);
+  assert.equal(duringTrick2.doublerMultiplier, 2);
+  assert.deepEqual(duringTrick2.trickPoints, [20, 0, 0, 0, 0]);
+  assert.deepEqual(duringTrick2.trickCounts, [1, 0, 0, 0, 0]);
+  assert.equal(duringTrick2.currentTrick.number, 2);
+  assert.equal(duringTrick2.currentTrick.leadSeat, 0);
+  assert.equal(duringTrick2.currentTrick.leadEffectiveSuit, null);
+  assert.deepEqual(duringTrick2.currentTrick.plays, []);
+  assert.equal(duringTrick2.currentTrick.winnerSeat, null);
+  assert.equal(duringTrick2.currentTrick.points, 0);
+  assert.equal(duringTrick2.blindCount, 0);
+  assert.equal(duringTrick2.buriedCount, 2);
+  assert.equal(duringTrick2.buried.length, 2);
+
+  // Does not mutate source state arrays
+  assert.deepEqual(handOverState.scores, [16, -4, -4, -4, -4]);
+  assert.deepEqual(handOverState.trickPoints, [60, 22, 28, 0, 0]);
+  assert.deepEqual(handOverState.trickCounts, [4, 1, 1, 0, 0]);
+
+  // Non-zero prior scores: subtracts only current hand's seatDeltas
+  const priorScoreState = {
+    ...handOverState,
+    scores: [20, -5, -5, -5, -5],
+  };
+  assert.deepEqual(
+    buildOnlineDisplayGameState(priorScoreState, baseFrame, 0).scores,
+    [4, -1, -1, -1, -1],
+  );
+
+  // Missing seatDelta index falls back to 0 rather than NaN
+  const shortDeltaState = {
+    ...handOverState,
+    lastHandResult: { ...handOverResult, seatDeltas: [16, -4] },
+  };
+  assert.deepEqual(
+    buildOnlineDisplayGameState(shortDeltaState, baseFrame, 0).scores,
+    [0, 0, -4, -4, -4],
+  );
+
+  // Non-hand-over state preserves scores AND doublerMultiplier unchanged even with replayFrame
+  const playingState = { ...handOverState, phase: 'playing' as const, scores: [8, -2, -2, -2, -2] };
+  const playingReplayView = buildOnlineDisplayGameState(playingState, baseFrame, 0);
+  assert.deepEqual(playingReplayView.scores, [8, -2, -2, -2, -2]);
+  assert.equal(playingReplayView.doublerMultiplier, 1);
+
+  // Even if a playing frame carries a non-null winnerSeat/trickPoints, do NOT credit until trick-over
+  const playingWithWinnerView = buildOnlineDisplayGameState(
+    handOverState,
+    { ...baseFrame, phase: 'playing', trickNumber: 2, winnerSeat: 2, trickPoints: 28 },
+    0,
+  );
+  assert.deepEqual(playingWithWinnerView.trickPoints, [20, 0, 0, 0, 0]);
+  assert.deepEqual(playingWithWinnerView.trickCounts, [1, 0, 0, 0, 0]);
+
+  // During Trick 2 trick-over: scores stay rewound, Trick 1 + Trick 2 are counted, Tricks 3-6 are NOT
+  const trick2Plays = [
+    { seat: 3, card: getCard('Q-clubs') },
+    { seat: 4, card: getCard('J-spades') },
+  ];
+  const trick2Over = buildOnlineDisplayGameState(
+    handOverState,
+    {
+      ...baseFrame,
+      phase: 'trick-over',
+      trickNumber: 2,
+      plays: trick2Plays,
+      winnerSeat: 2,
+      trickPoints: 28,
+    },
+    0,
+  );
+  assert.deepEqual(trick2Over.scores, [0, 0, 0, 0, 0]);
+  assert.deepEqual(trick2Over.trickPoints, [20, 0, 28, 0, 0]);
+  assert.deepEqual(trick2Over.trickCounts, [1, 0, 1, 0, 0]);
+  assert.equal(trick2Over.currentTrick.leadSeat, 3);
+  assert.equal(trick2Over.currentTrick.leadEffectiveSuit, 'trump');
+  assert.equal(trick2Over.currentTrick.plays, trick2Plays);
+  assert.equal(trick2Over.currentTrick.winnerSeat, 2);
+  assert.equal(trick2Over.currentTrick.points, 28);
+
+  // During Trick 6 trick-over (final trick visible, before hand-over modal): scores stay [0,0,0,0,0]
+  const trick6Over = buildOnlineDisplayGameState(
+    handOverState,
+    {
+      ...baseFrame,
+      phase: 'trick-over',
+      trickNumber: 6,
+      plays: [{ seat: 0, card: getCard('A-hearts') }],
+      winnerSeat: 0,
+      trickPoints: 15,
+    },
+    0,
+  );
+  assert.deepEqual(trick6Over.scores, [0, 0, 0, 0, 0]);
+  assert.deepEqual(trick6Over.trickPoints, [60, 22, 28, 0, 0]);
+  assert.deepEqual(trick6Over.trickCounts, [4, 1, 1, 0, 0]);
+
+  // Invalid / out-of-range winnerSeat values do not crash or mutate trick arrays
+  const invalidWinnerState = {
+    ...handOverState,
+    completedTricks: [
+      { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: null, points: 10 },
+      { number: 2, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: -1, points: 10 },
+      { number: 3, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: 5, points: 10 },
+    ],
+  };
+  for (const badWinner of [null, -1, 5]) {
+    const view = buildOnlineDisplayGameState(
+      invalidWinnerState,
+      { ...baseFrame, phase: 'trick-over', trickNumber: 4, winnerSeat: badWinner, trickPoints: 12 },
+      0,
+    );
+    assert.deepEqual(view.trickPoints, [0, 0, 0, 0, 0]);
+    assert.deepEqual(view.trickCounts, [0, 0, 0, 0, 0]);
+  }
+  // Exact boundary seats 0 and seatCount - 1 (4) are credited properly
+  const boundaryWinnerView = buildOnlineDisplayGameState(
+    {
+      ...handOverState,
+      completedTricks: [
+        { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: 0, points: 11 },
+      ],
+    },
+    { ...baseFrame, phase: 'trick-over', trickNumber: 2, winnerSeat: 4, trickPoints: 13 },
+    0,
+  );
+  assert.deepEqual(boundaryWinnerView.trickPoints, [11, 0, 0, 0, 13]);
+  assert.deepEqual(boundaryWinnerView.trickCounts, [1, 0, 0, 0, 1]);
+
+  // currentTrick.leadSeat fallback chain when plays is empty:
+  // 1) matched completedTrick (distinct leadSeat !== previous trick winnerSeat)
+  const distinctLeadState = {
+    ...handOverState,
+    completedTricks: [
+      { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: 0, points: 20 },
+      { number: 2, leadSeat: 0, leadEffectiveSuit: 'spades' as const, plays: [], winnerSeat: 2, points: 28 },
+      { number: 3, leadSeat: 1, leadEffectiveSuit: 'hearts' as const, plays: [], winnerSeat: 1, points: 22 },
+    ],
+  };
+  assert.equal(
+    buildOnlineDisplayGameState(distinctLeadState, { ...baseFrame, trickNumber: 3, plays: [] }, 0)
+      .currentTrick.leadSeat,
+    1,
+  );
+  // 2) matched state.currentTrick (when not in completedTricks)
+  const unmatchedCurrentState = {
+    ...handOverState,
+    completedTricks: [
+      { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: 3, points: 10 },
+    ],
+    currentTrick: {
+      number: 2,
+      leadSeat: 4,
+      leadEffectiveSuit: 'clubs' as const,
+      plays: [],
+      winnerSeat: null,
+      points: 0,
+    },
+  };
+  assert.equal(
+    buildOnlineDisplayGameState(unmatchedCurrentState, { ...baseFrame, trickNumber: 2, plays: [] }, 0)
+      .currentTrick.leadSeat,
+    4,
+  );
+  // 3) previous completed trick's winnerSeat when neither matched
+  assert.equal(
+    buildOnlineDisplayGameState(unmatchedCurrentState, { ...baseFrame, trickNumber: 5, plays: [] }, 0)
+      .currentTrick.leadSeat,
+    3,
+  );
+  // 4) (dealerSeat + 1) % playerCount when no completedTricks or previous winnerSeat is null
+  assert.equal(
+    buildOnlineDisplayGameState(
+      { ...unmatchedCurrentState, dealerSeat: 2, completedTricks: [] },
+      { ...baseFrame, trickNumber: 5, plays: [] },
+      0,
+    ).currentTrick.leadSeat,
+    3,
+  );
+  assert.equal(
+    buildOnlineDisplayGameState(
+      {
+        ...unmatchedCurrentState,
+        dealerSeat: 2,
+        completedTricks: [
+          { number: 1, leadSeat: 0, leadEffectiveSuit: 'clubs' as const, plays: [], winnerSeat: null, points: 10 },
+        ],
+      },
+      { ...baseFrame, trickNumber: 5, plays: [] },
+      0,
+    ).currentTrick.leadSeat,
+    3,
+  );
+
+  // Doubler stakes regex handles multi-digit multipliers and ignores non-exact matches
+  const multiDigitDoublerView = buildOnlineDisplayGameState(
+    {
+      ...handOverState,
+      doublerMultiplier: 1,
+      lastHandResult: {
+        ...handOverResult,
+        reasons: ['Note: Doubler stakes (8x) ignored', 'Doubler stakes (16x) note', 'Doubler stakes (16x)'],
+      },
+    },
+    baseFrame,
+    0,
+  );
+  assert.equal(multiDigitDoublerView.doublerMultiplier, 16);
+  const nonExactDoublerView = buildOnlineDisplayGameState(
+    {
+      ...handOverState,
+      doublerMultiplier: 1,
+      lastHandResult: {
+        ...handOverResult,
+        reasons: ['Note: Doubler stakes (8x)', 'Doubler stakes (4x) extra'],
+      },
+    },
+    baseFrame,
+    0,
+  );
+  assert.equal(nonExactDoublerView.doublerMultiplier, 1);
+
+  // Doubler redeal rollback: 2x -> 1x, 4x -> 2x, 1x -> 1x
+  for (const [afterMult, expectedBefore] of [
+    [2, 1],
+    [4, 2],
+    [1, 1],
+  ] as const) {
+    const redealState = {
+      ...handOverState,
+      doublerMultiplier: afterMult,
+      scores: [4, -1, -1, -1, -1],
+      lastHandResult: {
+        ...handOverResult,
+        isDoublerRedeal: true,
+        reasons: ['All passed — Doubler redeal'],
+        seatDeltas: [0, 0, 0, 0, 0],
+      },
+    };
+    const view = buildOnlineDisplayGameState(
+      redealState,
+      { ...baseFrame, phase: 'picking', trickNumber: 1, plays: [] },
+      0,
+    );
+    assert.equal(view.doublerMultiplier, expectedBefore);
+    assert.deepEqual(view.scores, [4, -1, -1, -1, -1]);
+  }
+
+  // Normal hand-over without Doubler stakes reason preserves doublerMultiplier
+  const noDoublerReasonView = buildOnlineDisplayGameState(
+    {
+      ...handOverState,
+      doublerMultiplier: 1,
+      lastHandResult: { ...handOverResult, reasons: ['Picker won'] },
+    },
+    baseFrame,
+    0,
+  );
+  assert.equal(noDoublerReasonView.doublerMultiplier, 1);
+
+  // blindCount, buried, buriedCount, and trickPoints/counts across pre-play phases
+  for (const prePhase of ['picking', 'calling', 'cracking'] as const) {
+    const view = buildOnlineDisplayGameState(
+      handOverState,
+      { ...baseFrame, phase: prePhase, trickNumber: 1, plays: [] },
+      0,
+    );
+    assert.deepEqual(view.trickPoints, [0, 0, 0, 0, 0]);
+    assert.deepEqual(view.trickCounts, [0, 0, 0, 0, 0]);
+    if (prePhase === 'picking') {
+      assert.equal(view.blindCount, 2);
+      assert.deepEqual(view.buried, []);
+      assert.equal(view.buriedCount, 0);
+    } else {
+      assert.equal(view.blindCount, 0);
+      assert.equal(view.buried.length, 2);
+      assert.equal(view.buriedCount, 2);
+    }
+  }
+  const buryBeforeDone = buildOnlineDisplayGameState(
+    handOverState,
+    { ...baseFrame, phase: 'burying', trickNumber: 1, plays: [], sound: 'select' },
+    0,
+  );
+  assert.equal(buryBeforeDone.blindCount, 0);
+  assert.deepEqual(buryBeforeDone.buried, []);
+  assert.equal(buryBeforeDone.buriedCount, 0);
+
+  const buryDone = buildOnlineDisplayGameState(
+    handOverState,
+    { ...baseFrame, phase: 'burying', trickNumber: 1, plays: [], sound: 'bury' },
+    0,
+  );
+  assert.equal(buryDone.blindCount, 0);
+  assert.equal(buryDone.buried.length, 2);
+  assert.equal(buryDone.buriedCount, 2);
+
+  // Leaster keeps blindCount = 2 and buriedCount = 0 after picking
+  const leasterState = { ...handOverState, isLeaster: true, buried: [], buriedCount: 0, blindCount: 2 };
+  const leasterView = buildOnlineDisplayGameState(leasterState, baseFrame, 0);
+  assert.equal(leasterView.blindCount, 2);
+  assert.equal(leasterView.buriedCount, 0);
+  assert.deepEqual(leasterView.buried, []);
+});

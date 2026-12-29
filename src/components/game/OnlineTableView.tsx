@@ -2000,7 +2000,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               </View>
             ) : (
               <Text style={styles.handHint} numberOfLines={1}>
-                {gs.phase === 'trick-over'
+                {displayPhase === 'trick-over'
                   ? 'Auto-advancing…'
                   : isMobile
                     ? 'Trumps ← Fail →'
@@ -2011,7 +2011,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
           <PlayerHandFan
             handSlots={handSlots}
-            state={gs}
+            state={displayState}
             viewerSeat={viewerSeat}
             deckStyle={settings.deckStyle}
             colorMode={settings.deckColorMode}

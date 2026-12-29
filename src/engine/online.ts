@@ -719,6 +719,90 @@ export function buildOnlineDisplayGameState(
   } else {
     handCounts = Array.from({ length: seatCount }, () => initialHandSize);
   }
+
+  // Rewind scores until hand-over replay completes so no delta appears early.
+  const scores =
+    state.phase === 'hand-over' && state.lastHandResult
+      ? state.scores.map((s, idx) => s - (state.lastHandResult!.seatDeltas[idx] ?? 0))
+      : state.scores;
+
+  // Rewind trickPoints & trickCounts strictly to tricks fully played out on screen.
+  const trickPoints = Array(seatCount).fill(0);
+  const trickCounts = Array(seatCount).fill(0);
+  for (const trick of completedTricks) {
+    if (
+      trick.winnerSeat !== null &&
+      trick.winnerSeat >= 0 &&
+      trick.winnerSeat < seatCount
+    ) {
+      trickPoints[trick.winnerSeat] += trick.points;
+      trickCounts[trick.winnerSeat] += 1;
+    }
+  }
+  if (
+    replayFrame.phase === 'trick-over' &&
+    replayFrame.winnerSeat !== null &&
+    replayFrame.winnerSeat >= 0 &&
+    replayFrame.winnerSeat < seatCount
+  ) {
+    trickPoints[replayFrame.winnerSeat] += replayFrame.trickPoints;
+    trickCounts[replayFrame.winnerSeat] += 1;
+  }
+
+  // Rewind currentTrick so acting-order badges and trick stats match the visible frame.
+  const matchedTrick =
+    state.completedTricks.find((t) => t.number === replayFrame.trickNumber) ??
+    (state.currentTrick.number === replayFrame.trickNumber ? state.currentTrick : null);
+  const prevTrickWinner =
+    completedTricks.length > 0
+      ? completedTricks[completedTricks.length - 1].winnerSeat
+      : null;
+  const leadSeat =
+    replayFrame.plays.length > 0
+      ? replayFrame.plays[0].seat
+      : matchedTrick
+        ? matchedTrick.leadSeat
+        : prevTrickWinner !== null
+          ? prevTrickWinner
+          : (state.dealerSeat + 1) % playerCount;
+  const currentTrick = {
+    number: replayFrame.trickNumber,
+    leadSeat,
+    leadEffectiveSuit:
+      replayFrame.plays.length > 0 ? replayFrame.plays[0].card.effectiveSuit : null,
+    plays: replayFrame.plays,
+    winnerSeat: replayFrame.winnerSeat,
+    points: replayFrame.trickPoints,
+  };
+
+  // Rewind doublerMultiplier when replaying a completed hand or doubler redeal.
+  let doublerMultiplier = state.doublerMultiplier;
+  if (state.phase === 'hand-over' && state.lastHandResult) {
+    if (state.lastHandResult.isDoublerRedeal) {
+      doublerMultiplier = Math.max(1, Math.floor(state.doublerMultiplier / 2));
+    } else {
+      for (const reason of state.lastHandResult.reasons) {
+        const match = /^Doubler stakes \((\d+)x\)$/.exec(reason);
+        if (match) {
+          doublerMultiplier = Number(match[1]);
+          break;
+        }
+      }
+    }
+  }
+
+  const isPreBuryComplete =
+    isPreContract || (replayFrame.phase === 'burying' && replayFrame.sound !== 'bury');
+  const blindCount = isPreContract
+    ? 2
+    : isPreBuryComplete
+      ? 0
+      : state.isLeaster
+        ? 2
+        : 0;
+  const buried = isPreBuryComplete ? [] : state.buried;
+  const buriedCount = isPreBuryComplete ? 0 : state.isLeaster ? 0 : state.buriedCount;
+
   return {
     ...state,
     phase: replayFrame.phase,
@@ -732,7 +816,16 @@ export function buildOnlineDisplayGameState(
     calledPartnerCardId: isPreCall ? null : state.calledPartnerCardId,
     crackedBySeat: isPreCall ? null : state.crackedBySeat,
     recracked: isPreCall ? false : state.recracked,
+    doublerMultiplier,
+    blindCount,
+    buried,
+    buriedCount,
+    currentTrick,
     completedTricks,
+    trickPoints,
+    trickCounts,
+    scores,
+    lastHandResult: null,
     handCounts,
   };
 }
