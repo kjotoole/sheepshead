@@ -17,6 +17,8 @@ import {
 import {
   canMarkSeatAsSuspect,
   canUsePartnerSuspects,
+  formatSeatActOrderLabel,
+  getSeatActOrder,
   getSeatRoleIndicator,
   isSeatKnownNotPartner,
   togglePartnerSuspect,
@@ -818,4 +820,192 @@ test('tableRoles kills edge-case mutants: trick-over, seat 0 non-picker, Set sus
   );
   // Picking state returns false even with non-null pickerSeat
   assert.equal(canUsePartnerSuspects({ ...picker1, phase: 'picking' }, viewerDef), false);
+});
+
+test('getSeatActOrder guards invalid seats and empty player arrays', () => {
+  const players = createDefaultPlayers(5, 'medium');
+  const state = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, dealerSeat: 4 });
+  assert.equal(getSeatActOrder(state, -1), null);
+  assert.equal(getSeatActOrder(state, 5), null);
+  assert.equal(getSeatActOrder({ ...state, players: [] }, 0), null);
+});
+
+test('getSeatActOrder handles 5P and 3P picking order and statuses', () => {
+  const players5 = createDefaultPlayers(5, 'medium');
+  let state5 = startNewHand({ players: players5, rules: DEFAULT_HOUSE_RULES, dealerSeat: 2 });
+  // Forehand is seat 3 -> positions: 3=1, 4=2, 0=3, 1=4, 2=5
+  assert.deepEqual(getSeatActOrder(state5, 3), { position: 1, total: 5, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state5, 4), { position: 2, total: 5, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state5, 0), { position: 3, total: 5, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state5, 1), { position: 4, total: 5, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state5, 2), { position: 5, total: 5, status: 'upcoming' });
+
+  state5 = applyPickDecision(state5, 3, false);
+  state5 = applyPickDecision(state5, 4, false);
+  assert.deepEqual(getSeatActOrder(state5, 3), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state5, 4), { position: 2, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state5, 0), { position: 3, total: 5, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state5, 1), { position: 4, total: 5, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state5, 2), { position: 5, total: 5, status: 'upcoming' });
+
+  const players3 = createDefaultPlayers(3, 'medium');
+  const state3 = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3 },
+    dealerSeat: 0,
+  });
+  assert.deepEqual(getSeatActOrder(state3, 1), { position: 1, total: 3, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state3, 2), { position: 2, total: 3, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state3, 0), { position: 3, total: 3, status: 'upcoming' });
+});
+
+test('getSeatActOrder returns null for burying, calling, and hand-over', () => {
+  const base = makeCalledAcePlayingState({ pickerSeat: 0 });
+  assert.equal(getSeatActOrder({ ...base, phase: 'burying' }, 0), null);
+  assert.equal(getSeatActOrder({ ...base, phase: 'calling' }, 0), null);
+  assert.equal(getSeatActOrder({ ...base, phase: 'hand-over' }, 0), null);
+});
+
+test('getSeatActOrder handles cracking queue stability, single-cracker, and recrack', () => {
+  const players = createDefaultPlayers(5, 'medium');
+  const hands: CardId[][] = [
+    ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '7-clubs', '8-clubs'],
+    ['Q-hearts', 'J-spades', '10-clubs', 'K-clubs', '9-clubs', '7-hearts'],
+    ['Q-diamonds', 'J-diamonds', 'A-hearts', '10-hearts', 'K-hearts', '9-hearts'],
+    ['J-hearts', '10-diamonds', 'K-diamonds', 'A-spades', '10-spades', 'K-spades'],
+    ['9-diamonds', '8-diamonds', '9-spades', '8-spades', '7-spades', '8-hearts'],
+  ];
+  let state = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, partnerRule: 'called-ace', allowCracking: true },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', 'A-clubs'] as CardId[]).map(getCard),
+    },
+  });
+  // Seat 0 passes, seat 1 picks -> passedSeats = [0], eligible crackers = [2, 3, 4]
+  state = applyPickDecision(state, 0, false);
+  state = applyPickDecision(state, 1, true);
+  state = applyBury(state, 1, ['7-diamonds', 'A-clubs']);
+  if (state.phase === 'calling') {
+    const opt = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+      (o) => o.type === 'call',
+    )!;
+    state = applyCallDecision(state, 1, opt);
+  }
+  assert.equal(state.phase, 'cracking');
+  assert.equal(getSeatActOrder(state, 0), null); // passed seat not in cracking queue
+  assert.equal(getSeatActOrder(state, 1), null); // picker not in initial cracking queue
+  assert.deepEqual(getSeatActOrder(state, 2), { position: 1, total: 3, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state, 3), { position: 2, total: 3, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state, 4), { position: 3, total: 3, status: 'upcoming' });
+
+  // Seat 2 declines -> positions stay stable 1..3
+  state = applyCrackDecision(state, 2, false);
+  assert.deepEqual(getSeatActOrder(state, 2), { position: 1, total: 3, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 3), { position: 2, total: 3, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state, 4), { position: 3, total: 3, status: 'upcoming' });
+
+  // Seat 3 cracks -> recrack phase has only picker deciding -> returns null for all seats
+  state = applyCrackDecision(state, 3, true);
+  assert.equal(state.phase, 'cracking');
+  assert.equal(state.crackedBySeat, 3);
+  for (let s = 0; s < 5; s++) {
+    assert.equal(getSeatActOrder(state, s), null);
+  }
+
+  // Single eligible cracker -> returns null
+  const singleCracker: GameState = {
+    ...state,
+    crackedBySeat: null,
+    passedSeats: [0, 2, 3],
+    crackingQueue: [4],
+    turnSeat: 4,
+  };
+  assert.equal(getSeatActOrder(singleCracker, 4), null);
+
+  // Cracking with null pickerSeat -> returns null
+  assert.equal(
+    getSeatActOrder({ ...state, crackedBySeat: null, pickerSeat: null }, 0),
+    null,
+  );
+});
+
+test('getSeatActOrder handles playing with non-zero leadSeat and trick-over', () => {
+  const base = makeCalledAcePlayingState({ pickerSeat: 0 });
+  const playingState: GameState = {
+    ...base,
+    dealerSeat: 2,
+    phase: 'playing',
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 3,
+      leadEffectiveSuit: 'clubs',
+      plays: [
+        { seat: 3, card: getCard('A-spades') },
+        { seat: 4, card: getCard('K-spades') },
+      ],
+      winnerSeat: null,
+      points: 15,
+    },
+  };
+  assert.deepEqual(getSeatActOrder(playingState, 3), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(playingState, 4), { position: 2, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(playingState, 0), { position: 3, total: 5, status: 'current' });
+  assert.deepEqual(getSeatActOrder(playingState, 1), { position: 4, total: 5, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(playingState, 2), { position: 5, total: 5, status: 'upcoming' });
+
+  const trickOverState: GameState = {
+    ...playingState,
+    phase: 'trick-over',
+    currentTrick: {
+      ...playingState.currentTrick,
+      winnerSeat: 3,
+      plays: [
+        { seat: 3, card: getCard('A-spades') },
+        { seat: 4, card: getCard('K-spades') },
+        { seat: 0, card: getCard('7-spades') },
+        { seat: 1, card: getCard('8-spades') },
+        { seat: 2, card: getCard('9-spades') },
+      ],
+    },
+  };
+  assert.deepEqual(getSeatActOrder(trickOverState, 3), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(trickOverState, 4), { position: 2, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(trickOverState, 0), { position: 3, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(trickOverState, 1), { position: 4, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(trickOverState, 2), { position: 5, total: 5, status: 'acted' });
+});
+
+test('formatSeatActOrderLabel formats ordinals and statuses cleanly', () => {
+  assert.equal(
+    formatSeatActOrderLabel({ position: 1, total: 5, status: 'acted' }),
+    'Acts 1st of 5, already acted',
+  );
+  assert.equal(
+    formatSeatActOrderLabel({ position: 2, total: 5, status: 'current' }),
+    'Acts 2nd of 5, acting now',
+  );
+  assert.equal(
+    formatSeatActOrderLabel({ position: 3, total: 5, status: 'upcoming' }),
+    'Acts 3rd of 5, upcoming',
+  );
+  assert.equal(
+    formatSeatActOrderLabel({ position: 4, total: 5, status: 'upcoming' }),
+    'Acts 4th of 5, upcoming',
+  );
+  assert.equal(
+    formatSeatActOrderLabel({ position: 11, total: 12, status: 'upcoming' }),
+    'Acts 11th of 12, upcoming',
+  );
+  assert.equal(
+    formatSeatActOrderLabel({ position: 13, total: 15, status: 'upcoming' }),
+    'Acts 13th of 15, upcoming',
+  );
+  assert.equal(
+    formatSeatActOrderLabel({ position: 21, total: 25, status: 'upcoming' }),
+    'Acts 21st of 25, upcoming',
+  );
 });

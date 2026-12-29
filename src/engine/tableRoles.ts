@@ -2,6 +2,13 @@ import { canSeatSeeGoingAlone } from './rules';
 import { GameState } from './types';
 
 export type SeatRoleIndicator = 'picker' | 'partner' | 'suspect' | null;
+export type SeatActStatus = 'acted' | 'current' | 'upcoming';
+
+export interface SeatActOrder {
+  position: number;
+  total: number;
+  status: SeatActStatus;
+}
 
 function hasSuspectMarkingContext(state: GameState, viewerSeat: number): boolean {
   if (state.rules.playerCount !== 5) return false;
@@ -164,4 +171,96 @@ export function togglePartnerSuspect(
     return eligibleSuspects.filter((seat) => seat !== targetSeat);
   }
   return [...eligibleSuspects, targetSeat];
+}
+
+function formatOrdinal(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+/**
+ * Computes a seat's 1-based acting order and status for the current phase.
+ * Returns `null` during single-actor phases (`burying`, `calling`, recrack),
+ * `hand-over`, or when a seat is not in the active queue.
+ */
+export function getSeatActOrder(state: GameState, seat: number): SeatActOrder | null {
+  const count = state.players.length;
+  if (count === 0 || seat < 0 || seat >= count) return null;
+
+  if (state.phase === 'picking') {
+    const startSeat = (state.dealerSeat + 1) % count;
+    const position = ((seat - startSeat + count) % count) + 1;
+    const status: SeatActStatus =
+      state.turnSeat === seat
+        ? 'current'
+        : state.passedSeats.includes(seat)
+          ? 'acted'
+          : 'upcoming';
+    return { position, total: count, status };
+  }
+
+  if (state.phase === 'cracking') {
+    if (state.crackedBySeat !== null || state.pickerSeat === null) return null;
+    const fullQueue: number[] = [];
+    let cursor = (state.pickerSeat + 1) % count;
+    while (cursor !== state.pickerSeat) {
+      if (!state.passedSeats.includes(cursor)) {
+        fullQueue.push(cursor);
+      }
+      cursor = (cursor + 1) % count;
+    }
+    if (fullQueue.length <= 1) return null;
+    const idx = fullQueue.indexOf(seat);
+    if (idx < 0) return null;
+    const status: SeatActStatus =
+      state.turnSeat === seat
+        ? 'current'
+        : state.crackingQueue.includes(seat)
+          ? 'upcoming'
+          : 'acted';
+    return { position: idx + 1, total: fullQueue.length, status };
+  }
+
+  if (state.phase === 'playing') {
+    const leadSeat = state.currentTrick.leadSeat;
+    const position = ((seat - leadSeat + count) % count) + 1;
+    const status: SeatActStatus =
+      state.turnSeat === seat
+        ? 'current'
+        : state.currentTrick.plays.some((p) => p.seat === seat)
+          ? 'acted'
+          : 'upcoming';
+    return { position, total: count, status };
+  }
+
+  if (state.phase === 'trick-over') {
+    const leadSeat = state.currentTrick.leadSeat;
+    const position = ((seat - leadSeat + count) % count) + 1;
+    return { position, total: count, status: 'acted' };
+  }
+
+  return null;
+}
+
+/**
+ * Formats an accessible screen-reader label for a seat's acting order indicator.
+ */
+export function formatSeatActOrderLabel(order: SeatActOrder): string {
+  const statusText =
+    order.status === 'current'
+      ? 'acting now'
+      : order.status === 'acted'
+        ? 'already acted'
+        : 'upcoming';
+  return `Acts ${formatOrdinal(order.position)} of ${order.total}, ${statusText}`;
 }

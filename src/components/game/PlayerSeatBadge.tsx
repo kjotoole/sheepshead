@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { getPlayerAvatarId, getSeatType } from '../../engine/bots';
 import { objectName } from '../../engine/grammar';
 import { canSeatSeeGoingAlone } from '../../engine/rules';
+import { formatSeatActOrderLabel, getSeatActOrder } from '../../engine/tableRoles';
 import { GameState, PlayerConfig } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
@@ -55,6 +56,8 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
   const seat = prev.player.seat;
   const a = prev.state;
   const b = next.state;
+  const prevOrder = getSeatActOrder(a, seat);
+  const nextOrder = getSeatActOrder(b, seat);
   return (
     a.phase === b.phase &&
     (a.turnSeat === seat) === (b.turnSeat === seat) &&
@@ -67,7 +70,10 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
     a.scores[seat] === b.scores[seat] &&
     a.trickPoints[seat] === b.trickPoints[seat] &&
     a.trickCounts[seat] === b.trickCounts[seat] &&
-    (a.hands[seat]?.length ?? 0) === (b.hands[seat]?.length ?? 0)
+    (a.hands[seat]?.length ?? 0) === (b.hands[seat]?.length ?? 0) &&
+    prevOrder?.position === nextOrder?.position &&
+    prevOrder?.total === nextOrder?.total &&
+    prevOrder?.status === nextOrder?.status
   );
 }
 
@@ -108,6 +114,61 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
   const trickPts = state.trickPoints[seat] ?? 0;
   const trickCnt = state.trickCounts[seat] ?? 0;
   const cardsLeft = cardsLeftOverride ?? state.hands[seat]?.length ?? 0;
+  const actOrder = getSeatActOrder(state, seat);
+
+  const actOrderBadge = actOrder ? (
+    <View
+      testID={`act-order-${seat}`}
+      role="img"
+      accessibilityLabel={formatSeatActOrderLabel(actOrder)}
+      style={[
+        styles.actOrderBadge,
+        ultraCompact && styles.actOrderBadgeUltra,
+        actOrder.status === 'current'
+          ? styles.actOrderCurrent
+          : actOrder.status === 'acted'
+            ? styles.actOrderActed
+            : styles.actOrderUpcoming,
+      ]}
+    >
+      <Text
+        style={[
+          styles.actOrderText,
+          ultraCompact && styles.actOrderTextUltra,
+          actOrder.status === 'current'
+            ? styles.actOrderTextCurrent
+            : actOrder.status === 'acted'
+              ? styles.actOrderTextActed
+              : styles.actOrderTextUpcoming,
+        ]}
+        numberOfLines={1}
+      >
+        {actOrder.position}
+      </Text>
+    </View>
+  ) : null;
+
+  const dealerButton = isDealer ? (
+    <View
+      testID={`dealer-button-${seat}`}
+      role="img"
+      accessibilityLabel="Dealer"
+      pointerEvents="none"
+      style={[
+        styles.dealerButton,
+        (ultraCompact || slim) && styles.dealerButtonCompact,
+      ]}
+    >
+      <Text
+        style={[
+          styles.dealerButtonText,
+          (ultraCompact || slim) && styles.dealerButtonTextCompact,
+        ]}
+      >
+        D
+      </Text>
+    </View>
+  ) : null;
 
   const avatarId = getPlayerAvatarId(player);
   const seatType = getSeatType(player);
@@ -131,11 +192,6 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
 
   const rolePills = (
     <View style={[styles.pillRow, (ultraCompact || slim) && styles.pillRowCompact]}>
-      {isDealer && (
-        <View style={[styles.pill, styles.pillDealer]}>
-          <Text style={styles.pillTextDark}>D</Text>
-        </View>
-      )}
       {isPicker && (
         <View style={[styles.pill, styles.pillPicker]}>
           <RoleIcon role="picker" size={ultraCompact ? 8 : 9} color={THEME.textOnGold} />
@@ -204,6 +260,15 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
         {state.partnerRevealed ? 'PARTNER' : 'SECRET'}
       </Text>
     </View>
+  ) : isCracker ? (
+    <View
+      style={[styles.mobileRoleBanner, styles.pillCrack]}
+      testID={`opponent-crack-banner-${seat}`}
+    >
+      <Text style={styles.mobileRoleTextLight} numberOfLines={1}>
+        CRACK 2x
+      </Text>
+    </View>
   ) : isPartnerSuspect ? (
     <View style={[styles.mobileRoleBanner, styles.pillSuspect]}>
       <RoleIcon role="suspect" size={10.5} color={THEME.coachTealText} />
@@ -240,16 +305,19 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           >
             {player.name}
           </Text>
-          <Text
-            style={[
-              styles.score,
-              styles.scoreStacked,
-              score > 0 ? styles.scorePos : score < 0 ? styles.scoreNeg : null,
-            ]}
-            numberOfLines={1}
-          >
-            {score > 0 ? `+${score}` : score}
-          </Text>
+          <View style={styles.stackedScoreRow}>
+            <Text
+              style={[
+                styles.score,
+                styles.scoreStacked,
+                score > 0 ? styles.scorePos : score < 0 ? styles.scoreNeg : null,
+              ]}
+              numberOfLines={1}
+            >
+              {score > 0 ? `+${score}` : score}
+            </Text>
+            {actOrderBadge}
+          </View>
         </View>
       </View>
 
@@ -257,20 +325,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
         <Text
           style={[styles.statsStacked, isThinking && styles.thinkingStacked]}
           numberOfLines={1}
+          testID={`opponent-stats-${seat}`}
         >
           {isThinking ? 'Thinking' : `${trickCnt}T·${trickPts}p`}
         </Text>
         <View style={styles.stackedRightChips}>
-          {isDealer && (
-            <View style={[styles.miniChip, styles.pillDealer]}>
-              <Text style={styles.miniChipTextDark}>D</Text>
-            </View>
-          )}
-          {isCracker && (
-            <View style={[styles.miniChip, styles.pillCrack]}>
-              <Text style={styles.miniChipTextLight}>2x</Text>
-            </View>
-          )}
           {disconnectSecondsLeft !== null && disconnectSecondsLeft !== undefined && (
             <View style={[styles.miniChip, styles.pillDisconnect]}>
               <Text style={styles.miniChipTextLight}>Away {disconnectSecondsLeft}s</Text>
@@ -323,11 +382,6 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
           </Text>
           {slim && showPillsInSlim && (
             <View style={styles.inlinePillsWrap}>
-              {isDealer && (
-                <View style={[styles.pillLg, styles.pillDealer]}>
-                  <Text style={styles.pillTextDarkLg}>D</Text>
-                </View>
-              )}
               {isPicker && (
                 <View style={[styles.pillLg, styles.pillPicker]}>
                   <RoleIcon role="picker" size={10.5} color={THEME.textOnGold} />
@@ -374,18 +428,21 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
               {`${trickCnt}T·${trickPts}p`}
             </Text>
           )}
-          {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
-            <View
-              style={[styles.cardsLeftRow, styles.cardsLeftAlignRight]}
-              role="img"
-              accessibilityLabel={`${cardsLeft} ${cardsLeft === 1 ? 'card' : 'cards'} left`}
-            >
-              <Text style={[styles.cardsLeft, slim && styles.metaTextSlim]} numberOfLines={1}>
-                {cardsLeft}
-              </Text>
-              <MiniCardIcon size={slim ? 10.5 : 12} color={THEME.textSecondary} />
-            </View>
-          )}
+          <View style={styles.subRowRightGroup}>
+            {(!player.isHuman || (cardsLeftOverride !== undefined && seat !== viewerSeat)) && (
+              <View
+                style={styles.cardsLeftRow}
+                role="img"
+                accessibilityLabel={`${cardsLeft} ${cardsLeft === 1 ? 'card' : 'cards'} left`}
+              >
+                <Text style={[styles.cardsLeft, slim && styles.metaTextSlim]} numberOfLines={1}>
+                  {cardsLeft}
+                </Text>
+                <MiniCardIcon size={slim ? 10.5 : 12} color={THEME.textSecondary} />
+              </View>
+            )}
+            {actOrderBadge}
+          </View>
         </View>
 
         {!slim && rolePills}
@@ -416,6 +473,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
       ) : (
         <View style={badgeCardStyle}>{badgeContent}</View>
       )}
+      {dealerButton}
     </View>
   );
 }, areBadgePropsEqual);
@@ -486,18 +544,25 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   stackedCol: {
     flex: 1,
     justifyContent: 'space-between',
-    gap: 2,
+    gap: 1.5,
   },
   stackedTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    height: 27,
+    height: 28,
   },
   stackedIdentityCol: {
     flex: 1,
     minWidth: 0,
     justifyContent: 'center',
+  },
+  stackedScoreRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 3,
+    height: 14,
   },
   scoreStacked: {
     fontSize: 11.5,
@@ -631,13 +696,96 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontSize: 10.5,
     fontStyle: 'italic',
   },
+  subRowRightGroup: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  actOrderBadge: {
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actOrderBadgeUltra: {
+    minWidth: 14,
+    height: 14,
+    paddingHorizontal: 2,
+    borderRadius: 7,
+  },
+  actOrderCurrent: {
+    backgroundColor: THEME.goldSubtle,
+    borderColor: THEME.borderGold,
+  },
+  actOrderUpcoming: {
+    backgroundColor: THEME.bgInset,
+    borderColor: THEME.borderDefault,
+  },
+  actOrderActed: {
+    backgroundColor: THEME.bgCard,
+    borderColor: THEME.borderSubtle,
+  },
+  actOrderText: {
+    fontSize: 10,
+    lineHeight: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  actOrderTextUltra: {
+    fontSize: 9,
+    lineHeight: 11,
+  },
+  actOrderTextCurrent: {
+    color: THEME.goldLight,
+    fontWeight: '900',
+  },
+  actOrderTextUpcoming: {
+    color: THEME.textSecondary,
+    fontWeight: '700',
+  },
+  actOrderTextActed: {
+    color: THEME.textMuted,
+    fontWeight: '600',
+  },
+  dealerButton: {
+    position: 'absolute',
+    top: -4,
+    left: -4,
+    width: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: THEME.badgeDealerBg,
+    borderWidth: 1.5,
+    borderColor: THEME.bgDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 5,
+  },
+  dealerButtonCompact: {
+    top: -2,
+    left: -2,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+  },
+  dealerButtonText: {
+    color: THEME.textOnGold,
+    fontSize: 9.5,
+    lineHeight: 11,
+    fontWeight: '900',
+  },
+  dealerButtonTextCompact: {
+    fontSize: 9,
+    lineHeight: 10,
+  },
   cardsLeftRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-  },
-  cardsLeftAlignRight: {
-    marginLeft: 'auto',
   },
   cardsStacked: {
     color: THEME.textSecondary,

@@ -1,15 +1,20 @@
 import type { Page } from '@playwright/test';
 import { createDefaultPlayers } from '../src/engine/ai';
 import { createPlayerFromBot, getBotById } from '../src/engine/bots';
-import { createSeededRng } from '../src/engine/cards';
+import { createSeededRng, getCard } from '../src/engine/cards';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
   isValidActiveMatchSnapshot,
   type ActiveMatchSnapshot,
 } from '../src/engine/matchSession';
 import {
+  applyBury,
+  applyCallDecision,
+  applyCrackDecision,
   applyPickDecision,
+  applyPlayCard,
   DEFAULT_HOUSE_RULES,
+  getCallableOptions,
   startNewHand,
 } from '../src/engine/rules';
 import { expect, test } from './fixtures';
@@ -827,6 +832,176 @@ test.describe('Visual & layout verification matrix', () => {
       expect(tickerMetrics.textScrollH).toBeLessThanOrEqual(
         tickerMetrics.textClientH + 1,
       );
+    }
+  });
+
+  test('renders untruncated trick points when dealer cracks and shows acting order indicators', async ({
+    page,
+  }) => {
+    const players = [
+      createDefaultPlayers(5, 'medium')[0],
+      createPlayerFromBot(1, getBotById('otto')!),
+      createPlayerFromBot(2, getBotById('karl')!),
+      createPlayerFromBot(3, getBotById('heidi')!),
+      createPlayerFromBot(4, getBotById('loren')!),
+    ];
+    const rules = {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 5 as const,
+      allowCracking: true,
+      partnerRule: 'jack-of-diamonds' as const,
+    };
+    const hands = [
+      ['J-hearts', '7-clubs', '8-spades', '7-spades', 'A-hearts', '10-hearts'],
+      ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', 'K-diamonds'],
+      ['Q-hearts', 'Q-diamonds', 'J-spades', '9-diamonds', '8-diamonds', '7-diamonds'],
+      ['A-spades', '9-spades', '9-hearts', '8-hearts', '7-hearts', 'A-clubs'],
+      ['K-spades', '10-spades', '10-clubs', 'K-clubs', '9-clubs', '8-clubs'],
+    ] as const;
+    let state = startNewHand({
+      handNumber: 2,
+      dealerSeat: 2,
+      players,
+      rules,
+      scores: [-3, -3, 3, -3, 6],
+      customDeal: {
+        hands: hands.map((h) => h.map(getCard)),
+        blind: [getCard('J-diamonds'), getCard('K-hearts')],
+      },
+    });
+    // Seat 3 leads picking (dealer=2) -> 3,4,0 pass, 1 picks
+    state = applyPickDecision(state, 3, false);
+    state = applyPickDecision(state, 4, false);
+    state = applyPickDecision(state, 0, false);
+    state = applyPickDecision(state, 1, true);
+    state = applyBury(state, 1, ['J-diamonds', 'K-hearts']);
+    if (state.phase === 'calling') {
+      const opt = getCallableOptions(state.hands[1], state.rules, state.buried).find(
+        (o) => o.type === 'call',
+      )!;
+      state = applyCallDecision(state, 1, opt);
+    }
+    expect(state.phase).toBe('cracking');
+    // Seat 2 (dealer Karl) cracks
+    state = applyCrackDecision(state, 2, true);
+    // Picker accepts (does not recrack)
+    state = applyCrackDecision(state, 1, false);
+    expect(state.phase).toBe('playing');
+
+    // Play real cards so hands and currentTrick.plays stay strictly unique, then set mid-hand trick totals
+    state = applyPlayCard(state, 3, 'A-spades');
+    state = applyPlayCard(state, 4, 'K-spades');
+    state = {
+      ...state,
+      trickCounts: [0, 0, 2, 1, 0],
+      trickPoints: [0, 0, 45, 15, 0],
+    };
+
+    const snapshot: ActiveMatchSnapshot = {
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId: 'e2e_dealer_crack_act_order_1',
+      mode: 'solo-bots',
+      localSeats: [0],
+      viewerSeat: 0,
+      state,
+      handReviewEntries: [],
+      lastMoveReview: null,
+      suspectsState: { handNumber: 2, byViewer: {} },
+      ratingChange: null,
+      savedAt: Date.now(),
+    };
+    expect(isValidActiveMatchSnapshot(snapshot)).toBe(true);
+
+    const settingsSeed = {
+      settingsVersion: 2,
+      rules,
+      players,
+      themeMode: 'dark',
+      showTips: false,
+      showBotBanter: false,
+    };
+
+    await page.addInitScript(
+      ({ matchKey, matchValue, settingsValue }) => {
+        localStorage.setItem(matchKey, matchValue);
+        localStorage.setItem('sheepshead_club_settings_v1', settingsValue);
+      },
+      {
+        matchKey: 'sheepshead_club_active_match_v1',
+        matchValue: JSON.stringify(snapshot),
+        settingsValue: JSON.stringify(settingsSeed),
+      },
+    );
+
+    for (const vp of [
+      { width: 360, height: 640 },
+      { width: 384, height: 735 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/play?mode=solo-bots&resume=1');
+      await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+
+      // Corner dealer button puck is visible and within viewport bounds
+      const dealerBtn = page.getByTestId('dealer-button-2');
+      await expect(dealerBtn).toBeVisible();
+      const dealerBox = await dealerBtn.boundingBox();
+      expect(dealerBox).not.toBeNull();
+      expect(dealerBox!.x).toBeGreaterThanOrEqual(0);
+      expect(dealerBox!.y).toBeGreaterThanOrEqual(0);
+      expect(dealerBox!.x + dealerBox!.width).toBeLessThanOrEqual(vp.width + 1);
+
+      // Subtle acting-order badges: leadSeat=3 -> 3=1, 4=2, 0=3, 1=4, 2=5
+      const expectedOrders: [number, string][] = [
+        [3, '1'],
+        [4, '2'],
+        [0, '3'],
+        [1, '4'],
+        [2, '5'],
+      ];
+      for (const [seat, text] of expectedOrders) {
+        const orderEl = page.getByTestId(`act-order-${seat}`);
+        await expect(orderEl).toBeVisible();
+        await expect(orderEl).toHaveText(text);
+      }
+
+      if (vp.width < 600) {
+        // Mobile crack banner occupies the full-width role banner slot
+        const crackBanner = page.getByTestId('opponent-crack-banner-2');
+        await expect(crackBanner).toBeVisible();
+        await expect(crackBanner).toContainText('CRACK 2x');
+
+        // Dealer+cracker trick points render completely untruncated
+        const statsEl = page.getByTestId('opponent-stats-2');
+        await expect(statsEl).toBeVisible();
+        await expect(statsEl).toHaveText('2T·45p');
+        const statsMetrics = await statsEl.evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
+        expect(
+          statsMetrics.scrollWidth,
+          `Dealer+cracker stats truncated at ${vp.width}x${vp.height}: scrollWidth=${statsMetrics.scrollWidth} > clientWidth=${statsMetrics.clientWidth}`,
+        ).toBeLessThanOrEqual(statsMetrics.clientWidth + 1);
+
+        // Opponent names remain untruncated
+        for (const [seat, name] of [
+          [1, 'Otto'],
+          [2, 'Karl'],
+          [3, 'Heidi'],
+          [4, 'Loren'],
+        ] as [number, string][]) {
+          const nameEl = page.getByTestId(`opponent-name-${seat}`);
+          await expect(nameEl).toHaveText(name);
+          const metrics = await nameEl.evaluate((el) => ({
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          }));
+          expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+        }
+      }
     }
   });
 });
