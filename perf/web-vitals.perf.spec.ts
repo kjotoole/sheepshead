@@ -229,16 +229,18 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
     await cdp.send('Performance.enable');
 
     await page.goto('/', { waitUntil: 'load' });
-    await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
+    await expect(page.getByTestId('home-play-cta')).toBeVisible();
     await page.waitForTimeout(400);
 
     const nav = await readNavigationTiming(page);
     const loadVitals = await readWindowPerf(page);
     const lobbyCdp = await readCdpMetrics(cdp);
 
-    // Measure Play launch interaction latency
+    // Navigate to New Game hub, then measure Play launch interaction latency
+    await page.getByTestId('home-play-cta').click();
+    await expect(page.getByTestId('new-game-start-btn')).toBeVisible();
     const tLaunch = Date.now();
-    await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+    await page.getByTestId('new-game-start-btn').click();
     await expect(page.getByTestId('play-felt-oval')).toBeVisible();
     await expect(page.getByTestId('play-hand-fan')).toBeVisible();
     const playLaunchMs = Date.now() - tLaunch;
@@ -304,14 +306,16 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
 
     try {
       await page.goto('/', { waitUntil: 'load' });
-      await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
+      await expect(page.getByTestId('home-play-cta')).toBeVisible();
       await page.waitForTimeout(500);
 
       const nav = await readNavigationTiming(page);
       const loadVitals = await readWindowPerf(page);
 
+      await page.getByTestId('home-play-cta').click();
+      await expect(page.getByTestId('new-game-start-btn')).toBeVisible();
       const tLaunch = Date.now();
-      await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
+      await page.getByTestId('new-game-start-btn').click();
       await expect(page.getByTestId('play-felt-oval')).toBeVisible();
       await expect(page.getByTestId('play-hand-fan')).toBeVisible();
       const playLaunchMs = Date.now() - tLaunch;
@@ -374,6 +378,7 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
 
     const routes = [
       '/',
+      '/new-game',
       '/play?mode=solo-bots&fresh=1',
       '/settings',
       '/training',
