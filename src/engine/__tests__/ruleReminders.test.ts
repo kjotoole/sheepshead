@@ -115,6 +115,14 @@ test('resolveActiveRuleReminder handles leaster and respects hand dismissal and 
     }),
     null,
   );
+  // Plural blind cards use "go"; singular blind card uses "goes"
+  const pluralContent = getRuleReminderContent('leaster', leaster);
+  assert.ok(pluralContent.rules.some((r) => r.text.includes('2 cards go to the winner')));
+  const singularContent = getRuleReminderContent('leaster', {
+    ...leaster,
+    blind: leaster.blind.slice(0, 1),
+  });
+  assert.ok(singularContent.rules.some((r) => r.text.includes('1 card goes to the winner')));
 });
 
 test('resolveActiveRuleReminder handles crack and recrack in both decision and playing phases', () => {

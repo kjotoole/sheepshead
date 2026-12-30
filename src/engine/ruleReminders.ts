@@ -5,6 +5,7 @@ import {
   objectName,
   pluralize,
   possessiveName,
+  verbForCount,
 } from './grammar';
 import { canSeatSeeGoingAlone } from './rules';
 import { GameState } from './types';
@@ -233,7 +234,7 @@ export function getRuleReminderContent(
           },
           {
             label: 'The Blind',
-            text: `The ${pluralize(blindCount, 'card')} go to the winner of the last trick (trick ${totalTricks}).`,
+            text: `The ${pluralize(blindCount, 'card')} ${verbForCount(blindCount, 'goes', 'go')} to the winner of the last trick (trick ${totalTricks}).`,
           },
           {
             label: 'Scoring',

@@ -19,7 +19,7 @@ import {
   makePersonality,
 } from './ai';
 import { formatCardShort, formatSuitWithSymbol, getCard } from './cards';
-import { isSecondPerson, objectName, pluralize, subjectName } from './grammar';
+import { isSecondPerson, objectName, pluralize, subjectName, verbForCount } from './grammar';
 import { GameAction } from './protocol';
 import {
   canSeatSeeGoingAlone,
@@ -822,13 +822,31 @@ function buildPlayComparisonComment(
 
   // Player overtakes / wins, Coach prefers ducking
   if (playedBeats && !recBeats) {
+    const threatsBehind = !knowledge.isLastToAct && knowledge.threatsBehind.length > 0;
     if (friendlyWinning) {
+      if (playedCard.points >= 10 && threatsBehind) {
+        return `${leadLabel}—your side (${currentBestName}) already holds the trick with ${formatCardShort(currentBest.card)}, so playing ${formatCardShort(playedCard)} risks ${pluralize(playedCard.points, 'pt')} with opponents still behind you instead of conserving with ${bestActionLabel}.`;
+      }
       return `${leadLabel}—your side (${currentBestName}) already holds the trick with ${formatCardShort(currentBest.card)}, so spending ${formatCardShort(playedCard)} over-commits instead of conserving with ${bestActionLabel}.`;
     }
     if (isAmbiguousDefender) {
+      if (playedCard.points >= 10) {
+        return `${leadLabel}—the partner is unrevealed and ${currentBestName} holds ${formatCardShort(currentBest.card)}; ${bestActionLabel} avoids risking ${pluralize(playedCard.points, 'pt')} with ${formatCardShort(playedCard)} before you know who is winning.`;
+      }
       return `${leadLabel}—the partner is unrevealed and ${currentBestName} holds ${formatCardShort(currentBest.card)}; ${bestActionLabel} avoids spending ${formatCardShort(playedCard)} before you know who is winning.`;
     }
-    return `${leadLabel}—only ${pluralize(trick.points, 'pt')} is on the table, so ${bestActionLabel} saves ${formatCardShort(playedCard)} for a bigger trick instead of winning a small one.`;
+    const tableVerb = verbForCount(trick.points, 'is', 'are');
+    if (playedCard.points >= 10) {
+      return threatsBehind
+        ? `${leadLabel}—only ${pluralize(trick.points, 'pt')} ${tableVerb} on the table, and ${formatCardShort(playedCard)} risks ${pluralize(playedCard.points, 'pt')} of your own with opponents still behind you; ${bestActionLabel} protects ${formatCardShort(playedCard)} for a trick you control.`
+        : `${leadLabel}—only ${pluralize(trick.points, 'pt')} ${tableVerb} on the table, so ${bestActionLabel} protects ${formatCardShort(playedCard)} (${pluralize(playedCard.points, 'pt')}) for a safer, higher-value trick.`;
+    }
+    if (playedCard.points > 0) {
+      return threatsBehind
+        ? `${leadLabel}—only ${pluralize(trick.points, 'pt')} ${tableVerb} on the table, and ${formatCardShort(playedCard)} exposes ${pluralize(playedCard.points, 'pt')} with opponents still behind you; ${bestActionLabel} conserves ${formatCardShort(playedCard)} for a bigger trick.`
+        : `${leadLabel}—only ${pluralize(trick.points, 'pt')} ${tableVerb} on the table, so ${bestActionLabel} saves ${formatCardShort(playedCard)} (${pluralize(playedCard.points, 'pt')}) for a bigger trick instead of winning a small one.`;
+    }
+    return `${leadLabel}—only ${pluralize(trick.points, 'pt')} ${tableVerb} on the table, so ${bestActionLabel} saves ${formatCardShort(playedCard)} for a bigger trick instead of winning a small one.`;
   }
 
   // Player ducks / loses, Coach prefers winning

@@ -22,6 +22,7 @@ import {
   pluralize,
   possessiveName,
   subjectName,
+  verbForCount,
 } from '../grammar';
 import {
   advanceAfterTrick,
@@ -64,6 +65,12 @@ test('grammar helpers handle second-person You, third-person names, possessives,
   assert.equal(pluralize(1, 'trick'), '1 trick');
   assert.equal(pluralize(2, 'pt'), '2 pts');
   assert.equal(pluralize(1, 'pt'), '1 pt');
+
+  assert.equal(verbForCount(0, 'is', 'are'), 'are');
+  assert.equal(verbForCount(1, 'is', 'are'), 'is');
+  assert.equal(verbForCount(4, 'is', 'are'), 'are');
+  assert.equal(verbForCount(1, 'goes', 'go'), 'goes');
+  assert.equal(verbForCount(2, 'goes', 'go'), 'go');
 
   assert.equal(formatNameList(['You'], 'object'), 'you');
   assert.equal(formatNameList(['You', 'Fritz'], 'object'), 'you and Fritz');
@@ -336,4 +343,84 @@ test('advisor Call-10 copy, 0-point trick win copy, and coachReview negative pts
   if (winZeroAdvice?.tacticTag === 'Win Trick') {
     assert.ok(!winZeroAdvice.detail.includes('capture 0 points'));
   }
+});
+
+test('coachReview ducking advice calls out risked points, threats behind, and is/are agreement', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const hands: CardId[][] = [
+    ['Q-spades', 'Q-hearts', 'Q-diamonds', '10-diamonds', '9-spades'],
+    ['J-clubs', 'A-hearts', '8-hearts', '7-hearts', '10-spades'],
+    ['K-hearts', '9-hearts', 'J-hearts', '8-spades', '7-spades'],
+    ['A-diamonds', 'J-spades', 'K-spades', '9-clubs', '8-clubs'],
+    ['J-diamonds', 'A-clubs', '10-clubs', 'K-clubs', '7-clubs'],
+  ];
+  const base = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES },
+    dealerSeat: 4,
+    customDeal: {
+      hands: hands.map((h) => h.map(getCard)),
+      blind: (['7-diamonds', '8-diamonds'] as CardId[]).map(getCard),
+    },
+  });
+  const state: typeof base = {
+    ...base,
+    phase: 'playing',
+    pickerSeat: 0,
+    partnerSeat: 1,
+    goingAlone: false,
+    partnerRevealed: false,
+    calledCard: { cardId: 'A-clubs', suit: 'clubs', rank: 'A' },
+    calledSuitLed: true,
+    turnSeat: 0,
+    currentTrick: {
+      number: 2,
+      leadSeat: 2,
+      leadEffectiveSuit: 'hearts',
+      plays: [
+        { seat: 2, card: getCard('K-hearts') },
+        { seat: 3, card: getCard('9-hearts') },
+      ],
+      winnerSeat: null,
+      points: 4,
+    },
+    completedTricks: [
+      {
+        number: 1,
+        leadSeat: 0,
+        leadEffectiveSuit: 'clubs',
+        plays: [
+          { seat: 0, card: getCard('Q-clubs') },
+          { seat: 1, card: getCard('10-clubs') },
+          { seat: 2, card: getCard('J-clubs') },
+          { seat: 3, card: getCard('9-clubs') },
+          { seat: 4, card: getCard('7-clubs') },
+        ],
+        winnerSeat: 0,
+        points: 15,
+      },
+    ],
+  };
+
+  // Verify the coach's recommendation on this state and assert the explanation copy directly
+  const advice = getStrategicAdvice(state, 0);
+  assert.ok(advice?.recommendedAction);
+  assert.deepEqual(advice.recommendedAction, { type: 'play', cardId: '9-spades' });
+  const review = evaluateHumanDecision(state, {
+    type: 'play-card',
+    seat: 0,
+    cardId: '10-diamonds',
+  });
+  assert.ok(review);
+  assert.ok(/4 pts are on the table/.test(review.coachComment), review.coachComment);
+  assert.ok(!review.coachComment.includes('4 pts is on the table'), review.coachComment);
+  assert.ok(
+    /risks 10 pts of your own with opponents still behind you/.test(review.coachComment),
+    review.coachComment,
+  );
+  assert.ok(
+    /protects 10♦ for a trick you control/.test(review.coachComment),
+    review.coachComment,
+  );
+  assert.ok(!review.coachComment.includes('winning a small one'), review.coachComment);
 });

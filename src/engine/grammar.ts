@@ -57,6 +57,14 @@ export function pluralize(
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+export function verbForCount(
+  count: number,
+  singular: string,
+  plural: string,
+): string {
+  return count === 1 ? singular : plural;
+}
+
 export function formatNameList(
   names: readonly string[],
   position: 'subject' | 'object' = 'object',
