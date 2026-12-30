@@ -113,8 +113,8 @@ test.describe('Gameplay & match persistence', () => {
     await page.getByRole('button', { name: /Settings/i }).click();
     await expect(page).toHaveURL(/\/settings/);
 
-    // Returning via Settings Back should land cleanly on the table without opening LeaveMatchModal.
-    await page.getByRole('button', { name: 'Go back' }).click();
+    // Returning via browser Back from Settings should land cleanly on the table without opening LeaveMatchModal.
+    await page.goBack();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
     await expect(page.getByText('Leave the Table?')).toHaveCount(0);

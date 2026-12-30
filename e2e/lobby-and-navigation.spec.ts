@@ -154,7 +154,8 @@ test.describe('Lobby, navigation & API health', () => {
     const tabs = page.getByRole('tablist');
     await expect(tabs).toBeVisible();
     await expect(tabs.getByRole('tab')).toHaveCount(3);
-    await expect(page.getByRole('button', { name: 'Go back' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Go back|Back to Lobby/i })).toHaveCount(0);
+    await expect(page.locator('[role="banner"] svg').first()).toBeVisible();
     await expect(page.getByRole('button', { name: /^(Play|Resume)\s*→$/i })).toHaveCount(0);
 
     await tabs.getByRole('tab').nth(1).click();

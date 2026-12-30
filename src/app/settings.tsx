@@ -107,18 +107,17 @@ export default function SettingsScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       {/* Header */}
       <View role="banner" style={styles.header}>
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-          style={styles.backBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Text style={styles.backText}>← Back</Text>
-        </Pressable>
-        <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
-          {isMobile ? 'Settings' : 'Profile, Decks & Rules'}
-        </Heading>
-        <View style={styles.headerSpacer} />
+        <View style={styles.headerTitleWrap}>
+          <SheepsheadIcon
+            name="settings"
+            size={20}
+            color={THEME.accentEmeraldText}
+            decorative
+          />
+          <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
+            {isMobile ? 'Settings' : 'Profile, Decks & Rules'}
+          </Heading>
+        </View>
       </View>
 
       {/* Tabs */}
@@ -900,32 +899,24 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: THEME.bgInset,
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,
+    gap: 10,
   },
-  backBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: THEME.bgCard,
-  },
-  backText: {
-    color: THEME.textPrimary,
-    fontSize: 13,
-    fontWeight: '700',
+  headerTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
   headerTitle: {
     color: THEME.textPrimary,
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '900',
-    flex: 1,
-    textAlign: 'center',
-    marginHorizontal: 6,
-  },
-  headerSpacer: {
-    width: 72,
   },
   tabRow: {
     flexDirection: 'row',

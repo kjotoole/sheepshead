@@ -251,6 +251,8 @@ test.describe('Game History & Hand Review', () => {
 
     await page.goto('/history', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Game History' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: /Back to Lobby|Go back/i })).toHaveCount(0);
+    await expect(page.locator('[role="banner"] svg').first()).toBeVisible();
     await expect(page.getByText('AVG ACCURACY')).toBeVisible();
     await expect(page.getByTestId('history-card-online_DEMO5_h1_s0')).toBeVisible();
     await expect(page.getByTestId('history-card-solo_match9_h2')).toBeVisible();
@@ -307,6 +309,8 @@ test.describe('Game History & Hand Review', () => {
 
     await page.goto('/history', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Game History' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('button', { name: /Back to Lobby|Go back/i })).toHaveCount(0);
+    await expect(page.locator('[role="banner"] svg').first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
 
     await page.getByTestId('history-card-online_DEMO5_h1_s0').click();

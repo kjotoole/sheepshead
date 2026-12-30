@@ -411,7 +411,7 @@ export default function HistoryScreen() {
             <Text style={styles.backText}>← History</Text>
           </Pressable>
 
-          <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
+          <Heading level={1} style={styles.reviewHeaderTitle} numberOfLines={1}>
             {detailRecord
               ? `${detailRecord.mode === 'online-multiplayer' ? 'Online' : 'Solo'} · Hand #${detailRecord.handNumber}`
               : 'Hand Review'}
@@ -1090,22 +1090,17 @@ export default function HistoryScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View role="banner" style={styles.header}>
-        <Pressable
-          onPress={() => {
-            triggerLightHaptic();
-            if (router.canGoBack()) router.back();
-            else router.replace('/');
-          }}
-          style={styles.backBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Back to Lobby"
-        >
-          <Text style={styles.backText}>← Lobby</Text>
-        </Pressable>
-
-        <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
-          Game History
-        </Heading>
+        <View style={styles.headerTitleWrap}>
+          <SheepsheadIcon
+            name="history"
+            size={20}
+            color={THEME.accentEmeraldText}
+            decorative
+          />
+          <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
+            Game History
+          </Heading>
+        </View>
 
         <Pressable
           onPress={() => {
@@ -1535,12 +1530,19 @@ const createStyles = (THEME: ThemePalette) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingHorizontal: 14,
-      paddingVertical: 10,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
       backgroundColor: THEME.bgInset,
       borderBottomWidth: 1,
       borderBottomColor: THEME.borderSubtle,
+      gap: 10,
+    },
+    headerTitleWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: 8,
+      flex: 1,
+      minWidth: 0,
     },
     backBtn: {
       backgroundColor: THEME.bgCard,
@@ -1558,6 +1560,11 @@ const createStyles = (THEME: ThemePalette) =>
       fontWeight: '700',
     },
     headerTitle: {
+      color: THEME.textPrimary,
+      fontSize: 18,
+      fontWeight: '900',
+    },
+    reviewHeaderTitle: {
       color: THEME.textPrimary,
       fontSize: 17,
       fontWeight: '900',
