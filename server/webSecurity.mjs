@@ -87,7 +87,7 @@ export function buildCorsHeaders(origin, allowedOrigins, csrfHeaderName) {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': `Content-Type, Authorization, ${csrfHeaderName}, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform`,
+    'Access-Control-Allow-Headers': `Content-Type, Authorization, ${csrfHeaderName}, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform, X-Sheepshead-Profile-Id`,
     'Access-Control-Expose-Headers': 'X-Sheepshead-Api-Version, X-Sheepshead-Min-Api-Version, X-Sheepshead-Min-App-Version',
     Vary: 'Origin, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site',
   };

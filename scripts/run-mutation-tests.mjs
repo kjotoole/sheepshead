@@ -17,6 +17,7 @@ export const DEFAULT_TEST_GROUPS = [
   {
     name: 'server',
     files: [
+      'server/__tests__/oauthValidation.test.mjs',
       'server/__tests__/webSecurity.test.mjs',
       'server/__tests__/onlineDisconnectAndRaces.test.mjs',
       'server/__tests__/roomService.test.mjs',

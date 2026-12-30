@@ -23,11 +23,17 @@ Why Google OIDC (`sub`) is primary instead of Play Games-only:
      - `syncVersion` is strictly server-owned (client mutations like `mergeGuestProfileIntoRegistered` never bump `syncVersion` locally).
      - Tracks a persisted `ProfileSyncBaseline` per profile (`dirty` flag + last-synced ancestor snapshot) so `409 Conflict` responses merge unsynced local hand deltas, rating deltas, completed lessons (union), bot memory deltas, and newer `activeMatch` snapshots instead of silently discarding local progress.
      - Detects and self-heals legacy devices holding unsynced progress while the server record is still empty (`shouldPushLocalOverEmptyServer`).
-2. **Auth & Sync API Server (`server/authServer.mjs`, `server/firestoreStore.mjs`, `server/logger.mjs`, `server/index.mjs`)**:
+2. **Auth & Sync API Server (`server/authServer.mjs`, `server/oauthValidation.mjs`, `server/firestoreStore.mjs`, `server/logger.mjs`, `server/index.mjs`)**:
    - Zero-dependency Node.js 22+ HTTP service (`npm run server`).
-   - Persists profiles, settings, active matches, hashed sessions (`sha256(sessionId)`), and atomic Play ID uniqueness indexes (`sha256(playerId)`) in **Google Cloud Firestore (Native Mode)** via the v1 REST API using Cloud Run metadata server ADC tokens (with atomic local file store fallback for dev and in-memory store for unit tests).
+   - Persists profiles, settings, active matches, hashed Google-OAuth-bound sessions (`sha256(sessionId)` with `authProvider`, `googleSubHash`, `googleAudience`, `googleVerifiedAt`, and `bindingMac`), and atomic Play ID uniqueness indexes (`sha256(playerId)`) in **Google Cloud Firestore (Native Mode)** via the v1 REST API using Cloud Run metadata server ADC tokens (with atomic local file store fallback for dev and in-memory store for unit tests).
    - Keeps `GOOGLE_CLIENT_SECRET` strictly server-side (Google requires `client_secret` on token exchange for Web/Desktop OAuth clients even when using PKCE).
-   - Cryptographically verifies Google ID Token **RS256 signatures** against Google's live JWKS (`https://www.googleapis.com/oauth2/v3/certs`, cached by `Cache-Control`).
+   - Cryptographically verifies Google ID Token **RS256 signatures** against Google's live JWKS (`https://www.googleapis.com/oauth2/v3/certs`, cached by `Cache-Control`), rejecting `crit` headers, invalid JWK `use`/`alg`, mismatched `aud`/`azp`, unverified emails (`email_verified !== true`), and `nbf`/`iat`/`exp` violations.
+   - Authenticates **every** profile, history, and room API access (including `GET /api/rooms/:code/preview`) against the server's configured Google OAuth credentials (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`):
+     - Session signing keys are derived via HMAC-SHA256 from `SESSION_SECRET` + `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` (rotating/removing OAuth credentials immediately invalidates sessions).
+     - Every request verifies the session's `bindingMac`, `authProvider: 'google'`, `googleAudience`, `googleSubHash`, `kind: 'registered'`, and verified `google` linked account deriving the exact provisioned `profile.id`.
+     - Also supports direct Google OIDC RS256 ID Token authentication (`Authorization: Bearer <google-jwt>`) against the provisioned profile.
+     - Enforces `X-Sheepshead-Profile-Id` (and optional body `expectedProfileId`/`profileId`) cross-profile scope matching (`403` on mismatch).
+     - `POST /api/profile/link/google-play` requires a verified Google `id_token` whose `sub` matches the signed-in Google account (`403` on mismatch).
    - Issues HMAC-SHA256 signed opaque sessions:
      - **Web**: `HttpOnly; Secure; SameSite=Lax` cookie (never exposed to `localStorage` or JS).
      - **Native**: Bearer token returned only for `clientType: 'native'` and encrypted in `expo-secure-store` (iOS Keychain / Android Keystore).
@@ -77,7 +83,9 @@ Why Google OIDC (`sub`) is primary instead of Play Games-only:
 
 - [x] PKCE (`S256`) + CSPRNG `state` (CSRF) + `nonce` (replay) with 10-minute TTL and one-time consumption.
 - [x] `GOOGLE_CLIENT_SECRET` never bundled in the client.
-- [x] Server-side RS256 ID token verification against Google JWKS.
+- [x] Server-side RS256 ID token verification against Google JWKS (including `aud`, `azp`, `nbf`, `crit`, JWK `use`/`alg`, and strict `email_verified === true`).
+- [x] Every profile, history, and room API access (including room invite previews) validates Google-OAuth-credential-bound sessions or direct Google ID tokens against the provisioned `registered` Google profile.
+- [x] Cross-profile scope guard (`X-Sheepshead-Profile-Id`) and Google Play linking `sub` match prevent cross-account reads or mutations.
 - [x] Web sessions use `HttpOnly; SameSite=Lax` cookies (+ `Secure` in production); native uses `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`).
 - [x] Strict CORS origin allowlist + `X-Requested-With: SheepsheadFold` CSRF guard on cookie mutations.
 - [x] Rate limiting on auth/link endpoints + payload size caps (`8 KB` auth / `256 KB` profile).

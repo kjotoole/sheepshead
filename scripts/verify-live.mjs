@@ -320,7 +320,13 @@ async function run() {
     `status=${goodCors.status} acao=${goodCors.headers.get('access-control-allow-origin')}`,
   );
 
-  // 7. Rooms CSRF + Auth + Preview guards
+  // 7. Profile, History & Rooms CSRF + Auth guards (every protected API rejects unauthenticated access)
+  const profileUnauth = await fetch(`${baseUrl}/api/profile`);
+  assertCheck('GET /api/profile (no auth) -> 401', profileUnauth.status === 401, `status=${profileUnauth.status}`);
+
+  const historyUnauth = await fetch(`${baseUrl}/api/history`);
+  assertCheck('GET /api/history (no auth) -> 401', historyUnauth.status === 401, `status=${historyUnauth.status}`);
+
   const roomNoCsrf = await fetch(`${baseUrl}/api/rooms`, { method: 'POST', body: '{}' });
   assertCheck('POST /api/rooms (no CSRF) -> 403', roomNoCsrf.status === 403, `status=${roomNoCsrf.status}`);
 
@@ -334,8 +340,25 @@ async function run() {
   const roomMine = await fetch(`${baseUrl}/api/rooms/mine`);
   assertCheck('GET /api/rooms/mine (no auth) -> 401', roomMine.status === 401, `status=${roomMine.status}`);
 
+  const roomStateUnauth = await fetch(`${baseUrl}/api/rooms/K7P4M9TX2R`);
+  assertCheck('GET /api/rooms/K7P4M9TX2R (no auth) -> 401', roomStateUnauth.status === 401, `status=${roomStateUnauth.status}`);
+
+  const roomJoinUnauth = await fetch(`${baseUrl}/api/rooms/K7P4M9TX2R/join`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'SheepsheadFold', 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assertCheck('POST /api/rooms/K7P4M9TX2R/join (no auth) -> 401', roomJoinUnauth.status === 401, `status=${roomJoinUnauth.status}`);
+
   const roomPreview = await fetch(`${baseUrl}/api/rooms/K7P4M9TX2R/preview`);
-  assertCheck('GET /api/rooms/K7P4M9TX2R/preview (no token) -> 404', roomPreview.status === 404, `status=${roomPreview.status}`);
+  assertCheck('GET /api/rooms/K7P4M9TX2R/preview (no auth) -> 401', roomPreview.status === 401, `status=${roomPreview.status}`);
+
+  const roomPreviewWithTok = await fetch(`${baseUrl}/api/rooms/K7P4M9TX2R/preview?t=aaaaaaaaaaaaaaaaaaaa`);
+  assertCheck(
+    'GET /api/rooms/K7P4M9TX2R/preview?t=... (no auth) -> 401',
+    roomPreviewWithTok.status === 401,
+    `status=${roomPreviewWithTok.status}`,
+  );
 
   if (failures.length > 0) {
     console.error(`\n[verify-live] FAILED (${failures.length} check(s))`);

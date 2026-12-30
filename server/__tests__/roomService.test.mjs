@@ -4,16 +4,50 @@ import test from 'node:test';
 import { createAuthServer } from '../authServer.mjs';
 import { loadEngine } from '../engineLoader.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
+import {
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  signSessionToken,
+} from '../oauthValidation.mjs';
 import { createRoomService } from '../roomService.mjs';
 
-function makeSignedSessionHeader(sessionSecret, sessionId) {
-  const mac = crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
-  return `Bearer ${sessionId}.${mac}`;
+const TEST_GOOGLE_CLIENT_ID = 'test-rooms.apps.googleusercontent.com';
+const TEST_GOOGLE_CLIENT_SECRET = 'test-rooms-google-secret';
+
+function makeSignedSessionHeader(signingKey, sessionId) {
+  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
 }
 
 async function seedAuthenticatedUser(store, sessionSecret, now, opts) {
-  const profileId = opts.profileId;
+  const googleSub = `sub-${opts.profileId}`;
+  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const signingKey = deriveGoogleBoundSessionKey({
+    sessionSecret,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
+  });
   const sessionId = crypto.randomBytes(32).toString('base64url');
+  const linkedAccounts = [
+    {
+      provider: 'google',
+      providerAccountId: googleSub,
+      displayName: opts.displayName,
+      email: opts.email,
+      linkedAt: now,
+      verified: true,
+    },
+  ];
+  if (opts.playGamerTag) {
+    linkedAccounts.push({
+      provider: 'google-play',
+      providerAccountId: `play-${profileId}`,
+      displayName: opts.playGamerTag,
+      gamerTag: opts.playGamerTag,
+      linkedAt: now,
+      verified: true,
+    });
+  }
   await store.putUser(profileId, {
     profile: {
       id: profileId,
@@ -23,18 +57,7 @@ async function seedAuthenticatedUser(store, sessionSecret, now, opts) {
       avatarUrl: opts.avatarUrl,
       createdAt: now,
       lastActiveAt: now,
-      linkedAccounts: opts.playGamerTag
-        ? [
-            {
-              provider: 'google-play',
-              providerAccountId: `play-${profileId}`,
-              displayName: opts.playGamerTag,
-              gamerTag: opts.playGamerTag,
-              linkedAt: now,
-              verified: true,
-            },
-          ]
-        : [],
+      linkedAccounts,
       stats: {
         handsPlayed: 5,
         handsWon: 3,
@@ -56,13 +79,20 @@ async function seedAuthenticatedUser(store, sessionSecret, now, opts) {
     activeMatch: null,
     updatedAt: now,
   });
-  await store.putSession(sessionId, {
-    profileId,
-    createdAt: now,
-    expiresAt: now + 3600_000,
-  });
+  await store.putSession(
+    sessionId,
+    createGoogleBoundSessionRecord({
+      signingKey,
+      sessionId,
+      profileId,
+      googleSub,
+      googleAudience: TEST_GOOGLE_CLIENT_ID,
+      createdAt: now,
+      expiresAt: now + 3600_000,
+    }),
+  );
   return {
-    authHeader: makeSignedSessionHeader(sessionSecret, sessionId),
+    authHeader: makeSignedSessionHeader(signingKey, sessionId),
     profileId,
   };
 }
@@ -101,6 +131,8 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
 
   const server = createAuthServer({
     store,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
     sessionSecret,
     secureCookie: false,
     nowFn: () => fakeNow,
@@ -162,10 +194,16 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     assert.equal(createdStr.includes('inviteTokenHash'), false);
     assert.equal(createdStr.includes('inviteTokenEnc'), false);
 
-    // 3. Eve cannot preview without token or with wrong token (identical 404 anti-enumeration)
-    const noTok = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview`);
+    // 3. Unauthenticated preview is ALWAYS blocked with 401 (even with a valid invite token)
+    const unauthNoTok = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview`);
+    assert.equal(unauthNoTok.status, 401);
+    const unauthValidTok = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=${encodeURIComponent(oldInviteToken)}`);
+    assert.equal(unauthValidTok.status, 401);
+
+    // 3b. Authenticated Eve cannot preview without token or with wrong token (identical 404 anti-enumeration)
+    const noTok = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview`, { auth: eve.authHeader });
     assert.equal(noTok.status, 404);
-    const badTok = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=wrongtoken1234567890`);
+    const badTok = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=wrongtoken1234567890`, { auth: eve.authHeader });
     assert.equal(badTok.status, 404);
     assert.deepEqual(noTok.data, badTok.data);
 
@@ -178,11 +216,11 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     assert.equal(rotated.status, 200);
     const inviteToken = rotated.data.inviteToken;
     assert.notEqual(inviteToken, oldInviteToken);
-    const oldPreview = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=${encodeURIComponent(oldInviteToken)}`);
+    const oldPreview = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=${encodeURIComponent(oldInviteToken)}`, { auth: eve.authHeader });
     assert.equal(oldPreview.status, 404);
 
-    // 5. Public preview with valid token returns ZERO game/card/PII info
-    const preview = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=${encodeURIComponent(inviteToken)}`);
+    // 5. Authenticated preview with valid token returns ZERO game/card/PII info
+    const preview = await reqJson(baseUrl, `/api/rooms/${roomCode}/preview?t=${encodeURIComponent(inviteToken)}`, { auth: eve.authHeader });
     assert.equal(preview.status, 200);
     assert.equal(preview.data.hostName, 'CheeseQueen');
     assert.equal(preview.data.openSeatCount, 4);
@@ -190,6 +228,9 @@ test('online rooms: invite-by-link, anti-cheat info hiding, bot pacing, timeout 
     assert.equal(preview.data.email, undefined);
     assert.equal(preview.data.hostEmail, undefined);
     assert.equal(preview.data.hostAvatarUrl, undefined);
+    assert.equal(preview.data.seats[0].avatarUrl, undefined);
+    assert.equal(preview.data.seats[0].disconnectBankRemainingMs, undefined);
+    assert.equal(preview.data.seats[0].readyForNextHand, undefined);
 
     // 6. Bob joins via invite link & does NOT receive host's inviteToken
     const joined = await reqJson(baseUrl, `/api/rooms/${roomCode}/join`, {
@@ -551,6 +592,18 @@ test('createRoomService unit coverage: lobby, errors, retries, crypto, and ident
   assert.equal((await svc.previewRoom('K7P4M9TX2R', tok, 'u-out')).status, 404);
   assert.equal((await svc.startRoom('K7P4M9TX2R', 'u-host')).status, 404);
 
+  // Preview requires authenticated viewerProfileId; closed room hides from non-members
+  assert.deepEqual(await svc.previewRoom(code, tok, null), {
+    ok: false,
+    status: 401,
+    error: 'Sign in with Google to view this table',
+  });
+  assert.deepEqual(await svc.previewRoom(code, tok, '   '), {
+    ok: false,
+    status: 401,
+    error: 'Sign in with Google to view this table',
+  });
+
   // Member can preview even without token; outsider without token gets 404
   assert.equal((await svc.previewRoom(code, '', 'u-host')).ok, true);
   assert.equal((await svc.previewRoom(code, '', 'u-out')).status, 404);
@@ -645,6 +698,11 @@ test('createRoomService unit coverage: lobby, errors, retries, crypto, and ident
   const lWaitLast = await svc.leaveRoom(code, 'u-p4');
   assert.equal(lWaitLast.closed, true);
   assert.deepEqual(await svc.listMyRooms('u-p4'), []);
+  assert.deepEqual(await svc.previewRoom(code, tok, 'u-out'), {
+    ok: false,
+    status: 404,
+    error: 'Invite link is invalid or expired',
+  });
 
   // Room expired -> preview/mutate return 404, listMyRooms excludes it
   const expCreated = await svc.createRoom(host, { rules: { playerCount: 3 } });
@@ -1238,7 +1296,16 @@ test('createRoomService strict contracts: exact payloads, boundaries, errors, ev
     hostName: 'VerifiedTag',
     rules: v.rules,
     turnTimerSeconds: 30,
-    seats: v.seats.map((s) => ({ ...s, isYou: false })),
+    seats: v.seats.map((s) => {
+      const {
+        disconnectBankRemainingMs: _db,
+        disconnectDeadlineAt: _dd,
+        readyForNextHand: _rf,
+        avatarUrl: _av,
+        ...publicLobbySeat
+      } = s;
+      return { ...publicLobbySeat, isYou: false };
+    }),
     openSeatCount: 4,
     occupiedCount: 1,
     humanCount: 1,

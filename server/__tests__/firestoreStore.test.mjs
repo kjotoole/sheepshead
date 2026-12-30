@@ -206,16 +206,32 @@ test('Firestore REST store handles profile CRUD, optimistic concurrency, hashed 
   assert.equal(stale.current.profile.syncVersion, 2);
 
   // Session ID is hashed before hitting Firestore (raw token never appears in URLs/keys)
+  // and all Google OAuth binding metadata round-trips cleanly.
   const rawSessionId = 'super-secret-raw-session-token-123456';
   const expectedHash = crypto.createHash('sha256').update(rawSessionId).digest('hex');
+  const expectedSubHash = crypto.createHash('sha256').update('google-sub-123').digest('hex');
   await store.putSession(rawSessionId, {
     profileId: rec1.profile.id,
+    authProvider: 'google',
+    googleSubHash: expectedSubHash,
+    googleAudience: 'client-123.apps.googleusercontent.com',
+    googleVerifiedAt: now,
+    bindingMac: 'mac-abc-123',
     createdAt: now,
     expiresAt: now + 60_000,
   });
   assert.ok(!mock.seenUrls.some((u) => u.includes(rawSessionId)));
   assert.ok(mock.seenUrls.some((u) => u.includes(expectedHash)));
-  assert.equal((await store.getSession(rawSessionId)).profileId, rec1.profile.id);
+  assert.deepEqual(await store.getSession(rawSessionId), {
+    profileId: rec1.profile.id,
+    authProvider: 'google',
+    googleSubHash: expectedSubHash,
+    googleAudience: 'client-123.apps.googleusercontent.com',
+    googleVerifiedAt: now,
+    bindingMac: 'mac-abc-123',
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
 
   // Atomic Play ID claim & conflict prevention
   assert.equal((await store.claimPlayId('play_999', rec1.profile.id)).ok, true);
@@ -288,9 +304,20 @@ test('memory and file stores satisfy the same async contract and isolate hashed 
       assert.equal(conflict.ok, false);
       assert.equal(conflict.conflict, true);
 
-      await store.putSession('sid-1', { profileId: id, createdAt: 1, expiresAt: 999999 });
-      await store.putSession('sid-2', { profileId: id, createdAt: 2, expiresAt: 999999 });
-      assert.equal((await store.getSession('sid-1')).profileId, id);
+      const subHash = crypto.createHash('sha256').update('google-sub-klara').digest('hex');
+      const fullSess = {
+        profileId: id,
+        authProvider: 'google',
+        googleSubHash: subHash,
+        googleAudience: 'client-123.apps.googleusercontent.com',
+        googleVerifiedAt: 1,
+        bindingMac: 'mac-klara',
+        createdAt: 1,
+        expiresAt: 999999,
+      };
+      await store.putSession('sid-1', fullSess);
+      await store.putSession('sid-2', { ...fullSess, createdAt: 2 });
+      assert.deepEqual(await store.getSession('sid-1'), fullSess);
       assert.equal(await store.deleteOtherSessionsForProfile(id, 'sid-2'), 1);
       assert.equal(await store.getSession('sid-1'), null);
       assert.equal((await store.getSession('sid-2')).profileId, id);

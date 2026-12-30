@@ -2,14 +2,28 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { createAuthServer } from '../server/authServer.mjs';
 import { createMemoryStore } from '../server/firestoreStore.mjs';
+import {
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  signSessionToken,
+} from '../server/oauthValidation.mjs';
 
-function makeSignedSessionHeader(sessionSecret, sessionId) {
-  const mac = crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
-  return `Bearer ${sessionId}.${mac}`;
+const SIM_GOOGLE_CLIENT_ID = 'sim-online.apps.googleusercontent.com';
+const SIM_GOOGLE_CLIENT_SECRET = 'sim-online-google-secret';
+
+function makeSignedSessionHeader(signingKey, sessionId) {
+  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
 }
 
 async function seedUser(store, sessionSecret, now, idx, rating = 1200) {
-  const profileId = `google_simonline_${idx}_${'a'.repeat(12)}`.slice(0, 31);
+  const googleSub = `simonline-sub-${idx}`;
+  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const signingKey = deriveGoogleBoundSessionKey({
+    sessionSecret,
+    googleClientId: SIM_GOOGLE_CLIENT_ID,
+    googleClientSecret: SIM_GOOGLE_CLIENT_SECRET,
+  });
   const sessionId = crypto.randomBytes(32).toString('base64url');
   await store.putUser(profileId, {
     profile: {
@@ -19,7 +33,16 @@ async function seedUser(store, sessionSecret, now, idx, rating = 1200) {
       email: `p${idx}@secret.sim.local`,
       createdAt: now,
       lastActiveAt: now,
-      linkedAccounts: [],
+      linkedAccounts: [
+        {
+          provider: 'google',
+          providerAccountId: googleSub,
+          displayName: `Player${idx + 1}`,
+          email: `p${idx}@secret.sim.local`,
+          linkedAt: now,
+          verified: true,
+        },
+      ],
       stats: {
         handsPlayed: 0,
         handsWon: 0,
@@ -41,13 +64,20 @@ async function seedUser(store, sessionSecret, now, idx, rating = 1200) {
     activeMatch: null,
     updatedAt: now,
   });
-  await store.putSession(sessionId, {
-    profileId,
-    createdAt: now,
-    expiresAt: now + 3600_000,
-  });
+  await store.putSession(
+    sessionId,
+    createGoogleBoundSessionRecord({
+      signingKey,
+      sessionId,
+      profileId,
+      googleSub,
+      googleAudience: SIM_GOOGLE_CLIENT_ID,
+      createdAt: now,
+      expiresAt: now + 3600_000,
+    }),
+  );
   return {
-    authHeader: makeSignedSessionHeader(sessionSecret, sessionId),
+    authHeader: makeSignedSessionHeader(signingKey, sessionId),
     profileId,
     name: `Player${idx + 1}`,
   };
@@ -138,6 +168,8 @@ async function runScenario(scenario) {
 
   const server = createAuthServer({
     store,
+    googleClientId: SIM_GOOGLE_CLIENT_ID,
+    googleClientSecret: SIM_GOOGLE_CLIENT_SECRET,
     sessionSecret,
     secureCookie: false,
     nowFn: () => fakeNow,

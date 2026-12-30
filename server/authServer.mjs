@@ -9,6 +9,21 @@ import {
   sanitizePathForLog,
   validateClientLogBatch,
 } from './logger.mjs';
+import {
+  ALLOWED_GOOGLE_ISSUERS,
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  PROFILE_ID_HEADER_NAME,
+  SAFE_ACCOUNT_ID_RE,
+  sha256Hex,
+  signSessionToken as signBoundSessionToken,
+  timingSafeEqualStr,
+  validateGoogleBoundSession,
+  validateProvisionedGoogleProfile,
+  verifyProfileScopeMatch,
+  verifySessionToken as verifyBoundSessionToken,
+} from './oauthValidation.mjs';
 import { createRoomService } from './roomService.mjs';
 import {
   buildBaseSecurityHeaders,
@@ -27,9 +42,12 @@ export { HOST_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME };
 export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
 export const GOOGLE_PLAY_PLAYER_ME_ENDPOINT = 'https://games.googleapis.com/games/v1/players/me';
-export const ALLOWED_ISSUERS = new Set(['https://accounts.google.com', 'accounts.google.com']);
+export const ALLOWED_ISSUERS = ALLOWED_GOOGLE_ISSUERS;
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'SheepsheadFold';
+export { PROFILE_ID_HEADER_NAME };
+
+const SAFE_KID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const ALLOWED_AVATAR_HOSTS = new Set([
@@ -40,7 +58,6 @@ const ALLOWED_AVATAR_HOSTS = new Set([
   'googleusercontent.com',
   'ggpht.com',
 ]);
-const SAFE_ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const SAFE_EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,190}\.[^\s@<>()[\]\\,;:"]{2,24}$/;
 const UNSAFE_TEXT_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
@@ -103,19 +120,7 @@ function sanitizeGoogleAvatarUrl(raw) {
 }
 
 function deriveProfileId(googleSub) {
-  const hash = crypto
-    .createHash('sha256')
-    .update(`sheepshead-fold:google:v1:${googleSub}`)
-    .digest('hex');
-  return `google_${hash.slice(0, 24)}`;
-}
-
-function timingSafeEqualStr(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  return deriveProfileIdFromGoogleSub(googleSub);
 }
 
 function base64UrlDecode(str) {
@@ -226,7 +231,13 @@ export async function verifyGoogleIdToken(idToken, opts) {
     return { ok: false, error: 'Invalid JSON in ID token' };
   }
 
-  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+  if (
+    !header ||
+    header.crit !== undefined ||
+    header.alg !== 'RS256' ||
+    typeof header.kid !== 'string' ||
+    !SAFE_KID_RE.test(header.kid)
+  ) {
     return { ok: false, error: 'Unsupported ID token signing algorithm or missing kid' };
   }
 
@@ -254,7 +265,14 @@ export async function verifyGoogleIdToken(idToken, opts) {
     }
   }
 
-  const jwk = keys.find((k) => k.kid === header.kid && k.kty === 'RSA');
+  const jwk = keys.find(
+    (k) =>
+      k &&
+      k.kid === header.kid &&
+      k.kty === 'RSA' &&
+      (!k.use || k.use === 'sig') &&
+      (!k.alg || k.alg === 'RS256'),
+  );
   if (!jwk) {
     return { ok: false, error: 'Signing key not found in Google JWKS' };
   }
@@ -278,15 +296,36 @@ export async function verifyGoogleIdToken(idToken, opts) {
   if (!ALLOWED_ISSUERS.has(payload.iss)) {
     return { ok: false, error: 'Invalid token issuer' };
   }
-  const audSet = new Set(expectedClientIds.filter(Boolean));
-  if (typeof payload.aud !== 'string' || !audSet.has(payload.aud)) {
+  const audList = Array.isArray(expectedClientIds)
+    ? expectedClientIds.filter((cid) => typeof cid === 'string' && cid.trim().length > 0)
+    : [];
+  if (audList.length === 0) {
+    return { ok: false, error: 'No allowlisted Google client IDs configured' };
+  }
+  const audMatches =
+    typeof payload.aud === 'string' && audList.some((cid) => timingSafeEqualStr(payload.aud, cid));
+  if (!audMatches) {
     return { ok: false, error: 'Token audience mismatch' };
   }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSeconds - clockSkewSeconds) {
+  if (payload.azp !== undefined) {
+    const azpMatches =
+      typeof payload.azp === 'string' && audList.some((cid) => timingSafeEqualStr(payload.azp, cid));
+    if (!azpMatches) {
+      return { ok: false, error: 'Token authorized party mismatch' };
+    }
+  }
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSeconds - clockSkewSeconds) {
     return { ok: false, error: 'ID token expired' };
   }
-  if (typeof payload.iat === 'number' && payload.iat > nowSeconds + clockSkewSeconds) {
-    return { ok: false, error: 'ID token issued in the future' };
+  if (payload.iat !== undefined) {
+    if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSeconds + clockSkewSeconds) {
+      return { ok: false, error: 'ID token issued in the future' };
+    }
+  }
+  if (payload.nbf !== undefined) {
+    if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || payload.nbf > nowSeconds + clockSkewSeconds) {
+      return { ok: false, error: 'ID token is not yet valid' };
+    }
   }
   if (expectedNonce) {
     if (typeof payload.nonce !== 'string' || !timingSafeEqualStr(payload.nonce, expectedNonce)) {
@@ -297,7 +336,7 @@ export async function verifyGoogleIdToken(idToken, opts) {
     return { ok: false, error: 'Invalid subject identifier' };
   }
   const email = sanitizeEmail(payload.email);
-  if (email && payload.email_verified === false) {
+  if (email && payload.email_verified !== true) {
     return { ok: false, error: 'Google email is not verified' };
   }
 
@@ -305,6 +344,8 @@ export async function verifyGoogleIdToken(idToken, opts) {
     ok: true,
     claims: {
       sub: payload.sub,
+      aud: payload.aud,
+      exp: payload.exp,
       email,
       emailVerified: payload.email_verified === true,
       name: sanitizeDisplayName(payload.name, 'Player'),
@@ -354,6 +395,13 @@ export function createAuthServer(config = {}) {
   const hasExplicitSessionSecret = Boolean(rawSessionSecret);
   const sessionSecret = rawSessionSecret || crypto.randomBytes(32).toString('base64url');
   const authReady = Boolean(googleClientId && googleClientSecret && (hasExplicitSessionSecret || process.env.NODE_ENV !== 'production'));
+  const sessionSigningKey = authReady
+    ? deriveGoogleBoundSessionKey({
+        sessionSecret,
+        googleClientId,
+        googleClientSecret,
+      })
+    : null;
   const allowDegradedAuth =
     config.allowDegradedAuth !== undefined
       ? Boolean(config.allowDegradedAuth)
@@ -502,26 +550,36 @@ export function createAuthServer(config = {}) {
   ratePruneTimer.unref?.();
 
   function signSessionToken(sessionId) {
-    const mac = crypto
-      .createHmac('sha256', sessionSecret)
-      .update(sessionId)
-      .digest('base64url');
-    return `${sessionId}.${mac}`;
+    return signBoundSessionToken(sessionId, sessionSigningKey);
   }
 
   function verifySessionToken(token) {
-    if (typeof token !== 'string') return null;
-    const dot = token.indexOf('.');
-    if (dot <= 0) return null;
-    const sessionId = token.slice(0, dot);
-    const mac = token.slice(dot + 1);
-    if (!/^[A-Za-z0-9_-]{32,64}$/.test(sessionId)) return null;
-    const expectedMac = crypto
-      .createHmac('sha256', sessionSecret)
-      .update(sessionId)
-      .digest('base64url');
-    if (!timingSafeEqualStr(mac, expectedMac)) return null;
-    return sessionId;
+    return verifyBoundSessionToken(token, sessionSigningKey);
+  }
+
+  function assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath) {
+    const candidates = [
+      req.headers[PROFILE_ID_HEADER_NAME],
+      body?.expectedProfileId,
+      body?.profileId,
+    ];
+    for (const candidate of candidates) {
+      const check = verifyProfileScopeMatch(candidate, auth.userRecord.profile.id);
+      if (!check.ok) {
+        log.warn('profile_scope_mismatch', 'Rejected cross-profile access attempt', {
+          ...traceMeta,
+          route: safePath,
+        });
+        sendJson(
+          res,
+          403,
+          { error: 'Requested profile does not match the authenticated Google account' },
+          corsHeaders,
+        );
+        return false;
+      }
+    }
+    return true;
   }
 
   function createSessionCookie(token, maxAgeSec, cookieName) {
@@ -669,27 +727,85 @@ export function createAuthServer(config = {}) {
   }
 
   async function authenticateRequest(req) {
+    if (!authReady || !sessionSigningKey || allowedClientIds.length === 0) {
+      return null;
+    }
+
     const authHeader = req.headers.authorization;
+    const hasBearerHeader = typeof authHeader === 'string' && authHeader.startsWith('Bearer ');
     let rawToken = null;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    if (hasBearerHeader) {
       rawToken = authHeader.slice(7).trim();
     } else {
       const cookies = parseCookies(req.headers.cookie);
       rawToken = resolveSessionCookieToken(cookies);
     }
     if (!rawToken) return null;
+
+    // Direct Google OIDC RS256 ID Token authentication (Authorization: Bearer <jwt>)
+    if (hasBearerHeader && rawToken.split('.').length === 3) {
+      const verified = await verifyGoogleIdToken(rawToken, {
+        expectedClientIds: allowedClientIds,
+        fetchImpl,
+        jwksCache,
+        nowSeconds: Math.floor(nowFn() / 1000),
+      });
+      if (!verified.ok) {
+        log.warn('auth_id_token_rejected', verified.error);
+        return null;
+      }
+      const profileId = deriveProfileId(verified.claims.sub);
+      if (!profileId) return null;
+      const userRecord = await store.getUser(profileId);
+      const profileCheck = validateProvisionedGoogleProfile(userRecord, {
+        expectedProfileId: profileId,
+        expectedGoogleSubHash: sha256Hex(verified.claims.sub),
+      });
+      if (!profileCheck.ok) {
+        log.warn('auth_profile_validation_failed', profileCheck.reason);
+        return null;
+      }
+      return {
+        authMethod: 'google-id-token',
+        sessionId: null,
+        session: null,
+        userRecord,
+        googleSub: verified.claims.sub,
+        googleAudience: verified.claims.aud,
+      };
+    }
+
+    // Google-OAuth-credential-bound server session authentication
     const sessionId = verifySessionToken(rawToken);
     if (!sessionId) return null;
 
     const sess = await store.getSession(sessionId);
     if (!sess) return null;
-    if (sess.expiresAt <= nowFn()) {
-      await store.deleteSession(sessionId);
+    const userRecord =
+      typeof sess.profileId === 'string' && sess.profileId
+        ? await store.getUser(sess.profileId)
+        : null;
+    const check = validateGoogleBoundSession(sess, userRecord, {
+      signingKey: sessionSigningKey,
+      sessionId,
+      allowedClientIds,
+      now: nowFn(),
+    });
+    if (!check.ok) {
+      if (check.expired) {
+        await store.deleteSession(sessionId).catch(() => {});
+      }
+      log.warn('auth_session_rejected', check.reason);
       return null;
     }
-    const userRecord = await store.getUser(sess.profileId);
-    if (!userRecord) return null;
-    return { sessionId, session: sess, userRecord };
+    return {
+      authMethod: 'session',
+      sessionId,
+      session: sess,
+      userRecord,
+      googleSub: check.googleSub,
+      googleAudience: check.googleAudience,
+    };
   }
 
   async function exchangeCodeWithGoogle({ code, codeVerifier, redirectUri }) {
@@ -1150,18 +1266,42 @@ export function createAuthServer(config = {}) {
         }
         const profile = savedRecord.profile;
 
-        // Revoke any prior session cookie presented on the exchange request to prevent lingering sessions.
+        // Revoke any prior session presented on cookie or bearer header to prevent lingering sessions.
         const priorCookies = parseCookies(req.headers.cookie);
-        const priorSessionId = verifySessionToken(resolveSessionCookieToken(priorCookies));
+        const priorCookieToken = resolveSessionCookieToken(priorCookies);
+        const priorAuthHeader = req.headers.authorization;
+        const priorBearerToken =
+          typeof priorAuthHeader === 'string' && priorAuthHeader.startsWith('Bearer ')
+            ? priorAuthHeader.slice(7).trim()
+            : null;
+        const priorSessionId =
+          verifySessionToken(priorCookieToken) ||
+          (priorBearerToken && priorBearerToken.split('.').length === 2
+            ? verifySessionToken(priorBearerToken)
+            : null);
         if (priorSessionId) {
           await store.deleteSession(priorSessionId).catch(() => {});
         }
 
         const sessionId = crypto.randomBytes(32).toString('base64url');
         const expiresAt = now + sessionTtlMs;
-        await store.putSession(sessionId, { profileId, createdAt: now, expiresAt });
+        const sessionRecord = createGoogleBoundSessionRecord({
+          signingKey: sessionSigningKey,
+          sessionId,
+          profileId,
+          googleSub: claims.sub,
+          googleAudience: claims.aud,
+          createdAt: now,
+          expiresAt,
+          googleVerifiedAt: now,
+        });
+        await store.putSession(sessionId, sessionRecord);
 
         const signedToken = signSessionToken(sessionId);
+        if (!signedToken) {
+          sendJson(res, 503, { error: 'Google OAuth server credentials are not configured' }, corsHeaders);
+          return;
+        }
         const responseHeaders =
           clientType === 'native'
             ? corsHeaders
@@ -1208,7 +1348,7 @@ export function createAuthServer(config = {}) {
             authenticated: true,
             profile: auth.userRecord.profile,
             syncVersion: auth.userRecord.profile.syncVersion,
-            sessionExpiresAt: auth.session.expiresAt,
+            sessionExpiresAt: auth.session?.expiresAt ?? null,
             ...(includeState
               ? {
                   settings: auth.userRecord.settings,
@@ -1229,7 +1369,7 @@ export function createAuthServer(config = {}) {
           return;
         }
         const auth = await authenticateRequest(req);
-        if (auth) {
+        if (auth?.sessionId) {
           await store.deleteSession(auth.sessionId);
         }
         sendJson(
@@ -1256,10 +1396,18 @@ export function createAuthServer(config = {}) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
         }
-        const revokedCount =
-          typeof store.deleteOtherSessionsForProfile === 'function'
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
+        const revokedCount = auth.sessionId
+          ? typeof store.deleteOtherSessionsForProfile === 'function'
             ? await store.deleteOtherSessionsForProfile(auth.userRecord.profile.id, auth.sessionId)
-            : 0;
+            : 0
+          : typeof store.deleteOtherSessionsForProfile === 'function'
+            ? await store.deleteOtherSessionsForProfile(auth.userRecord.profile.id, null)
+            : typeof store.deleteSessionsForProfile === 'function'
+              ? (await store.deleteSessionsForProfile(auth.userRecord.profile.id), 0)
+              : 0;
         sendJson(res, 200, { ok: true, revokedCount }, corsHeaders);
         return;
       }
@@ -1273,6 +1421,9 @@ export function createAuthServer(config = {}) {
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
           return;
         }
         sendJson(
@@ -1314,6 +1465,9 @@ export function createAuthServer(config = {}) {
           return;
         }
         const body = await readJsonBody(req, 256 * 1024);
+        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const current = auth.userRecord.profile;
 
         if (
@@ -1470,6 +1624,9 @@ export function createAuthServer(config = {}) {
           return;
         }
         const body = await readJsonBody(req, 8 * 1024);
+        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const code = typeof body.code === 'string' ? body.code.trim() : '';
         const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
         const redirectUri =
@@ -1495,19 +1652,30 @@ export function createAuthServer(config = {}) {
           return;
         }
 
-        // If an OIDC ID token is returned during Play Games OAuth linking, verify its signature & nonce
-        if (exchange.tokens.id_token) {
-          const verifiedLink = await verifyGoogleIdToken(exchange.tokens.id_token, {
-            expectedClientIds: allowedClientIds,
-            expectedNonce: nonce || undefined,
-            fetchImpl,
-            jwksCache,
-            nowSeconds: Math.floor(nowFn() / 1000),
-          });
-          if (!verifiedLink.ok) {
-            sendJson(res, 401, { error: verifiedLink.error }, corsHeaders);
-            return;
-          }
+        // Require and cryptographically verify the OIDC ID token and confirm it belongs to the same Google account
+        if (typeof exchange.tokens.id_token !== 'string' || !exchange.tokens.id_token) {
+          sendJson(res, 401, { error: 'Google ID token is required to link Google Play' }, corsHeaders);
+          return;
+        }
+        const verifiedLink = await verifyGoogleIdToken(exchange.tokens.id_token, {
+          expectedClientIds: allowedClientIds,
+          expectedNonce: nonce || undefined,
+          fetchImpl,
+          jwksCache,
+          nowSeconds: Math.floor(nowFn() / 1000),
+        });
+        if (!verifiedLink.ok) {
+          sendJson(res, 401, { error: verifiedLink.error }, corsHeaders);
+          return;
+        }
+        if (!timingSafeEqualStr(verifiedLink.claims.sub, auth.googleSub)) {
+          sendJson(
+            res,
+            403,
+            { error: 'Google Play account must match your signed-in Google account' },
+            corsHeaders,
+          );
+          return;
         }
 
         const scopeStr = typeof exchange.tokens.scope === 'string' ? exchange.tokens.scope : '';
@@ -1641,6 +1809,9 @@ export function createAuthServer(config = {}) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
         }
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const now = nowFn();
         let savedProfile = null;
         let releasedPlayId = null;
@@ -1698,6 +1869,9 @@ export function createAuthServer(config = {}) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
         }
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const profileId = auth.userRecord.profile.id;
         for (const link of auth.userRecord.profile.linkedAccounts) {
           if (link.provider === 'google-play') {
@@ -1739,6 +1913,9 @@ export function createAuthServer(config = {}) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
           return;
         }
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const rawLimit = urlObj.searchParams.get('limit');
         const limit = rawLimit && /^\d+$/.test(rawLimit)
           ? Math.max(1, Math.min(handHistoryMeta.MAX_HISTORY_LIST_LIMIT, Number(rawLimit)))
@@ -1761,6 +1938,9 @@ export function createAuthServer(config = {}) {
           return;
         }
         const body = await readJsonBody(req, 64 * 1024);
+        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const validated = handHistoryMeta.validateCompletedHandRecord(body?.hand);
         if (!validated) {
           sendJson(res, 400, { error: 'Invalid hand history record' }, corsHeaders);
@@ -1782,6 +1962,9 @@ export function createAuthServer(config = {}) {
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
           return;
         }
         if (!handHistoryMeta.isValidHandHistoryId(handId)) {
@@ -1816,6 +1999,9 @@ export function createAuthServer(config = {}) {
           return;
         }
         const body = await readJsonBody(req, 8 * 1024);
+        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+          return;
+        }
         const created = await roomService.createRoom(auth.userRecord, body);
         if (!created.ok) {
           sendJson(res, created.status, { error: created.error }, corsHeaders);
@@ -1833,6 +2019,9 @@ export function createAuthServer(config = {}) {
         const auth = await authenticateRequest(req);
         if (!auth) {
           sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
           return;
         }
         const rooms = await roomService.listMyRooms(auth.userRecord.profile.id);
@@ -1853,6 +2042,9 @@ export function createAuthServer(config = {}) {
           const auth = await authenticateRequest(req);
           if (!auth) {
             sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+            return;
+          }
+          if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
             return;
           }
           const sinceParam = urlObj.searchParams.get('sinceVersion');
@@ -1891,11 +2083,18 @@ export function createAuthServer(config = {}) {
             return;
           }
           const auth = await authenticateRequest(req);
+          if (!auth) {
+            sendJson(res, 401, { error: 'Sign in with Google to view this table' }, corsHeaders);
+            return;
+          }
+          if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+            return;
+          }
           const token = urlObj.searchParams.get('t') || '';
           const result = await roomService.previewRoom(
             roomCode,
             token,
-            auth?.userRecord?.profile?.id || null,
+            auth.userRecord.profile.id,
           );
           if (!result.ok) {
             sendJson(res, result.status, { error: result.error }, corsHeaders);
@@ -1916,6 +2115,9 @@ export function createAuthServer(config = {}) {
             return;
           }
           const body = await readJsonBody(req, 8 * 1024);
+          if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+            return;
+          }
           const profileId = auth.userRecord.profile.id;
 
           let result;

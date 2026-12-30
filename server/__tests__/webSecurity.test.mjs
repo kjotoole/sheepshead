@@ -219,7 +219,7 @@ test('buildCorsHeaders returns CORS headers with Fetch Metadata Vary tokens only
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Authorization, x-requested-with, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform',
+      'Content-Type, Authorization, x-requested-with, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform, X-Sheepshead-Profile-Id',
     'Access-Control-Expose-Headers':
       'X-Sheepshead-Api-Version, X-Sheepshead-Min-Api-Version, X-Sheepshead-Min-App-Version',
     Vary: 'Origin, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site',

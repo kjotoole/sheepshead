@@ -32,6 +32,7 @@ import {
 
 export const CSRF_HEADER_NAME = 'X-Requested-With';
 export const CSRF_HEADER_VALUE = 'SheepsheadFold';
+export const PROFILE_ID_HEADER_NAME = 'X-Sheepshead-Profile-Id';
 
 export interface BackendAuthExchangeResult {
   ok: true;
@@ -89,13 +90,19 @@ function getRedirectUri(authApiUrl: string): string {
   return getNativeReturnUrl();
 }
 
-async function buildApiHeaders(includeJson = true): Promise<Record<string, string>> {
+async function buildApiHeaders(
+  includeJson = true,
+  expectedProfileId?: string,
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
     ...getClientVersionHeaders(),
   };
   if (includeJson) {
     headers['Content-Type'] = 'application/json';
+  }
+  if (expectedProfileId) {
+    headers[PROFILE_ID_HEADER_NAME] = expectedProfileId;
   }
   if (Platform.OS !== 'web') {
     const token = await loadNativeSessionToken();
@@ -476,13 +483,16 @@ export async function fetchBackendProfile(): Promise<BackendProfileSnapshot | nu
   return res.ok ? res.snapshot : null;
 }
 
-export async function pushBackendProfile(payload: {
-  expectedSyncVersion?: number;
-  displayName?: string;
-  stats?: PlayerCareerStats;
-  settings?: unknown;
-  activeMatch?: unknown;
-}): Promise<
+export async function pushBackendProfile(
+  payload: {
+    expectedSyncVersion?: number;
+    displayName?: string;
+    stats?: PlayerCareerStats;
+    settings?: unknown;
+    activeMatch?: unknown;
+  },
+  expectedProfileId?: string,
+): Promise<
   | { ok: true; profile: UserProfileRecord; syncVersion: number; updatedAt: number }
   | {
       ok: false;
@@ -498,7 +508,7 @@ export async function pushBackendProfile(payload: {
     return { ok: false, conflict: false, error: 'Cloud sync is not available right now.' };
   }
   try {
-    const headers = await buildApiHeaders(true);
+    const headers = await buildApiHeaders(true, expectedProfileId);
     const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'PUT',
       credentials: getFetchCredentials(),
@@ -559,7 +569,9 @@ export async function pushBackendProfile(payload: {
   }
 }
 
-export async function unlinkGooglePlayOnBackend(): Promise<
+export async function unlinkGooglePlayOnBackend(
+  expectedProfileId?: string,
+): Promise<
   { ok: true; profile: UserProfileRecord; syncVersion: number } | { ok: false; error: string }
 > {
   const config = getAuthRuntimeConfig();
@@ -567,7 +579,7 @@ export async function unlinkGooglePlayOnBackend(): Promise<
     return { ok: false, error: 'This option is not available right now.' };
   }
   try {
-    const headers = await buildApiHeaders(false);
+    const headers = await buildApiHeaders(false, expectedProfileId);
     const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play'), {
       method: 'DELETE',
       credentials: getFetchCredentials(),
@@ -617,7 +629,9 @@ export async function logoutFromBackend(): Promise<void> {
   }
 }
 
-export async function logoutOtherSessionsOnBackend(): Promise<{
+export async function logoutOtherSessionsOnBackend(
+  expectedProfileId?: string,
+): Promise<{
   ok: boolean;
   revokedCount?: number;
   error?: string;
@@ -627,7 +641,7 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
     return { ok: false, error: 'This option is not available right now.' };
   }
   try {
-    const headers = await buildApiHeaders(false);
+    const headers = await buildApiHeaders(false, expectedProfileId);
     const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/auth/logout-others'), {
       method: 'POST',
       credentials: getFetchCredentials(),
@@ -653,13 +667,15 @@ export async function logoutOtherSessionsOnBackend(): Promise<{
   }
 }
 
-export async function deleteAccountOnBackend(): Promise<{ ok: boolean; error?: string }> {
+export async function deleteAccountOnBackend(
+  expectedProfileId?: string,
+): Promise<{ ok: boolean; error?: string }> {
   const config = getAuthRuntimeConfig();
   if (!config.isBackendConfigured) {
     return { ok: true };
   }
   try {
-    const headers = await buildApiHeaders(false);
+    const headers = await buildApiHeaders(false, expectedProfileId);
     const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile'), {
       method: 'DELETE',
       credentials: getFetchCredentials(),

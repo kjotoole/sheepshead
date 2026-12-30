@@ -489,17 +489,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         let expectedSyncVersion = activeBaseline?.syncVersion ?? liveProfile.syncVersion;
 
+        // Verify active Google backend session matches targetProfileId before attempting a PUT
+        if (!backendSessionActiveRef.current) {
+          const check = await fetchBackendProfileWithStatus();
+          if (storeRef.current.activeProfileId !== targetProfileId) {
+            return;
+          }
+          if (!check.ok || check.snapshot.profile.id !== targetProfileId) {
+            backendSessionActiveRef.current = false;
+            setSyncStatus(
+              !check.ok && check.status === 0 ? 'offline' : 'session-expired',
+            );
+            return;
+          }
+          backendSessionActiveRef.current = true;
+        }
+
         for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt++) {
           const startedProfileRev = localProfileRevRef.current;
           const startedMutationRev = localMutationRevRef.current;
 
-          const result = await pushBackendProfile({
-            expectedSyncVersion,
-            displayName: localDisplayName,
-            stats: localStats,
-            settings: localSettings ?? undefined,
-            activeMatch: localActiveMatch,
-          });
+          const result = await pushBackendProfile(
+            {
+              expectedSyncVersion,
+              displayName: localDisplayName,
+              stats: localStats,
+              settings: localSettings ?? undefined,
+              activeMatch: localActiveMatch,
+            },
+            targetProfileId,
+          );
 
           // Abort applying result if the user switched accounts or signed out while in flight
           if (storeRef.current.activeProfileId !== targetProfileId) {
@@ -611,13 +630,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          if (result.status === 401) {
+          if (result.status === 401 || result.status === 403) {
             backendSessionActiveRef.current = false;
             setSyncStatus('session-expired');
             logger.warn(
               'profile_sync_unauthorized',
-              'Cloud sync returned 401; pausing auto-sync until user signs in again.',
-              { context: { status: 401 } },
+              `Cloud sync returned ${result.status}; pausing auto-sync until user signs in again.`,
+              { context: { status: result.status } },
             );
             return;
           }
@@ -1195,7 +1214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       if (authConfig.isBackendConfigured) {
-        const res = await unlinkGooglePlayOnBackend();
+        const res = await unlinkGooglePlayOnBackend(activeProfile.id);
         if (!res.ok) {
           setAuthError(res.error);
           return { ok: false, error: res.error };
@@ -1219,7 +1238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAuthBusy(false);
     }
-  }, [authConfig.isBackendConfigured, isGuest, persistStore, saveBaseline]);
+  }, [activeProfile.id, authConfig.isBackendConfigured, isGuest, persistStore, saveBaseline]);
 
   const signOut = useCallback(async () => {
     setAuthBusy(true);
@@ -1245,7 +1264,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      const res = await logoutOtherSessionsOnBackend();
+      const res = await logoutOtherSessionsOnBackend(activeProfile.id);
       if (!res.ok) {
         setAuthError(res.error ?? 'Could not sign out other devices.');
       }
@@ -1253,7 +1272,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAuthBusy(false);
     }
-  }, [isGuest]);
+  }, [activeProfile.id, isGuest]);
 
   const continueAsGuest = useCallback(() => {
     cancelPendingSync();
@@ -1445,7 +1464,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       if (authConfig.isBackendConfigured) {
-        const res = await deleteAccountOnBackend();
+        const res = await deleteAccountOnBackend(targetId);
         if (!res.ok) {
           setAuthError(res.error ?? 'Could not delete your account right now. Please try again.');
           return res;

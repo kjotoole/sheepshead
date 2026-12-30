@@ -972,6 +972,19 @@ export function createRoomService({
     const occupiedCount = room.seats.length - openSeatCount;
     const humanCount = room.seats.filter((s) => s.seatType === 'remote-human').length;
     const host = room.seats[room.hostSeat];
+    const seats = toPublicSeats(room, viewerProfileId, now, effectiveReconnectingMs, effectiveDisconnectMs).map(
+      (seat) => {
+        if (isMember) return seat;
+        const {
+          disconnectBankRemainingMs: _db,
+          disconnectDeadlineAt: _dd,
+          readyForNextHand: _rf,
+          avatarUrl: _av,
+          ...publicLobbySeat
+        } = seat;
+        return publicLobbySeat;
+      },
+    );
 
     return {
       roomCode: room.roomCode,
@@ -979,7 +992,7 @@ export function createRoomService({
       hostName: host?.displayName || 'Host',
       rules: room.rules,
       turnTimerSeconds: room.turnTimerSeconds,
-      seats: toPublicSeats(room, viewerProfileId, now, effectiveReconnectingMs, effectiveDisconnectMs),
+      seats,
       openSeatCount,
       occupiedCount,
       humanCount,
@@ -1472,6 +1485,9 @@ export function createRoomService({
     },
 
     async previewRoom(rawCode, inviteToken, viewerProfileId) {
+      if (typeof viewerProfileId !== 'string' || !viewerProfileId.trim()) {
+        return { ok: false, status: 401, error: 'Sign in with Google to view this table' };
+      }
       const roomCode = online.normalizeRoomCode(rawCode);
       if (!online.isValidRoomCode(roomCode)) {
         return { ok: false, status: 404, error: 'Invite link is invalid or expired' };
@@ -1483,8 +1499,10 @@ export function createRoomService({
       }
       const room = loaded.room;
       const isMember = findSeatByProfileId(room, viewerProfileId, { includeReplaced: true }) >= 0;
+      if (room.status === 'closed' && !isMember) {
+        return { ok: false, status: 404, error: 'Invite link is invalid or expired' };
+      }
       const isKicked =
-        Boolean(viewerProfileId) &&
         Array.isArray(room.kickedProfileIds) &&
         room.kickedProfileIds.includes(viewerProfileId);
       if (isKicked) {

@@ -11,7 +11,7 @@ import {
   getClientVersionHeaders,
   notifyUpgradeRequired,
 } from './clientVersion';
-import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from './oauthClient';
+import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE, PROFILE_ID_HEADER_NAME } from './oauthClient';
 import { loadNativeSessionToken } from './secureStorage';
 
 export interface HistoryApiResult<T> {
@@ -43,13 +43,19 @@ function getApiBaseUrl(): string {
   return '';
 }
 
-async function buildHeaders(includeJson = true): Promise<Record<string, string>> {
+async function buildHeaders(
+  includeJson = true,
+  expectedProfileId?: string,
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
     ...getClientVersionHeaders(),
   };
   if (includeJson) {
     headers['Content-Type'] = 'application/json';
+  }
+  if (expectedProfileId) {
+    headers[PROFILE_ID_HEADER_NAME] = expectedProfileId;
   }
   if (Platform.OS !== 'web') {
     const token = await loadNativeSessionToken();
@@ -66,7 +72,12 @@ function getCredentials(): RequestCredentials {
 
 async function apiRequest<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; timeoutMs?: number } = {},
+  options: {
+    method?: 'GET' | 'POST' | 'DELETE';
+    body?: unknown;
+    timeoutMs?: number;
+    expectedProfileId?: string;
+  } = {},
 ): Promise<HistoryApiResponse<T>> {
   const base = getApiBaseUrl();
   if (!base) {
@@ -76,7 +87,7 @@ async function apiRequest<T>(
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000) : null;
   try {
-    const headers = await buildHeaders(options.body !== undefined);
+    const headers = await buildHeaders(options.body !== undefined, options.expectedProfileId);
     const subPath = path.startsWith('/api/') ? path.slice(4) : path;
     const url = buildVersionedApiUrl(base, subPath);
     const resp = await fetch(url, {
@@ -112,6 +123,7 @@ async function apiRequest<T>(
 export function fetchServerHandHistory(opts?: {
   limit?: number;
   before?: number;
+  expectedProfileId?: string;
 }): Promise<HistoryApiResponse<HandHistoryPageResponse>> {
   const params: string[] = [];
   if (opts?.limit !== undefined && Number.isFinite(opts.limit)) {
@@ -121,34 +133,43 @@ export function fetchServerHandHistory(opts?: {
     params.push(`before=${Math.floor(opts.before)}`);
   }
   const query = params.length > 0 ? `?${params.join('&')}` : '';
-  return apiRequest<HandHistoryPageResponse>(`/api/history${query}`);
+  return apiRequest<HandHistoryPageResponse>(`/api/history${query}`, {
+    expectedProfileId: opts?.expectedProfileId,
+  });
 }
 
 export function fetchServerHandDetail(
   handId: string,
+  expectedProfileId?: string,
 ): Promise<HistoryApiResponse<{ hand: CompletedHandRecord }>> {
   if (!isValidHandHistoryId(handId)) {
     return Promise.resolve({ ok: false, status: 400, error: 'Invalid hand ID.' });
   }
-  return apiRequest<{ hand: CompletedHandRecord }>(`/api/history/${encodeURIComponent(handId)}`);
+  return apiRequest<{ hand: CompletedHandRecord }>(`/api/history/${encodeURIComponent(handId)}`, {
+    expectedProfileId,
+  });
 }
 
 export function uploadServerHandHistory(
   hand: CompletedHandRecord,
+  expectedProfileId?: string,
 ): Promise<HistoryApiResponse<{ ok: true; id: string; summary: HandHistorySummary }>> {
   return apiRequest<{ ok: true; id: string; summary: HandHistorySummary }>('/api/history', {
     method: 'POST',
     body: { hand },
+    expectedProfileId,
   });
 }
 
 export function deleteServerHandHistory(
   handId: string,
+  expectedProfileId?: string,
 ): Promise<HistoryApiResponse<{ ok: true; deleted: boolean }>> {
   if (!isValidHandHistoryId(handId)) {
     return Promise.resolve({ ok: false, status: 400, error: 'Invalid hand ID.' });
   }
   return apiRequest<{ ok: true; deleted: boolean }>(`/api/history/${encodeURIComponent(handId)}`, {
     method: 'DELETE',
+    expectedProfileId,
   });
 }

@@ -3,14 +3,28 @@ import crypto from 'node:crypto';
 import test from 'node:test';
 import { createAuthServer } from '../authServer.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
+import {
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  signSessionToken,
+} from '../oauthValidation.mjs';
 
-function makeSignedSessionHeader(sessionSecret, sessionId) {
-  const mac = crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
-  return `Bearer ${sessionId}.${mac}`;
+const TEST_GOOGLE_CLIENT_ID = 'test-lat.apps.googleusercontent.com';
+const TEST_GOOGLE_CLIENT_SECRET = 'test-lat-google-secret';
+
+function makeSignedSessionHeader(signingKey, sessionId) {
+  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
 }
 
 async function seedUser(store, sessionSecret, now, opts) {
-  const profileId = opts.profileId;
+  const googleSub = `sub-${opts.profileId}`;
+  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const signingKey = deriveGoogleBoundSessionKey({
+    sessionSecret,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
+  });
   const sessionId = crypto.randomBytes(32).toString('base64url');
   await store.putUser(profileId, {
     profile: {
@@ -20,7 +34,16 @@ async function seedUser(store, sessionSecret, now, opts) {
       email: opts.email,
       createdAt: now,
       lastActiveAt: now,
-      linkedAccounts: [],
+      linkedAccounts: [
+        {
+          provider: 'google',
+          providerAccountId: googleSub,
+          displayName: opts.displayName,
+          email: opts.email,
+          linkedAt: now,
+          verified: true,
+        },
+      ],
       stats: {
         handsPlayed: 0,
         handsWon: 0,
@@ -42,13 +65,20 @@ async function seedUser(store, sessionSecret, now, opts) {
     activeMatch: null,
     updatedAt: now,
   });
-  await store.putSession(sessionId, {
-    profileId,
-    createdAt: now,
-    expiresAt: now + 3600_000,
-  });
+  await store.putSession(
+    sessionId,
+    createGoogleBoundSessionRecord({
+      signingKey,
+      sessionId,
+      profileId,
+      googleSub,
+      googleAudience: TEST_GOOGLE_CLIENT_ID,
+      createdAt: now,
+      expiresAt: now + 3600_000,
+    }),
+  );
   return {
-    authHeader: makeSignedSessionHeader(sessionSecret, sessionId),
+    authHeader: makeSignedSessionHeader(signingKey, sessionId),
     profileId,
   };
 }
@@ -150,6 +180,8 @@ test('latency simulation: 20 full 5P hands with jittery heartbeats, batched 3-bo
 
   const server = createAuthServer({
     store,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
     sessionSecret,
     secureCookie: false,
     nowFn: () => fakeNow,

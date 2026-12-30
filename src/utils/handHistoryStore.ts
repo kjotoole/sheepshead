@@ -112,7 +112,7 @@ export async function saveHandHistoryRecord(
   let finalSummary = kept.find((s) => s.id === record.id) ?? summary;
 
   if (opts?.syncToServer && profileId !== GUEST_PROFILE_ID) {
-    const uploaded = await uploadServerHandHistory(record);
+    const uploaded = await uploadServerHandHistory(record, profileId);
     if (uploaded.ok) {
       finalSummary = { ...finalSummary, syncedToServer: true };
       const latest = await loadLocalHandHistorySummaries(profileId);
@@ -138,7 +138,7 @@ export async function removeHandHistoryRecord(
   await AsyncStorage.removeItem(getDetailKey(profileId, handId)).catch(() => {});
 
   if (opts?.syncToServer && profileId !== GUEST_PROFILE_ID) {
-    await deleteServerHandHistory(handId).catch(() => {});
+    await deleteServerHandHistory(handId, profileId).catch(() => {});
   }
 }
 
@@ -165,11 +165,11 @@ export async function syncHandHistoryWithServer(
     for (const item of unsynced) {
       const detail = await loadLocalHandDetail(profileId, item.id);
       if (!detail) continue;
-      const res = await uploadServerHandHistory(detail);
+      const res = await uploadServerHandHistory(detail, profileId);
       if (res.ok) {
         syncedIds.add(item.id);
         syncedCount++;
-      } else if (res.status === 0 || res.status === 401 || res.status >= 500) {
+      } else if (res.status === 0 || res.status === 401 || res.status === 403 || res.status >= 500) {
         break;
       }
     }
@@ -184,6 +184,7 @@ export async function syncHandHistoryWithServer(
   const remoteRes = await fetchServerHandHistory({
     limit: opts?.limit ?? 50,
     before: opts?.before,
+    expectedProfileId: profileId,
   });
 
   if (!remoteRes.ok) {
@@ -224,7 +225,7 @@ export async function loadHandDetailWithFallback(
   if (local) return local;
   if (!isAuthenticated || profileId === GUEST_PROFILE_ID) return null;
 
-  const res = await fetchServerHandDetail(handId);
+  const res = await fetchServerHandDetail(handId, profileId);
   if (!res.ok) return null;
   const validated = validateCompletedHandRecord(res.data.hand);
   if (!validated) return null;

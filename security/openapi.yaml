@@ -253,6 +253,65 @@ paths:
       responses:
         '401':
           $ref: '#/components/responses/OkJson'
+  /api/v1/history:
+    get:
+      summary: List completed hand history for the authenticated Google profile
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            example: 20
+        - name: before
+          in: query
+          schema:
+            type: integer
+            example: 1700000000000
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+    post:
+      summary: Upload a completed hand history record for the authenticated Google profile
+      parameters:
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hand:
+                  type: object
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/history/{handId}:
+    get:
+      summary: Read full replay data for a hand owned by the authenticated Google profile
+      parameters:
+        - name: handId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: solo_api_h1
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
+    delete:
+      summary: Delete a hand owned by the authenticated Google profile
+      parameters:
+        - name: handId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: solo_api_h1
+        - $ref: '#/components/parameters/CsrfHeader'
+      responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
   /api/v1/rooms:
     post:
       summary: Create an online multiplayer room
@@ -306,7 +365,7 @@ paths:
           $ref: '#/components/responses/OkJson'
   /api/v1/rooms/{code}/preview:
     get:
-      summary: Preview room invite details
+      summary: Preview room invite details (requires authenticated Google session)
       parameters:
         - $ref: '#/components/parameters/RoomCode'
         - name: t
@@ -315,6 +374,8 @@ paths:
             type: string
             example: invalid_token
       responses:
+        '401':
+          $ref: '#/components/responses/OkJson'
         '404':
           $ref: '#/components/responses/OkJson'
   /api/v1/rooms/{code}/join:

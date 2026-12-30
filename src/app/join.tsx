@@ -62,6 +62,12 @@ export default function JoinRoomScreen() {
       setLoading(false);
       return;
     }
+    if (!isAuthenticated) {
+      setPreview(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     const res = await previewOnlineRoom(roomCode, validToken ? inviteToken : undefined);
@@ -82,7 +88,7 @@ export default function JoinRoomScreen() {
         router.replace(`/room?code=${encodeURIComponent(roomCode)}`);
       }
     }
-  }, [roomCode, inviteToken, validCode, validToken]);
+  }, [roomCode, inviteToken, validCode, validToken, isAuthenticated]);
 
   useEffect(() => {
     if (!authHydrated) return;
@@ -168,6 +174,33 @@ export default function JoinRoomScreen() {
             <View style={styles.card}>
               <ActivityIndicator size="large" color={THEME.gold} />
               <Text style={styles.loadingText}>Checking table invite…</Text>
+            </View>
+          ) : validCode && !isAuthenticated ? (
+            <View style={styles.card}>
+              <Text style={styles.kicker}>PRIVATE TABLE INVITE</Text>
+              <Heading level={2} style={styles.title}>Sign in to view this table</Heading>
+              <Text style={styles.roomBadge}>ROOM {formatRoomCodeDisplay(roomCode)}</Text>
+              <Text style={styles.sub}>
+                Online tables and player details are private. Sign in with Google to view open seats and join the game.
+              </Text>
+              {error && (
+                <View style={styles.errorBox} accessibilityRole="alert" aria-live="assertive">
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              )}
+              <View style={styles.ctaWrap}>
+                <ChessButton
+                  title={authBusy ? 'Signing in…' : 'Sign in with Google to Join'}
+                  subtitle="Reserves your seat and keeps every hand private"
+                  variant="primary"
+                  size="lg"
+                  disabled={authBusy}
+                  onPress={handleSignIn}
+                />
+                <Text style={styles.privacyHint}>
+                  Your email is never shared with other players — only your display name and portrait.
+                </Text>
+              </View>
             </View>
           ) : error && !preview ? (
             <View style={styles.card}>

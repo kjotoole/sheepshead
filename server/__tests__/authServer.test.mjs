@@ -10,8 +10,16 @@ import {
   GOOGLE_PLAY_PLAYER_ME_ENDPOINT,
   GOOGLE_TOKEN_ENDPOINT,
   HOST_SESSION_COOKIE_NAME,
+  PROFILE_ID_HEADER_NAME,
   SESSION_COOKIE_NAME,
 } from '../authServer.mjs';
+import { createMemoryStore } from '../firestoreStore.mjs';
+import {
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  signSessionToken,
+} from '../oauthValidation.mjs';
 
 const TEST_CLIENT_ID = 'test-client.apps.googleusercontent.com';
 const TEST_CLIENT_SECRET = 'test-secret-never-in-client';
@@ -937,7 +945,7 @@ test('GET /api/ready and /api/v1/ready validate storage, authConfig, build SHA, 
     await srv.close();
   }
 
-  // Missing OAuth config fails readiness when requireAuthConfigForReadiness is enabled
+    // Unconfigured server fails readiness when requireAuthConfigForReadiness is enabled
   const unconfSrv = await startServer({
     googleClientId: '',
     googleClientSecret: '',
@@ -952,5 +960,373 @@ test('GET /api/ready and /api/v1/ready validate storage, authConfig, build SHA, 
     assert.equal(body.checks.storage, 'ok');
   } finally {
     await unconfSrv.close();
+  }
+});
+
+test('direct Google RS256 ID token auth, OAuth credential binding, cross-profile scope guard, Play sub match, and unauth matrix', async () => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = nowSec * 1000;
+  const nonce = 'nonce_full_auth_1234567890';
+  const codeVerifier = 'v'.repeat(64);
+  const aliceSub = 'google-sub-alice-matrix';
+  const bobSub = 'google-sub-bob-matrix';
+  const aliceProfileId = deriveProfileIdFromGoogleSub(aliceSub);
+  const bobProfileId = deriveProfileIdFromGoogleSub(bobSub);
+  const sessionSecret = 'unit-test-session-secret-32-bytes-long!!';
+  const store = createMemoryStore();
+
+  const makeIdToken = (overrides = {}, headerOverrides = {}) => {
+    const header = Buffer.from(
+      JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'test-kid-1', ...headerOverrides }),
+    ).toString('base64url');
+    const body = Buffer.from(
+      JSON.stringify({
+        iss: 'https://accounts.google.com',
+        aud: TEST_CLIENT_ID,
+        sub: aliceSub,
+        exp: nowSec + 3600,
+        iat: nowSec - 5,
+        email: 'alice@example.com',
+        email_verified: true,
+        name: 'Alice',
+        ...overrides,
+      }),
+    ).toString('base64url');
+    const sig = crypto
+      .sign('RSA-SHA256', Buffer.from(`${header}.${body}`, 'utf8'), privateKey)
+      .toString('base64url');
+    return `${header}.${body}.${sig}`;
+  };
+
+  let mockState = {
+    idToken: makeIdToken({ nonce }),
+    scope: 'openid email profile https://www.googleapis.com/auth/games_lite',
+    playPlayer: { playerId: 'play_alice_999', displayName: 'AliceWI' },
+  };
+
+  const srv = await startServer({
+    store,
+    sessionSecret,
+    fetchImpl: (url) => makeMockFetch(mockState)(url),
+    rateLimitMax: 200,
+    profileRateLimitMax: 200,
+    roomPollRateLimitMax: 200,
+    roomActionRateLimitMax: 200,
+  });
+
+  try {
+    // Provision Alice via standard Google OAuth PKCE exchange
+    const exA = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'alice-code', codeVerifier, redirectUri: TEST_REDIRECT, nonce }),
+    });
+    assert.equal(exA.status, 200);
+    const { cookie: aliceCookie } = extractSessionCookie(exA);
+    const exAData = await exA.json();
+    assert.equal(exAData.profile.id, aliceProfileId);
+
+    // Provision Bob too
+    mockState.idToken = makeIdToken({ sub: bobSub, email: 'bob@example.com', name: 'Bob', nonce });
+    const exB = await fetch(`${srv.baseUrl}/api/auth/google/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'bob-code', codeVerifier, redirectUri: TEST_REDIRECT, nonce }),
+    });
+    assert.equal(exB.status, 200);
+    const exBData = await exB.json();
+    assert.equal(exBData.profile.id, bobProfileId);
+
+    // Create a room as Alice to test preview & room endpoints in unauth matrix
+    const roomRes = await fetch(`${srv.baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: aliceCookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ rules: { playerCount: 5 }, turnTimerSeconds: 30 }),
+    });
+    assert.equal(roomRes.status, 201);
+    const roomData = await roomRes.json();
+    const { roomCode, inviteToken } = roomData;
+
+    // 1. Direct Google RS256 ID Token auth succeeds on /api/profile, /api/history, /api/rooms/mine
+    const validAliceJwt = makeIdToken();
+    const directProfile = await fetch(`${srv.baseUrl}/api/profile`, {
+      headers: { Authorization: `Bearer ${validAliceJwt}` },
+    });
+    assert.equal(directProfile.status, 200);
+    assert.equal((await directProfile.json()).profile.id, aliceProfileId);
+
+    const directHist = await fetch(`${srv.baseUrl}/api/history`, {
+      headers: { Authorization: `Bearer ${validAliceJwt}` },
+    });
+    assert.equal(directHist.status, 200);
+
+    const directRooms = await fetch(`${srv.baseUrl}/api/rooms/mine`, {
+      headers: { Authorization: `Bearer ${validAliceJwt}` },
+    });
+    assert.equal(directRooms.status, 200);
+
+    const directPreview = await fetch(
+      `${srv.baseUrl}/api/rooms/${roomCode}/preview?t=${encodeURIComponent(inviteToken)}`,
+      { headers: { Authorization: `Bearer ${validAliceJwt}` } },
+    );
+    assert.equal(directPreview.status, 200);
+
+    // Reject invalid Google ID tokens on direct auth
+    const badTokens = [
+      makeIdToken({ exp: nowSec - 120 }), // expired
+      makeIdToken({ aud: 'wrong-client.apps.googleusercontent.com' }), // wrong aud
+      makeIdToken({ azp: 'wrong-azp.apps.googleusercontent.com' }), // wrong azp
+      makeIdToken({ nbf: nowSec + 600 }), // not yet valid
+      makeIdToken({ email_verified: undefined }), // missing email_verified
+      makeIdToken({ email_verified: false }), // unverified email
+      makeIdToken({}, { crit: ['exp'] }), // critical header extension
+      makeIdToken({ sub: 'unprovisioned-google-sub-999' }), // no provisioned profile
+    ];
+    for (const badJwt of badTokens) {
+      const r = await fetch(`${srv.baseUrl}/api/profile`, {
+        headers: { Authorization: `Bearer ${badJwt}` },
+      });
+      assert.equal(r.status, 401);
+    }
+
+    // 2. Cross-profile scope guard rejects mismatched X-Sheepshead-Profile-Id and body fields with 403
+    const mismatchHeaderGet = await fetch(`${srv.baseUrl}/api/profile`, {
+      headers: { Cookie: aliceCookie, [PROFILE_ID_HEADER_NAME]: bobProfileId },
+    });
+    assert.equal(mismatchHeaderGet.status, 403);
+
+    const mismatchHeaderPut = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: aliceCookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        [PROFILE_ID_HEADER_NAME]: bobProfileId,
+      },
+      body: JSON.stringify({ displayName: 'Tamper' }),
+    });
+    assert.equal(mismatchHeaderPut.status, 403);
+
+    const mismatchBodyPut = await fetch(`${srv.baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: aliceCookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ expectedProfileId: bobProfileId, displayName: 'Tamper' }),
+    });
+    assert.equal(mismatchBodyPut.status, 403);
+
+    const mismatchHist = await fetch(`${srv.baseUrl}/api/history`, {
+      headers: { Cookie: aliceCookie, [PROFILE_ID_HEADER_NAME]: bobProfileId },
+    });
+    assert.equal(mismatchHist.status, 403);
+
+    const mismatchRoom = await fetch(`${srv.baseUrl}/api/rooms/${roomCode}/preview?t=${encodeURIComponent(inviteToken)}`, {
+      headers: { Cookie: aliceCookie, [PROFILE_ID_HEADER_NAME]: bobProfileId },
+    });
+    assert.equal(mismatchRoom.status, 403);
+
+    const mismatchLogoutOthers = await fetch(`${srv.baseUrl}/api/auth/logout-others`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: aliceCookie,
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+        [PROFILE_ID_HEADER_NAME]: bobProfileId,
+      },
+    });
+    assert.equal(mismatchLogoutOthers.status, 403);
+
+    // 3. Play Games linking requires id_token (401) and matching Google sub (403)
+    mockState.idToken = undefined;
+    const missingIdTokPlay = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: aliceCookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'play-code-no-id', codeVerifier, redirectUri: TEST_REDIRECT }),
+    });
+    assert.equal(missingIdTokPlay.status, 401);
+
+    mockState.idToken = makeIdToken({ sub: bobSub, email: 'bob@example.com', name: 'Bob' });
+    const mismatchedSubPlay = await fetch(`${srv.baseUrl}/api/profile/link/google-play`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Cookie: aliceCookie,
+        'Content-Type': 'application/json',
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+      body: JSON.stringify({ code: 'play-code-bob-sub', codeVerifier, redirectUri: TEST_REDIRECT }),
+    });
+    assert.equal(mismatchedSubPlay.status, 403);
+
+    // 4. Logout-others works when authenticated via direct Google ID token
+    const logoutOthersDirect = await fetch(`${srv.baseUrl}/api/auth/logout-others`, {
+      method: 'POST',
+      headers: {
+        Origin: TEST_ORIGIN,
+        Authorization: `Bearer ${validAliceJwt}`,
+        [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+      },
+    });
+    assert.equal(logoutOthersDirect.status, 200);
+    // Alice's old cookie session is now revoked
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/profile`, { headers: { Cookie: aliceCookie } })).status,
+      401,
+    );
+
+    // 5. Legacy unbound session & tampered bindingMac & guest profile & unverified Google link -> 401
+    const signingKey = deriveGoogleBoundSessionKey({
+      sessionSecret,
+      googleClientId: TEST_CLIENT_ID,
+      googleClientSecret: TEST_CLIENT_SECRET,
+    });
+    const legacySid = crypto.randomBytes(32).toString('base64url');
+    await store.putSession(legacySid, {
+      profileId: aliceProfileId,
+      createdAt: nowMs,
+      expiresAt: nowMs + 3600_000,
+    });
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/profile`, {
+          headers: { Authorization: `Bearer ${signSessionToken(legacySid, signingKey)}` },
+        })
+      ).status,
+      401,
+    );
+
+    const validSid = crypto.randomBytes(32).toString('base64url');
+    const validSess = createGoogleBoundSessionRecord({
+      signingKey,
+      sessionId: validSid,
+      profileId: aliceProfileId,
+      googleSub: aliceSub,
+      googleAudience: TEST_CLIENT_ID,
+      createdAt: nowMs,
+      expiresAt: nowMs + 3600_000,
+    });
+    await store.putSession(validSid, { ...validSess, bindingMac: 'tampered' });
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/profile`, {
+          headers: { Authorization: `Bearer ${signSessionToken(validSid, signingKey)}` },
+        })
+      ).status,
+      401,
+    );
+
+    // Rotating GOOGLE_CLIENT_SECRET invalidates previously valid bound session immediately
+    const realSid = crypto.randomBytes(32).toString('base64url');
+    await store.putSession(
+      realSid,
+      createGoogleBoundSessionRecord({
+        signingKey,
+        sessionId: realSid,
+        profileId: aliceProfileId,
+        googleSub: aliceSub,
+        googleAudience: TEST_CLIENT_ID,
+        createdAt: nowMs,
+        expiresAt: nowMs + 3600_000,
+      }),
+    );
+    const realBearer = `Bearer ${signSessionToken(realSid, signingKey)}`;
+    assert.equal(
+      (await fetch(`${srv.baseUrl}/api/profile`, { headers: { Authorization: realBearer } })).status,
+      200,
+    );
+    const rotatedSrv = await startServer({
+      store,
+      sessionSecret,
+      googleClientSecret: 'rotated-google-secret',
+    });
+    try {
+      assert.equal(
+        (await fetch(`${rotatedSrv.baseUrl}/api/profile`, { headers: { Authorization: realBearer } })).status,
+        401,
+      );
+    } finally {
+      await rotatedSrv.close();
+    }
+
+    // Unconfigured server rejects even syntactically signed sessions (401)
+    const unconfApiSrv = await startServer({
+      store,
+      sessionSecret,
+      googleClientId: '',
+      googleClientSecret: '',
+    });
+    try {
+      assert.equal(
+        (await fetch(`${unconfApiSrv.baseUrl}/api/profile`, { headers: { Authorization: realBearer } })).status,
+        401,
+      );
+    } finally {
+      await unconfApiSrv.close();
+    }
+
+    // 6. Unauthenticated endpoint matrix: every profile, history, and room endpoint returns 401
+    const unauthEndpoints = [
+      ['POST', '/api/auth/logout-others'],
+      ['GET', '/api/profile'],
+      ['PUT', '/api/profile'],
+      ['DELETE', '/api/profile'],
+      ['POST', '/api/profile/link/google-play'],
+      ['DELETE', '/api/profile/link/google-play'],
+      ['GET', '/api/history'],
+      ['POST', '/api/history'],
+      ['GET', '/api/history/solo_api_h1'],
+      ['DELETE', '/api/history/solo_api_h1'],
+      ['POST', '/api/rooms'],
+      ['GET', '/api/rooms/mine'],
+      ['GET', `/api/rooms/${roomCode}`],
+      ['GET', `/api/rooms/${roomCode}/preview`],
+      ['GET', `/api/rooms/${roomCode}/preview?t=${encodeURIComponent(inviteToken)}`],
+      ['POST', `/api/rooms/${roomCode}/join`],
+      ['POST', `/api/rooms/${roomCode}/start`],
+      ['POST', `/api/rooms/${roomCode}/action`],
+      ['POST', `/api/rooms/${roomCode}/ready`],
+      ['POST', `/api/rooms/${roomCode}/react`],
+      ['POST', `/api/rooms/${roomCode}/rotate-invite`],
+      ['POST', `/api/rooms/${roomCode}/kick`],
+      ['POST', `/api/rooms/${roomCode}/reclaim`],
+      ['POST', `/api/rooms/${roomCode}/leave`],
+    ];
+    for (const [method, endpoint] of unauthEndpoints) {
+      const resp = await fetch(`${srv.baseUrl}${endpoint}`, {
+        method,
+        headers: {
+          Origin: TEST_ORIGIN,
+          [CSRF_HEADER_NAME]: CSRF_HEADER_VALUE,
+          ...(method === 'POST' || method === 'PUT' ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(method === 'POST' || method === 'PUT' ? { body: '{}' } : {}),
+      });
+      assert.equal(resp.status, 401, `Expected 401 for unauthenticated ${method} ${endpoint}, got ${resp.status}`);
+    }
+  } finally {
+    await srv.close();
   }
 });

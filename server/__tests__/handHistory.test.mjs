@@ -7,6 +7,15 @@ import test from 'node:test';
 import { createAuthServer } from '../authServer.mjs';
 import { loadEngine } from '../engineLoader.mjs';
 import { createFileStore, createFirestoreStore, createMemoryStore } from '../firestoreStore.mjs';
+import {
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  signSessionToken,
+} from '../oauthValidation.mjs';
+
+const TEST_GOOGLE_CLIENT_ID = 'test-history.apps.googleusercontent.com';
+const TEST_GOOGLE_CLIENT_SECRET = 'test-history-google-secret';
 
 const silentLog = {
   emit: () => {},
@@ -18,12 +27,17 @@ const silentLog = {
   critical: () => {},
 };
 
-function makeSignedSessionHeader(sessionSecret, sessionId) {
-  const mac = crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
-  return `Bearer ${sessionId}.${mac}`;
+function makeSignedSessionHeader(signingKey, sessionId) {
+  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
 }
 
-async function seedUser(store, sessionSecret, now, profileId, displayName) {
+async function seedUser(store, sessionSecret, now, googleSub, displayName) {
+  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const signingKey = deriveGoogleBoundSessionKey({
+    sessionSecret,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
+  });
   const sessionId = crypto.randomBytes(32).toString('base64url');
   await store.putUser(profileId, {
     profile: {
@@ -33,7 +47,16 @@ async function seedUser(store, sessionSecret, now, profileId, displayName) {
       email: `${profileId}@test.local`,
       createdAt: now,
       lastActiveAt: now,
-      linkedAccounts: [],
+      linkedAccounts: [
+        {
+          provider: 'google',
+          providerAccountId: googleSub,
+          displayName,
+          email: `${profileId}@test.local`,
+          linkedAt: now,
+          verified: true,
+        },
+      ],
       stats: {
         handsPlayed: 0,
         handsWon: 0,
@@ -55,12 +78,19 @@ async function seedUser(store, sessionSecret, now, profileId, displayName) {
     activeMatch: null,
     updatedAt: now,
   });
-  await store.putSession(sessionId, {
-    profileId,
-    createdAt: now,
-    expiresAt: now + 3600_000,
-  });
-  return makeSignedSessionHeader(sessionSecret, sessionId);
+  await store.putSession(
+    sessionId,
+    createGoogleBoundSessionRecord({
+      signingKey,
+      sessionId,
+      profileId,
+      googleSub,
+      googleAudience: TEST_GOOGLE_CLIENT_ID,
+      createdAt: now,
+      expiresAt: now + 3600_000,
+    }),
+  );
+  return { authHeader: makeSignedSessionHeader(signingKey, sessionId), profileId };
 }
 
 async function reqJson(baseUrl, urlPath, { method = 'GET', auth, body } = {}) {
@@ -228,6 +258,8 @@ test('REST /api/history enforces auth, validation, IDOR isolation, and profile e
   const store = createMemoryStore();
   const server = createAuthServer({
     store,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
     sessionSecret,
     secureCookie: false,
     nowFn: () => now,
@@ -242,8 +274,10 @@ test('REST /api/history enforces auth, validation, IDOR isolation, and profile e
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const authA = await seedUser(store, sessionSecret, now, 'google_aaaaaaaaaaaaaaaaaaaaaaaa', 'Alice');
-    const authB = await seedUser(store, sessionSecret, now, 'google_bbbbbbbbbbbbbbbbbbbbbbbb', 'Bob');
+    const userA = await seedUser(store, sessionSecret, now, 'google-sub-history-alice', 'Alice');
+    const userB = await seedUser(store, sessionSecret, now, 'google-sub-history-bob', 'Bob');
+    const authA = userA.authHeader;
+    const authB = userB.authHeader;
 
     // Unauthenticated rejected
     assert.equal((await reqJson(baseUrl, '/api/history')).status, 401);
@@ -274,7 +308,7 @@ test('REST /api/history enforces auth, validation, IDOR isolation, and profile e
 
     // Profile delete erases Alice's history
     assert.equal((await reqJson(baseUrl, '/api/profile', { method: 'DELETE', auth: authA })).status, 200);
-    assert.equal((await store.listHandHistory('google_aaaaaaaaaaaaaaaaaaaaaaaa')).items.length, 0);
+    assert.equal((await store.listHandHistory(userA.profileId)).items.length, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -286,6 +320,8 @@ test('online room auto-archives completed hand with zero mid-hand hidden info le
   const store = createMemoryStore();
   const server = createAuthServer({
     store,
+    googleClientId: TEST_GOOGLE_CLIENT_ID,
+    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
     sessionSecret,
     secureCookie: false,
     nowFn: () => now,
@@ -300,7 +336,7 @@ test('online room auto-archives completed hand with zero mid-hand hidden info le
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const authA = await seedUser(store, sessionSecret, now, 'google_cccccccccccccccccccccccc', 'Clara');
+    const authA = (await seedUser(store, sessionSecret, now, 'google-sub-history-clara', 'Clara')).authHeader;
     const created = await reqJson(baseUrl, '/api/rooms', {
       method: 'POST',
       auth: authA,

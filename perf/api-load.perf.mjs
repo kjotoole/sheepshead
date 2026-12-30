@@ -10,6 +10,12 @@ import zlib from 'node:zlib';
 import { createAuthServer } from '../server/authServer.mjs';
 import { createMemoryStore } from '../server/firestoreStore.mjs';
 import {
+  createGoogleBoundSessionRecord,
+  deriveGoogleBoundSessionKey,
+  deriveProfileIdFromGoogleSub,
+  signSessionToken,
+} from '../server/oauthValidation.mjs';
+import {
   computeStats,
   evaluateBudgets,
   formatBytes,
@@ -19,6 +25,9 @@ import {
   renderMarkdownTable,
   writeJsonReport,
 } from './perf-lib.mjs';
+
+const PERF_GOOGLE_CLIENT_ID = 'perf-test.apps.googleusercontent.com';
+const PERF_GOOGLE_CLIENT_SECRET = 'perf-test-google-secret';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,13 +52,18 @@ const silentLogger = {
   critical() {},
 };
 
-function makeSignedSessionHeader(sessionSecret, sessionId) {
-  const mac = crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
-  return `Bearer ${sessionId}.${mac}`;
+function makeSignedSessionHeader(signingKey, sessionId) {
+  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
 }
 
 async function seedUser(store, sessionSecret, now, idx) {
-  const profileId = `google_perf_${String(idx).padStart(4, '0')}_${'b'.repeat(16)}`.slice(0, 31);
+  const googleSub = `perf-google-sub-${idx}`;
+  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const signingKey = deriveGoogleBoundSessionKey({
+    sessionSecret,
+    googleClientId: PERF_GOOGLE_CLIENT_ID,
+    googleClientSecret: PERF_GOOGLE_CLIENT_SECRET,
+  });
   const sessionId = crypto.randomBytes(32).toString('base64url');
   const record = {
     profile: {
@@ -59,7 +73,16 @@ async function seedUser(store, sessionSecret, now, idx) {
       email: `perf${idx}@test.local`,
       createdAt: now,
       lastActiveAt: now,
-      linkedAccounts: [],
+      linkedAccounts: [
+        {
+          provider: 'google',
+          providerAccountId: googleSub,
+          displayName: `PerfP${idx + 1}`,
+          email: `perf${idx}@test.local`,
+          linkedAt: now,
+          verified: true,
+        },
+      ],
       stats: {
         handsPlayed: 42,
         handsWon: 24,
@@ -88,13 +111,20 @@ async function seedUser(store, sessionSecret, now, idx) {
     updatedAt: now,
   };
   await store.putUser(profileId, record);
-  await store.putSession(sessionId, {
-    profileId,
-    createdAt: now,
-    expiresAt: now + 3600_000,
-  });
+  await store.putSession(
+    sessionId,
+    createGoogleBoundSessionRecord({
+      signingKey,
+      sessionId,
+      profileId,
+      googleSub,
+      googleAudience: PERF_GOOGLE_CLIENT_ID,
+      createdAt: now,
+      expiresAt: now + 3600_000,
+    }),
+  );
   return {
-    authHeader: makeSignedSessionHeader(sessionSecret, sessionId),
+    authHeader: makeSignedSessionHeader(signingKey, sessionId),
     profileId,
     record,
     syncVersion: 1,
@@ -385,6 +415,8 @@ async function runLocalMode() {
 
   const server = createAuthServer({
     store,
+    googleClientId: PERF_GOOGLE_CLIENT_ID,
+    googleClientSecret: PERF_GOOGLE_CLIENT_SECRET,
     sessionSecret,
     secureCookie: false,
     nowFn: () => fakeNow,

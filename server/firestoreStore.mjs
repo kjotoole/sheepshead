@@ -891,19 +891,47 @@ export function createFirestoreStore(options = {}) {
       if (!doc || !doc.fields) return null;
       const profileId = decodeStringField(doc.fields.profileId);
       if (!profileId) return null;
+      const authProvider = decodeStringField(doc.fields.authProvider);
+      const googleSubHash = decodeStringField(doc.fields.googleSubHash);
+      const googleAudience = decodeStringField(doc.fields.googleAudience);
+      const bindingMac = decodeStringField(doc.fields.bindingMac);
+      const googleVerifiedAt = doc.fields.googleVerifiedAt
+        ? decodeIntField(doc.fields.googleVerifiedAt, 0)
+        : undefined;
       return {
         profileId,
+        ...(authProvider ? { authProvider } : {}),
+        ...(googleSubHash ? { googleSubHash } : {}),
+        ...(googleAudience ? { googleAudience } : {}),
+        ...(googleVerifiedAt !== undefined ? { googleVerifiedAt } : {}),
+        ...(bindingMac ? { bindingMac } : {}),
         createdAt: decodeIntField(doc.fields.createdAt, 0),
         expiresAt: decodeIntField(doc.fields.expiresAt, 0),
       };
     },
     async putSession(sessionId, session) {
-      const resp = await patchDoc('sessions', sha256Hex(sessionId), {
+      const fields = {
         profileId: encodeStringField(session.profileId),
         createdAt: encodeIntField(session.createdAt),
         expiresAt: encodeIntField(session.expiresAt),
         expireAt: encodeTimestampField(session.expiresAt),
-      });
+      };
+      if (session.authProvider) {
+        fields.authProvider = encodeStringField(session.authProvider);
+      }
+      if (session.googleSubHash) {
+        fields.googleSubHash = encodeStringField(session.googleSubHash);
+      }
+      if (session.googleAudience) {
+        fields.googleAudience = encodeStringField(session.googleAudience);
+      }
+      if (typeof session.googleVerifiedAt === 'number' && Number.isFinite(session.googleVerifiedAt)) {
+        fields.googleVerifiedAt = encodeIntField(session.googleVerifiedAt);
+      }
+      if (session.bindingMac) {
+        fields.bindingMac = encodeStringField(session.bindingMac);
+      }
+      const resp = await patchDoc('sessions', sha256Hex(sessionId), fields);
       if (!resp.ok) {
         throw new Error(`Firestore PATCH sessions failed (status ${resp.status})`);
       }
