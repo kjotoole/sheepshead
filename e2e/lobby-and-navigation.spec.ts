@@ -793,6 +793,27 @@ test.describe('Lobby, navigation & API health', () => {
       turnDeadlineAt: null,
       serverNow: Date.now(),
       eventSeq: 15,
+      // Even if a stale/rogue payload included review fields, live OnlineTableView must not expose them
+      completedHandId: `online_${roomCode}_h1_s0_test`,
+      completedHandReview: {
+        seat: 0,
+        accuracy: 92,
+        counts: { best: 1, good: 0, mistake: 0, blunder: 0 },
+        coachSummary: 'Should never render during a live online game.',
+        entries: [
+          {
+            id: 'rev-live-leak',
+            seat: 0,
+            phase: 'playing',
+            trickNumber: 6,
+            playerActionLabel: 'Play Q♣',
+            bestActionLabel: 'Play Q♣',
+            classification: 'best',
+            accuracyScore: 100,
+            coachComment: 'Hidden during live online game.',
+          },
+        ],
+      },
       recentEvents: [
         { seq: 11, handNumber: 1, phase: 'playing', type: 'play-card', seat: 0, card: viewerCard, trickNumber: 6, leadSeat: 1, partnerRevealed: true, delayMs: 0 },
         { seq: 12, handNumber: 1, phase: 'playing', type: 'play-card', seat: 2, card: bot2Card, trickNumber: 6, leadSeat: 1, partnerRevealed: true, delayMs: ONLINE_BOT_DELAY_MS },
@@ -918,5 +939,9 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByTestId('hand-result-modal')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('play-human-zone')).toContainText('+16');
     await expect(page.getByTestId('play-human-zone')).toContainText(`3T·${45 + trick6Points}p`);
+    // Live online hand-over modal must NEVER expose Coach Review or Full Replay.
+    await expect(page.getByRole('tab', { name: /Coach Review/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Full Replay/i })).toHaveCount(0);
+    await expect(page.getByText(/Hand Accuracy/i)).toHaveCount(0);
   });
 });

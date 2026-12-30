@@ -1351,7 +1351,7 @@ export default function HistoryScreen() {
                 </Text>
                 <Text style={styles.emptyDesc}>
                   {summaries.length === 0
-                    ? 'Finish any Online or Solo hand and it will appear here for full Coach review and replay.'
+                    ? 'Finish any Solo hand, or leave or finish an Online game, and your hands will appear here for full Coach review and replay.'
                     : 'Try clearing one of your filters to see all archived hands.'}
                 </Text>
                 <View style={styles.emptyActions}>

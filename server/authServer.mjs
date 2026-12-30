@@ -82,6 +82,19 @@ function hasForbiddenKeysDeep(value, depth = 0) {
   return false;
 }
 
+function isOnlineHandInActiveRoom(hand, activeRoomCodes) {
+  if (!hand || !activeRoomCodes || activeRoomCodes.size === 0 || hand.mode !== 'online-multiplayer') {
+    return false;
+  }
+  const rawCode =
+    typeof hand.roomCode === 'string' && hand.roomCode.trim()
+      ? hand.roomCode
+      : typeof hand.matchId === 'string' && hand.matchId.startsWith('online_')
+        ? hand.matchId.slice('online_'.length)
+        : '';
+  return Boolean(rawCode) && activeRoomCodes.has(rawCode.trim().toUpperCase());
+}
+
 function parseCookies(cookieHeader) {
   const out = new Map();
   if (!cookieHeader || typeof cookieHeader !== 'string') return out;
@@ -1677,8 +1690,52 @@ export function createAuthServer(config = {}) {
           : 50;
       const rawBefore = urlObj.searchParams.get('before');
       const before = rawBefore && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
-      const page = await store.listHandHistory(auth.userRecord.profile.id, { limit, before });
-      sendJson(res, 200, page, corsHeaders);
+      const profileId = auth.userRecord.profile.id;
+      const activeRoomCodes =
+        typeof roomService.getActivePlayingRoomCodes === 'function'
+          ? await roomService.getActivePlayingRoomCodes(profileId)
+          : new Set();
+      if (activeRoomCodes.size === 0) {
+        const page = await store.listHandHistory(profileId, { limit, before });
+        sendJson(res, 200, page, corsHeaders);
+        return;
+      }
+      const batchLimit = Math.min(handHistoryMeta.MAX_HISTORY_LIST_LIMIT, Math.max(limit + 20, 50));
+      const collected = [];
+      let cursor = before;
+      let storeHasMore = false;
+      let lastRawCursor = null;
+      for (let i = 0; i < 6; i++) {
+        const batch = await store.listHandHistory(profileId, { limit: batchLimit, before: cursor });
+        const batchItems = Array.isArray(batch?.items) ? batch.items : [];
+        for (const item of batchItems) {
+          if (!isOnlineHandInActiveRoom(item, activeRoomCodes)) {
+            collected.push(item);
+          }
+        }
+        storeHasMore = Boolean(batch?.hasMore);
+        lastRawCursor = typeof batch?.nextBefore === 'number' ? batch.nextBefore : null;
+        if (collected.length > limit || !storeHasMore || lastRawCursor === null || lastRawCursor === cursor) {
+          break;
+        }
+        cursor = lastRawCursor;
+      }
+      if (collected.length > limit) {
+        const items = collected.slice(0, limit);
+        sendJson(
+          res,
+          200,
+          { items, hasMore: true, nextBefore: items[items.length - 1].completedAt },
+          corsHeaders,
+        );
+        return;
+      }
+      sendJson(
+        res,
+        200,
+        { items: collected, hasMore: storeHasMore, nextBefore: storeHasMore ? lastRawCursor : null },
+        corsHeaders,
+      );
     } catch (err) {
       next(err);
     }
@@ -1736,6 +1793,19 @@ export function createAuthServer(config = {}) {
       const hand = await store.getHandHistory(auth.userRecord.profile.id, handId);
       if (!hand) {
         sendJson(res, 404, { error: 'Hand not found' }, corsHeaders);
+        return;
+      }
+      const activeRoomCodes =
+        typeof roomService.getActivePlayingRoomCodes === 'function'
+          ? await roomService.getActivePlayingRoomCodes(auth.userRecord.profile.id)
+          : new Set();
+      if (isOnlineHandInActiveRoom(hand, activeRoomCodes)) {
+        sendJson(
+          res,
+          403,
+          { error: 'Hand review is unavailable while this online game is still in progress.' },
+          corsHeaders,
+        );
         return;
       }
       sendJson(res, 200, { hand }, corsHeaders);

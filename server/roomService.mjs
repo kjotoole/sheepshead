@@ -436,8 +436,6 @@ export function createRoomService({
     room.handTape = {
       ...baseTape,
       archivedHandNumber: null,
-      reviewsBySeat: {},
-      handIdsBySeat: {},
     };
   }
 
@@ -460,12 +458,6 @@ export function createRoomService({
       return [];
     }
     room.handTape.archivedHandNumber = gs.handNumber;
-    if (!room.handTape.reviewsBySeat || typeof room.handTape.reviewsBySeat !== 'object') {
-      room.handTape.reviewsBySeat = {};
-    }
-    if (!room.handTape.handIdsBySeat || typeof room.handTape.handIdsBySeat !== 'object') {
-      room.handTape.handIdsBySeat = {};
-    }
 
     const pendingSaves = [];
     const matchId = `online_${room.roomCode}`;
@@ -493,8 +485,6 @@ export function createRoomService({
           completedAt: now,
           includeMonteCarlo: false,
         });
-        room.handTape.reviewsBySeat[s.seat] = record.review;
-        room.handTape.handIdsBySeat[s.seat] = record.id;
         pendingSaves.push({ profileId: ownerProfileId, record });
       } catch (err) {
         if (logger) {
@@ -928,14 +918,6 @@ export function createRoomService({
         ? decryptInviteToken(room.inviteTokenEnc, inviteEncKey)
         : undefined;
 
-    const isHandOver = room.gameState?.phase === 'hand-over';
-    const completedHandReview = isHandOver
-      ? room.handTape?.reviewsBySeat?.[viewerSeat] ?? null
-      : undefined;
-    const completedHandId = isHandOver
-      ? room.handTape?.handIdsBySeat?.[viewerSeat] ?? null
-      : undefined;
-
     return {
       roomCode: room.roomCode,
       status: room.status,
@@ -958,7 +940,6 @@ export function createRoomService({
       eventSeq: room.eventSeq ?? 0,
       readyNextHandCount,
       humanCount: humanSeats.length,
-      ...(isHandOver ? { completedHandReview, completedHandId } : {}),
       createdAt: room.createdAt,
       updatedAt: room.updatedAt,
       expiresAt: room.expiresAt,
@@ -1430,6 +1411,23 @@ export function createRoomService({
         }
       }
       return { ok: false, status: 503, error: 'Could not allocate room code — please retry' };
+    },
+
+    async getActivePlayingRoomCodes(profileId) {
+      const active = new Set();
+      if (typeof profileId !== 'string' || !profileId || typeof store.listRoomsForProfile !== 'function') {
+        return active;
+      }
+      const now = nowFn();
+      const rawRooms = await store.listRoomsForProfile(profileId);
+      for (const room of rawRooms) {
+        if (!room || room.status !== 'playing') continue;
+        if (room.expiresAt && room.expiresAt <= now) continue;
+        if (findSeatByProfileId(room, profileId, { includeReplaced: true }) < 0) continue;
+        const code = online.normalizeRoomCode(room.roomCode);
+        if (code) active.add(code);
+      }
+      return active;
     },
 
     async listMyRooms(profileId) {
@@ -2212,7 +2210,7 @@ export function createRoomService({
         return { ok: false, status: 404, error: 'Room not found or expired' };
       }
       const res = await mutateRoomAtomic(roomCode, (room, now) => {
-        const viewerSeat = findSeatByProfileId(room, profileId);
+        const viewerSeat = findSeatByProfileId(room, profileId, { includeReplaced: true });
         if (viewerSeat < 0) {
           return { status: 403, error: 'You are not seated at this table' };
         }
@@ -2238,32 +2236,38 @@ export function createRoomService({
           return { extra: { closed: room.status === 'closed' } };
         }
 
-        // Playing: seamlessly replace departing human with a random top-level play-style bot substitute
-        const usedNames = new Set(
-          room.seats.filter((s) => s.seat !== viewerSeat).map((s) => s.displayName.toLowerCase()),
-        );
-        const { bot } = pickRandomExpertBotForSeat(bots, viewerSeat, usedNames, room.roomCode, csprngFloat);
-        const botCfg = bots.createOnlineExpertPlayer(viewerSeat, bot, room.roomCode);
-        const prevName = room.seats[viewerSeat].displayName;
-        room.seats[viewerSeat] = {
-          seat: viewerSeat,
-          seatType: 'bot',
-          botId: bot.id,
-          playStyleLabel: bot.playstyleLabel,
-          displayName: `${prevName} (Bot)`.slice(0, 16),
-          avatarId: bot.avatarId,
-          rating: typeof botCfg.rating === 'number' ? botCfg.rating : 1200,
-          personality: botCfg.personality,
-          hasPlayBadge: false,
-          isReady: true,
-          readyForNextHand: true,
-          lastSeenAt: now,
-          disconnectBankRemainingMs: 0,
-          disconnectedSince: null,
-          turnPausedRemainingMs: null,
-          botReplacedHuman: false,
-          replacedHuman: null,
-        };
+        // Playing: if temporarily replaced by a bot, permanently release claim without overwriting the active substitute bot
+        if (room.seats[viewerSeat].seatType === 'bot') {
+          room.seats[viewerSeat].replacedHuman = null;
+          room.seats[viewerSeat].botReplacedHuman = false;
+        } else {
+          // Seamlessly replace departing human with a random top-level play-style bot substitute
+          const usedNames = new Set(
+            room.seats.filter((s) => s.seat !== viewerSeat).map((s) => s.displayName.toLowerCase()),
+          );
+          const { bot } = pickRandomExpertBotForSeat(bots, viewerSeat, usedNames, room.roomCode, csprngFloat);
+          const botCfg = bots.createOnlineExpertPlayer(viewerSeat, bot, room.roomCode);
+          const prevName = room.seats[viewerSeat].displayName;
+          room.seats[viewerSeat] = {
+            seat: viewerSeat,
+            seatType: 'bot',
+            botId: bot.id,
+            playStyleLabel: bot.playstyleLabel,
+            displayName: `${prevName} (Bot)`.slice(0, 16),
+            avatarId: bot.avatarId,
+            rating: typeof botCfg.rating === 'number' ? botCfg.rating : 1200,
+            personality: botCfg.personality,
+            hasPlayBadge: false,
+            isReady: true,
+            readyForNextHand: true,
+            lastSeenAt: now,
+            disconnectBankRemainingMs: 0,
+            disconnectedSince: null,
+            turnPausedRemainingMs: null,
+            botReplacedHuman: false,
+            replacedHuman: null,
+          };
+        }
 
         const remainingHumans = room.seats.filter((s) => s.seatType === 'remote-human');
         if (remainingHumans.length === 0) {

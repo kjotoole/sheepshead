@@ -1891,3 +1891,90 @@ test('startRoom randomly fills bots from the 7-bot catalog and resolves unique a
 
   assert.ok(observedLineups.size > 1, 'Expected randomized bot lineups across rooms');
 });
+
+test('getActivePlayingRoomCodes tracks active and bot-replaced playing rooms only, and leaveRoom releases bot-replaced seats', async () => {
+  const { createMemoryStore } = await import('../firestoreStore.mjs');
+  const { createRoomService } = await import('../roomService.mjs');
+  let fakeNow = Date.parse('2026-12-30T10:00:00Z');
+  const store = createMemoryStore();
+  const svc = createRoomService({
+    store,
+    sessionSecret: 'test-secret-active-rooms',
+    nowFn: () => fakeNow,
+  });
+
+  // Guard checks on empty/missing profileId
+  assert.equal((await svc.getActivePlayingRoomCodes('')).size, 0);
+  assert.equal((await svc.getActivePlayingRoomCodes(null)).size, 0);
+
+  const svcNoList = createRoomService({
+    store: { ...store, listRoomsForProfile: undefined },
+    sessionSecret: 'test-secret-active-rooms-nolist',
+    nowFn: () => fakeNow,
+  });
+  assert.equal((await svcNoList.getActivePlayingRoomCodes('u-act-1')).size, 0);
+
+  const p1 = makeUser('u-act-1', { displayName: 'Alice', avatarId: 'human-classic', rating: 1200 });
+  const p2 = makeUser('u-act-2', { displayName: 'Bob', avatarId: 'human-classic', rating: 1200 });
+
+  const created = await svc.createRoom(p1, { rules: { playerCount: 5, partnerRule: 'called-ace' } });
+  const code = created.view.roomCode;
+  await svc.joinRoom(code, p2, { inviteToken: created.view.inviteToken });
+
+  // Waiting room is NOT an active playing room
+  assert.equal((await svc.getActivePlayingRoomCodes('u-act-1')).size, 0);
+  assert.equal((await svc.getActivePlayingRoomCodes('u-act-2')).size, 0);
+
+  await svc.startRoom(code, 'u-act-1');
+  const activeP1 = await svc.getActivePlayingRoomCodes('u-act-1');
+  const activeP2 = await svc.getActivePlayingRoomCodes('u-act-2');
+  assert.deepEqual([...activeP1], [code]);
+  assert.deepEqual([...activeP2], [code]);
+  assert.equal((await svc.getActivePlayingRoomCodes('u-outsider')).size, 0);
+
+  // Temporarily bot-replaced human is STILL tracked as active
+  const loaded = await store.getRoom(code);
+  const originalBotName = 'Bob (Bot)';
+  loaded.room.seats[1].seatType = 'bot';
+  loaded.room.seats[1].displayName = originalBotName;
+  loaded.room.seats[1].botReplacedHuman = true;
+  loaded.room.seats[1].replacedHuman = {
+    profileId: 'u-act-2',
+    displayName: 'Bob',
+    avatarId: 'human-classic',
+    rating: 1200,
+  };
+  await store.putRoom(code, loaded.room, { expectedVersion: loaded.version });
+
+  assert.deepEqual([...(await svc.getActivePlayingRoomCodes('u-act-2'))], [code]);
+
+  // Permanent leave for bot-replaced player clears claim without overwriting substitute bot
+  const p2Leave = await svc.leaveRoom(code, 'u-act-2');
+  assert.equal(p2Leave.ok, true);
+  assert.equal(p2Leave.closed, false);
+  const afterP2Leave = (await store.getRoom(code)).room;
+  assert.equal(afterP2Leave.seats[1].seatType, 'bot');
+  assert.equal(afterP2Leave.seats[1].displayName, originalBotName);
+  assert.equal(afterP2Leave.seats[1].botReplacedHuman, false);
+  assert.equal(afterP2Leave.seats[1].replacedHuman, null);
+  assert.equal((await svc.getActivePlayingRoomCodes('u-act-2')).size, 0);
+  // Host is still in active game
+  assert.deepEqual([...(await svc.getActivePlayingRoomCodes('u-act-1'))], [code]);
+
+  // Expired room is excluded even while status === 'playing' (including exact expiresAt === now boundary)
+  const expLoaded = await store.getRoom(code);
+  const origExpiresAt = expLoaded.room.expiresAt;
+  expLoaded.room.expiresAt = fakeNow;
+  await store.putRoom(code, expLoaded.room, { expectedVersion: expLoaded.version });
+  assert.equal((await svc.getActivePlayingRoomCodes('u-act-1')).size, 0);
+
+  // Restore expiresAt and confirm closing room excludes it
+  const restoreLoaded = await store.getRoom(code);
+  restoreLoaded.room.expiresAt = origExpiresAt;
+  await store.putRoom(code, restoreLoaded.room, { expectedVersion: restoreLoaded.version });
+  assert.deepEqual([...(await svc.getActivePlayingRoomCodes('u-act-1'))], [code]);
+  const p1Leave = await svc.leaveRoom(code, 'u-act-1');
+  assert.equal(p1Leave.ok, true);
+  assert.equal(p1Leave.closed, true);
+  assert.equal((await svc.getActivePlayingRoomCodes('u-act-1')).size, 0);
+});

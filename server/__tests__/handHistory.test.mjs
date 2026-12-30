@@ -307,8 +307,8 @@ test('REST /api/history enforces auth, validation, IDOR isolation, and profile e
   }
 });
 
-test('online room auto-archives completed hand with zero mid-hand hidden info leak', async () => {
-  const now = Date.parse('2026-12-29T19:00:00Z');
+test('online room auto-archives completed hand while blocking live-game review and replay until game ends or player leaves', async () => {
+  let now = Date.parse('2026-12-29T19:00:00Z');
   const sessionSecret = crypto.randomBytes(32).toString('base64url');
   const store = createMemoryStore();
   const server = createAuthServer({
@@ -322,69 +322,251 @@ test('online room auto-archives completed hand with zero mid-hand hidden info le
     rateLimitMax: 200,
     roomPollRateLimitMax: 500,
     roomActionRateLimitMax: 200,
+    disconnectThresholdMs: 5_000,
+    reconnectingThresholdMs: 2_000,
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  async function playTurn(view, auth) {
+    const gs = view.game;
+    let action;
+    if (gs.phase === 'picking') action = { type: 'pick', pick: false };
+    else if (gs.phase === 'burying') {
+      const h = gs.hands[view.viewerSeat];
+      action = { type: 'bury', cardIds: [h[0].id, h[1].id] };
+    } else if (gs.phase === 'calling') {
+      action = { type: 'call', option: view.viewerPrivate.callableOptions[0] };
+    } else if (gs.phase === 'cracking') {
+      action = { type: 'crack', crack: false };
+    } else {
+      action = { type: 'play-card', cardId: view.viewerPrivate.legalPlayIds[0] };
+    }
+    const res = await reqJson(baseUrl, `/api/rooms/${view.roomCode}/action`, {
+      method: 'POST',
+      auth,
+      body: { action },
+    });
+    assert.equal(res.status, 200);
+    return res.data;
+  }
+
   try {
-    const authA = (await seedUser(store, sessionSecret, now, 'google-sub-history-clara', 'Clara')).authHeader;
+    const clara = await seedUser(store, sessionSecret, now, 'google-sub-history-clara', 'Clara');
+    const dave = await seedUser(store, sessionSecret, now, 'google-sub-history-dave', 'Dave');
+    const frank = await seedUser(store, sessionSecret, now, 'google-sub-history-frank', 'Frank');
+    const authC = clara.authHeader;
+    const authD = dave.authHeader;
+    const authF = frank.authHeader;
+
+    // Seed a solo hand for Clara that is older than the online hand to verify filtered pagination with `limit=1`.
+    const soloOlder = makeSampleHandRecord('solo_clara_old', now - 10_000, 'solo-bots');
+    await reqJson(baseUrl, '/api/history', { method: 'POST', auth: authC, body: { hand: soloOlder } });
+
     const created = await reqJson(baseUrl, '/api/rooms', {
       method: 'POST',
-      auth: authA,
+      auth: authC,
       body: { rules: { playerCount: 5, partnerRule: 'called-ace', allPassRule: 'leasters' }, turnTimerSeconds: 60 },
     });
     assert.equal(created.status, 201);
     const code = created.data.roomCode;
+    const inviteToken = created.data.inviteToken;
 
-    let view = (await reqJson(baseUrl, `/api/rooms/${code}/start`, { method: 'POST', auth: authA, body: {} })).data;
-    assert.equal(view.status, 'playing');
+    const joinedD = await reqJson(baseUrl, `/api/rooms/${code}/join`, {
+      method: 'POST',
+      auth: authD,
+      body: { inviteToken },
+    });
+    assert.equal(joinedD.status, 200);
+    const joinedF = await reqJson(baseUrl, `/api/rooms/${code}/join`, {
+      method: 'POST',
+      auth: authF,
+      body: { inviteToken },
+    });
+    assert.equal(joinedF.status, 200);
+
+    let viewC = (await reqJson(baseUrl, `/api/rooms/${code}/start`, { method: 'POST', auth: authC, body: {} })).data;
+    assert.equal(viewC.status, 'playing');
+    let viewD = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authD })).data;
+    let viewF = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authF })).data;
 
     let guard = 0;
-    while (view.game.phase !== 'hand-over' && guard++ < 40) {
-      // ZERO leak of post-hand review or tape before hand-over
-      assert.equal(view.completedHandReview, undefined);
-      assert.equal(view.completedHandId, undefined);
-      assert.equal(view.handTape, undefined);
+    while (viewC.game.phase !== 'hand-over' && guard++ < 100) {
+      assert.equal(viewC.completedHandReview, undefined);
+      assert.equal(viewC.completedHandId, undefined);
+      assert.equal(viewC.handTape, undefined);
+      assert.equal(viewD.completedHandReview, undefined);
+      assert.equal(viewD.completedHandId, undefined);
+      assert.equal(viewF.completedHandReview, undefined);
+      assert.equal(viewF.completedHandId, undefined);
 
-      const gs = view.game;
-      let action;
-      if (gs.phase === 'picking') action = { type: 'pick', pick: false };
-      else if (gs.phase === 'burying') {
-        const h = gs.hands[view.viewerSeat];
-        action = { type: 'bury', cardIds: [h[0].id, h[1].id] };
-      } else if (gs.phase === 'calling') {
-        action = { type: 'call', option: view.viewerPrivate.callableOptions[0] };
-      } else if (gs.phase === 'cracking') {
-        action = { type: 'crack', crack: false };
-      } else {
-        action = { type: 'play-card', cardId: view.viewerPrivate.legalPlayIds[0] };
+      if (viewC.game.phase === 'trick-over') {
+        now += 2_000;
+        viewC = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authC })).data;
+        viewD = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authD })).data;
+        viewF = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authF })).data;
+        continue;
       }
 
-      const res = await reqJson(baseUrl, `/api/rooms/${code}/action`, {
-        method: 'POST',
-        auth: authA,
-        body: { action },
-      });
-      assert.equal(res.status, 200);
-      view = res.data;
+      if (viewC.game.turnSeat === viewC.viewerSeat) {
+        viewC = await playTurn(viewC, authC);
+        viewD = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authD })).data;
+        viewF = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authF })).data;
+      } else if (viewD.game.turnSeat === viewD.viewerSeat) {
+        viewD = await playTurn(viewD, authD);
+        viewC = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authC })).data;
+        viewF = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authF })).data;
+      } else if (viewF.game.turnSeat === viewF.viewerSeat) {
+        viewF = await playTurn(viewF, authF);
+        viewC = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authC })).data;
+        viewD = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authD })).data;
+      } else {
+        now += 1_000;
+        viewC = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authC })).data;
+        viewD = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authD })).data;
+        viewF = (await reqJson(baseUrl, `/api/rooms/${code}`, { auth: authF })).data;
+      }
     }
 
-    assert.equal(view.game.phase, 'hand-over');
-    assert.ok(view.completedHandId, 'hand-over must return completedHandId');
-    assert.ok(view.completedHandReview, 'hand-over must return completedHandReview');
+    assert.equal(viewC.game.phase, 'hand-over');
+    // Live online hand-over MUST NEVER expose review or replay identifiers
+    assert.equal(viewC.completedHandId, undefined);
+    assert.equal(viewC.completedHandReview, undefined);
+    assert.equal(viewC.handTape, undefined);
+    assert.equal(viewD.completedHandId, undefined);
+    assert.equal(viewD.completedHandReview, undefined);
+    assert.equal(viewF.completedHandId, undefined);
+    assert.equal(viewF.completedHandReview, undefined);
 
-    const histList = await reqJson(baseUrl, '/api/history', { auth: authA });
-    assert.equal(histList.status, 200);
-    assert.equal(histList.data.items.length, 1);
-    assert.equal(histList.data.items[0].mode, 'online-multiplayer');
-    assert.equal(histList.data.items[0].id, view.completedHandId);
-    assert.equal(histList.data.items[0].roomCode, code);
+    // Server still archives all players' completed hands durably
+    const claraStored = await store.listHandHistory(clara.profileId);
+    const daveStored = await store.listHandHistory(dave.profileId);
+    const frankStored = await store.listHandHistory(frank.profileId);
+    const claraOnlineHand = claraStored.items.find((h) => h.mode === 'online-multiplayer');
+    const daveOnlineHand = daveStored.items.find((h) => h.mode === 'online-multiplayer');
+    const frankOnlineHand = frankStored.items.find((h) => h.mode === 'online-multiplayer');
+    assert.ok(claraOnlineHand, 'expected Clara online hand to be archived server-side');
+    assert.ok(daveOnlineHand, 'expected Dave online hand to be archived server-side');
+    assert.ok(frankOnlineHand, 'expected Frank online hand to be archived server-side');
+    assert.equal(claraOnlineHand.roomCode, code);
+    assert.equal(daveOnlineHand.roomCode, code);
+    assert.equal(frankOnlineHand.roomCode, code);
 
-    const histDetail = await reqJson(baseUrl, `/api/history/${view.completedHandId}`, { auth: authA });
-    assert.equal(histDetail.status, 200);
-    assert.equal(histDetail.data.hand.review.entries.length, view.completedHandReview.entries.length);
+    // While game is in progress, /api/history filters out active online hands (preserving solo hands & pagination)
+    const histCLive = await reqJson(baseUrl, '/api/history?limit=1', { auth: authC });
+    assert.equal(histCLive.status, 200);
+    assert.equal(histCLive.data.items.length, 1);
+    assert.equal(histCLive.data.items[0].id, 'solo_clara_old');
+    assert.equal(histCLive.data.hasMore, false);
+    assert.equal(histCLive.data.nextBefore, null);
+
+    // Direct detail fetch is blocked with 403 while the online game is active
+    const detailCLive = await reqJson(baseUrl, `/api/history/${claraOnlineHand.id}`, { auth: authC });
+    assert.equal(detailCLive.status, 403);
+    assert.match(detailCLive.data.error, /in progress/i);
+    // Solo hands remain accessible while an online game is in progress
+    const soloDetailLive = await reqJson(baseUrl, '/api/history/solo_clara_old', { auth: authC });
+    assert.equal(soloDetailLive.status, 200);
+    const detailDLive = await reqJson(baseUrl, `/api/history/${daveOnlineHand.id}`, { auth: authD });
+    assert.equal(detailDLive.status, 403);
+    const detailFLive = await reqJson(baseUrl, `/api/history/${frankOnlineHand.id}`, { auth: authF });
+    assert.equal(detailFLive.status, 403);
+
+    // Test matchId fallback blocking when roomCode is omitted from a hand record
+    const matchIdOnly = makeSampleHandRecord('online_matchonly_h1', now + 50, 'online-multiplayer');
+    matchIdOnly.matchId = `online_${code}`;
+    delete matchIdOnly.roomCode;
+    await store.putHandHistory(clara.profileId, matchIdOnly);
+    const detailMatchOnlyBlocked = await reqJson(baseUrl, '/api/history/online_matchonly_h1', { auth: authC });
+    assert.equal(detailMatchOnlyBlocked.status, 403);
+
+    // Temporarily disconnected & bot-replaced player (Dave) is STILL blocked until permanently leaving
+    const loadedBeforeDc = await store.getRoom(code);
+    loadedBeforeDc.room.seats[1].lastSeenAt = now - 60_000;
+    loadedBeforeDc.room.seats[1].disconnectedSince = now - 60_000;
+    loadedBeforeDc.room.seats[1].disconnectBankRemainingMs = 0;
+    loadedBeforeDc.room.seats[1].seatType = 'bot';
+    loadedBeforeDc.room.seats[1].botReplacedHuman = true;
+    loadedBeforeDc.room.seats[1].replacedHuman = {
+      profileId: dave.profileId,
+      displayName: 'Dave',
+      avatarId: 'human-classic',
+      rating: 1200,
+    };
+    await store.putRoom(code, loadedBeforeDc.room, { expectedVersion: loadedBeforeDc.version });
+
+    const histDReplaced = await reqJson(baseUrl, '/api/history', { auth: authD });
+    assert.equal(histDReplaced.status, 200);
+    assert.equal(histDReplaced.data.items.length, 0);
+    assert.equal((await reqJson(baseUrl, `/api/history/${daveOnlineHand.id}`, { auth: authD })).status, 403);
+
+    // Clara permanently leaves (Frank is still active) -> ONLY Clara immediately unlocks review/replay
+    const leaveC = await reqJson(baseUrl, `/api/rooms/${code}/leave`, { method: 'POST', auth: authC, body: {} });
+    assert.equal(leaveC.status, 200);
+    assert.equal(leaveC.data.closed, false);
+
+    const histCAfterLeave = await reqJson(baseUrl, '/api/history?limit=1', { auth: authC });
+    assert.equal(histCAfterLeave.status, 200);
+    assert.equal(histCAfterLeave.data.items.length, 1);
+    assert.equal(histCAfterLeave.data.hasMore, true);
+    assert.equal(histCAfterLeave.data.items[0].id, 'online_matchonly_h1');
+
+    const histCAfterLeavePage2 = await reqJson(
+      baseUrl,
+      `/api/history?limit=5&before=${histCAfterLeave.data.nextBefore}`,
+      { auth: authC },
+    );
+    assert.equal(histCAfterLeavePage2.status, 200);
+    assert.ok(histCAfterLeavePage2.data.items.some((h) => h.id === claraOnlineHand.id));
+
+    const detailCAfterLeave = await reqJson(baseUrl, `/api/history/${claraOnlineHand.id}`, { auth: authC });
+    assert.equal(detailCAfterLeave.status, 200);
+    assert.ok(detailCAfterLeave.data.hand.review.entries.length >= 1);
+
+    // Bot-replaced Dave and active Frank are STILL blocked
+    assert.equal((await reqJson(baseUrl, `/api/history/${daveOnlineHand.id}`, { auth: authD })).status, 403);
+    assert.equal((await reqJson(baseUrl, `/api/history/${frankOnlineHand.id}`, { auth: authF })).status, 403);
+
+    // Dave (while bot-replaced) permanently leaves -> unlocks Dave's hand; Frank still blocked
+    const leaveD = await reqJson(baseUrl, `/api/rooms/${code}/leave`, { method: 'POST', auth: authD, body: {} });
+    assert.equal(leaveD.status, 200);
+    assert.equal(leaveD.data.closed, false);
+
+    const histDAfterLeave = await reqJson(baseUrl, '/api/history', { auth: authD });
+    assert.equal(histDAfterLeave.status, 200);
+    assert.equal(histDAfterLeave.data.items.length, 1);
+    assert.equal(histDAfterLeave.data.items[0].id, daveOnlineHand.id);
+    assert.equal((await reqJson(baseUrl, `/api/history/${daveOnlineHand.id}`, { auth: authD })).status, 200);
+    assert.equal((await reqJson(baseUrl, `/api/history/${frankOnlineHand.id}`, { auth: authF })).status, 403);
+
+    // Frank (last active human) permanently leaves -> closes room & unlocks Frank's hand
+    const leaveF = await reqJson(baseUrl, `/api/rooms/${code}/leave`, { method: 'POST', auth: authF, body: {} });
+    assert.equal(leaveF.status, 200);
+    assert.equal(leaveF.data.closed, true);
+    assert.equal((await reqJson(baseUrl, `/api/history/${frankOnlineHand.id}`, { auth: authF })).status, 200);
+
+    // Room expiration unlocks review even if room.status is still 'playing'
+    const eve = await seedUser(store, sessionSecret, now, 'google-sub-history-eve', 'Eve');
+    const created2 = await reqJson(baseUrl, '/api/rooms', {
+      method: 'POST',
+      auth: eve.authHeader,
+      body: { rules: { playerCount: 5, partnerRule: 'called-ace', allPassRule: 'leasters' }, turnTimerSeconds: 60 },
+    });
+    const code2 = created2.data.roomCode;
+    await reqJson(baseUrl, `/api/rooms/${code2}/start`, { method: 'POST', auth: eve.authHeader, body: {} });
+    const eveHand = makeSampleHandRecord('online_exp_h1', now, 'online-multiplayer');
+    eveHand.roomCode = code2;
+    eveHand.matchId = `online_${code2}`;
+    await store.putHandHistory(eve.profileId, eveHand);
+    assert.equal((await reqJson(baseUrl, '/api/history/online_exp_h1', { auth: eve.authHeader })).status, 403);
+
+    const expLoaded = await store.getRoom(code2);
+    expLoaded.room.expiresAt = now;
+    await store.putRoom(code2, expLoaded.room, { expectedVersion: expLoaded.version });
+    const eveAfterExp = await reqJson(baseUrl, '/api/history/online_exp_h1', { auth: eve.authHeader });
+    assert.equal(eveAfterExp.status, 200);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

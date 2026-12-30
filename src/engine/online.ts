@@ -7,7 +7,6 @@ import {
   CardId,
   FailSuit,
   GameState,
-  HandReviewSummary,
   HouseRules,
   PlayedCard,
   PlayerConfig,
@@ -219,8 +218,6 @@ export interface OnlineRoomView {
   eventSeq?: number;
   readyNextHandCount: number;
   humanCount: number;
-  completedHandReview?: HandReviewSummary | null;
-  completedHandId?: string | null;
   createdAt: number;
   updatedAt: number;
   expiresAt: number;
