@@ -1,0 +1,127 @@
+import { expect, test } from './fixtures';
+
+const KEYCLOAK_USER = process.env.TEST_KEYCLOAK_USERNAME || 'bob';
+const KEYCLOAK_PASS = process.env.TEST_KEYCLOAK_PASSWORD || 'sheepshead-test-pass';
+
+test.describe('Auth.js + Keycloak E2E authentication flow', () => {
+  test('opens AuthSheetModal with unaltered Google & Apple buttons, signs in via Keycloak, persists session, updates profile, creates online room, and signs out', async ({
+    page,
+    request,
+  }) => {
+    const cfgResp = await request.get('/api/auth/config');
+    expect(cfgResp.status()).toBe(200);
+    const cfg = (await cfgResp.json()) as {
+      authEngine?: string;
+      providers?: { keycloak?: boolean };
+    };
+    expect(cfg.authEngine).toBe('authjs');
+    test.skip(!cfg.providers?.keycloak, 'Keycloak test provider is disabled in this environment');
+
+    // 1. Open Lobby as Guest & launch the sleek AuthSheetModal
+    await page.goto('/');
+    const loginBtn = page.getByTestId('lobby-login-btn');
+    await expect(loginBtn).toBeVisible();
+    await loginBtn.click();
+
+    const sheet = page.getByTestId('auth-sheet-modal');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByText('Log in or sign up')).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-google')).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-apple')).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-keycloak')).toBeVisible();
+
+    // 2. Initiate Auth.js Keycloak OIDC flow
+    await sheet.getByTestId('auth-provider-keycloak').click();
+    await page.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
+
+    // 3. Submit Keycloak login form using official Auth.js guide selectors
+    await page.locator('#username').fill(KEYCLOAK_USER);
+    await page.locator('#password').fill(KEYCLOAK_PASS);
+    await page.locator('#kc-login').click();
+
+    // 4. Verify redirect back to app & authenticated Auth.js database session
+    await expect(page).not.toHaveURL(/\/realms\//, { timeout: 15_000 });
+    await page.waitForFunction(async () => {
+      const r = await fetch('/api/auth/me', { credentials: 'include' });
+      const data = await r.json();
+      return data?.authenticated === true;
+    });
+
+    const sessionData = await page.evaluate(async () => {
+      const r = await fetch('/api/auth/session', { credentials: 'include' });
+      return r.json();
+    });
+    expect(sessionData?.user?.email).toBe('bob@sheepshead.test');
+
+    // 5. Session persists across reload
+    await page.reload();
+    await expect(page.getByTestId('lobby-login-btn')).toHaveCount(0);
+
+    // 6. Profile page displays KEYCLOAK VERIFIED and syncs name changes
+    await page.goto('/profile');
+    await expect(page.getByText('KEYCLOAK VERIFIED')).toBeVisible();
+    const nameInput = page.locator('#profile-display-name');
+    await expect(nameInput).toBeVisible();
+    await nameInput.fill('BobCheesehead');
+    await nameInput.blur();
+    await page.waitForFunction(async () => {
+      const r = await fetch('/api/profile', { credentials: 'include' });
+      const data = await r.json();
+      return data?.profile?.displayName === 'BobCheesehead';
+    });
+
+    // 7. Create a private online table while signed in via Auth.js
+    await page.goto('/multiplayer');
+    await expect(page.getByRole('button', { name: /Create Table/i })).toBeVisible();
+    await page.getByRole('button', { name: /Create Table/i }).click();
+    await expect(page).toHaveURL(/\/room\?code=/, { timeout: 15_000 });
+
+    // 8. Sign out and verify Auth.js session is revoked
+    await page.goto('/profile');
+    await page.getByRole('button', { name: /Sign out and switch to Guest/i }).click();
+    await page.waitForFunction(async () => {
+      const r = await fetch('/api/auth/session', { credentials: 'include' });
+      const data = await r.json();
+      return data === null;
+    });
+    const profileAfterLogout = await page.request.get('/api/profile');
+    expect(profileAfterLogout.status()).toBe(401);
+  });
+
+  test('secondary user can delete their account permanently across Auth.js and game tables', async ({
+    page,
+    request,
+  }) => {
+    const cfgResp = await request.get('/api/auth/config');
+    const cfg = (await cfgResp.json()) as { providers?: { keycloak?: boolean } };
+    test.skip(!cfg.providers?.keycloak, 'Keycloak test provider is disabled in this environment');
+
+    await page.goto('/profile');
+    await expect(page.getByTestId('profile-provider-keycloak')).toBeVisible();
+    await page.getByTestId('profile-provider-keycloak').click();
+    await page.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
+
+    await page.locator('#username').fill('alice');
+    await page.locator('#password').fill('sheepshead-test-pass');
+    await page.locator('#kc-login').click();
+
+    await page.waitForFunction(async () => {
+      const r = await fetch('/api/auth/me', { credentials: 'include' });
+      const data = await r.json();
+      return data?.authenticated === true;
+    });
+
+    await page.goto('/profile');
+    await expect(page.getByText('KEYCLOAK VERIFIED')).toBeVisible();
+    await page.getByRole('button', { name: /Delete Account/i }).click();
+    await page.getByRole('button', { name: /Delete Forever/i }).click();
+
+    await page.waitForFunction(async () => {
+      const r = await fetch('/api/auth/me', { credentials: 'include' });
+      const data = await r.json();
+      return data?.authenticated === false;
+    });
+    const statusAfterDelete = await page.request.get('/api/profile');
+    expect(statusAfterDelete.status()).toBe(401);
+  });
+});

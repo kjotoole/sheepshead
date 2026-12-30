@@ -154,6 +154,13 @@ export function createMemoryStore() {
   const roomRevSeq = new Map();
   const playerBehaviors = new Map();
   const handHistories = new Map();
+  const authUsers = new Map();
+  const authAccounts = new Map();
+  const authSessions = new Map();
+  const authVerificationTokens = new Map();
+
+  const authAccountKey = (provider, providerAccountId) => `${provider}\0${providerAccountId}`;
+  const authTokenKey = (identifier, token) => `${identifier}\0${token}`;
 
   return {
     backend: 'memory',
@@ -330,6 +337,93 @@ export function createMemoryStore() {
     async deleteHandHistoryForProfile(profileId) {
       handHistories.delete(profileId);
     },
+    async getAuthUser(userId) {
+      const rec = authUsers.get(userId);
+      return rec ? structuredClone(rec) : null;
+    },
+    async getAuthUserByEmail(email) {
+      const target = String(email || '').toLowerCase();
+      for (const rec of authUsers.values()) {
+        if (rec?.email && String(rec.email).toLowerCase() === target) {
+          return structuredClone(rec);
+        }
+      }
+      return null;
+    },
+    async putAuthUser(user) {
+      authUsers.set(user.id, structuredClone(user));
+    },
+    async deleteAuthUser(userId) {
+      authUsers.delete(userId);
+    },
+    async getAuthAccount(provider, providerAccountId) {
+      const rec = authAccounts.get(authAccountKey(provider, providerAccountId));
+      return rec ? structuredClone(rec) : null;
+    },
+    async putAuthAccount(account) {
+      authAccounts.set(authAccountKey(account.provider, account.providerAccountId), structuredClone(account));
+    },
+    async deleteAuthAccount(provider, providerAccountId) {
+      authAccounts.delete(authAccountKey(provider, providerAccountId));
+    },
+    async listAuthAccountsForUser(userId) {
+      const out = [];
+      for (const rec of authAccounts.values()) {
+        if (rec?.userId === userId) out.push(structuredClone(rec));
+      }
+      return out;
+    },
+    async deleteAuthAccountsForUser(userId) {
+      let removed = 0;
+      for (const [k, rec] of authAccounts.entries()) {
+        if (rec?.userId === userId) {
+          authAccounts.delete(k);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+    async getAuthSession(sessionToken) {
+      const rec = authSessions.get(sha256Hex(sessionToken));
+      return rec ? structuredClone(rec) : null;
+    },
+    async putAuthSession(session) {
+      authSessions.set(sha256Hex(session.sessionToken), structuredClone(session));
+    },
+    async deleteAuthSession(sessionToken) {
+      authSessions.delete(sha256Hex(sessionToken));
+    },
+    async deleteAuthSessionsForUser(userId) {
+      let removed = 0;
+      for (const [k, rec] of authSessions.entries()) {
+        if (rec?.userId === userId) {
+          authSessions.delete(k);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+    async deleteAuthOtherSessionsForUser(userId, keepSessionToken) {
+      const keepKey = keepSessionToken ? sha256Hex(keepSessionToken) : null;
+      let removed = 0;
+      for (const [k, rec] of authSessions.entries()) {
+        if (rec?.userId === userId && k !== keepKey) {
+          authSessions.delete(k);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+    async putAuthVerificationToken(vt) {
+      authVerificationTokens.set(authTokenKey(vt.identifier, vt.token), structuredClone(vt));
+    },
+    async consumeAuthVerificationToken(identifier, token) {
+      const key = authTokenKey(identifier, token);
+      const rec = authVerificationTokens.get(key);
+      if (!rec) return null;
+      authVerificationTokens.delete(key);
+      return structuredClone(rec);
+    },
   };
 }
 
@@ -359,6 +453,15 @@ export function createFileStore(dataDir) {
             parsed.handHistories && typeof parsed.handHistories === 'object'
               ? parsed.handHistories
               : {},
+          authUsers: parsed.authUsers && typeof parsed.authUsers === 'object' ? parsed.authUsers : {},
+          authAccounts:
+            parsed.authAccounts && typeof parsed.authAccounts === 'object' ? parsed.authAccounts : {},
+          authSessions:
+            parsed.authSessions && typeof parsed.authSessions === 'object' ? parsed.authSessions : {},
+          authVerificationTokens:
+            parsed.authVerificationTokens && typeof parsed.authVerificationTokens === 'object'
+              ? parsed.authVerificationTokens
+              : {},
         };
       }
     } catch {
@@ -372,6 +475,10 @@ export function createFileStore(dataDir) {
       roomRevs: {},
       playerBehaviors: {},
       handHistories: {},
+      authUsers: {},
+      authAccounts: {},
+      authSessions: {},
+      authVerificationTokens: {},
     };
   }
 
@@ -629,6 +736,128 @@ export function createFileStore(dataDir) {
         delete db.handHistories[profileId];
         save(db);
       }
+    },
+    async getAuthUser(userId) {
+      const db = load();
+      return db.authUsers?.[userId] ?? null;
+    },
+    async getAuthUserByEmail(email) {
+      const target = String(email || '').toLowerCase();
+      const db = load();
+      for (const rec of Object.values(db.authUsers || {})) {
+        if (rec?.email && String(rec.email).toLowerCase() === target) {
+          return rec;
+        }
+      }
+      return null;
+    },
+    async putAuthUser(user) {
+      const db = load();
+      if (!db.authUsers || typeof db.authUsers !== 'object') db.authUsers = {};
+      db.authUsers[user.id] = user;
+      save(db);
+    },
+    async deleteAuthUser(userId) {
+      const db = load();
+      if (db.authUsers && db.authUsers[userId]) {
+        delete db.authUsers[userId];
+        save(db);
+      }
+    },
+    async getAuthAccount(provider, providerAccountId) {
+      const db = load();
+      const key = `${provider}:${providerAccountId}`;
+      return db.authAccounts?.[key] ?? null;
+    },
+    async putAuthAccount(account) {
+      const db = load();
+      if (!db.authAccounts || typeof db.authAccounts !== 'object') db.authAccounts = {};
+      db.authAccounts[`${account.provider}:${account.providerAccountId}`] = account;
+      save(db);
+    },
+    async deleteAuthAccount(provider, providerAccountId) {
+      const db = load();
+      const key = `${provider}:${providerAccountId}`;
+      if (db.authAccounts && db.authAccounts[key]) {
+        delete db.authAccounts[key];
+        save(db);
+      }
+    },
+    async listAuthAccountsForUser(userId) {
+      const db = load();
+      return Object.values(db.authAccounts || {}).filter((rec) => rec?.userId === userId);
+    },
+    async deleteAuthAccountsForUser(userId) {
+      const db = load();
+      let removed = 0;
+      for (const [k, rec] of Object.entries(db.authAccounts || {})) {
+        if (rec?.userId === userId) {
+          delete db.authAccounts[k];
+          removed += 1;
+        }
+      }
+      if (removed > 0) save(db);
+      return removed;
+    },
+    async getAuthSession(sessionToken) {
+      const db = load();
+      return db.authSessions?.[sha256Hex(sessionToken)] ?? null;
+    },
+    async putAuthSession(session) {
+      const db = load();
+      if (!db.authSessions || typeof db.authSessions !== 'object') db.authSessions = {};
+      db.authSessions[sha256Hex(session.sessionToken)] = session;
+      save(db);
+    },
+    async deleteAuthSession(sessionToken) {
+      const db = load();
+      const key = sha256Hex(sessionToken);
+      if (db.authSessions && db.authSessions[key]) {
+        delete db.authSessions[key];
+        save(db);
+      }
+    },
+    async deleteAuthSessionsForUser(userId) {
+      const db = load();
+      let removed = 0;
+      for (const [k, rec] of Object.entries(db.authSessions || {})) {
+        if (rec?.userId === userId) {
+          delete db.authSessions[k];
+          removed += 1;
+        }
+      }
+      if (removed > 0) save(db);
+      return removed;
+    },
+    async deleteAuthOtherSessionsForUser(userId, keepSessionToken) {
+      const keepKey = keepSessionToken ? sha256Hex(keepSessionToken) : null;
+      const db = load();
+      let removed = 0;
+      for (const [k, rec] of Object.entries(db.authSessions || {})) {
+        if (rec?.userId === userId && k !== keepKey) {
+          delete db.authSessions[k];
+          removed += 1;
+        }
+      }
+      if (removed > 0) save(db);
+      return removed;
+    },
+    async putAuthVerificationToken(vt) {
+      const db = load();
+      if (!db.authVerificationTokens || typeof db.authVerificationTokens !== 'object') {
+        db.authVerificationTokens = {};
+      }
+      db.authVerificationTokens[`${vt.identifier}:${vt.token}`] = vt;
+      save(db);
+    },
+    async consumeAuthVerificationToken(identifier, token) {
+      const db = load();
+      const key = `${identifier}:${token}`;
+      const rec = db.authVerificationTokens?.[key];
+      if (!rec) return null;
+      delete db.authVerificationTokens[key];
+      save(db);
+      return rec;
     },
   };
 }

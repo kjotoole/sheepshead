@@ -41,7 +41,7 @@ export default function MultiplayerScreen() {
   const styles = useThemedStyles(createStyles);
   const { settings, setPlayerCount } = useGameSettings();
   const { activeMatch } = useActiveMatch();
-  const { isAuthenticated, authBusy, signInWithGoogle } = useAuth();
+  const { isAuthenticated, authBusy, openAuthSheet } = useAuth();
 
   const [turnTimer, setTurnTimer] = useState<TurnTimerSeconds>(DEFAULT_TURN_TIMER_SECONDS);
   const [creatingRoom, setCreatingRoom] = useState(false);
@@ -268,14 +268,14 @@ export default function MultiplayerScreen() {
               </>
             ) : (
               <ChessButton
-                title={authBusy ? 'Signing in…' : 'Sign in with Google to Play Online'}
+                title={authBusy ? 'Signing in…' : 'Sign in to Play Online'}
                 subtitle="Reserves your seat, keeps hands private & saves your stats"
                 variant="primary"
                 size="lg"
                 disabled={authBusy}
                 onPress={() => {
                   triggerLightHaptic();
-                  signInWithGoogle('/multiplayer');
+                  openAuthSheet('/multiplayer');
                 }}
                 style={{ marginTop: 12 }}
               />

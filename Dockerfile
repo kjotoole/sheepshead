@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage BuildKit build for The Sheepshead Fold (Expo Web SPA + same-origin Auth API on Google Cloud Run)
+# Multi-stage BuildKit build for The Sheepshead Fold (Expo Web SPA + same-origin Express/Auth.js API on Google Cloud Run)
 
 # 1. Dependency installation layer (isolated from EXPO_PUBLIC_* args so config changes never bust npm ci)
 FROM node:26-alpine AS deps
@@ -13,12 +13,48 @@ RUN npm install -g npm@12.2.3 --ignore-scripts --no-audit --no-fund && npm cache
 COPY .npmrc package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-# 2. Pure TypeScript engine build for the Node.js server (isolated from UI, server/*.mjs, and deploy/* edits)
+# 2. Pure TypeScript engine build + minimal production server node_modules closure
 FROM deps AS server-builder
 
 COPY tsconfig.server.json ./
 COPY src/engine ./src/engine
 RUN npm run build:server
+
+# Extract only the exact transitive dependency closure needed by the Node.js Auth.js server
+RUN node -e '\
+  const fs = require("node:fs");\
+  const path = require("node:path");\
+  const roots = ["@auth/core", "@auth/express", "express", "@auth/firebase-adapter", "firebase-admin"];\
+  const seen = new Set();\
+  const queue = [...roots];\
+  const outRoot = "/app/server-node_modules";\
+  fs.mkdirSync(outRoot, { recursive: true });\
+  function copyPkg(name, baseDir) {\
+    let resolved = null;\
+    let dir = baseDir;\
+    while (dir && dir !== path.dirname(dir)) {\
+      const candidate = path.join(dir, "node_modules", name);\
+      if (fs.existsSync(path.join(candidate, "package.json"))) { resolved = candidate; break; }\
+      dir = path.dirname(dir);\
+    }\
+    if (!resolved) {\
+      const rootCandidate = path.join("/app/node_modules", name);\
+      if (fs.existsSync(path.join(rootCandidate, "package.json"))) resolved = rootCandidate;\
+    }\
+    if (!resolved) return;\
+    const rel = path.relative("/app/node_modules", resolved);\
+    if (seen.has(rel)) return;\
+    seen.add(rel);\
+    const dest = path.join(outRoot, rel);\
+    fs.mkdirSync(path.dirname(dest), { recursive: true });\
+    fs.cpSync(resolved, dest, { recursive: true, dereference: true });\
+    const pkg = JSON.parse(fs.readFileSync(path.join(resolved, "package.json"), "utf8"));\
+    const deps = { ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}) };\
+    for (const dep of Object.keys(deps)) copyPkg(dep, resolved);\
+  }\
+  for (const r of queue) copyPkg(r, "/app");\
+  console.log("Copied server dependency packages:", seen.size);\
+'
 
 # 3. Expo Web SPA export (isolated from server/*.mjs and deploy/* edits)
 FROM deps AS web-builder
@@ -29,7 +65,7 @@ COPY public ./public
 COPY src ./src
 
 # Optional PUBLIC client config (safe to expose in bundle).
-# NEVER pass GOOGLE_CLIENT_SECRET or SESSION_SECRET as build ARGs or ENVs!
+# NEVER pass GOOGLE_CLIENT_SECRET, AUTH_SECRET, or SESSION_SECRET as build ARGs or ENVs!
 ARG EXPO_PUBLIC_GOOGLE_CLIENT_ID=""
 ARG EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=""
 ARG EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=""
@@ -51,7 +87,7 @@ RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json \
        fi
 
 # 4. Lightweight nginx + Node.js runtime (scales cleanly to zero on Cloud Run free tier)
-# Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Auth API (127.0.0.1:8787)
+# Serves static SPA on $PORT and reverse-proxies /api/* to loopback-only Node Express/Auth.js API (127.0.0.1:8787)
 FROM nginx:1.30-alpine AS runtime
 
 # Keep apk add isolated from sed (which contains `;`) so KICS accurately verifies the version pin
@@ -72,11 +108,12 @@ COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY deploy/start.sh /app/start.sh
 RUN sed -i 's/\r$//' /app/start.sh && chmod 755 /app/start.sh
 
-# Copy zero-dependency Auth & Multiplayer API + compiled pure TS engine (read-only owned by root, run as nobody)
+# Copy Express + Auth.js API, minimal server node_modules closure & compiled pure TS engine
 COPY package.json /app/package.json
-COPY server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/oauthValidation.mjs server/roomService.mjs server/webSecurity.mjs /app/server/
+COPY server/authAdapter.mjs server/authConfig.mjs server/authServer.mjs server/firestoreReset.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/oauthValidation.mjs server/roomService.mjs server/webSecurity.mjs /app/server/
 COPY --from=server-builder /app/.server-dist /app/.server-dist
-RUN chmod -R a+rX /app/package.json /app/server /app/.server-dist
+COPY --from=server-builder /app/server-node_modules /app/node_modules
+RUN chmod -R a+rX /app/package.json /app/server /app/.server-dist /app/node_modules
 
 # Copy built Expo web bundle
 COPY --from=web-builder /app/dist /usr/share/nginx/html

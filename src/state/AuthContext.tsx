@@ -16,12 +16,13 @@ import {
 import {
   CareerHandMeta,
   createInitialProfileStore,
-  getLinkedAccount,
   getProfileStorageKeys,
   GUEST_PROFILE_ID,
   hasMeaningfulGuestProgress,
+  hasVerifiedAuthAccount,
   mergeGuestProfileIntoRegistered,
   PlayerCareerStats,
+  PrimaryAuthProvider,
   PROFILE_STORE_STORAGE_KEY,
   ProfileStorageKeys,
   ProfileStoreSnapshot,
@@ -51,14 +52,17 @@ import {
 } from '../utils/handHistoryStore';
 import { logger } from '../utils/logger';
 import {
+  AuthProvidersAvailability,
   completeGoogleOAuthCallback,
   deleteAccountOnBackend,
+  fetchBackendAuthConfig,
   fetchBackendProfileWithStatus,
   fetchBackendSession,
   logoutFromBackend,
   logoutOtherSessionsOnBackend,
   OAuthCallbackResult,
   pushBackendProfile,
+  startAuthJsSignIn,
   startGoogleOAuthFlow,
   unlinkGooglePlayOnBackend,
 } from '../utils/oauthClient';
@@ -112,6 +116,11 @@ interface AuthContextValue {
   sessionExpired: boolean;
   storageKeys: ProfileStorageKeys;
   authConfig: AuthRuntimeConfig;
+  availableProviders: AuthProvidersAvailability;
+  authSheetVisible: boolean;
+  authSheetReturnTo: string;
+  openAuthSheet: (returnTo?: string) => void;
+  closeAuthSheet: () => void;
   authBusy: boolean;
   authError: string | null;
   syncStatus: CloudSyncStatus;
@@ -120,11 +129,17 @@ interface AuthContextValue {
   canImportGuest: boolean;
   pendingGuestImport: PendingGuestImport | null;
   clearAuthError: () => void;
+  signInWithProvider: (
+    provider: PrimaryAuthProvider,
+    returnTo?: string,
+  ) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   signInWithGoogle: (returnTo?: string) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   completeOAuthCallback: (params: {
     code?: string;
     state?: string;
     error?: string;
+    ticket?: string;
+    returnTo?: string;
   }) => Promise<OAuthCallbackResult>;
   linkGooglePlay: (returnTo?: string) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   unlinkGooglePlay: () => Promise<{ ok: boolean; error?: string }>;
@@ -244,6 +259,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [availableProviders, setAvailableProviders] = useState<AuthProvidersAvailability>({
+    google: false,
+    apple: false,
+    keycloak: false,
+  });
+  const [authSheetVisible, setAuthSheetVisible] = useState(false);
+  const [authSheetReturnTo, setAuthSheetReturnTo] = useState('/profile');
   const authConfig = useMemo(() => getAuthRuntimeConfig(), []);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(() =>
     authConfig.isBackendConfigured ? 'idle' : 'local-only',
@@ -378,6 +400,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
+  const openAuthSheet = useCallback((returnTo?: string) => {
+    setAuthError(null);
+    setAuthSheetReturnTo(returnTo ?? '/profile');
+    setAuthSheetVisible(true);
+  }, []);
+  const closeAuthSheet = useCallback(() => {
+    setAuthSheetVisible(false);
+  }, []);
 
   const applyServerStateForProfile = useCallback(
     async (
@@ -932,9 +962,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // If backend Auth API is configured, confirm session validity AND hydrate full server state
+        // If backend Auth API is configured, discover enabled providers + confirm session validity AND hydrate full server state
         if (authConfig.isBackendConfigured) {
-          const session = await fetchBackendSession({ includeState: true });
+          const [remoteConfig, session] = await Promise.all([
+            fetchBackendAuthConfig(),
+            fetchBackendSession({ includeState: true }),
+          ]);
+          if (remoteConfig && active) {
+            setAvailableProviders(remoteConfig.providers);
+          }
           if (!active || completedOAuthDuringBootRef.current) return;
 
           if (session?.authenticated && session.profile) {
@@ -1062,8 +1098,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isGuest = activeProfile.id === GUEST_PROFILE_ID;
   const sessionExpired = !isGuest && syncStatus === 'session-expired';
-  const isAuthenticated =
-    !isGuest && Boolean(getLinkedAccount(activeProfile, 'google')?.verified);
+  const isAuthenticated = !isGuest && hasVerifiedAuthAccount(activeProfile);
 
   // Check if a newly signed-in user should be offered to import existing Guest progress
   const maybeOfferGuestImport = useCallback(
@@ -1130,13 +1165,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  const signInWithGoogle = useCallback(
-    async (returnTo?: string) => {
+  const signInWithProvider = useCallback(
+    async (provider: PrimaryAuthProvider, returnTo?: string) => {
       setAuthBusy(true);
       setAuthError(null);
       try {
-        const res = await startGoogleOAuthFlow({
-          intent: 'sign-in',
+        const res = await startAuthJsSignIn({
+          provider,
           returnTo: returnTo ?? '/profile',
         });
         if (res.ok && 'redirected' in res) {
@@ -1155,8 +1190,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [handleSuccessfulOAuth],
   );
 
+  const signInWithGoogle = useCallback(
+    async (returnTo?: string) => signInWithProvider('google', returnTo),
+    [signInWithProvider],
+  );
+
   const completeOAuthCallback = useCallback(
-    async (params: { code?: string; state?: string; error?: string }) => {
+    async (params: {
+      code?: string;
+      state?: string;
+      error?: string;
+      ticket?: string;
+      returnTo?: string;
+    }) => {
       setAuthBusy(true);
       setAuthError(null);
       try {
@@ -1500,6 +1546,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       sessionExpired,
       storageKeys,
       authConfig,
+      availableProviders,
+      authSheetVisible,
+      authSheetReturnTo,
+      openAuthSheet,
+      closeAuthSheet,
       authBusy,
       authError,
       syncStatus,
@@ -1508,6 +1559,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       canImportGuest,
       pendingGuestImport,
       clearAuthError,
+      signInWithProvider,
       signInWithGoogle,
       completeOAuthCallback,
       linkGooglePlay,
@@ -1536,6 +1588,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       sessionExpired,
       storageKeys,
       authConfig,
+      availableProviders,
+      authSheetVisible,
+      authSheetReturnTo,
+      openAuthSheet,
+      closeAuthSheet,
       authBusy,
       authError,
       syncStatus,
@@ -1544,6 +1601,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       canImportGuest,
       pendingGuestImport,
       clearAuthError,
+      signInWithProvider,
       signInWithGoogle,
       completeOAuthCallback,
       linkGooglePlay,

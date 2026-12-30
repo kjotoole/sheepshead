@@ -46,12 +46,12 @@ spec:
           resources:
             limits:
               cpu: '1'
-              memory: 256Mi
+              memory: 512Mi
           env:
             - name: ALLOWED_ORIGINS
               value: https://your-service.example.run.app
             - name: ALLOWED_REDIRECT_URIS
-              value: https://your-service.example.run.app/auth/callback,sheepshead://auth/callback
+              value: https://your-service.example.run.app/api/auth/callback/google,https://your-service.example.run.app/api/auth/callback/apple,sheepshead://auth/callback
             - name: GOOGLE_CLIENT_ID
               # Public OAuth 2.0 client identifier (not a secret; client secret is mounted via secretKeyRef below)
               # kics-scan ignore-line
@@ -60,6 +60,8 @@ spec:
               value: '0'
             - name: STORAGE_BACKEND
               value: firestore
+            - name: GOOGLE_CLOUD_PROJECT
+              value: your-gcp-project-id
             - name: FIRESTORE_PROJECT_ID
               value: your-gcp-project-id
             - name: FIRESTORE_DATABASE_ID

@@ -276,7 +276,7 @@ const renderedServiceYaml = renderCloudRunServiceYaml(
     serviceAccount: RUNTIME_SERVICE_ACCOUNT,
     projectId: PROJECT_ID,
     allowedOrigins: PUBLIC_AUTH_API_URL,
-    allowedRedirectUris: `${PUBLIC_AUTH_API_URL}/auth/callback,sheepshead://auth/callback`,
+    allowedRedirectUris: `${PUBLIC_AUTH_API_URL}/api/auth/callback/google,${PUBLIC_AUTH_API_URL}/api/auth/callback/apple,sheepshead://auth/callback`,
     googleClientId: PUBLIC_GOOGLE_CLIENT_ID,
     sessionSecretName: SESSION_SECRET_NAME,
     googleClientSecretName: GOOGLE_CLIENT_SECRET_NAME,

@@ -193,18 +193,22 @@ async function run() {
     assertCheck(`GET ${route} -> 200`, r.status === 200, `status=${r.status}`);
   }
 
-  // 4. Native OAuth callback relay
-  const relay = await fetch(
-    `${baseUrl}/auth/callback?code=smoke_code&state=native.0123456789abcdef`,
-    { redirect: 'manual' },
-  );
-  const loc = relay.headers.get('location') || '';
+  // 4. Native Auth.js bridge fail-closed validation
+  const nativeStartInvalid = await fetch(`${baseUrl}/api/auth/native-start?provider=invalid`);
   assertCheck(
-    'GET /auth/callback native relay -> 302 sheepshead://',
-    relay.status === 302 &&
-      loc.startsWith('sheepshead://auth/callback?code=smoke_code&state=native.0123456789abcdef') &&
-      (relay.headers.get('cache-control') || '').includes('no-store'),
-    `status=${relay.status} location=${loc} cc=${relay.headers.get('cache-control')}`,
+    'GET /api/auth/native-start?provider=invalid -> 400',
+    nativeStartInvalid.status === 400,
+    `status=${nativeStartInvalid.status}`,
+  );
+  const nativeExchangeInvalid = await fetch(`${baseUrl}/api/auth/native-exchange`, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'SheepsheadFold', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ticket: 'bad' }),
+  });
+  assertCheck(
+    'POST /api/auth/native-exchange (invalid ticket) -> 400',
+    nativeExchangeInvalid.status === 400,
+    `status=${nativeExchangeInvalid.status}`,
   );
 
   // 5. Digital Asset Links & Manifest
@@ -276,22 +280,55 @@ async function run() {
   const authCfgJson = await authCfg.json().catch(() => null);
   const oauthOk = allowUnconfiguredOauth ? typeof authCfgJson?.oauthConfigured === 'boolean' : authCfgJson?.oauthConfigured === true;
   assertCheck(
-    `GET /api/auth/config -> 200${allowUnconfiguredOauth ? '' : ' oauthConfigured=true'}${expectStorage ? ` storage=${expectStorage}` : ''}`,
+    `GET /api/auth/config -> 200 authEngine=authjs${allowUnconfiguredOauth ? '' : ' oauthConfigured=true'}${expectStorage ? ` storage=${expectStorage}` : ''}`,
     authCfg.status === 200 &&
       authCfgJson?.ok === true &&
+      authCfgJson?.authEngine === 'authjs' &&
       oauthOk &&
       (!expectStorage || authCfgJson?.storageBackend === expectStorage),
     `status=${authCfg.status} body=${JSON.stringify(authCfgJson)}`,
   );
 
+  const authProviders = await fetch(`${baseUrl}/api/auth/providers`);
+  const authProvidersJson = await authProviders.json().catch(() => null);
+  assertCheck(
+    `GET /api/auth/providers -> 200${allowUnconfiguredOauth ? '' : ' includes google'}`,
+    authProviders.status === 200 &&
+      authProvidersJson &&
+      typeof authProvidersJson === 'object' &&
+      (allowUnconfiguredOauth || Boolean(authProvidersJson.google)),
+    `status=${authProviders.status} body=${JSON.stringify(authProvidersJson)}`,
+  );
+
+  const authCsrf = await fetch(`${baseUrl}/api/auth/csrf`);
+  const authCsrfJson = await authCsrf.json().catch(() => null);
+  assertCheck(
+    'GET /api/auth/csrf -> 200 csrfToken + no-store',
+    authCsrf.status === 200 &&
+      typeof authCsrfJson?.csrfToken === 'string' &&
+      authCsrfJson.csrfToken.length >= 16 &&
+      (authCsrf.headers.get('cache-control') || '').includes('no-store'),
+    `status=${authCsrf.status} cc=${authCsrf.headers.get('cache-control')}`,
+  );
+
   const sess = await fetch(`${baseUrl}/api/auth/session`);
   const sessJson = await sess.json().catch(() => null);
   assertCheck(
-    'GET /api/auth/session -> 200 authenticated=false + no-store',
+    'GET /api/auth/session -> 200 null + no-store',
     sess.status === 200 &&
-      sessJson?.authenticated === false &&
+      sessJson === null &&
       (sess.headers.get('cache-control') || '').includes('no-store'),
-    `status=${sess.status} cc=${sess.headers.get('cache-control')}`,
+    `status=${sess.status} cc=${sess.headers.get('cache-control')} body=${JSON.stringify(sessJson)}`,
+  );
+
+  const authMe = await fetch(`${baseUrl}/api/auth/me`);
+  const authMeJson = await authMe.json().catch(() => null);
+  assertCheck(
+    'GET /api/auth/me -> 200 authenticated=false + no-store',
+    authMe.status === 200 &&
+      authMeJson?.authenticated === false &&
+      (authMe.headers.get('cache-control') || '').includes('no-store'),
+    `status=${authMe.status} cc=${authMe.headers.get('cache-control')}`,
   );
 
   // 6b. Fetch Metadata isolation & CORS allowlist/rejection

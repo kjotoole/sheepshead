@@ -70,15 +70,33 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/OkJson'
-  /api/v1/auth/config:
+  /api/auth/providers:
     get:
-      summary: Public OAuth and storage configuration
+      summary: List enabled Auth.js providers
       responses:
         '200':
           $ref: '#/components/responses/OkJson'
-  /api/v1/auth/session:
+  /api/auth/csrf:
     get:
-      summary: Check active session status
+      summary: Fetch Auth.js CSRF token and cookie
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/auth/session:
+    get:
+      summary: Check active Auth.js session (returns null when signed out)
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/config:
+    get:
+      summary: Public Auth.js providers and storage configuration
+      responses:
+        '200':
+          $ref: '#/components/responses/OkJson'
+  /api/v1/auth/me:
+    get:
+      summary: Check active session and hydrated game profile
       parameters:
         - name: includeState
           in: query
@@ -88,24 +106,25 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/OkJson'
-  /api/v1/auth/native-callback:
-    get:
-      summary: Native OAuth HTTPS-to-app callback relay
+  /api/v1/auth/native-exchange:
+    post:
+      summary: Exchange one-time native mobile Auth.js sign-in ticket
       parameters:
-        - name: code
-          in: query
-          schema:
-            type: string
-            example: smoke_code
-        - name: state
-          in: query
-          schema:
-            type: string
-            example: invalid_dast_state
+        - $ref: '#/components/parameters/CsrfHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ticket:
+                  type: string
+                  example: invalid_dast_ticket_0123456789abcdef
       responses:
-        '302':
-          description: Redirect to custom app scheme
         '400':
+          $ref: '#/components/responses/OkJson'
+        '401':
           $ref: '#/components/responses/OkJson'
   /api/v1/logs:
     post:
@@ -144,37 +163,6 @@ paths:
         '400':
           $ref: '#/components/responses/OkJson'
         '403':
-          $ref: '#/components/responses/OkJson'
-  /api/v1/auth/google/exchange:
-    post:
-      summary: Exchange Google OAuth PKCE authorization code
-      parameters:
-        - $ref: '#/components/parameters/CsrfHeader'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                code:
-                  type: string
-                  example: invalid_dast_code
-                codeVerifier:
-                  type: string
-                  example: 0123456789abcdefghijklmnopqrstuvwxyzABCDEFG
-                redirectUri:
-                  type: string
-                  example: http://127.0.0.1:8080/auth/callback
-                nonce:
-                  type: string
-                  example: dast-nonce-0123456789abcdef
-      responses:
-        '400':
-          $ref: '#/components/responses/OkJson'
-        '401':
-          $ref: '#/components/responses/OkJson'
-        '503':
           $ref: '#/components/responses/OkJson'
   /api/v1/auth/logout:
     post:

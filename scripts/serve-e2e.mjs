@@ -67,8 +67,15 @@ const apiOrigin = `http://${HOST}:${PORT}`;
 const store = createMemoryStore();
 const authServer = createAuthServer({
   store,
+  authSecret:
+    process.env.AUTH_SECRET ||
+    'e2e-authjs-test-secret-0123456789abcdef0123456789abcdef',
+  googleClientId: process.env.AUTH_GOOGLE_ID || 'e2e-google-client-id',
+  googleClientSecret: process.env.AUTH_GOOGLE_SECRET || 'e2e-google-client-secret',
+  appleClientId: process.env.AUTH_APPLE_ID || 'com.sheepsheadfold.e2e',
+  appleClientSecret: process.env.AUTH_APPLE_SECRET || 'e2e-apple-client-secret',
+  allowKeycloakTestProvider: process.env.ALLOW_KEYCLOAK_TEST_PROVIDER === '1',
   allowedOrigins: [apiOrigin, `http://localhost:${PORT}`],
-  allowedRedirectUris: [`${apiOrigin}/auth/callback`, 'sheepshead://auth/callback'],
   secureCookie: false,
   logger: silentLogger,
 });

@@ -2,17 +2,23 @@
   "auditLevel": "moderate",
   "allowedRegistries": ["https://registry.npmjs.org/"],
   "requireSha512Integrity": true,
-  "allowInstallScripts": [],
+  "allowInstallScripts": ["@firebase/util", "protobufjs"],
   "allowedDeprecated": [
     {
       "name": "eslint",
       "devOnly": true,
       "expiresOn": "2027-06-30",
       "reason": "eslint-config-expo@58.0.4 bundles eslint-plugin-react@7.37.5 and eslint-plugin-import@2.32.0 which declare peerDependencies up to eslint ^9."
+    },
+    {
+      "name": "node-domexception",
+      "devOnly": false,
+      "expiresOn": "2027-06-30",
+      "reason": "Transitive dependency of firebase-admin -> google-auth-library -> gaxios -> node-fetch -> fetch-blob; 0 CVEs, MIT licensed."
     }
   ],
   "disallowedLicenses": ["GPL", "AGPL", "SSPL", "LGPL"],
-  "allowedLicenseExceptions": [],
+  "allowedLicenseExceptions": ["limiter"],
   "eolDockerBasePatterns": [
     "nginx:1.29-",
     "nginx:1.28-",

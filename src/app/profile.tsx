@@ -20,9 +20,12 @@ import { Heading } from '../components/ui/Heading';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { describeActiveMatch } from '../engine/matchSession';
 import {
+  getAuthProviderLabel,
   getLinkedAccount,
+  getPrimaryAuthProvider,
   GUEST_PROFILE_ID,
   maskEmailForDisplay,
+  PrimaryAuthProvider,
   sanitizeGoogleAvatarUrl,
 } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
@@ -64,6 +67,7 @@ export default function ProfileScreen() {
     isAuthenticated,
     sessionExpired,
     authConfig,
+    availableProviders,
     authBusy,
     authError,
     syncStatus,
@@ -72,7 +76,7 @@ export default function ProfileScreen() {
     canImportGuest,
     pendingGuestImport,
     clearAuthError,
-    signInWithGoogle,
+    signInWithProvider,
     linkGooglePlay,
     unlinkGooglePlay,
     signOut,
@@ -113,7 +117,15 @@ export default function ProfileScreen() {
     setStatusNotice(null);
   }
 
-  const googleAccount = getLinkedAccount(activeProfile, 'google');
+  const primaryProvider = getPrimaryAuthProvider(activeProfile);
+  const primaryProviderLabel = primaryProvider ? getAuthProviderLabel(primaryProvider) : 'Account';
+  const primaryProviderIconName =
+    primaryProvider === 'apple'
+      ? 'provider-apple'
+      : primaryProvider === 'keycloak'
+        ? 'provider-keycloak'
+        : 'provider-google';
+  const googleAccount = primaryProvider ? getLinkedAccount(activeProfile, primaryProvider) : null;
   const playAccount = getLinkedAccount(activeProfile, 'google-play');
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
 
@@ -150,15 +162,16 @@ export default function ProfileScreen() {
                 ? 'Saved on this device'
                 : 'Ready to sync';
 
-  const handleGoogleSignIn = async () => {
+  const handleProviderSignIn = async (provider: PrimaryAuthProvider) => {
     triggerLightHaptic();
     setStatusNotice(null);
     clearAuthError();
-    const res = await signInWithGoogle('/profile');
+    const res = await signInWithProvider(provider, '/profile');
     if (res.ok && !res.redirected) {
-      setStatusNotice('Signed in with Google. Your profile and progress are now saved.');
+      setStatusNotice(`Signed in with ${getAuthProviderLabel(provider)}. Your profile and progress are now saved.`);
     }
   };
+  const handleGoogleSignIn = () => handleProviderSignIn('google');
 
   const handleLinkPlay = async () => {
     triggerLightHaptic();
@@ -364,7 +377,7 @@ export default function ProfileScreen() {
                       {isAuthenticated
                         ? sessionExpired
                           ? 'SIGN IN TO SYNC'
-                          : 'GOOGLE VERIFIED'
+                          : `${primaryProviderLabel.toUpperCase()} VERIFIED`
                         : 'GUEST SESSION'}
                     </Text>
                   </View>
@@ -451,39 +464,79 @@ export default function ProfileScreen() {
           <View style={[styles.grid, isWide && styles.gridWide]}>
             {/* Left Column: Auth & Linked Accounts */}
             <View style={[styles.col, isWide && styles.colFlex]}>
-              {/* Google Sign-In Card (Guest view) */}
+              {/* Multi-Provider Sign-In Card (Guest view) */}
               {isGuest ? (
                 <View style={styles.card}>
-                  <Text style={styles.cardKicker}>SAVE & REMEMBER PROGRESS</Text>
-                  <Heading level={2} style={styles.cardTitle}>Sign in with Google</Heading>
+                  <Text style={styles.cardKicker}>LOG IN OR SIGN UP</Text>
+                  <Heading level={2} style={styles.cardTitle}>Save &amp; Sync Your Account</Heading>
                   <Text style={styles.cardSub}>
-                    Sign in with Google to save your career stats, deck preferences, and paused
-                    games across all your devices.
+                    Sign in to save your career stats, deck preferences, paused games, and play
+                    private online tables across all your devices.
                   </Text>
 
                   <View style={styles.ctaStack}>
                     <Pressable
-                      onPress={handleGoogleSignIn}
+                      testID="profile-provider-google"
+                      onPress={() => handleProviderSignIn('google')}
                       disabled={authBusy}
                       accessibilityRole="button"
                       accessibilityLabel="Continue with Google"
                       style={({ pressed }) => [
-                        styles.googleBtn,
+                        styles.authPillBtn,
                         authBusy && styles.btnDisabled,
                         pressed && styles.btnPressed,
                       ]}
                     >
                       {authBusy ? (
-                        <ActivityIndicator size="small" color={THEME.brandGoogleText} />
+                        <ActivityIndicator size="small" color={THEME.authSheetPillText} />
                       ) : (
-                        <View style={styles.googleLogoBadge}>
-                          <Text style={styles.googleLogoText}>G</Text>
-                        </View>
+                        <SheepsheadIcon name="provider-google" size={20} decorative />
                       )}
-                      <Text style={styles.googleBtnText}>
-                        {authBusy ? 'Connecting to Google…' : 'Continue with Google'}
-                      </Text>
+                      <Text style={styles.authPillBtnText}>Continue with Google</Text>
                     </Pressable>
+
+                    <Pressable
+                      testID="profile-provider-apple"
+                      onPress={() => handleProviderSignIn('apple')}
+                      disabled={authBusy}
+                      accessibilityRole="button"
+                      accessibilityLabel="Continue with Apple"
+                      style={({ pressed }) => [
+                        styles.authPillBtn,
+                        authBusy && styles.btnDisabled,
+                        pressed && styles.btnPressed,
+                      ]}
+                    >
+                      {authBusy ? (
+                        <ActivityIndicator size="small" color={THEME.authSheetPillText} />
+                      ) : (
+                        <SheepsheadIcon name="provider-apple" size={20} decorative />
+                      )}
+                      <Text style={styles.authPillBtnText}>Continue with Apple</Text>
+                    </Pressable>
+
+                    {availableProviders.keycloak ? (
+                      <Pressable
+                        testID="profile-provider-keycloak"
+                        onPress={() => handleProviderSignIn('keycloak')}
+                        disabled={authBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel="Continue with Keycloak"
+                        style={({ pressed }) => [
+                          styles.authPillBtn,
+                          authBusy && styles.btnDisabled,
+                          pressed && styles.btnPressed,
+                        ]}
+                      >
+                        <SheepsheadIcon
+                          name="provider-keycloak"
+                          size={20}
+                          color={THEME.authSheetPillText}
+                          decorative
+                        />
+                        <Text style={styles.authPillBtnText}>Continue with Keycloak</Text>
+                      </Pressable>
+                    ) : null}
 
                     <ChessButton
                       title="Play Bots as Guest"
@@ -499,13 +552,13 @@ export default function ProfileScreen() {
                     />
                   </View>
 
-                  {!authConfig.isGoogleOAuthConfigured || !authConfig.isBackendConfigured ? (
+                  {!authConfig.isBackendConfigured ? (
                     <View style={styles.configNotice}>
                       <View style={styles.configHeaderRow}>
-                        <Text style={styles.configTitle}>Google Sign-In Unavailable</Text>
+                        <Text style={styles.configTitle}>Sign-In Unavailable</Text>
                       </View>
                       <Text style={styles.configBody}>
-                        Google sign-in is not available right now. You can play against bots as a
+                        Account sign-in is not available right now. You can play against bots as a
                         Guest anytime—your progress stays saved on this device.
                       </Text>
                     </View>
@@ -517,13 +570,18 @@ export default function ProfileScreen() {
                   <Text style={styles.cardKicker}>CONNECTED ACCOUNTS</Text>
                   <Heading level={2} style={styles.cardTitle}>Identity &amp; Linking</Heading>
 
-                  {/* Google Primary Account */}
+                  {/* Primary Connected Account */}
                   <View style={styles.providerRow}>
-                    <View style={[styles.providerIcon, styles.googleIconBg]}>
-                      <Text style={styles.googleLogoText}>G</Text>
+                    <View style={[styles.providerIcon, styles.primaryProviderIconBg]}>
+                      <SheepsheadIcon
+                        name={primaryProviderIconName}
+                        size={20}
+                        color={THEME.authSheetPillText}
+                        decorative
+                      />
                     </View>
                     <View style={styles.providerInfo}>
-                      <Text style={styles.providerName}>Google Account</Text>
+                      <Text style={styles.providerName}>{primaryProviderLabel} Account</Text>
                       <Text style={styles.providerSub} numberOfLines={1}>
                         {googleAccount?.verified ? 'Connected' : 'Pending verification'}
                         {activeProfile.email
@@ -713,6 +771,8 @@ export default function ProfileScreen() {
                       <View style={styles.inlineConfirmActions}>
                         <Pressable
                           onPress={() => setConfirmRevokeOthers(false)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Cancel signing out other devices"
                           style={styles.outlineBtn}
                         >
                           <Text style={styles.outlineBtnText}>Cancel</Text>
@@ -720,6 +780,8 @@ export default function ProfileScreen() {
                         <Pressable
                           onPress={handleRevokeOtherSessions}
                           disabled={authBusy}
+                          accessibilityRole="button"
+                          accessibilityLabel="Sign out other devices"
                           style={styles.dangerSolidBtn}
                         >
                           <Text style={styles.dangerSolidBtnText}>Sign Out Others</Text>
@@ -790,12 +852,16 @@ export default function ProfileScreen() {
                         <View style={styles.inlineConfirmActions}>
                           <Pressable
                             onPress={() => setConfirmDelete(false)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Keep account"
                             style={styles.outlineBtn}
                           >
                             <Text style={styles.outlineBtnText}>Keep Account</Text>
                           </Pressable>
                           <Pressable
                             onPress={handleDeleteAccount}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete Forever"
                             style={styles.dangerSolidBtn}
                           >
                             <Text style={styles.dangerSolidBtnText}>Delete Forever</Text>
@@ -1265,35 +1331,28 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 10,
     marginTop: 4,
   },
-  googleBtn: {
+  authPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    backgroundColor: THEME.brandGoogleBg,
-    borderRadius: 10,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderBottomWidth: 3,
-    borderBottomColor: THEME.brandGoogleLip,
+    gap: 11,
+    minHeight: 50,
+    backgroundColor: THEME.authSheetPillBg,
+    borderWidth: 1,
+    borderColor: THEME.authSheetPillBorder,
+    borderRadius: 999,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
   },
-  googleLogoBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: THEME.brandGoogleBadgeBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  googleLogoText: {
-    color: THEME.brandGoogleBlue,
+  authPillBtnText: {
+    color: THEME.authSheetPillText,
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '700',
   },
-  googleBtnText: {
-    color: THEME.brandGoogleText,
-    fontSize: 15,
-    fontWeight: '800',
+  primaryProviderIconBg: {
+    backgroundColor: THEME.authSheetPillBg,
+    borderWidth: 1,
+    borderColor: THEME.authSheetPillBorder,
   },
   configNotice: {
     backgroundColor: THEME.bgInset,

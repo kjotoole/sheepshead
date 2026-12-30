@@ -236,6 +236,9 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['textOnAccent on brandPlayBg', T.textOnAccent, T.brandPlayBg, 4.5],
     ['brandGoogleText on brandGoogleBg', T.brandGoogleText, T.brandGoogleBg, 4.5],
     ['brandGoogleBlue on brandGoogleBadgeBg', T.brandGoogleBlue, T.brandGoogleBadgeBg, 4.5],
+    ['authSheetPillText on authSheetPillBg', T.authSheetPillText, T.authSheetPillBg, 4.5],
+    ['textPrimary on authSheetBg', T.textPrimary, T.authSheetBg, 4.5],
+    ['textSecondary on authSheetBg', T.textSecondary, T.authSheetBg, 4.5],
     ['textOnLight on surfaceLight', T.textOnLight, T.surfaceLight, 4.5],
     ['textMutedOnLight on surfaceLight', T.textMutedOnLight, T.surfaceLight, 4.5],
     ['actionPrimary on surfaceLight', T.actionPrimary, T.surfaceLight, 4.5],
@@ -282,6 +285,7 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['turnActive ring on bgCard', T.turnActive, T.bgCard, 3.0],
     ['turnActive ring on bgCardElevated', T.turnActive, T.bgCardElevated, 3.0],
     ['turnActive ring on bgFeltLight', T.turnActive, T.bgFeltLight, 3.0],
+    ['authSheetPillBorder on authSheetBg', T.authSheetPillBorder, T.authSheetBg, 3.0],
   ];
   for (const [name, fg, bg, min] of nonTextPairs) {
     if (fg && bg) add(name, fg, bg, min);

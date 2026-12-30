@@ -129,7 +129,7 @@ export default function HistoryScreen() {
   const { theme: THEME, moveClassStyle: MOVE_CLASS_STYLE } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { settings } = useGameSettings();
-  const { activeProfile, isAuthenticated, signInWithGoogle } = useAuth();
+  const { activeProfile, isAuthenticated, openAuthSheet } = useAuth();
   const { width } = useWindowDimensions();
   const isWide = width >= 920;
   const isMobile = width < 600;
@@ -1135,7 +1135,7 @@ export default function HistoryScreen() {
                 <View style={styles.guestTextCol}>
                   <Text style={styles.guestTitle}>Save Your History Across Devices</Text>
                   <Text style={styles.guestDesc}>
-                    Solo hands are saved on this device. Sign in with Google to archive every online and offline hand in the cloud.
+                    Solo hands are saved on this device. Sign in to archive every online and offline hand in the cloud.
                   </Text>
                 </View>
                 <ChessButton
@@ -1144,7 +1144,7 @@ export default function HistoryScreen() {
                   size="sm"
                   onPress={() => {
                     triggerLightHaptic();
-                    signInWithGoogle('/history');
+                    openAuthSheet('/history');
                   }}
                 />
               </View>

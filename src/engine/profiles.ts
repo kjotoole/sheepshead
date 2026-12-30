@@ -11,7 +11,8 @@ export const LEGACY_ACTIVE_MATCH_STORAGE_KEY = 'sheepshead_club_active_match_v1'
 export const LEGACY_HAND_HISTORY_STORAGE_KEY = 'sheepshead_club_hand_history_v1';
 export const PROFILE_STORE_STORAGE_KEY = 'sheepshead_club_profiles_v1';
 
-export type AuthProviderId = 'google' | 'google-play';
+export type PrimaryAuthProvider = 'google' | 'apple' | 'keycloak';
+export type AuthProviderId = PrimaryAuthProvider | 'google-play';
 export type OAuthIntent = 'sign-in' | 'link-google-play';
 export type AuthStatus = 'guest' | 'authenticating' | 'authenticated' | 'error';
 
@@ -67,7 +68,7 @@ const UNSAFE_TEXT_CHARS =
 const UNSAFE_TEXT_CHARS_TEST =
   /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/;
 
-const SAFE_PROFILE_ID_RE = /^(guest|google_[a-f0-9]{16,32}|local_[a-zA-Z0-9_-]{8,40})$/;
+const SAFE_PROFILE_ID_RE = /^(guest|google_[a-f0-9]{16,32}|local_[a-zA-Z0-9_-]{8,40}|[A-Za-z0-9][A-Za-z0-9_-]{7,63})$/;
 const SAFE_PROVIDER_ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const SAFE_EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,190}\.[^\s@<>()[\]\\,;:"]{2,24}$/;
 const SAFE_SCOPE_RE = /^[A-Za-z0-9:_./-]{1,128}$/;
@@ -1018,8 +1019,8 @@ export function unlinkProviderFromProfile(
   provider: AuthProviderId,
   now: number = Date.now(),
 ): UserProfileRecord {
-  if (provider === 'google') {
-    throw new Error('Primary Google sign-in cannot be unlinked; delete or sign out instead.');
+  if (provider === 'google' || provider === 'apple' || provider === 'keycloak') {
+    throw new Error('Primary sign-in provider cannot be unlinked; delete or sign out instead.');
   }
   const nextLinks = profile.linkedAccounts.filter((a) => a.provider !== provider);
   if (nextLinks.length === profile.linkedAccounts.length) return profile;
@@ -1037,6 +1038,52 @@ export function getLinkedAccount(
 ): LinkedAccount | null {
   if (!profile) return null;
   return profile.linkedAccounts.find((a) => a.provider === provider) ?? null;
+}
+
+export function getPrimaryAuthProvider(
+  profile: UserProfileRecord | null | undefined,
+): PrimaryAuthProvider | null {
+  if (!profile) return null;
+  for (const provider of ['google', 'apple', 'keycloak'] as const) {
+    if (profile.linkedAccounts.some((a) => a.provider === provider && a.verified)) {
+      return provider;
+    }
+  }
+  return null;
+}
+
+export function hasVerifiedAuthAccount(profile: UserProfileRecord | null | undefined): boolean {
+  return getPrimaryAuthProvider(profile) !== null;
+}
+
+export function getAuthProviderLabel(provider: PrimaryAuthProvider): string {
+  switch (provider) {
+    case 'apple':
+      return 'Apple';
+    case 'keycloak':
+      return 'Keycloak';
+    case 'google':
+    default:
+      return 'Google';
+  }
+}
+
+export function mapAuthJsErrorCodeToMessage(code: string | undefined): string {
+  switch (code) {
+    case 'OAuthAccountNotLinked':
+      return 'An account with this email already exists using another sign-in method. Sign in with the original provider you used.';
+    case 'AccessDenied':
+      return 'Sign-in was declined or your email address is not verified with the provider.';
+    case 'OAuthCallbackError':
+    case 'OAuthSignin':
+      return 'Could not finish signing in with your provider. Please try again.';
+    case 'Configuration':
+      return 'Sign-in is not configured on this server right now. You can continue playing as a Guest.';
+    case 'Verification':
+      return 'Your sign-in link expired. Please start again.';
+    default:
+      return 'Could not complete sign-in right now. Please try again or continue as a Guest.';
+  }
 }
 
 export function mergeCareerStats(
@@ -1115,7 +1162,14 @@ export function validateLinkedAccount(raw: unknown): LinkedAccount | null {
     if (FORBIDDEN_KEYS.has(key)) return null;
   }
   const provider = raw.provider;
-  if (provider !== 'google' && provider !== 'google-play') return null;
+  if (
+    provider !== 'google' &&
+    provider !== 'apple' &&
+    provider !== 'keycloak' &&
+    provider !== 'google-play'
+  ) {
+    return null;
+  }
 
   const providerAccountId = sanitizeProviderAccountId(raw.providerAccountId);
   if (!providerAccountId) return null;

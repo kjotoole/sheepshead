@@ -4,15 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createAuthJsStoreAdapter } from '../authAdapter.mjs';
 import { createAuthServer } from '../authServer.mjs';
 import { loadEngine } from '../engineLoader.mjs';
 import { createFileStore, createFirestoreStore, createMemoryStore } from '../firestoreStore.mjs';
-import {
-  createGoogleBoundSessionRecord,
-  deriveGoogleBoundSessionKey,
-  deriveProfileIdFromGoogleSub,
-  signSessionToken,
-} from '../oauthValidation.mjs';
+import { deriveProfileIdFromGoogleSub } from '../oauthValidation.mjs';
 
 const TEST_GOOGLE_CLIENT_ID = 'test-history.apps.googleusercontent.com';
 const TEST_GOOGLE_CLIENT_SECRET = 'test-history-google-secret';
@@ -27,18 +23,27 @@ const silentLog = {
   critical: () => {},
 };
 
-function makeSignedSessionHeader(signingKey, sessionId) {
-  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
-}
-
-async function seedUser(store, sessionSecret, now, googleSub, displayName) {
+async function seedUser(store, _sessionSecret, now, googleSub, displayName) {
   const profileId = deriveProfileIdFromGoogleSub(googleSub);
-  const signingKey = deriveGoogleBoundSessionKey({
-    sessionSecret,
-    googleClientId: TEST_GOOGLE_CLIENT_ID,
-    googleClientSecret: TEST_GOOGLE_CLIENT_SECRET,
+  const authAdapter = createAuthJsStoreAdapter(store);
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  await authAdapter.createUser({
+    id: profileId,
+    name: displayName,
+    email: `${profileId}@test.local`,
+    emailVerified: new Date(now),
   });
-  const sessionId = crypto.randomBytes(32).toString('base64url');
+  await authAdapter.linkAccount({
+    userId: profileId,
+    type: 'oidc',
+    provider: 'google',
+    providerAccountId: googleSub,
+  });
+  await authAdapter.createSession({
+    sessionToken,
+    userId: profileId,
+    expires: new Date(now + 3600_000),
+  });
   await store.putUser(profileId, {
     profile: {
       id: profileId,
@@ -78,19 +83,7 @@ async function seedUser(store, sessionSecret, now, googleSub, displayName) {
     activeMatch: null,
     updatedAt: now,
   });
-  await store.putSession(
-    sessionId,
-    createGoogleBoundSessionRecord({
-      signingKey,
-      sessionId,
-      profileId,
-      googleSub,
-      googleAudience: TEST_GOOGLE_CLIENT_ID,
-      createdAt: now,
-      expiresAt: now + 3600_000,
-    }),
-  );
-  return { authHeader: makeSignedSessionHeader(signingKey, sessionId), profileId };
+  return { authHeader: `Bearer ${sessionToken}`, profileId };
 }
 
 async function reqJson(baseUrl, urlPath, { method = 'GET', auth, body } = {}) {

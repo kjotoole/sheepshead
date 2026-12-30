@@ -72,7 +72,7 @@ describe('API versioning & backward compatibility contract', () => {
     assert.equal(cfgJson.apiVersion, 1);
     assert.deepEqual(cfgJson.supportedApiVersions, [1]);
 
-    const sess = await fetch(`${baseUrl}/api/auth/session`);
+    const sess = await fetch(`${baseUrl}/api/auth/me`);
     assert.equal(sess.status, 200);
     assert.deepEqual(await sess.json(), { authenticated: false });
 
@@ -117,7 +117,7 @@ describe('API versioning & backward compatibility contract', () => {
   });
 
   it('returns 426 Upgrade Required when client app version is below minSupportedAppVersion', async () => {
-    const oldClient = await fetch(`${strictBaseUrl}/api/v1/auth/session`, {
+    const oldClient = await fetch(`${strictBaseUrl}/api/v1/auth/me`, {
       headers: {
         'X-Sheepshead-Api-Version': '1',
         'X-Sheepshead-App-Version': '1.0.0',

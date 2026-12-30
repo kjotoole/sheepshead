@@ -7,14 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import v8 from 'node:v8';
 import zlib from 'node:zlib';
+import { createAuthJsStoreAdapter } from '../server/authAdapter.mjs';
 import { createAuthServer } from '../server/authServer.mjs';
 import { createMemoryStore } from '../server/firestoreStore.mjs';
-import {
-  createGoogleBoundSessionRecord,
-  deriveGoogleBoundSessionKey,
-  deriveProfileIdFromGoogleSub,
-  signSessionToken,
-} from '../server/oauthValidation.mjs';
+import { deriveProfileIdFromGoogleSub } from '../server/oauthValidation.mjs';
 import {
   computeStats,
   evaluateBudgets,
@@ -52,19 +48,10 @@ const silentLogger = {
   critical() {},
 };
 
-function makeSignedSessionHeader(signingKey, sessionId) {
-  return `Bearer ${signSessionToken(sessionId, signingKey)}`;
-}
-
-async function seedUser(store, sessionSecret, now, idx) {
+async function seedUser(store, authAdapter, now, idx) {
   const googleSub = `perf-google-sub-${idx}`;
   const profileId = deriveProfileIdFromGoogleSub(googleSub);
-  const signingKey = deriveGoogleBoundSessionKey({
-    sessionSecret,
-    googleClientId: PERF_GOOGLE_CLIENT_ID,
-    googleClientSecret: PERF_GOOGLE_CLIENT_SECRET,
-  });
-  const sessionId = crypto.randomBytes(32).toString('base64url');
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
   const record = {
     profile: {
       id: profileId,
@@ -110,21 +97,26 @@ async function seedUser(store, sessionSecret, now, idx) {
     activeMatch: null,
     updatedAt: now,
   };
+  await authAdapter.createUser({
+    id: profileId,
+    name: record.profile.displayName,
+    email: record.profile.email,
+    emailVerified: new Date(now),
+  });
+  await authAdapter.linkAccount({
+    userId: profileId,
+    type: 'oidc',
+    provider: 'google',
+    providerAccountId: googleSub,
+  });
+  await authAdapter.createSession({
+    sessionToken,
+    userId: profileId,
+    expires: new Date(now + 3600_000),
+  });
   await store.putUser(profileId, record);
-  await store.putSession(
-    sessionId,
-    createGoogleBoundSessionRecord({
-      signingKey,
-      sessionId,
-      profileId,
-      googleSub,
-      googleAudience: PERF_GOOGLE_CLIENT_ID,
-      createdAt: now,
-      expiresAt: now + 3600_000,
-    }),
-  );
   return {
-    authHeader: makeSignedSessionHeader(signingKey, sessionId),
+    authHeader: `Bearer ${sessionToken}`,
     profileId,
     record,
     syncVersion: 1,
@@ -290,7 +282,7 @@ async function runLiveMode(baseUrl) {
     },
     {
       key: 'live_authSession',
-      path: '/api/auth/session',
+      path: '/api/auth/me',
       expectJson: (j) => typeof j?.authenticated === 'boolean',
     },
   ];
@@ -411,13 +403,15 @@ async function runLocalMode() {
   const reportPath = path.join(ROOT_DIR, 'reports', 'perf', 'api.json');
   const sessionSecret = crypto.randomBytes(32).toString('base64url');
   const store = createMemoryStore();
+  const authAdapter = createAuthJsStoreAdapter(store);
   let fakeNow = Date.parse('2026-12-23T18:00:00Z');
 
   const server = createAuthServer({
     store,
+    authAdapter,
     googleClientId: PERF_GOOGLE_CLIENT_ID,
     googleClientSecret: PERF_GOOGLE_CLIENT_SECRET,
-    sessionSecret,
+    authSecret: sessionSecret,
     secureCookie: false,
     nowFn: () => fakeNow,
     logger: silentLogger,
@@ -449,18 +443,18 @@ async function runLocalMode() {
     // Seed users for auth burst and concurrent rooms
     const burstUsers = [];
     for (let i = 0; i < 20; i++) {
-      burstUsers.push(await seedUser(store, sessionSecret, fakeNow, i));
+      burstUsers.push(await seedUser(store, authAdapter, fakeNow, i));
     }
     const roomUsers = [];
     for (let i = 0; i < roomCount * humansPerRoom; i++) {
-      roomUsers.push(await seedUser(store, sessionSecret, fakeNow, 100 + i));
+      roomUsers.push(await seedUser(store, authAdapter, fakeNow, 100 + i));
     }
 
     // Warmup before baseline heap snapshot
     for (let w = 0; w < 20; w++) {
       const r = await client.request('/api/health');
       assert.equal(r.status, 200);
-      const s = await client.request('/api/auth/session', {
+      const s = await client.request('/api/auth/me', {
         headers: { Authorization: burstUsers[w % burstUsers.length].authHeader },
       });
       assert.equal(s.status, 200);
@@ -486,11 +480,11 @@ async function runLocalMode() {
       concurrency: burstConcurrency,
       fn: async (idx) => {
         const u = burstUsers[idx % burstUsers.length];
-        const res = await client.request('/api/auth/session', {
+        const res = await client.request('/api/auth/me', {
           headers: { Authorization: u.authHeader },
         });
         if (res.status !== 200 || !res.json?.authenticated) {
-          throw new Error(`session ${res.status}`);
+          throw new Error(`auth/me ${res.status}`);
         }
         return res.elapsedMs;
       },

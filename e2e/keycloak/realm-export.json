@@ -1,0 +1,59 @@
+{
+  "realm": "sheepshead-test",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "clients": [
+    {
+      "clientId": "sheepshead-authjs",
+      "name": "The Sheepshead Fold (Auth.js E2E)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "sheepshead-keycloak-test-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://127.0.0.1:*/api/auth/callback/keycloak",
+        "http://localhost:*/api/auth/callback/keycloak"
+      ],
+      "webOrigins": ["+"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "bob",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Tester",
+      "email": "bob@sheepshead.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "sheepshead-test-pass",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "alice",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Tester",
+      "email": "alice@sheepshead.test",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "sheepshead-test-pass",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

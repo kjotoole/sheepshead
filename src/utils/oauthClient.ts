@@ -1,20 +1,15 @@
-import * as Crypto from 'expo-crypto';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import {
-  buildGoogleAuthorizationUrl,
-  generateOAuthRequestParams,
   getSafeReturnRoute,
-  isOAuthPendingRequestFresh,
-  NATIVE_OAUTH_STATE_PREFIX,
+  mapAuthJsErrorCodeToMessage,
   OAuthIntent,
-  OAuthPendingRequest,
   PlayerCareerStats,
+  PrimaryAuthProvider,
   sanitizeAuthErrorForUi,
   UserProfileRecord,
   validateUserProfile,
-  verifyConstantTimeEqual,
 } from '../engine/profiles';
 import { getAuthRuntimeConfig } from './authConfig';
 import {
@@ -24,15 +19,26 @@ import {
 } from './clientVersion';
 import {
   clearNativeSessionToken,
-  consumeOAuthPendingRaw,
   loadNativeSessionToken,
   saveNativeSessionToken,
-  saveOAuthPendingRaw,
 } from './secureStorage';
 
 export const CSRF_HEADER_NAME = 'X-Requested-With';
 export const CSRF_HEADER_VALUE = 'SheepsheadFold';
 export const PROFILE_ID_HEADER_NAME = 'X-Sheepshead-Profile-Id';
+
+export interface AuthProvidersAvailability {
+  google: boolean;
+  apple: boolean;
+  keycloak: boolean;
+}
+
+export interface BackendAuthConfigResponse {
+  ok: boolean;
+  authEngine: string;
+  oauthConfigured: boolean;
+  providers: AuthProvidersAvailability;
+}
 
 export interface BackendAuthExchangeResult {
   ok: true;
@@ -71,23 +77,27 @@ export interface BackendProfileSnapshot {
   syncVersion: number;
 }
 
-const OAUTH_DEDUP_TTL_MS = 60_000;
-let activeCallbackPromise: Promise<OAuthCallbackResult> | null = null;
-let lastCompletedOAuth: { state: string; result: OAuthCallbackResult; at: number } | null = null;
+const DEFAULT_AUTH_FETCH_TIMEOUT_MS = 15_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = DEFAULT_AUTH_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, init);
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ac.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function getNativeReturnUrl(): string {
   return Linking.createURL('auth/callback', { scheme: 'sheepshead' });
-}
-
-function getRedirectUri(authApiUrl: string): string {
-  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/auth/callback`;
-  }
-  // Native uses the verified HTTPS callback relay so Web OAuth clients comply with Google policy
-  if (authApiUrl) {
-    return `${authApiUrl}/auth/callback`;
-  }
-  return getNativeReturnUrl();
 }
 
 async function buildApiHeaders(
@@ -118,211 +128,172 @@ function getFetchCredentials(): RequestCredentials {
 }
 
 /**
- * Initiates a real Google OAuth 2.0 Authorization Code + PKCE (S256) flow.
- * - Uses CSPRNG bytes for CSRF `state`, replay `nonce`, and PKCE `codeVerifier`.
- * - Stores pending request in SecureStore (native) or tab-scoped sessionStorage (web).
- * - On Web, performs a top-level redirect to Google and completes at /auth/callback.
- * - On iOS/Android, opens the secure system auth browser (`ASWebAuthenticationSession` / Custom Tabs).
+ * Discovers enabled Auth.js providers from the backend `/api/auth/config` endpoint.
  */
-export async function startGoogleOAuthFlow(options: {
-  intent: OAuthIntent;
-  returnTo?: string;
-  loginHint?: string;
-}): Promise<
-  | { ok: true; redirected: true }
-  | OAuthCallbackResult
-> {
+export async function fetchBackendAuthConfig(): Promise<BackendAuthConfigResponse | null> {
   const config = getAuthRuntimeConfig();
-  if (!config.isGoogleOAuthConfigured || !config.isBackendConfigured) {
-    return {
-      ok: false,
-      code: 'not-configured',
-      error: 'Google sign-in is not available right now. You can keep playing against bots as a Guest.',
-    };
-  }
-
-  const returnTo = getSafeReturnRoute(options.returnTo, '/profile');
-  const redirectUri = getRedirectUri(config.authApiUrl);
-  const params = await generateOAuthRequestParams({
-    getRandomBytes: (size) => Crypto.getRandomBytes(size),
-  });
-  const state =
-    Platform.OS === 'web' ? params.state : `${NATIVE_OAUTH_STATE_PREFIX}${params.state}`;
-
-  const pending: OAuthPendingRequest = {
-    state,
-    nonce: params.nonce,
-    codeVerifier: params.codeVerifier,
-    provider: options.intent === 'link-google-play' ? 'google-play' : 'google',
-    intent: options.intent,
-    redirectUri,
-    returnTo,
-    createdAt: params.createdAt,
-  };
-
-  await saveOAuthPendingRaw(JSON.stringify(pending));
-
-  const authUrl = buildGoogleAuthorizationUrl({
-    clientId: config.activeGoogleClientId,
-    redirectUri,
-    state,
-    nonce: params.nonce,
-    codeChallenge: params.codeChallenge,
-    intent: options.intent,
-    loginHint: options.loginHint,
-  });
-
-  if (Platform.OS === 'web') {
-    if (typeof window !== 'undefined' && window.location) {
-      window.location.assign(authUrl);
-      return { ok: true, redirected: true };
-    }
-    return { ok: false, code: 'network', error: 'Could not open Google sign-in right now. Please try again.' };
-  }
-
-  // Native iOS/Android system auth session (never embeds a WebView)
+  if (!config.isBackendConfigured) return null;
   try {
-    const result = await WebBrowser.openAuthSessionAsync(authUrl, getNativeReturnUrl());
-    if (result.type === 'cancel' || result.type === 'dismiss') {
-      // Allow a brief grace window in case Android App Links delivered the callback concurrently
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      if (activeCallbackPromise) {
-        return await activeCallbackPromise;
-      }
-      if (
-        lastCompletedOAuth &&
-        lastCompletedOAuth.state === state &&
-        Date.now() - lastCompletedOAuth.at < OAUTH_DEDUP_TTL_MS
-      ) {
-        return lastCompletedOAuth.result;
-      }
-      await consumeOAuthPendingRaw();
-      return { ok: false, code: 'cancelled', error: 'Sign-in was cancelled.' };
-    }
-    if (result.type !== 'success' || !result.url) {
-      await consumeOAuthPendingRaw();
-      return { ok: false, code: 'server', error: 'Google sign-in did not complete.' };
-    }
-    const parsedUrl = Linking.parse(result.url);
-    const code = typeof parsedUrl.queryParams?.code === 'string' ? parsedUrl.queryParams.code : undefined;
-    const callbackState =
-      typeof parsedUrl.queryParams?.state === 'string' ? parsedUrl.queryParams.state : undefined;
-    const oauthError =
-      typeof parsedUrl.queryParams?.error === 'string' ? parsedUrl.queryParams.error : undefined;
-    return completeGoogleOAuthCallback({ code, state: callbackState, error: oauthError });
+    const resp = await fetchWithTimeout(`${config.authApiUrl}/api/auth/config`, {
+      method: 'GET',
+      credentials: getFetchCredentials(),
+      referrerPolicy: 'no-referrer',
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as Record<string, unknown>;
+    const rawProviders =
+      data.providers && typeof data.providers === 'object'
+        ? (data.providers as Record<string, unknown>)
+        : {};
+    return {
+      ok: data.ok === true,
+      authEngine: typeof data.authEngine === 'string' ? data.authEngine : 'authjs',
+      oauthConfigured: data.oauthConfigured === true,
+      providers: {
+        google: rawProviders.google === true,
+        apple: rawProviders.apple === true,
+        keycloak: rawProviders.keycloak === true,
+      },
+    };
   } catch {
-    await consumeOAuthPendingRaw();
-    return { ok: false, code: 'network', error: 'Could not open Google sign-in. Please try again.' };
+    return null;
   }
 }
 
 /**
- * Completes the OAuth 2.0 callback (deduplicated across App Links and Custom Tab return paths):
- * 1. Atomically consumes one-time pending PKCE/CSRF state.
- * 2. Verifies TTL freshness and constant-time `state` equality.
- * 3. Sends authorization `code` + `codeVerifier` + `nonce` to the backend Auth API,
- *    which holds `GOOGLE_CLIENT_SECRET`, verifies Google's RS256 ID token JWKS signature,
- *    and creates a secure HttpOnly cookie (web) or Keychain-stored session token (native).
+ * Starts an Auth.js sign-in flow for Google, Apple, or E2E Keycloak:
+ * - On Web: fetches Auth.js CSRF token, POSTs to `/api/auth/signin/:provider` with
+ *   `X-Auth-Return-Redirect: 1`, and navigates top-level to the provider authorization URL
+ *   (compatible with strict `form-action 'self'` CSP!).
+ * - On Native (iOS / Android): opens `/api/auth/native-start` in the OS auth browser and
+ *   exchanges the short-lived one-time ticket at `/api/auth/native-exchange`.
  */
-export async function completeGoogleOAuthCallback(params: {
-  code?: string;
-  state?: string;
-  error?: string;
-}): Promise<OAuthCallbackResult> {
-  if (
-    params.state &&
-    lastCompletedOAuth &&
-    lastCompletedOAuth.state === params.state &&
-    Date.now() - lastCompletedOAuth.at < OAUTH_DEDUP_TTL_MS
-  ) {
-    return lastCompletedOAuth.result;
-  }
-  if (activeCallbackPromise) {
-    return activeCallbackPromise;
-  }
-  const promise = runGoogleOAuthCallback(params)
-    .then((result) => {
-      if (params.state) {
-        lastCompletedOAuth = { state: params.state, result, at: Date.now() };
-      }
-      return result;
-    })
-    .finally(() => {
-      if (activeCallbackPromise === promise) {
-        activeCallbackPromise = null;
-      }
-    });
-  activeCallbackPromise = promise;
-  return promise;
-}
-
-const DEFAULT_AUTH_FETCH_TIMEOUT_MS = 15_000;
-
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number = DEFAULT_AUTH_FETCH_TIMEOUT_MS,
-): Promise<Response> {
-  if (typeof AbortController === 'undefined') {
-    return fetch(url, init);
-  }
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: ac.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function runGoogleOAuthCallback(params: {
-  code?: string;
-  state?: string;
-  error?: string;
-}): Promise<OAuthCallbackResult> {
-  const rawPending = await consumeOAuthPendingRaw();
-
-  if (params.error) {
+export async function startAuthJsSignIn(options: {
+  provider: PrimaryAuthProvider;
+  returnTo?: string;
+}): Promise<{ ok: true; redirected: true } | OAuthCallbackResult> {
+  const config = getAuthRuntimeConfig();
+  if (!config.isBackendConfigured) {
     return {
       ok: false,
-      code: params.error === 'access_denied' ? 'cancelled' : 'server',
-      error:
-        params.error === 'access_denied'
-          ? 'Google sign-in permission was declined.'
-          : 'Google sign-in didn’t go through. Please try again.',
+      code: 'not-configured',
+      error: 'Sign-in is not available right now. You can keep playing against bots as a Guest.',
     };
   }
 
-  let pending: OAuthPendingRequest | null = null;
-  if (rawPending) {
+  const returnTo = getSafeReturnRoute(options.returnTo, '/profile');
+
+  if (Platform.OS === 'web') {
     try {
-      pending = JSON.parse(rawPending) as OAuthPendingRequest;
+      const csrfResp = await fetchWithTimeout(`${config.authApiUrl}/api/auth/csrf`, {
+        method: 'GET',
+        credentials: 'include',
+        referrerPolicy: 'no-referrer',
+      });
+      if (!csrfResp.ok) {
+        return {
+          ok: false,
+          code: 'server',
+          error: 'Could not initialize sign-in. Please try again.',
+        };
+      }
+      const csrfData = (await csrfResp.json()) as { csrfToken?: string };
+      if (!csrfData?.csrfToken) {
+        return {
+          ok: false,
+          code: 'csrf',
+          error: 'Could not verify your sign-in session. Please try again.',
+        };
+      }
+
+      const signInResp = await fetchWithTimeout(
+        `${config.authApiUrl}/api/auth/signin/${encodeURIComponent(options.provider)}`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          referrerPolicy: 'no-referrer',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-Auth-Return-Redirect': '1',
+          },
+          body: new URLSearchParams({
+            csrfToken: csrfData.csrfToken,
+            callbackUrl: `${config.authApiUrl}${returnTo}`,
+          }).toString(),
+        },
+      );
+
+      const signInData = (await signInResp.json().catch(() => null)) as { url?: string } | null;
+      if (!signInResp.ok || !signInData?.url) {
+        return {
+          ok: false,
+          code: 'server',
+          error: 'This sign-in option is not available right now. Please try another option or play as Guest.',
+        };
+      }
+
+      if (typeof window !== 'undefined' && window.location) {
+        window.location.assign(signInData.url);
+        return { ok: true, redirected: true };
+      }
+      return {
+        ok: false,
+        code: 'network',
+        error: 'Could not open sign-in right now. Please try again.',
+      };
     } catch {
-      pending = null;
+      return {
+        ok: false,
+        code: 'network',
+        error: 'Could not connect to sign in. Check your internet connection, or keep playing as a Guest.',
+      };
     }
   }
 
-  if (!isOAuthPendingRequestFresh(pending)) {
+  // Native iOS/Android OS browser session via Auth.js bridge
+  try {
+    const startUrl = `${config.authApiUrl}/api/auth/native-start?provider=${encodeURIComponent(
+      options.provider,
+    )}&returnTo=${encodeURIComponent(returnTo)}`;
+    const result = await WebBrowser.openAuthSessionAsync(startUrl, getNativeReturnUrl());
+    if (result.type === 'cancel' || result.type === 'dismiss') {
+      return { ok: false, code: 'cancelled', error: 'Sign-in was cancelled.' };
+    }
+    if (result.type !== 'success' || !result.url) {
+      return { ok: false, code: 'server', error: 'Sign-in did not complete.' };
+    }
+    const parsed = Linking.parse(result.url);
+    const ticket = typeof parsed.queryParams?.ticket === 'string' ? parsed.queryParams.ticket : undefined;
+    const oauthError = typeof parsed.queryParams?.error === 'string' ? parsed.queryParams.error : undefined;
+    const callbackReturnTo =
+      typeof parsed.queryParams?.returnTo === 'string' ? parsed.queryParams.returnTo : returnTo;
+    return exchangeNativeAuthTicket({ ticket, error: oauthError, returnTo: callbackReturnTo });
+  } catch {
+    return { ok: false, code: 'network', error: 'Could not open sign-in. Please try again.' };
+  }
+}
+
+/**
+ * Exchanges a one-time Auth.js native sign-in handoff ticket for a Keychain/Keystore
+ * backed Bearer session token and hydrated game profile.
+ */
+export async function exchangeNativeAuthTicket(params: {
+  ticket?: string;
+  error?: string;
+  returnTo?: string;
+}): Promise<OAuthCallbackResult> {
+  if (params.error) {
+    return {
+      ok: false,
+      code: params.error === 'AccessDenied' ? 'cancelled' : 'server',
+      error: mapAuthJsErrorCodeToMessage(params.error),
+    };
+  }
+  if (!params.ticket || params.ticket.length < 32) {
     return {
       ok: false,
       code: 'expired',
-      error: 'Your sign-in request expired or was invalid. Please start again.',
-    };
-  }
-
-  if (!params.state || !verifyConstantTimeEqual(pending.state, params.state)) {
-    return {
-      ok: false,
-      code: 'csrf',
-      error: 'Sign-in could not be verified. Please try signing in again.',
-    };
-  }
-
-  if (!params.code || params.code.length > 2048) {
-    return {
-      ok: false,
-      code: 'server',
-      error: 'Google sign-in was incomplete. Please try again.',
+      error: 'Your sign-in link expired or was invalid. Please start again.',
     };
   }
 
@@ -335,65 +306,76 @@ async function runGoogleOAuthCallback(params: {
     };
   }
 
-  const headers = await buildApiHeaders(true);
-  const endpoint =
-    pending.intent === 'link-google-play'
-      ? buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play')
-      : buildVersionedApiUrl(config.authApiUrl, '/auth/google/exchange');
-
   try {
-    const resp = await fetchWithTimeout(endpoint, {
+    const headers = await buildApiHeaders(true);
+    const resp = await fetchWithTimeout(`${config.authApiUrl}/api/auth/native-exchange`, {
       method: 'POST',
-      credentials: getFetchCredentials(),
+      credentials: 'omit',
       referrerPolicy: 'no-referrer',
       headers,
-      body: JSON.stringify({
-        code: params.code,
-        codeVerifier: pending.codeVerifier,
-        redirectUri: pending.redirectUri,
-        nonce: pending.nonce,
-        clientType: Platform.OS === 'web' ? 'web' : 'native',
-      }),
+      body: JSON.stringify({ ticket: params.ticket }),
     });
-
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
-    if (resp.status === 426) {
-      notifyUpgradeRequired(data);
-    }
     if (!resp.ok || !data) {
-      const msg = sanitizeAuthErrorForUi(
-        data?.error,
-        'Could not verify your Google sign-in. Please try again.',
-      );
-      return { ok: false, code: 'server', error: msg };
+      return {
+        ok: false,
+        code: 'server',
+        error: sanitizeAuthErrorForUi(data?.error, 'Could not finish signing in. Please try again.'),
+      };
     }
-
-    const validatedProfile = validateUserProfile(data.profile);
-    if (!validatedProfile) {
-      return { ok: false, code: 'server', error: 'Could not load your profile right now. Please try again.' };
+    const profile = validateUserProfile(data.profile);
+    if (!profile) {
+      return { ok: false, code: 'server', error: 'Could not load your profile right now.' };
     }
-
     if (Platform.OS !== 'web' && typeof data.sessionToken === 'string' && data.sessionToken) {
       await saveNativeSessionToken(data.sessionToken);
     }
-
     return {
       ok: true,
-      intent: pending.intent,
-      returnTo: getSafeReturnRoute(pending.returnTo, '/profile'),
-      profile: validatedProfile,
+      intent: 'sign-in',
+      returnTo: getSafeReturnRoute(data.returnTo ?? params.returnTo, '/profile'),
+      profile,
       settings: data.settings ?? null,
       activeMatch: data.activeMatch ?? null,
-      syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : validatedProfile.syncVersion,
+      syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
       sessionExpiresAt: typeof data.sessionExpiresAt === 'number' ? data.sessionExpiresAt : undefined,
     };
   } catch {
     return {
       ok: false,
       code: 'network',
-      error: 'Could not connect to sign in. Check your internet connection, or keep playing bots as a Guest.',
+      error: 'Could not connect to sign in. Check your internet connection, or keep playing as a Guest.',
     };
   }
+}
+
+export async function startGoogleOAuthFlow(options: {
+  intent: OAuthIntent;
+  returnTo?: string;
+  loginHint?: string;
+}): Promise<{ ok: true; redirected: true } | OAuthCallbackResult> {
+  return startAuthJsSignIn({ provider: 'google', returnTo: options.returnTo });
+}
+
+export async function completeGoogleOAuthCallback(params: {
+  code?: string;
+  state?: string;
+  error?: string;
+  ticket?: string;
+  returnTo?: string;
+}): Promise<OAuthCallbackResult> {
+  if (params.ticket || params.error) {
+    return exchangeNativeAuthTicket({
+      ticket: params.ticket,
+      error: params.error,
+      returnTo: params.returnTo,
+    });
+  }
+  return {
+    ok: false,
+    code: 'expired',
+    error: 'Your sign-in session could not be completed. Please try signing in again.',
+  };
 }
 
 export async function fetchBackendSession(opts?: {
@@ -404,12 +386,15 @@ export async function fetchBackendSession(opts?: {
   try {
     const headers = await buildApiHeaders(false);
     const qs = opts?.includeState ? '?includeState=1' : '';
-    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, `/auth/session${qs}`), {
-      method: 'GET',
-      credentials: getFetchCredentials(),
-      referrerPolicy: 'no-referrer',
-      headers,
-    });
+    const resp = await fetchWithTimeout(
+      buildVersionedApiUrl(config.authApiUrl, `/auth/me${qs}`),
+      {
+        method: 'GET',
+        credentials: getFetchCredentials(),
+        referrerPolicy: 'no-referrer',
+        headers,
+      },
+    );
     if (!resp.ok) return null;
     const data = (await resp.json()) as Record<string, unknown>;
     if (data.authenticated !== true) return { authenticated: false };
@@ -580,12 +565,15 @@ export async function unlinkGooglePlayOnBackend(
   }
   try {
     const headers = await buildApiHeaders(false, expectedProfileId);
-    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play'), {
-      method: 'DELETE',
-      credentials: getFetchCredentials(),
-      referrerPolicy: 'no-referrer',
-      headers,
-    });
+    const resp = await fetchWithTimeout(
+      buildVersionedApiUrl(config.authApiUrl, '/profile/link/google-play'),
+      {
+        method: 'DELETE',
+        credentials: getFetchCredentials(),
+        referrerPolicy: 'no-referrer',
+        headers,
+      },
+    );
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
     if (resp.status === 426) {
       notifyUpgradeRequired(data);
@@ -642,12 +630,15 @@ export async function logoutOtherSessionsOnBackend(
   }
   try {
     const headers = await buildApiHeaders(false, expectedProfileId);
-    const resp = await fetchWithTimeout(buildVersionedApiUrl(config.authApiUrl, '/auth/logout-others'), {
-      method: 'POST',
-      credentials: getFetchCredentials(),
-      referrerPolicy: 'no-referrer',
-      headers,
-    });
+    const resp = await fetchWithTimeout(
+      buildVersionedApiUrl(config.authApiUrl, '/auth/logout-others'),
+      {
+        method: 'POST',
+        credentials: getFetchCredentials(),
+        referrerPolicy: 'no-referrer',
+        headers,
+      },
+    );
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
     if (resp.status === 426) {
       notifyUpgradeRequired(data);
@@ -686,7 +677,10 @@ export async function deleteAccountOnBackend(
       const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
       return {
         ok: false,
-        error: sanitizeAuthErrorForUi(data?.error, 'Could not delete your account right now. Please try again.'),
+        error: sanitizeAuthErrorForUi(
+          data?.error,
+          'Could not delete your account right now. Please try again.',
+        ),
       };
     }
     await clearNativeSessionToken();

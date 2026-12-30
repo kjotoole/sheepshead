@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import { Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AuthSheetModal } from '../components/ui/AuthSheetModal';
 import { ChessButton } from '../components/ui/ChessButton';
 import { UpdatePromptModal } from '../components/ui/UpdatePromptModal';
 import { formatErrorForLog, isChunkLoadError } from '../engine/logging';
@@ -106,6 +107,7 @@ function ThemedRootShell() {
         <Stack.Screen name="play" options={{ gestureEnabled: false }} />
       </Stack>
       <UpdatePromptModal />
+      <AuthSheetModal />
     </>
   );
 }

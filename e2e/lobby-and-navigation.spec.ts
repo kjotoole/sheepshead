@@ -138,10 +138,24 @@ test.describe('Lobby, navigation & API health', () => {
     expect(versionRes.status).toBe(200);
     expect(versionRes.body).toMatchObject({ ok: true, apiVersion: 1, serverVersion: '1.0.0' });
     expect(authConfig.status).toBe(200);
-    expect(authConfig.body).toMatchObject({ ok: true });
+    expect(authConfig.body).toMatchObject({ ok: true, authEngine: 'authjs' });
+
+    const authProviders = await page.evaluate(async () => {
+      const r = await fetch('/api/auth/providers');
+      return { status: r.status, body: await r.json().catch(() => null) };
+    });
+    expect(authProviders.status).toBe(200);
+    expect(typeof authProviders.body).toBe('object');
+
+    const authCsrf = await page.evaluate(async () => {
+      const r = await fetch('/api/auth/csrf');
+      return { status: r.status, body: await r.json().catch(() => null) };
+    });
+    expect(authCsrf.status).toBe(200);
+    expect(typeof authCsrf.body?.csrfToken).toBe('string');
 
     const authSession = await page.evaluate(async () => {
-      const r = await fetch('/api/auth/session');
+      const r = await fetch('/api/auth/me');
       return { status: r.status, body: await r.json().catch(() => null) };
     });
     expect(authSession.status).toBe(200);
@@ -384,7 +398,7 @@ test.describe('Lobby, navigation & API health', () => {
           body: JSON.stringify({ ok: true, closed: true }),
         });
       }
-      if (p.endsWith('/auth/session')) {
+      if (p.endsWith('/auth/session') || p.endsWith('/auth/me')) {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -526,7 +540,7 @@ test.describe('Lobby, navigation & API health', () => {
       if (p.endsWith(`/rooms/${roomCode}/leave`) && m === 'POST') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, closed: true }) });
       }
-      if (p.endsWith('/auth/session')) {
+      if (p.endsWith('/auth/session') || p.endsWith('/auth/me')) {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: false }) });
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -878,7 +892,7 @@ test.describe('Lobby, navigation & API health', () => {
           body: JSON.stringify(beforeActionView),
         });
       }
-      if (p.endsWith('/auth/session')) {
+      if (p.endsWith('/auth/session') || p.endsWith('/auth/me')) {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',

@@ -1,6 +1,19 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { Auth } from '@auth/core';
+import { ExpressAuth, getSession } from '@auth/express';
+import express from 'express';
+import { createAuthJsStoreAdapter } from './authAdapter.mjs';
+import {
+  ALLOWED_AUTH_PROVIDERS,
+  buildAuthJsConfig,
+  resolveAuthProvidersConfig,
+  resolveSafeAuthRedirect,
+  sanitizeAuthAvatarUrl,
+  sanitizeAuthDisplayName,
+  sanitizeAuthEmail,
+} from './authConfig.mjs';
 import { loadEngine } from './engineLoader.mjs';
 import { createFileStore, createMemoryStore } from './firestoreStore.mjs';
 import {
@@ -10,56 +23,39 @@ import {
   validateClientLogBatch,
 } from './logger.mjs';
 import {
-  ALLOWED_GOOGLE_ISSUERS,
-  createGoogleBoundSessionRecord,
-  deriveGoogleBoundSessionKey,
-  deriveProfileIdFromGoogleSub,
   PROFILE_ID_HEADER_NAME,
-  SAFE_ACCOUNT_ID_RE,
-  sha256Hex,
-  signSessionToken as signBoundSessionToken,
   timingSafeEqualStr,
-  validateGoogleBoundSession,
-  validateProvisionedGoogleProfile,
   verifyProfileScopeMatch,
-  verifySessionToken as verifyBoundSessionToken,
 } from './oauthValidation.mjs';
 import { createRoomService } from './roomService.mjs';
 import {
+  AUTHJS_SECURE_SESSION_COOKIE_NAME,
+  AUTHJS_SESSION_COOKIE_NAME,
   buildBaseSecurityHeaders,
   buildClearSessionCookies,
   buildCorsHeaders,
-  buildSessionCookie,
   CLEAR_SITE_DATA_HEADER_VALUE,
   HOST_SESSION_COOKIE_NAME,
   isFetchMetadataAllowed,
-  resolveSessionCookieToken,
+  resolveAuthJsSessionToken,
   SESSION_COOKIE_NAME,
 } from './webSecurity.mjs';
 
-export { HOST_SESSION_COOKIE_NAME, SESSION_COOKIE_NAME };
+export {
+  AUTHJS_SECURE_SESSION_COOKIE_NAME,
+  AUTHJS_SESSION_COOKIE_NAME,
+  HOST_SESSION_COOKIE_NAME,
+  PROFILE_ID_HEADER_NAME,
+  SESSION_COOKIE_NAME,
+};
 
-export const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
-export const GOOGLE_JWKS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
-export const GOOGLE_PLAY_PLAYER_ME_ENDPOINT = 'https://games.googleapis.com/games/v1/players/me';
-export const ALLOWED_ISSUERS = ALLOWED_GOOGLE_ISSUERS;
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'SheepsheadFold';
-export { PROFILE_ID_HEADER_NAME };
-
-const SAFE_KID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const ALLOWED_AVATAR_HOSTS = new Set([
-  'lh3.googleusercontent.com',
-  'lh4.googleusercontent.com',
-  'lh5.googleusercontent.com',
-  'lh6.googleusercontent.com',
-  'googleusercontent.com',
-  'ggpht.com',
-]);
-const SAFE_EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,190}\.[^\s@<>()[\]\\,;:"]{2,24}$/;
-const UNSAFE_TEXT_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const NATIVE_TICKET_TTL_MS = 60_000;
+const MAX_NATIVE_TICKETS = 2_000;
+const SAFE_TICKET_RE = /^[A-Za-z0-9_-]{32,128}$/;
 
 let packageJsonVersion = null;
 try {
@@ -84,51 +80,6 @@ function hasForbiddenKeysDeep(value, depth = 0) {
     }
   }
   return false;
-}
-
-function sanitizeDisplayName(raw, fallback = 'Player') {
-  if (typeof raw !== 'string') return fallback;
-  const cleaned = raw.replace(UNSAFE_TEXT_RE, '').replace(/\s+/g, ' ').trim();
-  return cleaned ? cleaned.slice(0, 16) : fallback;
-}
-
-function sanitizeEmail(raw) {
-  if (typeof raw !== 'string') return undefined;
-  const cleaned = raw.replace(UNSAFE_TEXT_RE, '').trim().toLowerCase();
-  if (!cleaned || cleaned.length > 254 || !SAFE_EMAIL_RE.test(cleaned)) return undefined;
-  return cleaned;
-}
-
-function sanitizeGoogleAvatarUrl(raw) {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512 || UNSAFE_TEXT_RE.test(trimmed)) return undefined;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return undefined;
-    const host = parsed.hostname.toLowerCase();
-    const ok =
-      ALLOWED_AVATAR_HOSTS.has(host) ||
-      host.endsWith('.googleusercontent.com') ||
-      host.endsWith('.ggpht.com');
-    if (!ok) return undefined;
-    parsed.hash = '';
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
-}
-
-function deriveProfileId(googleSub) {
-  return deriveProfileIdFromGoogleSub(googleSub);
-}
-
-function base64UrlDecode(str) {
-  if (typeof str !== 'string' || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
-  const rem = str.length % 4;
-  if (rem === 1) return null;
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + (rem === 0 ? '' : '='.repeat(4 - rem));
-  return Buffer.from(padded, 'base64');
 }
 
 function parseCookies(cookieHeader) {
@@ -194,182 +145,35 @@ function sanitizeCareerStats(raw) {
   };
 }
 
-/**
- * Verifies a Google ID Token's RS256 signature against Google's JWKS keys and checks standard OIDC claims.
- */
-export async function verifyGoogleIdToken(idToken, opts) {
-  const {
-    expectedClientIds,
-    expectedNonce,
-    fetchImpl = fetch,
-    jwksCache,
-    nowSeconds = Math.floor(Date.now() / 1000),
-    clockSkewSeconds = 60,
-  } = opts;
-
-  if (typeof idToken !== 'string') {
-    return { ok: false, error: 'Missing ID token' };
-  }
-  const parts = idToken.split('.');
-  if (parts.length !== 3 || parts.some((p) => !p)) {
-    return { ok: false, error: 'Malformed ID token' };
-  }
-
-  const headerBuf = base64UrlDecode(parts[0]);
-  const payloadBuf = base64UrlDecode(parts[1]);
-  const sigBuf = base64UrlDecode(parts[2]);
-  if (!headerBuf || !payloadBuf || !sigBuf) {
-    return { ok: false, error: 'Invalid base64url in ID token' };
-  }
-
-  let header;
-  let payload;
-  try {
-    header = JSON.parse(headerBuf.toString('utf8'));
-    payload = JSON.parse(payloadBuf.toString('utf8'));
-  } catch {
-    return { ok: false, error: 'Invalid JSON in ID token' };
-  }
-
-  if (
-    !header ||
-    header.crit !== undefined ||
-    header.alg !== 'RS256' ||
-    typeof header.kid !== 'string' ||
-    !SAFE_KID_RE.test(header.kid)
-  ) {
-    return { ok: false, error: 'Unsupported ID token signing algorithm or missing kid' };
-  }
-
-  // Fetch / cache Google JWKS
-  const nowMs = nowSeconds * 1000;
-  let keys = jwksCache?.keys;
-  if (!keys || (jwksCache.expiresAt ?? 0) <= nowMs || !keys.some((k) => k.kid === header.kid)) {
-    const resp = await fetchImpl(GOOGLE_JWKS_ENDPOINT, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!resp.ok) {
-      return { ok: false, error: 'Failed to load Google public keys' };
-    }
-    const body = await resp.json();
-    if (!body || !Array.isArray(body.keys)) {
-      return { ok: false, error: 'Invalid JWKS response' };
-    }
-    const cc = resp.headers?.get?.('cache-control') || '';
-    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
-    const maxAgeSec = maxAgeMatch ? Math.min(86400, Math.max(60, Number(maxAgeMatch[1]))) : 3600;
-    keys = body.keys;
-    if (jwksCache) {
-      jwksCache.keys = keys;
-      jwksCache.expiresAt = nowMs + maxAgeSec * 1000;
+function mergeCookieHeader(existingCookie, setCookieHeaders) {
+  const map = parseCookies(existingCookie);
+  for (const sc of setCookieHeaders) {
+    const firstPart = String(sc).split(';')[0];
+    const eqIdx = firstPart.indexOf('=');
+    if (eqIdx > 0) {
+      map.set(firstPart.slice(0, eqIdx).trim(), firstPart.slice(eqIdx + 1).trim());
     }
   }
+  return Array.from(map.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
 
-  const jwk = keys.find(
-    (k) =>
-      k &&
-      k.kid === header.kid &&
-      k.kty === 'RSA' &&
-      (!k.use || k.use === 'sig') &&
-      (!k.alg || k.alg === 'RS256'),
-  );
-  if (!jwk) {
-    return { ok: false, error: 'Signing key not found in Google JWKS' };
-  }
-
-  let publicKey;
-  try {
-    publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
-  } catch {
-    return { ok: false, error: 'Invalid RSA public key in JWKS' };
-  }
-
-  const signedContent = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
-  const validSig = crypto.verify('RSA-SHA256', signedContent, publicKey, sigBuf);
-  if (!validSig) {
-    return { ok: false, error: 'ID token signature verification failed' };
-  }
-
-  if (!payload || typeof payload !== 'object') {
-    return { ok: false, error: 'Invalid ID token payload' };
-  }
-  if (!ALLOWED_ISSUERS.has(payload.iss)) {
-    return { ok: false, error: 'Invalid token issuer' };
-  }
-  const audList = Array.isArray(expectedClientIds)
-    ? expectedClientIds.filter((cid) => typeof cid === 'string' && cid.trim().length > 0)
-    : [];
-  if (audList.length === 0) {
-    return { ok: false, error: 'No allowlisted Google client IDs configured' };
-  }
-  const audMatches =
-    typeof payload.aud === 'string' && audList.some((cid) => timingSafeEqualStr(payload.aud, cid));
-  if (!audMatches) {
-    return { ok: false, error: 'Token audience mismatch' };
-  }
-  if (payload.azp !== undefined) {
-    const azpMatches =
-      typeof payload.azp === 'string' && audList.some((cid) => timingSafeEqualStr(payload.azp, cid));
-    if (!azpMatches) {
-      return { ok: false, error: 'Token authorized party mismatch' };
-    }
-  }
-  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSeconds - clockSkewSeconds) {
-    return { ok: false, error: 'ID token expired' };
-  }
-  if (payload.iat !== undefined) {
-    if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSeconds + clockSkewSeconds) {
-      return { ok: false, error: 'ID token issued in the future' };
-    }
-  }
-  if (payload.nbf !== undefined) {
-    if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || payload.nbf > nowSeconds + clockSkewSeconds) {
-      return { ok: false, error: 'ID token is not yet valid' };
-    }
-  }
-  if (expectedNonce) {
-    if (typeof payload.nonce !== 'string' || !timingSafeEqualStr(payload.nonce, expectedNonce)) {
-      return { ok: false, error: 'ID token nonce mismatch' };
-    }
-  }
-  if (typeof payload.sub !== 'string' || !SAFE_ACCOUNT_ID_RE.test(payload.sub)) {
-    return { ok: false, error: 'Invalid subject identifier' };
-  }
-  const email = sanitizeEmail(payload.email);
-  if (email && payload.email_verified !== true) {
-    return { ok: false, error: 'Google email is not verified' };
-  }
-
-  return {
-    ok: true,
-    claims: {
-      sub: payload.sub,
-      aud: payload.aud,
-      exp: payload.exp,
-      email,
-      emailVerified: payload.email_verified === true,
-      name: sanitizeDisplayName(payload.name, 'Player'),
-      avatarUrl: sanitizeGoogleAvatarUrl(payload.picture),
-    },
-  };
+function resolveRequestOrigin(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+    .split(',')[0]
+    .trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1')
+    .split(',')[0]
+    .trim();
+  return `${proto}://${host}`;
 }
 
 /**
- * Creates the hardened Auth & Profile Sync HTTP server.
+ * Creates the Express + Auth.js (`@auth/express`) Auth, Profile Sync, Logging &
+ * Authoritative Multiplayer Room HTTP server.
  */
 export function createAuthServer(config = {}) {
-  const googleClientId = (config.googleClientId || process.env.GOOGLE_CLIENT_ID || '').trim();
-  const googleClientSecret = (config.googleClientSecret || process.env.GOOGLE_CLIENT_SECRET || '').trim();
-  const extraClientIds = (config.extraGoogleClientIds || [])
-    .concat(
-      (process.env.GOOGLE_ALLOWED_CLIENT_IDS || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    )
-    .filter(Boolean);
-  const allowedClientIds = [googleClientId, ...extraClientIds].filter(Boolean);
-
   const allowedOrigins = new Set(
     (
       config.allowedOrigins ||
@@ -378,30 +182,22 @@ export function createAuthServer(config = {}) {
         .map((s) => s.trim())
     ).filter(Boolean),
   );
-  const allowedRedirectUris = new Set(
-    (
-      config.allowedRedirectUris ||
-      (process.env.ALLOWED_REDIRECT_URIS || 'http://localhost:8081/auth/callback,sheepshead://auth/callback')
-        .split(',')
-        .map((s) => s.trim())
-    ).filter(Boolean),
-  );
 
-  const rawSessionSecret = (
+  const rawAuthSecret = (
+    config.authSecret ||
     config.sessionSecret ||
+    process.env.AUTH_SECRET ||
     process.env.SESSION_SECRET ||
     ''
   ).trim();
-  const hasExplicitSessionSecret = Boolean(rawSessionSecret);
-  const sessionSecret = rawSessionSecret || crypto.randomBytes(32).toString('base64url');
-  const authReady = Boolean(googleClientId && googleClientSecret && (hasExplicitSessionSecret || process.env.NODE_ENV !== 'production'));
-  const sessionSigningKey = authReady
-    ? deriveGoogleBoundSessionKey({
-        sessionSecret,
-        googleClientId,
-        googleClientSecret,
-      })
-    : null;
+  const hasExplicitAuthSecret = Boolean(rawAuthSecret);
+  const authSecret = rawAuthSecret || crypto.randomBytes(32).toString('base64url');
+  const providersConfig = resolveAuthProvidersConfig(config);
+  const authReady = Boolean(
+    providersConfig.hasAnyProvider &&
+      (hasExplicitAuthSecret || process.env.NODE_ENV !== 'production'),
+  );
+
   const allowDegradedAuth =
     config.allowDegradedAuth !== undefined
       ? Boolean(config.allowDegradedAuth)
@@ -413,6 +209,207 @@ export function createAuthServer(config = {}) {
   const readinessCacheMs = Math.max(0, Number(config.readinessCacheMs ?? 5_000));
   let readinessCache = null;
   let readinessInFlight = null;
+
+  const secureCookie =
+    config.secureCookie !== undefined
+      ? Boolean(config.secureCookie)
+      : process.env.NODE_ENV === 'production';
+  const nowFn = config.nowFn || (() => Date.now());
+  const rateLimitMax = config.rateLimitMax ?? 30;
+  const rateLimitWindowMs = config.rateLimitWindowMs ?? 60_000;
+  const logRateLimitMax = config.logRateLimitMax ?? 20;
+  const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
+  const authAdapter = config.authAdapter || createAuthJsStoreAdapter(store);
+  const log = config.logger || createStructuredLogger({ component: 'auth-api' });
+  const { apiVersion, handHistoryMeta, settingsValidation } = loadEngine();
+
+  const rawMinApi = Number(
+    config.minSupportedApiVersion ??
+      process.env.MIN_SUPPORTED_API_VERSION ??
+      apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION,
+  );
+  const minSupportedApiVersion =
+    Number.isInteger(rawMinApi) && rawMinApi >= 1
+      ? rawMinApi
+      : apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION;
+  const minSupportedAppVersion =
+    String(
+      config.minSupportedAppVersion ??
+        process.env.MIN_SUPPORTED_APP_VERSION ??
+        apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION,
+    ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
+  const latestAppVersion =
+    String(
+      config.latestAppVersion ?? process.env.LATEST_APP_VERSION ?? minSupportedAppVersion,
+    ).trim() || minSupportedAppVersion;
+  const serverVersion =
+    String(
+      config.serverVersion ??
+        process.env.SERVER_VERSION ??
+        packageJsonVersion ??
+        apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION,
+    ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
+  const serverBuild = apiVersion.sanitizeBuildId(
+    config.serverBuild ?? process.env.SERVER_BUILD ?? process.env.K_REVISION ?? null,
+  );
+
+  const roomService = createRoomService({
+    store,
+    sessionSecret: authSecret,
+    nowFn,
+    logger: log,
+    reconnectingThresholdMs: config.reconnectingThresholdMs,
+    disconnectThresholdMs: config.disconnectThresholdMs,
+    disconnectBankMs: config.disconnectBankMs,
+    longPollCheckIntervalMs: config.longPollCheckIntervalMs,
+  });
+
+  const rateBuckets = new Map();
+  const profileRateBuckets = new Map();
+  const logRateBuckets = new Map();
+  const roomPollRateBuckets = new Map();
+  const roomActionRateBuckets = new Map();
+  const nativeTickets = new Map();
+  const allRateBuckets = [
+    rateBuckets,
+    profileRateBuckets,
+    logRateBuckets,
+    roomPollRateBuckets,
+    roomActionRateBuckets,
+  ];
+  const profileRateLimitMax = config.profileRateLimitMax ?? Math.max(rateLimitMax, 120);
+  const roomPollRateLimitMax = config.roomPollRateLimitMax ?? 240;
+  const roomActionRateLimitMax = config.roomActionRateLimitMax ?? 90;
+  const maxRateBuckets = Math.max(100, Number(config.maxRateBuckets ?? 10_000));
+  const rawTrustHops = config.trustedProxyHops ?? Number(process.env.TRUST_PROXY_HOPS ?? 0);
+  const trustedProxyHops = Number.isInteger(rawTrustHops) && rawTrustHops > 0 ? rawTrustHops : 0;
+
+  const ratePruneTimer = setInterval(() => {
+    const now = nowFn();
+    for (const map of allRateBuckets) {
+      for (const [k, v] of map.entries()) {
+        if (v.resetAt <= now) map.delete(k);
+      }
+    }
+    for (const [k, v] of nativeTickets.entries()) {
+      if (v.expiresAt <= now) nativeTickets.delete(k);
+    }
+  }, Math.max(10_000, rateLimitWindowMs));
+  ratePruneTimer.unref?.();
+
+  async function syncProfileForAuthUser({ user, account, profile: oidcProfile } = {}) {
+    if (!user?.id) return null;
+    const userId = String(user.id);
+    const now = nowFn();
+    const providerList =
+      typeof authAdapter.listAccountsForUser === 'function'
+        ? await authAdapter.listAccountsForUser(userId).catch(() => [])
+        : [];
+    if (
+      account?.provider &&
+      account?.providerAccountId &&
+      !providerList.some(
+        (a) => a.provider === account.provider && a.providerAccountId === account.providerAccountId,
+      )
+    ) {
+      providerList.push({
+        provider: String(account.provider),
+        providerAccountId: String(account.providerAccountId),
+        scope: typeof account.scope === 'string' ? account.scope : undefined,
+      });
+    }
+
+    const email = sanitizeAuthEmail(user.email ?? oidcProfile?.email);
+    const displayName = sanitizeAuthDisplayName(
+      user.name ?? oidcProfile?.name ?? (email ? email.split('@')[0] : 'Player'),
+      'Player',
+    );
+    const avatarUrl = sanitizeAuthAvatarUrl(user.image ?? oidcProfile?.picture);
+
+    let savedRecord = null;
+    let existing = await store.getUser(userId);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const existingLinks = Array.isArray(existing?.profile?.linkedAccounts)
+        ? existing.profile.linkedAccounts
+        : [];
+      const mergedLinks = [];
+      for (const acct of providerList) {
+        if (!ALLOWED_AUTH_PROVIDERS.has(acct.provider)) continue;
+        const prev = existingLinks.find(
+          (l) => l.provider === acct.provider && l.providerAccountId === acct.providerAccountId,
+        );
+        const scopes =
+          typeof acct.scope === 'string'
+            ? acct.scope.split(/\s+/).filter(Boolean).slice(0, 12)
+            : prev?.scopes;
+        mergedLinks.push({
+          provider: acct.provider,
+          providerAccountId: acct.providerAccountId,
+          displayName: prev?.displayName || displayName,
+          ...(email ? { email } : prev?.email ? { email: prev.email } : {}),
+          ...(avatarUrl ? { avatarUrl } : prev?.avatarUrl ? { avatarUrl: prev.avatarUrl } : {}),
+          linkedAt: prev?.linkedAt ?? now,
+          verified: true,
+          ...(scopes ? { scopes } : {}),
+        });
+      }
+      // Preserve optional linked Google Play badge entries
+      for (const prev of existingLinks) {
+        if (prev.provider === 'google-play') {
+          mergedLinks.push(prev);
+        }
+      }
+
+      const nextProfile = existing
+        ? {
+            ...existing.profile,
+            displayName: existing.profile.displayName || displayName,
+            ...(email ? { email } : {}),
+            ...(avatarUrl ? { avatarUrl } : {}),
+            lastActiveAt: now,
+            linkedAccounts: mergedLinks.length > 0 ? mergedLinks : existingLinks,
+          }
+        : {
+            id: userId,
+            kind: 'registered',
+            displayName,
+            ...(email ? { email } : {}),
+            ...(avatarUrl ? { avatarUrl } : {}),
+            createdAt: now,
+            lastActiveAt: now,
+            linkedAccounts: mergedLinks,
+            stats: sanitizeCareerStats(null),
+            syncVersion: 1,
+          };
+
+      const candidate = {
+        profile: nextProfile,
+        settings: existing?.settings ?? null,
+        activeMatch: existing?.activeMatch ?? null,
+        updatedAt: existing?.updatedAt ?? now,
+      };
+      const putRes = await store.putUser(
+        userId,
+        candidate,
+        existing ? { expectedSyncVersion: existing.profile.syncVersion } : { createOnly: true },
+      );
+      if (!putRes || putRes.ok !== false) {
+        savedRecord = putRes?.record ?? candidate;
+        break;
+      }
+      existing = putRes.current ?? (await store.getUser(userId));
+    }
+    return savedRecord ?? existing ?? (await store.getUser(userId));
+  }
+
+  const authConfig = buildAuthJsConfig({
+    adapter: authAdapter,
+    providersConfig,
+    secret: authSecret,
+    secureCookie,
+    logger: log,
+    onProfileSync: syncProfileForAuthUser,
+  });
 
   async function evaluateReadiness() {
     const now = nowFn();
@@ -438,6 +435,18 @@ export function createAuthServer(config = {}) {
           storageError = err?.message || 'Storage readiness exception';
         }
       }
+      if (storageOk && typeof authAdapter.checkReady === 'function' && authAdapter.backend === 'firestore') {
+        try {
+          const authStoreRes = await authAdapter.checkReady();
+          storageOk = Boolean(authStoreRes?.ok);
+          if (!storageOk && authStoreRes?.error) {
+            storageError = String(authStoreRes.error);
+          }
+        } catch (err) {
+          storageOk = false;
+          storageError = err?.message || 'Auth.js adapter readiness exception';
+        }
+      }
       const authConfigStatus = authReady
         ? 'ok'
         : requireAuthConfigForReadiness
@@ -449,7 +458,7 @@ export function createAuthServer(config = {}) {
           context: {
             engineOk,
             storageOk,
-            oauthConfigState: authConfigStatus,
+            authConfigStatus,
             storageBackend: store.backend || 'custom',
             ...(storageError ? { storageError } : {}),
           },
@@ -459,7 +468,9 @@ export function createAuthServer(config = {}) {
         ok,
         status: ok ? 'ready' : 'not_ready',
         service: 'sheepshead-auth-api',
+        authEngine: 'authjs',
         storageBackend: store.backend || 'custom',
+        providers: providersConfig.availability,
         checks: {
           engine: engineOk ? 'ok' : 'error',
           storage: storageOk ? 'ok' : 'error',
@@ -479,111 +490,6 @@ export function createAuthServer(config = {}) {
     } finally {
       readinessInFlight = null;
     }
-  }
-
-  const sessionTtlMs = config.sessionTtlMs ?? 30 * 24 * 60 * 60 * 1000; // 30 days
-  const secureCookie =
-    config.secureCookie !== undefined
-      ? Boolean(config.secureCookie)
-      : process.env.NODE_ENV === 'production';
-  const fetchImpl = config.fetchImpl || fetch;
-  const nowFn = config.nowFn || (() => Date.now());
-  const rateLimitMax = config.rateLimitMax ?? 30;
-  const rateLimitWindowMs = config.rateLimitWindowMs ?? 60_000;
-  const logRateLimitMax = config.logRateLimitMax ?? 20;
-  const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
-  const log = config.logger || createStructuredLogger({ component: 'auth-api' });
-  const { apiVersion, handHistoryMeta, settingsValidation } = loadEngine();
-  const rawMinApi = Number(config.minSupportedApiVersion ?? process.env.MIN_SUPPORTED_API_VERSION ?? apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION);
-  const minSupportedApiVersion =
-    Number.isInteger(rawMinApi) && rawMinApi >= 1 ? rawMinApi : apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION;
-  const minSupportedAppVersion = String(
-    config.minSupportedAppVersion ?? process.env.MIN_SUPPORTED_APP_VERSION ?? apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION,
-  ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
-  const latestAppVersion = String(
-    config.latestAppVersion ?? process.env.LATEST_APP_VERSION ?? minSupportedAppVersion,
-  ).trim() || minSupportedAppVersion;
-  const serverVersion = String(
-    config.serverVersion ?? process.env.SERVER_VERSION ?? packageJsonVersion ?? apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION,
-  ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
-  const serverBuild = apiVersion.sanitizeBuildId(
-    config.serverBuild ?? process.env.SERVER_BUILD ?? process.env.K_REVISION ?? null,
-  );
-  const roomService = createRoomService({
-    store,
-    sessionSecret,
-    nowFn,
-    logger: log,
-    reconnectingThresholdMs: config.reconnectingThresholdMs,
-    disconnectThresholdMs: config.disconnectThresholdMs,
-    disconnectBankMs: config.disconnectBankMs,
-    longPollCheckIntervalMs: config.longPollCheckIntervalMs,
-  });
-  const jwksCache = { keys: null, expiresAt: 0 };
-  const rateBuckets = new Map();
-  const profileRateBuckets = new Map();
-  const logRateBuckets = new Map();
-  const roomPollRateBuckets = new Map();
-  const roomActionRateBuckets = new Map();
-  const allRateBuckets = [
-    rateBuckets,
-    profileRateBuckets,
-    logRateBuckets,
-    roomPollRateBuckets,
-    roomActionRateBuckets,
-  ];
-  const profileRateLimitMax = config.profileRateLimitMax ?? Math.max(rateLimitMax, 120);
-  const roomPollRateLimitMax = config.roomPollRateLimitMax ?? 240;
-  const roomActionRateLimitMax = config.roomActionRateLimitMax ?? 90;
-  const maxRateBuckets = Math.max(100, Number(config.maxRateBuckets ?? 10_000));
-  const rawTrustHops = config.trustedProxyHops ?? Number(process.env.TRUST_PROXY_HOPS ?? 0);
-  const trustedProxyHops = Number.isInteger(rawTrustHops) && rawTrustHops > 0 ? rawTrustHops : 0;
-
-  const ratePruneTimer = setInterval(() => {
-    const now = nowFn();
-    for (const map of allRateBuckets) {
-      for (const [k, v] of map.entries()) {
-        if (v.resetAt <= now) map.delete(k);
-      }
-    }
-  }, Math.max(10_000, rateLimitWindowMs));
-  ratePruneTimer.unref?.();
-
-  function signSessionToken(sessionId) {
-    return signBoundSessionToken(sessionId, sessionSigningKey);
-  }
-
-  function verifySessionToken(token) {
-    return verifyBoundSessionToken(token, sessionSigningKey);
-  }
-
-  function assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath) {
-    const candidates = [
-      req.headers[PROFILE_ID_HEADER_NAME],
-      body?.expectedProfileId,
-      body?.profileId,
-    ];
-    for (const candidate of candidates) {
-      const check = verifyProfileScopeMatch(candidate, auth.userRecord.profile.id);
-      if (!check.ok) {
-        log.warn('profile_scope_mismatch', 'Rejected cross-profile access attempt', {
-          ...traceMeta,
-          route: safePath,
-        });
-        sendJson(
-          res,
-          403,
-          { error: 'Requested profile does not match the authenticated Google account' },
-          corsHeaders,
-        );
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function createSessionCookie(token, maxAgeSec, cookieName) {
-    return buildSessionCookie(token, maxAgeSec, secureCookie, cookieName);
   }
 
   function createClearSessionCookies() {
@@ -641,25 +547,13 @@ export function createAuthServer(config = {}) {
     return bucket.count <= maxCount;
   }
 
-  function checkRateLimit(req) {
-    return checkBucket(rateBuckets, req, rateLimitMax);
-  }
-
-  function checkProfileRateLimit(req, profileId = '') {
-    return checkBucket(profileRateBuckets, req, profileRateLimitMax, profileId);
-  }
-
-  function checkLogRateLimit(req) {
-    return checkBucket(logRateBuckets, req, logRateLimitMax);
-  }
-
-  function checkRoomPollRateLimit(req) {
-    return checkBucket(roomPollRateBuckets, req, roomPollRateLimitMax);
-  }
-
-  function checkRoomActionRateLimit(req) {
-    return checkBucket(roomActionRateBuckets, req, roomActionRateLimitMax);
-  }
+  const checkRateLimit = (req) => checkBucket(rateBuckets, req, rateLimitMax);
+  const checkProfileRateLimit = (req, profileId = '') =>
+    checkBucket(profileRateBuckets, req, profileRateLimitMax, profileId);
+  const checkLogRateLimit = (req) => checkBucket(logRateBuckets, req, logRateLimitMax);
+  const checkRoomPollRateLimit = (req) => checkBucket(roomPollRateBuckets, req, roomPollRateLimitMax);
+  const checkRoomActionRateLimit = (req) =>
+    checkBucket(roomActionRateBuckets, req, roomActionRateLimitMax);
 
   function isCsrfSafeMutation(req) {
     const origin = req.headers.origin;
@@ -667,7 +561,6 @@ export function createAuthServer(config = {}) {
       return false;
     }
     const authHeader = req.headers.authorization;
-    // Bearer token requests (native app using expo-secure-store) are immune to cookie CSRF
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
       return true;
     }
@@ -722,120 +615,122 @@ export function createAuthServer(config = {}) {
           finishReject(Object.assign(new Error('Request aborted'), { status: 400 }));
         }
       });
-      req.on('error', () => finishReject(Object.assign(new Error('Request read error'), { status: 400 })));
+      req.on('error', () =>
+        finishReject(Object.assign(new Error('Request read error'), { status: 400 })),
+      );
     });
+  }
+
+  function assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath) {
+    const candidates = [
+      req.headers[PROFILE_ID_HEADER_NAME],
+      body?.expectedProfileId,
+      body?.profileId,
+    ];
+    for (const candidate of candidates) {
+      const check = verifyProfileScopeMatch(candidate, auth.userRecord.profile.id);
+      if (!check.ok) {
+        log.warn('profile_scope_mismatch', 'Rejected cross-profile access attempt', {
+          ...traceMeta,
+          route: safePath,
+        });
+        sendJson(
+          res,
+          403,
+          { error: 'Requested profile does not match the authenticated account' },
+          corsHeaders,
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function resolveUserRecord(authUser) {
+    const userId = String(authUser.id);
+    let userRecord = await store.getUser(userId);
+    if (!userRecord) {
+      userRecord = await syncProfileForAuthUser({ user: authUser });
+    }
+    if (!userRecord || !userRecord.profile) return null;
+    return userRecord;
   }
 
   async function authenticateRequest(req) {
-    if (!authReady || !sessionSigningKey || allowedClientIds.length === 0) {
-      return null;
-    }
-
+    const now = nowFn();
     const authHeader = req.headers.authorization;
     const hasBearerHeader = typeof authHeader === 'string' && authHeader.startsWith('Bearer ');
-    let rawToken = null;
-    if (hasBearerHeader) {
-      rawToken = authHeader.slice(7).trim();
-    } else {
-      const cookies = parseCookies(req.headers.cookie);
-      rawToken = resolveSessionCookieToken(cookies);
-    }
-    if (!rawToken) return null;
 
-    // Direct Google OIDC RS256 ID Token authentication (Authorization: Bearer <jwt>)
-    if (hasBearerHeader && rawToken.split('.').length === 3) {
-      const verified = await verifyGoogleIdToken(rawToken, {
-        expectedClientIds: allowedClientIds,
-        fetchImpl,
-        jwksCache,
-        nowSeconds: Math.floor(nowFn() / 1000),
-      });
-      if (!verified.ok) {
-        log.warn('auth_id_token_rejected', verified.error);
+    if (hasBearerHeader) {
+      const rawToken = authHeader.slice(7).trim();
+      if (!rawToken) return null;
+      const result = await authAdapter.getSessionAndUser(rawToken);
+      if (!result?.session || !result?.user?.id) return null;
+      const expiresMs =
+        result.session.expires instanceof Date
+          ? result.session.expires.getTime()
+          : new Date(result.session.expires).getTime();
+      if (!Number.isFinite(expiresMs) || expiresMs <= now) {
+        await authAdapter.deleteSession(rawToken).catch(() => {});
         return null;
       }
-      const profileId = deriveProfileId(verified.claims.sub);
-      if (!profileId) return null;
-      const userRecord = await store.getUser(profileId);
-      const profileCheck = validateProvisionedGoogleProfile(userRecord, {
-        expectedProfileId: profileId,
-        expectedGoogleSubHash: sha256Hex(verified.claims.sub),
-      });
-      if (!profileCheck.ok) {
-        log.warn('auth_profile_validation_failed', profileCheck.reason);
-        return null;
-      }
+      const userRecord = await resolveUserRecord(result.user);
+      if (!userRecord) return null;
       return {
-        authMethod: 'google-id-token',
-        sessionId: null,
-        session: null,
+        authMethod: 'bearer',
+        sessionToken: rawToken,
+        sessionExpiresAt: expiresMs,
+        user: result.user,
         userRecord,
-        googleSub: verified.claims.sub,
-        googleAudience: verified.claims.aud,
       };
     }
 
-    // Google-OAuth-credential-bound server session authentication
-    const sessionId = verifySessionToken(rawToken);
-    if (!sessionId) return null;
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = resolveAuthJsSessionToken(cookies);
+    if (!cookieToken) return null;
 
-    const sess = await store.getSession(sessionId);
-    if (!sess) return null;
-    const userRecord =
-      typeof sess.profileId === 'string' && sess.profileId
-        ? await store.getUser(sess.profileId)
-        : null;
-    const check = validateGoogleBoundSession(sess, userRecord, {
-      signingKey: sessionSigningKey,
-      sessionId,
-      allowedClientIds,
-      now: nowFn(),
-    });
-    if (!check.ok) {
-      if (check.expired) {
-        await store.deleteSession(sessionId).catch(() => {});
-      }
-      log.warn('auth_session_rejected', check.reason);
+    // Cross-check with official `@auth/express` `getSession` and the Auth.js database adapter
+    const session = await getSession(req, authConfig).catch(() => null);
+    if (!session?.user?.id) return null;
+
+    const adapterResult = await authAdapter.getSessionAndUser(cookieToken);
+    if (!adapterResult?.session || !adapterResult?.user?.id) return null;
+    const expiresMs =
+      adapterResult.session.expires instanceof Date
+        ? adapterResult.session.expires.getTime()
+        : new Date(adapterResult.session.expires).getTime();
+    if (!Number.isFinite(expiresMs) || expiresMs <= now) {
+      await authAdapter.deleteSession(cookieToken).catch(() => {});
       return null;
     }
+
+    const userRecord = await resolveUserRecord(adapterResult.user);
+    if (!userRecord) return null;
     return {
       authMethod: 'session',
-      sessionId,
-      session: sess,
+      sessionToken: cookieToken,
+      sessionExpiresAt: expiresMs,
+      user: adapterResult.user,
       userRecord,
-      googleSub: check.googleSub,
-      googleAudience: check.googleAudience,
     };
   }
 
-  async function exchangeCodeWithGoogle({ code, codeVerifier, redirectUri }) {
-    if (!authReady) {
-      return { ok: false, status: 503, error: 'Google OAuth server credentials are not configured' };
-    }
-    const body = new URLSearchParams({
-      code,
-      client_id: googleClientId,
-      client_secret: googleClientSecret,
-      grant_type: 'authorization_code',
-      ...(redirectUri ? { redirect_uri: redirectUri } : {}),
-      ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
-    });
-
-    const resp = await fetchImpl(GOOGLE_TOKEN_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!resp.ok) {
-      return { ok: false, status: 401, error: 'Google authorization code exchange failed' };
-    }
-    const tokens = await resp.json();
-    if (!tokens || typeof tokens !== 'object') {
-      return { ok: false, status: 502, error: 'Invalid Google token response' };
-    }
-    return { ok: true, tokens };
+  function isAuthJsPassthroughRoute(pathname) {
+    return (
+      pathname === '/api/auth/providers' ||
+      pathname === '/api/auth/csrf' ||
+      pathname === '/api/auth/session' ||
+      pathname === '/api/auth/error' ||
+      pathname === '/api/auth/signin' ||
+      pathname.startsWith('/api/auth/signin/') ||
+      pathname.startsWith('/api/auth/callback/') ||
+      pathname === '/api/auth/signout'
+    );
   }
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', trustedProxyHops > 0 ? trustedProxyHops : true);
 
   const gcpProjectId = (
     config.projectId ||
@@ -845,28 +740,47 @@ export function createAuthServer(config = {}) {
     ''
   ).trim();
 
-  const server = http.createServer(async (req, res) => {
+  // Global request context, API versioning, CORS, Fetch Metadata, and structured logging
+  app.use((req, res, next) => {
     const startMs = nowFn();
     const traceMeta = extractCloudTrace(req, gcpProjectId);
     const corsHeaders = getCorsHeaders(req);
     const method = (req.method || 'GET').toUpperCase();
-    let safePath = '/';
     res.setHeader('X-Request-Id', traceMeta.requestId);
 
+    let urlObj;
     try {
-      let urlObj;
-      try {
-        urlObj = new URL(req.url || '/', 'http://localhost');
-      } catch {
-        sendJson(res, 400, { error: 'Malformed request URL' }, corsHeaders);
-        return;
-      }
-      const apiPathInfo = apiVersion.canonicalizeApiPath(urlObj.pathname);
-      const pathname = apiPathInfo.canonicalPath;
-      safePath = sanitizePathForLog(pathname);
+      urlObj = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      sendJson(res, 400, { error: 'Malformed request URL' }, corsHeaders);
+      return;
+    }
+
+    const apiPathInfo = apiVersion.canonicalizeApiPath(urlObj.pathname);
+    const pathname = apiPathInfo.canonicalPath;
+    const safePath = sanitizePathForLog(pathname);
+
+    // Rewrite /api/v1/* -> /api/* transparently for Express & @auth/express route handlers
+    if (pathname !== urlObj.pathname) {
+      const rewritten = `${pathname}${urlObj.search}`;
+      req.url = rewritten;
+      req.originalUrl = rewritten;
+    }
+
+    req.sheepsheadCtx = {
+      traceMeta,
+      corsHeaders,
+      pathname,
+      safePath,
+      urlObj,
+      apiPathInfo,
+    };
 
     res.on('finish', () => {
-      if ((safePath === '/health' || safePath === '/api/health' || safePath === '/api/ready') && res.statusCode < 400) {
+      if (
+        (safePath === '/health' || safePath === '/api/health' || safePath === '/api/ready') &&
+        res.statusCode < 400
+      ) {
         return;
       }
       if (safePath === '/api/logs' && res.statusCode === 204) {
@@ -876,7 +790,7 @@ export function createAuthServer(config = {}) {
       const sev =
         res.statusCode >= 500
           ? 'ERROR'
-          : res.statusCode >= 400 && safePath !== '/api/auth/session'
+          : res.statusCode >= 400 && safePath !== '/api/auth/session' && safePath !== '/api/auth/me'
             ? 'WARNING'
             : 'INFO';
       log.emit(sev, 'http_request', `${method} ${safePath} ${res.statusCode} (${latencyMs}ms)`, {
@@ -893,7 +807,10 @@ export function createAuthServer(config = {}) {
 
     if (method === 'OPTIONS') {
       if (req.headers.origin && !allowedOrigins.has(req.headers.origin)) {
-        log.warn('cors_rejected', `Rejected OPTIONS from disallowed origin`, { ...traceMeta, route: safePath });
+        log.warn('cors_rejected', 'Rejected OPTIONS from disallowed origin', {
+          ...traceMeta,
+          route: safePath,
+        });
         sendJson(res, 403, { error: 'Origin not allowed' });
         return;
       }
@@ -946,113 +863,17 @@ export function createAuthServer(config = {}) {
       return;
     }
 
-    if ((pathname === '/health' || pathname === '/api/health') && method === 'GET') {
-      sendJson(
-        res,
-        200,
-        {
-          ok: true,
-          service: 'sheepshead-auth-api',
-          apiVersion: apiVersion.CURRENT_API_VERSION,
-          serverVersion,
-        },
-        corsHeaders,
-      );
-      return;
-    }
-
-    if (pathname === '/api/ready' && method === 'GET') {
-      const readiness = await evaluateReadiness();
-      sendJson(res, readiness.ok ? 200 : 503, readiness, corsHeaders);
-      return;
-    }
-
-    if (pathname === '/api/version' && method === 'GET') {
-      sendJson(
-        res,
-        200,
-        {
-          ok: true,
-          apiVersion: apiVersion.CURRENT_API_VERSION,
-          supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
-          minSupportedApiVersion,
-          minSupportedAppVersion,
-          latestAppVersion,
-          serverVersion,
-          serverBuild,
-          storeUrls: {
-            android: apiVersion.PLAY_STORE_URL,
-          },
-        },
-        corsHeaders,
-      );
-      return;
-    }
-
-    if (pathname === '/api/auth/config' && method === 'GET') {
-      sendJson(
-        res,
-        200,
-        {
-          ok: true,
-          oauthConfigured: authReady,
-          storageBackend: store.backend || 'custom',
-          apiVersion: apiVersion.CURRENT_API_VERSION,
-          supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
-          minSupportedApiVersion,
-          minSupportedAppVersion,
-          latestAppVersion,
-          serverVersion,
-        },
-        corsHeaders,
-      );
-      return;
-    }
-
-    // Native OAuth HTTPS-to-custom-scheme callback relay (Google OAuth 2.0 requires HTTPS redirect_uri on Web clients)
-    if (pathname === '/api/auth/native-callback' && method === 'GET') {
-      const state = urlObj.searchParams.get('state') || '';
-      const hasCode = urlObj.searchParams.has('code') && urlObj.searchParams.get('code') !== '';
-      const code = hasCode ? urlObj.searchParams.get('code') : '';
-      const hasError = urlObj.searchParams.has('error') && urlObj.searchParams.get('error') !== '';
-      const oauthError = hasError ? urlObj.searchParams.get('error') : '';
-
-      const validState = /^native\.[A-Za-z0-9_-]{16,128}$/.test(state);
-      const validCode = !hasCode || /^[A-Za-z0-9_./~+-]{1,2048}$/.test(code);
-      const validError = !hasError || /^[A-Za-z0-9_.-]{1,128}$/.test(oauthError);
-
-      if (!validState || !validCode || !validError || (!hasCode && !hasError)) {
-        sendJson(res, 400, { error: 'Invalid native OAuth callback parameters' }, corsHeaders);
-        return;
-      }
-
-      const qs = new URLSearchParams();
-      if (hasCode) {
-        qs.set('code', code);
-      } else {
-        qs.set('error', oauthError);
-      }
-      qs.set('state', state);
-
-      res.writeHead(
-        302,
-        buildBaseSecurityHeaders({
-          Location: `sheepshead://auth/callback?${qs.toString()}`,
-          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-        }),
-      );
-      res.end();
-      return;
-    }
-
     const isVersionExempt =
       pathname === '/health' ||
       pathname === '/api/health' ||
       pathname === '/api/ready' ||
       pathname === '/api/version' ||
       pathname === '/api/auth/config' ||
-      pathname === '/api/auth/native-callback';
+      pathname === '/api/auth/native-start' ||
+      pathname === '/api/auth/native-complete' ||
+      pathname === '/api/auth/native-callback' ||
+      isAuthJsPassthroughRoute(pathname);
+
     if (!isVersionExempt) {
       const apiHeaderRaw = req.headers[apiVersion.API_VERSION_HEADER];
       const parsedHeaderApi =
@@ -1087,7 +908,7 @@ export function createAuthServer(config = {}) {
       }
     }
 
-    if (method !== 'GET' && !isCsrfSafeMutation(req)) {
+    if (method !== 'GET' && !isAuthJsPassthroughRoute(pathname) && !isCsrfSafeMutation(req)) {
       log.warn('csrf_rejected', `CSRF check failed for ${method} ${safePath}`, {
         ...traceMeta,
         route: safePath,
@@ -1096,1095 +917,1079 @@ export function createAuthServer(config = {}) {
       return;
     }
 
-    // 0. POST /api/logs (structured client diagnostics -> Cloud Logging)
-      if (pathname === '/api/logs' && method === 'POST') {
-        if (!checkLogRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many log requests' }, corsHeaders);
-          return;
-        }
-        const body = await readJsonBody(req, 8 * 1024);
-        const entries = validateClientLogBatch(body);
-        if (!entries) {
-          sendJson(res, 400, { error: 'Invalid log payload' }, corsHeaders);
-          return;
-        }
-        for (const entry of entries) {
-          log.emit(entry.severity, entry.event, entry.message, {
-            ...traceMeta,
-            component: 'client',
-            timestamp: entry.timestamp,
-            route: entry.route,
-            platform: entry.platform,
-            errorName: entry.errorName,
-            stack: entry.stack,
-            context: entry.context,
-          });
-        }
+    next();
+  });
+
+  // Public health, readiness, version, and Auth.js config endpoints
+  app.get(['/health', '/api/health'], (req, res) => {
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        service: 'sheepshead-auth-api',
+        authEngine: 'authjs',
+        apiVersion: apiVersion.CURRENT_API_VERSION,
+        serverVersion,
+      },
+      req.sheepsheadCtx.corsHeaders,
+    );
+  });
+
+  app.get('/api/ready', async (req, res) => {
+    const readiness = await evaluateReadiness();
+    sendJson(res, readiness.ok ? 200 : 503, readiness, req.sheepsheadCtx.corsHeaders);
+  });
+
+  app.get('/api/version', (req, res) => {
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        apiVersion: apiVersion.CURRENT_API_VERSION,
+        supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
+        minSupportedApiVersion,
+        minSupportedAppVersion,
+        latestAppVersion,
+        serverVersion,
+        serverBuild,
+        storeUrls: {
+          android: apiVersion.PLAY_STORE_URL,
+        },
+      },
+      req.sheepsheadCtx.corsHeaders,
+    );
+  });
+
+  app.get('/api/auth/config', (req, res) => {
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        authEngine: 'authjs',
+        oauthConfigured: authReady,
+        providers: providersConfig.availability,
+        storageBackend: store.backend || 'custom',
+        apiVersion: apiVersion.CURRENT_API_VERSION,
+        supportedApiVersions: [...apiVersion.SUPPORTED_API_VERSIONS],
+        minSupportedApiVersion,
+        minSupportedAppVersion,
+        latestAppVersion,
+        serverVersion,
+      },
+      req.sheepsheadCtx.corsHeaders,
+    );
+  });
+
+  // Enriched app session endpoint (Auth.js session cookie OR native Bearer token)
+  app.get('/api/auth/me', async (req, res, next) => {
+    try {
+      const { corsHeaders, urlObj, traceMeta } = req.sheepsheadCtx;
+      if (!checkProfileRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 200, { authenticated: false }, corsHeaders);
+        return;
+      }
+      const includeState = urlObj.searchParams.get('includeState') === '1';
+      log.info('auth_session_active', 'Auth.js session verified', {
+        ...traceMeta,
+        context: {
+          includeState,
+          syncVersion: auth.userRecord.profile.syncVersion,
+          handsPlayed: auth.userRecord.profile.stats?.handsPlayed ?? 0,
+        },
+      });
+      sendJson(
+        res,
+        200,
+        {
+          authenticated: true,
+          profile: auth.userRecord.profile,
+          syncVersion: auth.userRecord.profile.syncVersion,
+          sessionExpiresAt: auth.sessionExpiresAt,
+          ...(includeState
+            ? {
+                settings: auth.userRecord.settings,
+                activeMatch: auth.userRecord.activeMatch,
+                updatedAt: auth.userRecord.updatedAt,
+              }
+            : {}),
+        },
+        corsHeaders,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Native mobile Auth.js OAuth bridge: /api/auth/native-start -> provider -> /api/auth/native-complete -> /api/auth/native-exchange
+  app.get('/api/auth/native-start', async (req, res, next) => {
+    try {
+      const { corsHeaders, urlObj } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
+        return;
+      }
+      const provider = String(urlObj.searchParams.get('provider') || '').trim().toLowerCase();
+      if (!ALLOWED_AUTH_PROVIDERS.has(provider) || !providersConfig.availability[provider]) {
+        sendJson(res, 400, { error: 'Requested sign-in provider is not available' }, corsHeaders);
+        return;
+      }
+      const origin = resolveRequestOrigin(req);
+      const rawReturnTo = urlObj.searchParams.get('returnTo') || '/profile';
+      const safeAbsReturn = resolveSafeAuthRedirect(rawReturnTo, origin);
+      const relReturnTo = safeAbsReturn.startsWith(origin)
+        ? safeAbsReturn.slice(origin.length)
+        : '/profile';
+      const callbackUrl = `${origin}/api/auth/native-complete?returnTo=${encodeURIComponent(relReturnTo)}&provider=${encodeURIComponent(provider)}`;
+
+      const csrfResp = await Auth(
+        new Request(`${origin}/api/auth/csrf`, {
+          method: 'GET',
+          headers: {
+            host: new URL(origin).host,
+            'x-forwarded-proto': new URL(origin).protocol.replace(':', ''),
+            ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+          },
+        }),
+        authConfig,
+      );
+      if (!csrfResp.ok) {
+        sendJson(res, 502, { error: 'Failed to initialize authentication flow' }, corsHeaders);
+        return;
+      }
+      const csrfJson = await csrfResp.json();
+      const csrfCookies = csrfResp.headers.getSetCookie?.() ?? [];
+      const mergedCookie = mergeCookieHeader(req.headers.cookie, csrfCookies);
+
+      const signInResp = await Auth(
+        new Request(`${origin}/api/auth/signin/${provider}`, {
+          method: 'POST',
+          headers: {
+            host: new URL(origin).host,
+            'x-forwarded-proto': new URL(origin).protocol.replace(':', ''),
+            'content-type': 'application/x-www-form-urlencoded',
+            'x-auth-return-redirect': '1',
+            cookie: mergedCookie,
+          },
+          body: new URLSearchParams({
+            csrfToken: csrfJson.csrfToken,
+            callbackUrl,
+          }).toString(),
+        }),
+        authConfig,
+      );
+      const signInCookies = signInResp.headers.getSetCookie?.() ?? [];
+      const signInBody = await signInResp.json().catch(() => null);
+      const targetUrl = typeof signInBody?.url === 'string' ? signInBody.url : '';
+      if (!signInResp.ok || !targetUrl) {
+        sendJson(res, 502, { error: 'Could not start provider sign-in' }, corsHeaders);
+        return;
+      }
+
+      const allCookies = [...csrfCookies, ...signInCookies];
+      if (allCookies.length > 0) {
+        res.setHeader('Set-Cookie', allCookies);
+      }
+      res.writeHead(
+        302,
+        buildBaseSecurityHeaders({
+          Location: targetUrl,
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        }),
+      );
+      res.end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/auth/native-complete', async (req, res, next) => {
+    try {
+      const { urlObj } = req.sheepsheadCtx;
+      const origin = resolveRequestOrigin(req);
+      const rawReturnTo = urlObj.searchParams.get('returnTo') || '/profile';
+      const safeAbsReturn = resolveSafeAuthRedirect(rawReturnTo, origin);
+      const relReturnTo = safeAbsReturn.startsWith(origin)
+        ? safeAbsReturn.slice(origin.length)
+        : '/profile';
+
+      const auth = await authenticateRequest(req);
+      if (!auth?.sessionToken) {
+        const qs = new URLSearchParams({ error: 'AccessDenied', returnTo: relReturnTo });
         res.writeHead(
-          204,
-          buildBaseSecurityHeaders({
-            'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-            'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-            ...corsHeaders,
-          }),
+          302,
+          buildBaseSecurityHeaders({ Location: `sheepshead://auth/callback?${qs.toString()}` }),
         );
         res.end();
         return;
       }
 
-      // 1. POST /api/auth/google/exchange
-      if (pathname === '/api/auth/google/exchange' && method === 'POST') {
-        if (!checkRateLimit(req)) {
-          log.warn('rate_limit_exceeded', 'Rate limit hit on Google OAuth exchange', { ...traceMeta });
-          sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
-          return;
-        }
-        const body = await readJsonBody(req, 8 * 1024);
-        const code = typeof body.code === 'string' ? body.code.trim() : '';
-        const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
-        const redirectUri = typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
-        const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
-        const isBrowserFetch =
-          Boolean(req.headers['sec-fetch-site']) ||
-          String(req.headers['x-sheepshead-platform'] || '').trim().toLowerCase() === 'web';
-        const clientType = body.clientType === 'native' && !isBrowserFetch ? 'native' : 'web';
-
-        if (!code || code.length > 2048) {
-          sendJson(res, 400, { error: 'Invalid authorization code' }, corsHeaders);
-          return;
-        }
-        if (codeVerifier.length < 43 || codeVerifier.length > 128) {
-          sendJson(res, 400, { error: 'Invalid PKCE codeVerifier' }, corsHeaders);
-          return;
-        }
-        if (!allowedRedirectUris.has(redirectUri)) {
-          sendJson(res, 400, { error: 'Redirect URI is not allowlisted' }, corsHeaders);
-          return;
-        }
-        if (!nonce || nonce.length < 16 || nonce.length > 128) {
-          sendJson(res, 400, { error: 'Invalid OAuth nonce' }, corsHeaders);
-          return;
-        }
-
-        const exchange = await exchangeCodeWithGoogle({ code, codeVerifier, redirectUri });
-        if (!exchange.ok) {
-          log.warn('oauth_exchange_failed', exchange.error, {
-            ...traceMeta,
-            context: { status: exchange.status, clientType },
-          });
-          sendJson(res, exchange.status, { error: exchange.error }, corsHeaders);
-          return;
-        }
-
-        const verified = await verifyGoogleIdToken(exchange.tokens.id_token, {
-          expectedClientIds: allowedClientIds,
-          expectedNonce: nonce,
-          fetchImpl,
-          jwksCache,
-          nowSeconds: Math.floor(nowFn() / 1000),
-        });
-        if (!verified.ok) {
-          log.warn('id_token_verify_failed', verified.error, { ...traceMeta });
-          sendJson(res, 401, { error: verified.error }, corsHeaders);
-          return;
-        }
-
-        const { claims } = verified;
-        const now = nowFn();
-        const profileId = deriveProfileId(claims.sub);
-        const scopesList =
-          typeof exchange.tokens.scope === 'string'
-            ? exchange.tokens.scope.split(/\s+/).filter(Boolean).slice(0, 12)
-            : ['openid', 'email', 'profile'];
-
-        // Merge Google metadata using optimistic concurrency so signing in on a second browser
-        // never clobbers a concurrent PUT /api/profile from an active session.
-        let savedRecord = null;
-        let existing = await store.getUser(profileId);
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const googleAccount = {
-            provider: 'google',
-            providerAccountId: claims.sub,
-            displayName: claims.name,
-            ...(claims.email ? { email: claims.email } : {}),
-            ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-            linkedAt:
-              existing?.profile.linkedAccounts.find((a) => a.provider === 'google')?.linkedAt ?? now,
-            verified: true,
-            scopes: scopesList,
-          };
-
-          const profile = existing
-            ? {
-                ...existing.profile,
-                displayName: existing.profile.displayName || claims.name,
-                ...(claims.email ? { email: claims.email } : {}),
-                ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-                lastActiveAt: now,
-                linkedAccounts: [
-                  googleAccount,
-                  ...existing.profile.linkedAccounts.filter((a) => a.provider !== 'google'),
-                ],
-              }
-            : {
-                id: profileId,
-                kind: 'registered',
-                displayName: claims.name,
-                ...(claims.email ? { email: claims.email } : {}),
-                ...(claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-                createdAt: now,
-                lastActiveAt: now,
-                linkedAccounts: [googleAccount],
-                stats: sanitizeCareerStats(null),
-                syncVersion: 1,
-              };
-
-          const candidate = {
-            profile,
-            settings: existing?.settings ?? null,
-            activeMatch: existing?.activeMatch ?? null,
-            updatedAt: existing?.updatedAt ?? now,
-          };
-
-          const putRes = await store.putUser(
-            profileId,
-            candidate,
-            existing ? { expectedSyncVersion: existing.profile.syncVersion } : { createOnly: true },
-          );
-          if (!putRes || putRes.ok !== false) {
-            savedRecord = putRes?.record ?? candidate;
-            break;
-          }
-          existing = putRes.current ?? (await store.getUser(profileId));
-        }
-        if (!savedRecord) {
-          savedRecord = existing ?? (await store.getUser(profileId));
-        }
-        if (!savedRecord || !savedRecord.profile) {
-          sendJson(res, 503, { error: 'Account update conflict; please try signing in again.' }, corsHeaders);
-          return;
-        }
-        const profile = savedRecord.profile;
-
-        // Revoke any prior session presented on cookie or bearer header to prevent lingering sessions.
-        const priorCookies = parseCookies(req.headers.cookie);
-        const priorCookieToken = resolveSessionCookieToken(priorCookies);
-        const priorAuthHeader = req.headers.authorization;
-        const priorBearerToken =
-          typeof priorAuthHeader === 'string' && priorAuthHeader.startsWith('Bearer ')
-            ? priorAuthHeader.slice(7).trim()
-            : null;
-        const priorSessionId =
-          verifySessionToken(priorCookieToken) ||
-          (priorBearerToken && priorBearerToken.split('.').length === 2
-            ? verifySessionToken(priorBearerToken)
-            : null);
-        if (priorSessionId) {
-          await store.deleteSession(priorSessionId).catch(() => {});
-        }
-
-        const sessionId = crypto.randomBytes(32).toString('base64url');
-        const expiresAt = now + sessionTtlMs;
-        const sessionRecord = createGoogleBoundSessionRecord({
-          signingKey: sessionSigningKey,
-          sessionId,
-          profileId,
-          googleSub: claims.sub,
-          googleAudience: claims.aud,
-          createdAt: now,
-          expiresAt,
-          googleVerifiedAt: now,
-        });
-        await store.putSession(sessionId, sessionRecord);
-
-        const signedToken = signSessionToken(sessionId);
-        if (!signedToken) {
-          sendJson(res, 503, { error: 'Google OAuth server credentials are not configured' }, corsHeaders);
-          return;
-        }
-        const responseHeaders =
-          clientType === 'native'
-            ? corsHeaders
-            : { ...corsHeaders, 'Set-Cookie': createSessionCookie(signedToken, sessionTtlMs / 1000) };
-        const payload = {
-          authenticated: true,
-          profile,
-          settings: savedRecord.settings,
-          activeMatch: savedRecord.activeMatch,
-          syncVersion: profile.syncVersion,
-          sessionExpiresAt: expiresAt,
-          ...(clientType === 'native' ? { sessionToken: signedToken } : {}),
-        };
-        sendJson(res, 200, payload, responseHeaders);
-        return;
+      const ticket = crypto.randomBytes(32).toString('base64url');
+      const now = nowFn();
+      if (nativeTickets.size >= MAX_NATIVE_TICKETS) {
+        const oldest = nativeTickets.keys().next().value;
+        if (oldest !== undefined) nativeTickets.delete(oldest);
       }
-
-      // 2. GET /api/auth/session
-      if (pathname === '/api/auth/session' && method === 'GET') {
-        if (!checkProfileRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 200, { authenticated: false }, corsHeaders);
-          return;
-        }
-        const includeState = urlObj.searchParams.get('includeState') === '1';
-        log.info('auth_session_active', 'Session verified', {
-          ...traceMeta,
-          context: {
-            includeState,
-            syncVersion: auth.userRecord.profile.syncVersion,
-            handsPlayed: auth.userRecord.profile.stats?.handsPlayed ?? 0,
-            hasSettings: Boolean(auth.userRecord.settings),
-            hasActiveMatch: Boolean(auth.userRecord.activeMatch),
-          },
-        });
-        sendJson(
-          res,
-          200,
-          {
-            authenticated: true,
-            profile: auth.userRecord.profile,
-            syncVersion: auth.userRecord.profile.syncVersion,
-            sessionExpiresAt: auth.session?.expiresAt ?? null,
-            ...(includeState
-              ? {
-                  settings: auth.userRecord.settings,
-                  activeMatch: auth.userRecord.activeMatch,
-                  updatedAt: auth.userRecord.updatedAt,
-                }
-              : {}),
-          },
-          corsHeaders,
-        );
-        return;
-      }
-
-      // 3. POST /api/auth/logout
-      if (pathname === '/api/auth/logout' && method === 'POST') {
-        if (!checkProfileRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (auth?.sessionId) {
-          await store.deleteSession(auth.sessionId);
-        }
-        sendJson(
-          res,
-          200,
-          { ok: true },
-          {
-            ...corsHeaders,
-            'Set-Cookie': createClearSessionCookies(),
-            'Clear-Site-Data': CLEAR_SITE_DATA_HEADER_VALUE,
-          },
-        );
-        return;
-      }
-
-      // 3b. POST /api/auth/logout-others (revoke all other active sessions for this profile)
-      if (pathname === '/api/auth/logout-others' && method === 'POST') {
-        if (!checkRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const revokedCount = auth.sessionId
-          ? typeof store.deleteOtherSessionsForProfile === 'function'
-            ? await store.deleteOtherSessionsForProfile(auth.userRecord.profile.id, auth.sessionId)
-            : 0
-          : typeof store.deleteOtherSessionsForProfile === 'function'
-            ? await store.deleteOtherSessionsForProfile(auth.userRecord.profile.id, null)
-            : typeof store.deleteSessionsForProfile === 'function'
-              ? (await store.deleteSessionsForProfile(auth.userRecord.profile.id), 0)
-              : 0;
-        sendJson(res, 200, { ok: true, revokedCount }, corsHeaders);
-        return;
-      }
-
-      // 4. GET /api/profile
-      if (pathname === '/api/profile' && method === 'GET') {
-        if (!checkProfileRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        sendJson(
-          res,
-          200,
-          {
-            profile: auth.userRecord.profile,
-            settings: auth.userRecord.settings,
-            activeMatch: auth.userRecord.activeMatch,
-            updatedAt: auth.userRecord.updatedAt,
-            syncVersion: auth.userRecord.profile.syncVersion,
-          },
-          corsHeaders,
-        );
-        return;
-      }
-
-      // 5. PUT /api/profile (optimistic concurrency control via expectedSyncVersion)
-      if (pathname === '/api/profile' && method === 'PUT') {
-        if (!checkProfileRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          log.warn('profile_sync_unauthorized', 'PUT /api/profile rejected without valid session', {
-            ...traceMeta,
-            route: safePath,
-            context: {
-              hasCookieHeader: Boolean(req.headers.cookie),
-              hasAuthHeader: Boolean(req.headers.authorization),
-            },
-          });
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!checkProfileRateLimit(req, auth.userRecord.profile.id)) {
-          sendJson(res, 429, { error: 'Too many profile updates' }, corsHeaders);
-          return;
-        }
-        const body = await readJsonBody(req, 256 * 1024);
-        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const current = auth.userRecord.profile;
-
-        if (
-          typeof body.expectedSyncVersion === 'number' &&
-          body.expectedSyncVersion !== current.syncVersion
-        ) {
-          sendJson(
-            res,
-            409,
-            {
-              error: 'Profile sync conflict',
-              serverSyncVersion: current.syncVersion,
-              profile: current,
-              settings: auth.userRecord.settings,
-              activeMatch: auth.userRecord.activeMatch,
-              updatedAt: auth.userRecord.updatedAt,
-            },
-            corsHeaders,
-          );
-          return;
-        }
-
-        const now = nowFn();
-        let nextStats = current.stats;
-        let statsRegressionBlocked = false;
-        if (body.stats !== undefined) {
-          const incomingStats = sanitizeCareerStats(body.stats);
-          if (incomingStats.handsPlayed < current.stats.handsPlayed) {
-            // Prevent a stale browser tab or out-of-order PUT from wiping recorded hands back to 0
-            statsRegressionBlocked = true;
-            log.warn(
-              'stats_regression_blocked',
-              'Blocked stale PUT /api/profile that would decrease career handsPlayed',
-              {
-                ...traceMeta,
-                route: safePath,
-                context: {
-                  incomingHands: incomingStats.handsPlayed,
-                  serverHands: current.stats.handsPlayed,
-                  serverSyncVersion: current.syncVersion,
-                },
-              },
-            );
-          } else {
-            nextStats = incomingStats;
-          }
-        }
-        const nextProfile = {
-          ...current,
-          displayName:
-            body.displayName !== undefined
-              ? sanitizeDisplayName(body.displayName, current.displayName)
-              : current.displayName,
-          stats: nextStats,
-          lastActiveAt: now,
-          syncVersion: current.syncVersion + 1,
-        };
-
-        if (
-          body.settings !== undefined &&
-          body.settings !== null &&
-          (typeof body.settings !== 'object' || Array.isArray(body.settings))
-        ) {
-          sendJson(res, 400, { error: 'Invalid settings payload' }, corsHeaders);
-          return;
-        }
-        if (
-          body.activeMatch !== undefined &&
-          body.activeMatch !== null &&
-          (typeof body.activeMatch !== 'object' || Array.isArray(body.activeMatch))
-        ) {
-          sendJson(res, 400, { error: 'Invalid activeMatch payload' }, corsHeaders);
-          return;
-        }
-
-        const nextSettings =
-          body.settings === undefined
-            ? auth.userRecord.settings
-            : body.settings === null
-              ? null
-              : settingsValidation.validatePersistedSettings(body.settings);
-        const nextActiveMatch =
-          body.activeMatch === undefined ? auth.userRecord.activeMatch : body.activeMatch;
-
-        const putRes = await store.putUser(
-          current.id,
-          {
-            profile: nextProfile,
-            settings: nextSettings,
-            activeMatch: nextActiveMatch,
-            updatedAt: now,
-          },
-          typeof body.expectedSyncVersion === 'number'
-            ? { expectedSyncVersion: body.expectedSyncVersion }
-            : undefined,
-        );
-
-        if (putRes && putRes.ok === false && putRes.conflict) {
-          const serverRec = putRes.current ?? auth.userRecord;
-          sendJson(
-            res,
-            409,
-            {
-              error: 'Profile sync conflict',
-              serverSyncVersion: serverRec.profile.syncVersion,
-              profile: serverRec.profile,
-              settings: serverRec.settings,
-              activeMatch: serverRec.activeMatch,
-              updatedAt: serverRec.updatedAt,
-            },
-            corsHeaders,
-          );
-          return;
-        }
-
-        log.info('profile_synced', 'Profile saved to store', {
-          ...traceMeta,
-          route: safePath,
-          context: {
-            syncVersion: nextProfile.syncVersion,
-            handsPlayed: nextProfile.stats.handsPlayed,
-            humanRating:
-              nextSettings && typeof nextSettings.humanRating === 'number'
-                ? nextSettings.humanRating
-                : null,
-            hasSettings: Boolean(nextSettings),
-            hasActiveMatch: Boolean(nextActiveMatch),
-            statsRegressionBlocked,
-          },
-        });
-
-        sendJson(
-          res,
-          200,
-          {
-            profile: nextProfile,
-            syncVersion: nextProfile.syncVersion,
-            updatedAt: now,
-          },
-          corsHeaders,
-        );
-        return;
-      }
-
-      // 6. POST /api/profile/link/google-play
-      if (pathname === '/api/profile/link/google-play' && method === 'POST') {
-        if (!checkRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        const body = await readJsonBody(req, 8 * 1024);
-        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const code = typeof body.code === 'string' ? body.code.trim() : '';
-        const codeVerifier = typeof body.codeVerifier === 'string' ? body.codeVerifier.trim() : '';
-        const redirectUri =
-          typeof body.redirectUri === 'string' ? body.redirectUri.trim() : '';
-        const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
-
-        if (!code || code.length > 2048) {
-          sendJson(res, 400, { error: 'Invalid Google Play authorization code' }, corsHeaders);
-          return;
-        }
-        if (redirectUri && !allowedRedirectUris.has(redirectUri)) {
-          sendJson(res, 400, { error: 'Redirect URI is not allowlisted' }, corsHeaders);
-          return;
-        }
-
-        const exchange = await exchangeCodeWithGoogle({
-          code,
-          codeVerifier: codeVerifier || undefined,
-          redirectUri: redirectUri || '',
-        });
-        if (!exchange.ok) {
-          sendJson(res, exchange.status, { error: exchange.error }, corsHeaders);
-          return;
-        }
-
-        // Require and cryptographically verify the OIDC ID token and confirm it belongs to the same Google account
-        if (typeof exchange.tokens.id_token !== 'string' || !exchange.tokens.id_token) {
-          sendJson(res, 401, { error: 'Google ID token is required to link Google Play' }, corsHeaders);
-          return;
-        }
-        const verifiedLink = await verifyGoogleIdToken(exchange.tokens.id_token, {
-          expectedClientIds: allowedClientIds,
-          expectedNonce: nonce || undefined,
-          fetchImpl,
-          jwksCache,
-          nowSeconds: Math.floor(nowFn() / 1000),
-        });
-        if (!verifiedLink.ok) {
-          sendJson(res, 401, { error: verifiedLink.error }, corsHeaders);
-          return;
-        }
-        if (!timingSafeEqualStr(verifiedLink.claims.sub, auth.googleSub)) {
-          sendJson(
-            res,
-            403,
-            { error: 'Google Play account must match your signed-in Google account' },
-            corsHeaders,
-          );
-          return;
-        }
-
-        const scopeStr = typeof exchange.tokens.scope === 'string' ? exchange.tokens.scope : '';
-        const scopes = scopeStr.split(/\s+/).filter(Boolean);
-        const scopeSet = new Set(scopes);
-        const hasPlayScope =
-          scopeSet.has('https://www.googleapis.com/auth/games_lite') ||
-          scopeSet.has('https://www.googleapis.com/auth/games');
-        if (!hasPlayScope) {
-          sendJson(res, 403, { error: 'Google Play Games scope (games_lite) was not granted' }, corsHeaders);
-          return;
-        }
-
-        const playerResp = await fetchImpl(GOOGLE_PLAY_PLAYER_ME_ENDPOINT, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${exchange.tokens.access_token}` },
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (!playerResp.ok) {
-          sendJson(res, 502, { error: 'Failed to retrieve Google Play player profile' }, corsHeaders);
-          return;
-        }
-        const playerData = await playerResp.json();
-        const playerId =
-          playerData && typeof playerData.playerId === 'string' && SAFE_ACCOUNT_ID_RE.test(playerData.playerId)
-            ? playerData.playerId
-            : null;
-        if (!playerId) {
-          sendJson(res, 502, { error: 'Invalid Google Play player identifier' }, corsHeaders);
-          return;
-        }
-
-        const claimRes = await store.claimPlayId(playerId, auth.userRecord.profile.id);
-        if (!claimRes.ok && claimRes.conflict) {
-          sendJson(
-            res,
-            409,
-            { error: 'This Google Play account is already linked to another profile' },
-            corsHeaders,
-          );
-          return;
-        }
-
-        const now = nowFn();
-        const displayName = sanitizeDisplayName(
-          playerData.displayName,
-          auth.userRecord.profile.displayName,
-        );
-        const avatarUrl = sanitizeGoogleAvatarUrl(playerData.avatarImageUrl);
-
-        const playLink = {
-          provider: 'google-play',
-          providerAccountId: playerId,
-          displayName,
-          gamerTag: displayName,
-          ...(avatarUrl ? { avatarUrl } : {}),
-          linkedAt: now,
-          verified: true,
-          scopes: scopes.slice(0, 12),
-        };
-
-        let savedProfile = null;
-        let oldPlayToRelease = null;
-        let currentRecord = auth.userRecord;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const oldPlay = currentRecord.profile.linkedAccounts.find(
-            (a) => a.provider === 'google-play',
-          );
-          oldPlayToRelease =
-            oldPlay && oldPlay.providerAccountId !== playerId ? oldPlay.providerAccountId : null;
-          const nextProfile = {
-            ...currentRecord.profile,
-            lastActiveAt: now,
-            linkedAccounts: [
-              ...currentRecord.profile.linkedAccounts.filter((a) => a.provider !== 'google-play'),
-              playLink,
-            ],
-            syncVersion: currentRecord.profile.syncVersion + 1,
-          };
-          const putRes = await store.putUser(
-            nextProfile.id,
-            {
-              ...currentRecord,
-              profile: nextProfile,
-              updatedAt: now,
-            },
-            { expectedSyncVersion: currentRecord.profile.syncVersion },
-          );
-          if (!putRes || putRes.ok !== false) {
-            savedProfile = putRes?.record?.profile ?? nextProfile;
-            break;
-          }
-          currentRecord = putRes.current ?? (await store.getUser(currentRecord.profile.id));
-          if (!currentRecord) break;
-        }
-
-        if (!savedProfile) {
-          // Roll back newly claimed Play ID if profile update failed
-          const prevPlay = auth.userRecord.profile.linkedAccounts.find(
-            (a) => a.provider === 'google-play',
-          );
-          if (!prevPlay || prevPlay.providerAccountId !== playerId) {
-            await store.releasePlayId(playerId, auth.userRecord.profile.id).catch(() => {});
-          }
-          sendJson(res, 409, { error: 'Profile updated concurrently; please try linking again.' }, corsHeaders);
-          return;
-        }
-
-        // Only release the previous Play ID after the profile save succeeds
-        if (oldPlayToRelease) {
-          await store.releasePlayId(oldPlayToRelease, savedProfile.id).catch(() => {});
-        }
-
-        sendJson(
-          res,
-          200,
-          { profile: savedProfile, syncVersion: savedProfile.syncVersion },
-          corsHeaders,
-        );
-        return;
-      }
-
-      // 7. DELETE /api/profile/link/google-play
-      if (pathname === '/api/profile/link/google-play' && method === 'DELETE') {
-        if (!checkRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const now = nowFn();
-        let savedProfile = null;
-        let releasedPlayId = null;
-        let currentRecord = auth.userRecord;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const current = currentRecord.profile;
-          const oldPlay = current.linkedAccounts.find((a) => a.provider === 'google-play');
-          releasedPlayId = oldPlay?.providerAccountId ?? null;
-          const nextProfile = {
-            ...current,
-            lastActiveAt: now,
-            linkedAccounts: current.linkedAccounts.filter((a) => a.provider !== 'google-play'),
-            syncVersion: current.syncVersion + 1,
-          };
-          const putRes = await store.putUser(
-            current.id,
-            {
-              ...currentRecord,
-              profile: nextProfile,
-              updatedAt: now,
-            },
-            { expectedSyncVersion: current.syncVersion },
-          );
-          if (!putRes || putRes.ok !== false) {
-            savedProfile = putRes?.record?.profile ?? nextProfile;
-            break;
-          }
-          currentRecord = putRes.current ?? (await store.getUser(current.id));
-          if (!currentRecord) break;
-        }
-        if (!savedProfile) {
-          sendJson(res, 409, { error: 'Profile updated concurrently; please try again.' }, corsHeaders);
-          return;
-        }
-        if (releasedPlayId) {
-          await store.releasePlayId(releasedPlayId, savedProfile.id).catch(() => {});
-        }
-        sendJson(
-          res,
-          200,
-          { profile: savedProfile, syncVersion: savedProfile.syncVersion },
-          corsHeaders,
-        );
-        return;
-      }
-
-      // 8. DELETE /api/profile (right-to-erasure)
-      if (pathname === '/api/profile' && method === 'DELETE') {
-        if (!checkRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const profileId = auth.userRecord.profile.id;
-        for (const link of auth.userRecord.profile.linkedAccounts) {
-          if (link.provider === 'google-play') {
-            await store.releasePlayId(link.providerAccountId, profileId);
-          }
-        }
-        if (typeof roomService.scrubProfileFromRooms === 'function') {
-          await roomService.scrubProfileFromRooms(profileId).catch(() => {});
-        }
-        await store.deleteSessionsForProfile(profileId);
-        if (typeof store.deletePlayerBehavior === 'function') {
-          await store.deletePlayerBehavior(profileId);
-        }
-        if (typeof store.deleteHandHistoryForProfile === 'function') {
-          await store.deleteHandHistoryForProfile(profileId);
-        }
-        await store.deleteUser(profileId);
-        sendJson(
-          res,
-          200,
-          { deleted: true },
-          {
-            ...corsHeaders,
-            'Set-Cookie': createClearSessionCookies(),
-            'Clear-Site-Data': CLEAR_SITE_DATA_HEADER_VALUE,
-          },
-        );
-        return;
-      }
-
-      // 8b. Game History Endpoints (/api/history/*)
-      if (pathname === '/api/history' && method === 'GET') {
-        if (!checkRoomPollRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const rawLimit = urlObj.searchParams.get('limit');
-        const limit = rawLimit && /^\d+$/.test(rawLimit)
-          ? Math.max(1, Math.min(handHistoryMeta.MAX_HISTORY_LIST_LIMIT, Number(rawLimit)))
-          : 50;
-        const rawBefore = urlObj.searchParams.get('before');
-        const before = rawBefore && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
-        const page = await store.listHandHistory(auth.userRecord.profile.id, { limit, before });
-        sendJson(res, 200, page, corsHeaders);
-        return;
-      }
-
-      if (pathname === '/api/history' && method === 'POST') {
-        if (!checkRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        const body = await readJsonBody(req, 64 * 1024);
-        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const validated = handHistoryMeta.validateCompletedHandRecord(body?.hand);
-        if (!validated) {
-          sendJson(res, 400, { error: 'Invalid hand history record' }, corsHeaders);
-          return;
-        }
-        delete validated.syncedToServer;
-        const summary = await store.putHandHistory(auth.userRecord.profile.id, validated);
-        sendJson(res, 201, { ok: true, id: validated.id, summary }, corsHeaders);
-        return;
-      }
-
-      const historyMatch = /^\/api\/history\/([A-Za-z0-9_-]+)$/.exec(pathname);
-      if (historyMatch) {
-        const handId = historyMatch[1];
-        if (!checkRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        if (!handHistoryMeta.isValidHandHistoryId(handId)) {
-          sendJson(res, 400, { error: 'Invalid hand ID' }, corsHeaders);
-          return;
-        }
-        if (method === 'GET') {
-          const hand = await store.getHandHistory(auth.userRecord.profile.id, handId);
-          if (!hand) {
-            sendJson(res, 404, { error: 'Hand not found' }, corsHeaders);
-            return;
-          }
-          sendJson(res, 200, { hand }, corsHeaders);
-          return;
-        }
-        if (method === 'DELETE') {
-          await store.deleteHandHistory(auth.userRecord.profile.id, handId);
-          sendJson(res, 200, { ok: true, deleted: true }, corsHeaders);
-          return;
-        }
-      }
-
-      // 9. Online Multiplayer Room Endpoints (/api/rooms/*)
-      if (pathname === '/api/rooms' && method === 'POST') {
-        if (!checkRoomActionRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Sign in with Google to create an online table' }, corsHeaders);
-          return;
-        }
-        const body = await readJsonBody(req, 8 * 1024);
-        if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const created = await roomService.createRoom(auth.userRecord, body);
-        if (!created.ok) {
-          sendJson(res, created.status, { error: created.error }, corsHeaders);
-          return;
-        }
-        sendJson(res, created.status, created.view, corsHeaders);
-        return;
-      }
-
-      if (pathname === '/api/rooms/mine' && method === 'GET') {
-        if (!checkRoomPollRateLimit(req)) {
-          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-          return;
-        }
-        const auth = await authenticateRequest(req);
-        if (!auth) {
-          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-          return;
-        }
-        if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-          return;
-        }
-        const rooms = await roomService.listMyRooms(auth.userRecord.profile.id);
-        sendJson(res, 200, { rooms }, corsHeaders);
-        return;
-      }
-
-      const roomMatch = /^\/api\/rooms\/([A-Za-z0-9-]+)(?:\/([a-z-]+))?$/.exec(pathname);
-      if (roomMatch) {
-        const roomCode = roomMatch[1];
-        const sub = roomMatch[2] || '';
-
-        if (!sub && method === 'GET') {
-          if (!checkRoomPollRateLimit(req)) {
-            sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-            return;
-          }
-          const auth = await authenticateRequest(req);
-          if (!auth) {
-            sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
-            return;
-          }
-          if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-            return;
-          }
-          const sinceParam = urlObj.searchParams.get('sinceVersion');
-          const sinceVersion =
-            sinceParam !== null && /^\d+$/.test(sinceParam) ? Number(sinceParam) : undefined;
-          const waitParam = urlObj.searchParams.get('waitMs');
-          const waitMs =
-            waitParam !== null && /^\d+$/.test(waitParam) ? Number(waitParam) : 0;
-          const abortController = new AbortController();
-          const onClose = () => {
-            if (!res.writableEnded) abortController.abort();
-          };
-          req.on('close', onClose);
-          try {
-            const result = await roomService.getRoomState(
-              roomCode,
-              auth.userRecord.profile.id,
-              sinceVersion,
-              { waitMs, signal: abortController.signal },
-            );
-            if (abortController.signal.aborted || res.writableEnded || res.destroyed) return;
-            if (!result.ok) {
-              sendJson(res, result.status, { error: result.error }, corsHeaders);
-              return;
-            }
-            sendJson(res, result.status, result.payload, corsHeaders);
-          } finally {
-            req.off('close', onClose);
-          }
-          return;
-        }
-
-        if (sub === 'preview' && method === 'GET') {
-          if (!checkRateLimit(req)) {
-            sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
-            return;
-          }
-          const auth = await authenticateRequest(req);
-          if (!auth) {
-            sendJson(res, 401, { error: 'Sign in with Google to view this table' }, corsHeaders);
-            return;
-          }
-          if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
-            return;
-          }
-          const token = urlObj.searchParams.get('t') || '';
-          const result = await roomService.previewRoom(
-            roomCode,
-            token,
-            auth.userRecord.profile.id,
-          );
-          if (!result.ok) {
-            sendJson(res, result.status, { error: result.error }, corsHeaders);
-            return;
-          }
-          sendJson(res, 200, result.preview, corsHeaders);
-          return;
-        }
-
-        if (method === 'POST') {
-          if (!checkRoomActionRateLimit(req)) {
-            sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
-            return;
-          }
-          const auth = await authenticateRequest(req);
-          if (!auth) {
-            sendJson(res, 401, { error: 'Sign in with Google to join or play online' }, corsHeaders);
-            return;
-          }
-          const body = await readJsonBody(req, 8 * 1024);
-          if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
-            return;
-          }
-          const profileId = auth.userRecord.profile.id;
-
-          let result;
-          if (sub === 'join') {
-            result = await roomService.joinRoom(roomCode, auth.userRecord, body);
-          } else if (sub === 'start') {
-            result = await roomService.startRoom(roomCode, profileId);
-          } else if (sub === 'action') {
-            result = await roomService.submitAction(roomCode, profileId, body);
-          } else if (sub === 'ready') {
-            result = await roomService.toggleReady(roomCode, profileId, body);
-          } else if (sub === 'react') {
-            result = await roomService.sendReaction(roomCode, profileId, body);
-          } else if (sub === 'rotate-invite') {
-            result = await roomService.rotateInvite(roomCode, profileId);
-          } else if (sub === 'kick') {
-            result = await roomService.kickSeat(roomCode, profileId, body);
-          } else if (sub === 'reclaim') {
-            result = await roomService.reclaimSeat(roomCode, profileId);
-          } else if (sub === 'leave') {
-            result = await roomService.leaveRoom(roomCode, profileId);
-          } else {
-            sendJson(res, 404, { error: 'Not found' }, corsHeaders);
-            return;
-          }
-
-          if (!result.ok) {
-            sendJson(
-              res,
-              result.status,
-              {
-                error: result.error,
-                ...(result.view ? { room: result.view } : {}),
-              },
-              corsHeaders,
-            );
-            return;
-          }
-          sendJson(res, result.status, result.view ?? { ok: true, closed: result.closed }, corsHeaders);
-          return;
-        }
-      }
-
-      sendJson(res, 404, { error: 'Not found' }, corsHeaders);
-    } catch (err) {
-      const status = typeof err?.status === 'number' ? err.status : 500;
-      const message = status < 500 ? err.message : 'Internal server error';
-      log.emit(status >= 500 ? 'ERROR' : 'WARNING', 'request_error', message, {
-        ...traceMeta,
-        route: safePath,
-        errorName: err?.name,
-        stack: status >= 500 ? err?.stack : undefined,
-        context: { status, method },
+      nativeTickets.set(ticket, {
+        userId: auth.userRecord.profile.id,
+        sessionToken: auth.sessionToken,
+        returnTo: relReturnTo,
+        expiresAt: now + NATIVE_TICKET_TTL_MS,
       });
-      if (!res.headersSent && !res.writableEnded) {
-        const extra = status === 413 ? { ...corsHeaders, Connection: 'close' } : corsHeaders;
-        sendJson(res, status, { error: message }, extra);
-      }
-      if (status === 413) {
-        res.once('finish', () => req.destroy());
-      }
+
+      const qs = new URLSearchParams({ ticket, returnTo: relReturnTo });
+      res.writeHead(
+        302,
+        buildBaseSecurityHeaders({
+          Location: `sheepshead://auth/callback?${qs.toString()}`,
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        }),
+      );
+      res.end();
+    } catch (err) {
+      next(err);
     }
   });
 
+  // Backward-compatible native OAuth relay for shipped pre-Auth.js mobile clients
+  app.get('/api/auth/native-callback', (req, res) => {
+    const { corsHeaders, urlObj } = req.sheepsheadCtx;
+    const state = (urlObj.searchParams.get('state') || '').trim();
+    const code = (urlObj.searchParams.get('code') || '').trim();
+    const error = (urlObj.searchParams.get('error') || '').trim();
+    if (!/^native\.[A-Za-z0-9._-]{8,128}$/.test(state)) {
+      sendJson(res, 400, { error: 'Invalid native OAuth state' }, corsHeaders);
+      return;
+    }
+    const qs = new URLSearchParams();
+    if (code && /^[A-Za-z0-9._~+/-]{1,512}$/.test(code)) {
+      qs.set('code', code);
+    } else if (error && /^[A-Za-z0-9._-]{1,64}$/.test(error)) {
+      qs.set('error', error);
+    } else {
+      sendJson(res, 400, { error: 'Missing or invalid native OAuth code/error' }, corsHeaders);
+      return;
+    }
+    qs.set('state', state);
+    res.writeHead(
+      302,
+      buildBaseSecurityHeaders({
+        Location: `sheepshead://auth/callback?${qs.toString()}`,
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+      }),
+    );
+    res.end();
+  });
+
+  app.post('/api/auth/native-exchange', async (req, res, next) => {
+    try {
+      const { corsHeaders } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
+        return;
+      }
+      const body = await readJsonBody(req, 4 * 1024);
+      const ticket = typeof body.ticket === 'string' ? body.ticket.trim() : '';
+      if (!SAFE_TICKET_RE.test(ticket)) {
+        sendJson(res, 400, { error: 'Invalid sign-in ticket' }, corsHeaders);
+        return;
+      }
+      const record = nativeTickets.get(ticket);
+      nativeTickets.delete(ticket);
+      if (!record || record.expiresAt <= nowFn()) {
+        sendJson(res, 401, { error: 'Sign-in ticket expired or already used' }, corsHeaders);
+        return;
+      }
+      const sessionData = await authAdapter.getSessionAndUser(record.sessionToken);
+      if (!sessionData?.session || !sessionData?.user?.id) {
+        sendJson(res, 401, { error: 'Session is no longer active' }, corsHeaders);
+        return;
+      }
+      const userRecord = await resolveUserRecord(sessionData.user);
+      if (!userRecord) {
+        sendJson(res, 401, { error: 'Profile could not be loaded' }, corsHeaders);
+        return;
+      }
+      const expiresMs =
+        sessionData.session.expires instanceof Date
+          ? sessionData.session.expires.getTime()
+          : new Date(sessionData.session.expires).getTime();
+
+      sendJson(
+        res,
+        200,
+        {
+          authenticated: true,
+          sessionToken: record.sessionToken,
+          returnTo: record.returnTo,
+          profile: userRecord.profile,
+          settings: userRecord.settings,
+          activeMatch: userRecord.activeMatch,
+          syncVersion: userRecord.profile.syncVersion,
+          sessionExpiresAt: expiresMs,
+        },
+        corsHeaders,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // App-managed logout (revokes Auth.js DB session + clears Auth.js & legacy cookies + Clear-Site-Data)
+  app.post('/api/auth/logout', async (req, res, next) => {
+    try {
+      const { corsHeaders } = req.sheepsheadCtx;
+      if (!checkProfileRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (auth?.sessionToken) {
+        await authAdapter.deleteSession(auth.sessionToken).catch(() => {});
+      } else {
+        const cookieToken = resolveAuthJsSessionToken(parseCookies(req.headers.cookie));
+        if (cookieToken) {
+          await authAdapter.deleteSession(cookieToken).catch(() => {});
+        }
+      }
+      sendJson(
+        res,
+        200,
+        { ok: true },
+        {
+          ...corsHeaders,
+          'Set-Cookie': createClearSessionCookies(),
+          'Clear-Site-Data': CLEAR_SITE_DATA_HEADER_VALUE,
+        },
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Revoke all other Auth.js database sessions for the signed-in user
+  app.post('/api/auth/logout-others', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const revokedCount =
+        typeof authAdapter.deleteOtherSessionsForUser === 'function'
+          ? await authAdapter.deleteOtherSessionsForUser(
+              auth.userRecord.profile.id,
+              auth.sessionToken,
+            )
+          : 0;
+      sendJson(res, 200, { ok: true, revokedCount }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Mount official Auth.js Express handler (handles /providers, /csrf, /session, /signin/*, /callback/*, /signout, /error)
+  // NOTE: Do NOT mount global express.json() before ExpressAuth (ExpressAuth parses JSON/urlencoded internally).
+  const authJsHandler = ExpressAuth(authConfig);
+  app.use('/api/auth/*', (req, res, next) => {
+    const { corsHeaders } = req.sheepsheadCtx;
+    for (const [k, v] of Object.entries(buildBaseSecurityHeaders(corsHeaders))) {
+      if (k.toLowerCase() === 'cache-control') continue;
+      res.setHeader(k, v);
+    }
+    res.setHeader('X-Sheepshead-Api-Version', String(apiVersion.CURRENT_API_VERSION));
+    res.setHeader('X-Sheepshead-Min-Api-Version', String(minSupportedApiVersion));
+    res.setHeader('X-Sheepshead-Min-App-Version', minSupportedAppVersion);
+    const origWriteHead = res.writeHead.bind(res);
+    res.writeHead = (statusCode, statusMessageOrHeaders, maybeHeaders) => {
+      if (!res.getHeader('cache-control')) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+      if (typeof statusMessageOrHeaders === 'string') {
+        return origWriteHead(statusCode, statusMessageOrHeaders, maybeHeaders);
+      }
+      return origWriteHead(statusCode, statusMessageOrHeaders);
+    };
+    return authJsHandler(req, res, next);
+  });
+
+  // Structured client diagnostic logs -> Cloud Logging
+  app.post('/api/logs', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta } = req.sheepsheadCtx;
+      if (!checkLogRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many log requests' }, corsHeaders);
+        return;
+      }
+      const body = await readJsonBody(req, 8 * 1024);
+      const entries = validateClientLogBatch(body);
+      if (!entries) {
+        sendJson(res, 400, { error: 'Invalid log payload' }, corsHeaders);
+        return;
+      }
+      for (const entry of entries) {
+        log.emit(entry.severity, entry.event, entry.message, {
+          ...traceMeta,
+          component: 'client',
+          timestamp: entry.timestamp,
+          route: entry.route,
+          platform: entry.platform,
+          errorName: entry.errorName,
+          stack: entry.stack,
+          context: entry.context,
+        });
+      }
+      res.writeHead(
+        204,
+        buildBaseSecurityHeaders({
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+          ...corsHeaders,
+        }),
+      );
+      res.end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Profile Endpoints
+  app.get('/api/profile', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkProfileRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      sendJson(
+        res,
+        200,
+        {
+          profile: auth.userRecord.profile,
+          settings: auth.userRecord.settings,
+          activeMatch: auth.userRecord.activeMatch,
+          updatedAt: auth.userRecord.updatedAt,
+          syncVersion: auth.userRecord.profile.syncVersion,
+        },
+        corsHeaders,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.put('/api/profile', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkProfileRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!checkProfileRateLimit(req, auth.userRecord.profile.id)) {
+        sendJson(res, 429, { error: 'Too many profile updates' }, corsHeaders);
+        return;
+      }
+      const body = await readJsonBody(req, 256 * 1024);
+      if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const current = auth.userRecord.profile;
+
+      if (
+        typeof body.expectedSyncVersion === 'number' &&
+        body.expectedSyncVersion !== current.syncVersion
+      ) {
+        sendJson(
+          res,
+          409,
+          {
+            error: 'Profile sync conflict',
+            serverSyncVersion: current.syncVersion,
+            profile: current,
+            settings: auth.userRecord.settings,
+            activeMatch: auth.userRecord.activeMatch,
+            updatedAt: auth.userRecord.updatedAt,
+          },
+          corsHeaders,
+        );
+        return;
+      }
+
+      const now = nowFn();
+      let nextStats = current.stats;
+      let statsRegressionBlocked = false;
+      if (body.stats !== undefined) {
+        const incomingStats = sanitizeCareerStats(body.stats);
+        if (incomingStats.handsPlayed < current.stats.handsPlayed) {
+          statsRegressionBlocked = true;
+          log.warn(
+            'stats_regression_blocked',
+            'Blocked stale PUT /api/profile that would decrease career handsPlayed',
+            {
+              ...traceMeta,
+              route: safePath,
+              context: {
+                incomingHands: incomingStats.handsPlayed,
+                serverHands: current.stats.handsPlayed,
+                serverSyncVersion: current.syncVersion,
+              },
+            },
+          );
+        } else {
+          nextStats = incomingStats;
+        }
+      }
+      const nextProfile = {
+        ...current,
+        displayName:
+          body.displayName !== undefined
+            ? sanitizeAuthDisplayName(body.displayName, current.displayName)
+            : current.displayName,
+        stats: nextStats,
+        lastActiveAt: now,
+        syncVersion: current.syncVersion + 1,
+      };
+
+      if (
+        body.settings !== undefined &&
+        body.settings !== null &&
+        (typeof body.settings !== 'object' || Array.isArray(body.settings))
+      ) {
+        sendJson(res, 400, { error: 'Invalid settings payload' }, corsHeaders);
+        return;
+      }
+      if (
+        body.activeMatch !== undefined &&
+        body.activeMatch !== null &&
+        (typeof body.activeMatch !== 'object' || Array.isArray(body.activeMatch))
+      ) {
+        sendJson(res, 400, { error: 'Invalid activeMatch payload' }, corsHeaders);
+        return;
+      }
+
+      const nextSettings =
+        body.settings === undefined
+          ? auth.userRecord.settings
+          : body.settings === null
+            ? null
+            : settingsValidation.validatePersistedSettings(body.settings);
+      const nextActiveMatch =
+        body.activeMatch === undefined ? auth.userRecord.activeMatch : body.activeMatch;
+
+      const putRes = await store.putUser(
+        current.id,
+        {
+          profile: nextProfile,
+          settings: nextSettings,
+          activeMatch: nextActiveMatch,
+          updatedAt: now,
+        },
+        typeof body.expectedSyncVersion === 'number'
+          ? { expectedSyncVersion: body.expectedSyncVersion }
+          : undefined,
+      );
+
+      if (putRes && putRes.ok === false && putRes.conflict) {
+        const serverRec = putRes.current ?? auth.userRecord;
+        sendJson(
+          res,
+          409,
+          {
+            error: 'Profile sync conflict',
+            serverSyncVersion: serverRec.profile.syncVersion,
+            profile: serverRec.profile,
+            settings: serverRec.settings,
+            activeMatch: serverRec.activeMatch,
+            updatedAt: serverRec.updatedAt,
+          },
+          corsHeaders,
+        );
+        return;
+      }
+
+      log.info('profile_synced', 'Profile saved to store', {
+        ...traceMeta,
+        route: safePath,
+        context: {
+          syncVersion: nextProfile.syncVersion,
+          handsPlayed: nextProfile.stats.handsPlayed,
+          statsRegressionBlocked,
+        },
+      });
+
+      sendJson(
+        res,
+        200,
+        {
+          profile: nextProfile,
+          syncVersion: nextProfile.syncVersion,
+          updatedAt: now,
+        },
+        corsHeaders,
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/profile/link/google-play', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const now = nowFn();
+      const current = auth.userRecord.profile;
+      const oldPlay = current.linkedAccounts.find((a) => a.provider === 'google-play');
+      const nextProfile = {
+        ...current,
+        lastActiveAt: now,
+        linkedAccounts: current.linkedAccounts.filter((a) => a.provider !== 'google-play'),
+        syncVersion: current.syncVersion + 1,
+      };
+      await store.putUser(
+        current.id,
+        { ...auth.userRecord, profile: nextProfile, updatedAt: now },
+        { expectedSyncVersion: current.syncVersion },
+      );
+      if (oldPlay) {
+        await store.releasePlayId(oldPlay.providerAccountId, current.id).catch(() => {});
+      }
+      sendJson(res, 200, { profile: nextProfile, syncVersion: nextProfile.syncVersion }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Right-to-erasure across both game domain collections and Auth.js adapter tables
+  app.delete('/api/profile', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const profileId = auth.userRecord.profile.id;
+      for (const link of auth.userRecord.profile.linkedAccounts || []) {
+        if (link.provider === 'google-play') {
+          await store.releasePlayId(link.providerAccountId, profileId).catch(() => {});
+        }
+      }
+      if (typeof roomService.scrubProfileFromRooms === 'function') {
+        await roomService.scrubProfileFromRooms(profileId).catch(() => {});
+      }
+      if (typeof store.deletePlayerBehavior === 'function') {
+        await store.deletePlayerBehavior(profileId);
+      }
+      if (typeof store.deleteHandHistoryForProfile === 'function') {
+        await store.deleteHandHistoryForProfile(profileId);
+      }
+      await store.deleteUser(profileId);
+      if (typeof authAdapter.deleteUser === 'function') {
+        await authAdapter.deleteUser(profileId).catch(() => {});
+      } else {
+        await authAdapter.deleteSessionsForUser?.(profileId).catch(() => {});
+        await authAdapter.deleteAccountsForUser?.(profileId).catch(() => {});
+      }
+      sendJson(
+        res,
+        200,
+        { deleted: true },
+        {
+          ...corsHeaders,
+          'Set-Cookie': createClearSessionCookies(),
+          'Clear-Site-Data': CLEAR_SITE_DATA_HEADER_VALUE,
+        },
+      );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Hand History Endpoints
+  app.get('/api/history', async (req, res, next) => {
+    try {
+      const { corsHeaders, urlObj, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRoomPollRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const rawLimit = urlObj.searchParams.get('limit');
+      const limit =
+        rawLimit && /^\d+$/.test(rawLimit)
+          ? Math.max(1, Math.min(handHistoryMeta.MAX_HISTORY_LIST_LIMIT, Number(rawLimit)))
+          : 50;
+      const rawBefore = urlObj.searchParams.get('before');
+      const before = rawBefore && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
+      const page = await store.listHandHistory(auth.userRecord.profile.id, { limit, before });
+      sendJson(res, 200, page, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/history', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      const body = await readJsonBody(req, 64 * 1024);
+      if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const validated = handHistoryMeta.validateCompletedHandRecord(body?.hand);
+      if (!validated) {
+        sendJson(res, 400, { error: 'Invalid hand history record' }, corsHeaders);
+        return;
+      }
+      delete validated.syncedToServer;
+      const summary = await store.putHandHistory(auth.userRecord.profile.id, validated);
+      sendJson(res, 201, { ok: true, id: validated.id, summary }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/history/:handId', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      const handId = req.params.handId;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      if (!handHistoryMeta.isValidHandHistoryId(handId)) {
+        sendJson(res, 400, { error: 'Invalid hand ID' }, corsHeaders);
+        return;
+      }
+      const hand = await store.getHandHistory(auth.userRecord.profile.id, handId);
+      if (!hand) {
+        sendJson(res, 404, { error: 'Hand not found' }, corsHeaders);
+        return;
+      }
+      sendJson(res, 200, { hand }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/history/:handId', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      const handId = req.params.handId;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      if (!handHistoryMeta.isValidHandHistoryId(handId)) {
+        sendJson(res, 400, { error: 'Invalid hand ID' }, corsHeaders);
+        return;
+      }
+      await store.deleteHandHistory(auth.userRecord.profile.id, handId);
+      sendJson(res, 200, { ok: true, deleted: true }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Online Multiplayer Room Endpoints
+  app.post('/api/rooms', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRoomActionRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Sign in to create an online table' }, corsHeaders);
+        return;
+      }
+      const body = await readJsonBody(req, 8 * 1024);
+      if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const created = await roomService.createRoom(auth.userRecord, body);
+      if (!created.ok) {
+        sendJson(res, created.status, { error: created.error }, corsHeaders);
+        return;
+      }
+      sendJson(res, created.status, created.view, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/rooms/mine', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRoomPollRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const rooms = await roomService.listMyRooms(auth.userRecord.profile.id);
+      sendJson(res, 200, { rooms }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/rooms/:code/preview', async (req, res, next) => {
+    try {
+      const { corsHeaders, urlObj, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Sign in to view this table' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const token = urlObj.searchParams.get('t') || '';
+      const result = await roomService.previewRoom(
+        req.params.code,
+        token,
+        auth.userRecord.profile.id,
+      );
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error }, corsHeaders);
+        return;
+      }
+      sendJson(res, 200, result.preview, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/rooms/:code', async (req, res, next) => {
+    try {
+      const { corsHeaders, urlObj, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRoomPollRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+        return;
+      }
+      if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const sinceParam = urlObj.searchParams.get('sinceVersion');
+      const sinceVersion =
+        sinceParam !== null && /^\d+$/.test(sinceParam) ? Number(sinceParam) : undefined;
+      const waitParam = urlObj.searchParams.get('waitMs');
+      const waitMs = waitParam !== null && /^\d+$/.test(waitParam) ? Number(waitParam) : 0;
+      const abortController = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+      req.on('close', onClose);
+      try {
+        const result = await roomService.getRoomState(
+          req.params.code,
+          auth.userRecord.profile.id,
+          sinceVersion,
+          { waitMs, signal: abortController.signal },
+        );
+        if (abortController.signal.aborted || res.writableEnded || res.destroyed) return;
+        if (!result.ok) {
+          sendJson(res, result.status, { error: result.error }, corsHeaders);
+          return;
+        }
+        sendJson(res, result.status, result.payload, corsHeaders);
+      } finally {
+        req.off('close', onClose);
+      }
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/rooms/:code/:sub', async (req, res, next) => {
+    try {
+      const { corsHeaders, traceMeta, safePath } = req.sheepsheadCtx;
+      if (!checkRoomActionRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
+        return;
+      }
+      const auth = await authenticateRequest(req);
+      if (!auth) {
+        sendJson(res, 401, { error: 'Sign in to join or play online' }, corsHeaders);
+        return;
+      }
+      const body = await readJsonBody(req, 8 * 1024);
+      if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
+        return;
+      }
+      const profileId = auth.userRecord.profile.id;
+      const roomCode = req.params.code;
+      const sub = req.params.sub;
+
+      let result;
+      if (sub === 'join') {
+        result = await roomService.joinRoom(roomCode, auth.userRecord, body);
+      } else if (sub === 'start') {
+        result = await roomService.startRoom(roomCode, profileId);
+      } else if (sub === 'action') {
+        result = await roomService.submitAction(roomCode, profileId, body);
+      } else if (sub === 'ready') {
+        result = await roomService.toggleReady(roomCode, profileId, body);
+      } else if (sub === 'react') {
+        result = await roomService.sendReaction(roomCode, profileId, body);
+      } else if (sub === 'rotate-invite') {
+        result = await roomService.rotateInvite(roomCode, profileId);
+      } else if (sub === 'kick') {
+        result = await roomService.kickSeat(roomCode, profileId, body);
+      } else if (sub === 'reclaim') {
+        result = await roomService.reclaimSeat(roomCode, profileId);
+      } else if (sub === 'leave') {
+        result = await roomService.leaveRoom(roomCode, profileId);
+      } else {
+        sendJson(res, 404, { error: 'Not found' }, corsHeaders);
+        return;
+      }
+
+      if (!result.ok) {
+        sendJson(
+          res,
+          result.status,
+          {
+            error: result.error,
+            ...(result.view ? { room: result.view } : {}),
+          },
+          corsHeaders,
+        );
+        return;
+      }
+      sendJson(res, result.status, result.view ?? { ok: true, closed: result.closed }, corsHeaders);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // 404 JSON fallback
+  app.use((req, res) => {
+    sendJson(res, 404, { error: 'Not found' }, req.sheepsheadCtx?.corsHeaders || {});
+  });
+
+  // Central error handler
+  app.use((err, req, res, _next) => {
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    const message = status < 500 ? err.message : 'Internal server error';
+    const ctx = req.sheepsheadCtx || {};
+    log.emit(status >= 500 ? 'ERROR' : 'WARNING', 'request_error', message, {
+      ...(ctx.traceMeta || {}),
+      route: ctx.safePath || '/',
+      errorName: err?.name,
+      stack: status >= 500 ? err?.stack : undefined,
+      context: { status, method: req.method },
+    });
+    if (!res.headersSent && !res.writableEnded) {
+      const corsHeaders = ctx.corsHeaders || {};
+      const extra = status === 413 ? { ...corsHeaders, Connection: 'close' } : corsHeaders;
+      sendJson(res, status, { error: message }, extra);
+    }
+    if (status === 413) {
+      res.once('finish', () => req.destroy());
+    }
+  });
+
+  const server = http.createServer(app);
   server.on('close', () => {
     clearInterval(ratePruneTimer);
   });
-
   return server;
 }

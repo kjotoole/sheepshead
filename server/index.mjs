@@ -1,5 +1,12 @@
 import path from 'node:path';
+import {
+  createAuthJsFirestoreAdapter,
+  createAuthJsStoreAdapter,
+  initFirebaseAdminFirestore,
+} from './authAdapter.mjs';
+import { resolveAuthProvidersConfig } from './authConfig.mjs';
 import { createAuthServer } from './authServer.mjs';
+import { ensureAuthJsFreshStart } from './firestoreReset.mjs';
 import {
   createFileStore,
   createFirestoreStore,
@@ -12,14 +19,15 @@ const host = (process.env.AUTH_HOST || process.env.HOST || '127.0.0.1').trim();
 const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), '.auth-data');
 const log = createStructuredLogger({ component: 'auth-api' });
 
-if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET?.trim()) {
+const authSecret = (process.env.AUTH_SECRET || process.env.SESSION_SECRET || '').trim();
+if (process.env.NODE_ENV === 'production' && !authSecret) {
   if (process.env.ALLOW_DEGRADED_AUTH === '1') {
     log.warn(
       'degraded_auth_mode',
-      'SESSION_SECRET is not mounted; Auth API running in degraded mode (Guest play unaffected).',
+      'AUTH_SECRET/SESSION_SECRET is not mounted; Auth API running in degraded mode (Guest play unaffected).',
     );
   } else {
-    log.critical('missing_session_secret', 'SESSION_SECRET is required in production.');
+    log.critical('missing_auth_secret', 'AUTH_SECRET (or SESSION_SECRET) is required in production.');
     process.exit(1);
   }
 }
@@ -39,7 +47,7 @@ process.on('unhandledRejection', (reason) => {
   });
 });
 
-async function createConfiguredStore() {
+async function createConfiguredBackends() {
   const backend = (process.env.STORAGE_BACKEND || '').trim().toLowerCase();
   const isCloudRunProd = process.env.NODE_ENV === 'production' && Boolean(process.env.K_SERVICE);
   const wantsFirestore =
@@ -48,16 +56,27 @@ async function createConfiguredStore() {
 
   if (wantsFirestore) {
     let projectId = '';
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       projectId = await resolveGcpProjectId();
       if (projectId) break;
       await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
     }
     if (projectId) {
-      return createFirestoreStore({
-        projectId,
-        databaseId: process.env.FIRESTORE_DATABASE_ID || '(default)',
-      });
+      const databaseId = (process.env.FIRESTORE_DATABASE_ID || '(default)').trim();
+      const firestoreDb = initFirebaseAdminFirestore({ projectId, databaseId });
+      try {
+        await ensureAuthJsFreshStart(firestoreDb, { logger: log });
+      } catch (err) {
+        log.critical(
+          'db_fresh_start_failed',
+          err?.message || 'Initial Auth.js Firestore fresh-start reset failed.',
+          { errorName: err?.name, stack: err?.stack },
+        );
+        process.exit(1);
+      }
+      const store = createFirestoreStore({ projectId, databaseId });
+      const authAdapter = createAuthJsFirestoreAdapter(firestoreDb);
+      return { store, authAdapter };
     }
     if (backend === 'firestore' || isCloudRunProd) {
       log.critical(
@@ -71,21 +90,24 @@ async function createConfiguredStore() {
       'Firestore requested but GCP project ID could not be resolved; falling back to local file store.',
     );
   }
-  return createFileStore(dataDir);
+  const fileStore = createFileStore(dataDir);
+  return { store: fileStore, authAdapter: createAuthJsStoreAdapter(fileStore) };
 }
 
-const store = await createConfiguredStore();
-const server = createAuthServer({ store, dataDir, logger: log });
+const { store, authAdapter } = await createConfiguredBackends();
+const providers = resolveAuthProvidersConfig();
+const server = createAuthServer({ store, authAdapter, dataDir, logger: log });
 server.listen(port, host, () => {
   log.info(
     'server_started',
-    `Sheepshead Auth API listening on http://${host}:${port} (storage=${store.backend})`,
+    `Sheepshead Auth.js API listening on http://${host}:${port} (storage=${store.backend})`,
     {
       context: {
         host,
         port,
+        authEngine: 'authjs',
         storageBackend: store.backend,
-        oauthConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+        providers: providers.availability,
       },
     },
   );

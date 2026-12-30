@@ -38,7 +38,7 @@ export default function JoinRoomScreen() {
   const validCode = isValidRoomCode(roomCode);
   const validToken = isValidInviteToken(inviteToken);
 
-  const { hydrated: authHydrated, isAuthenticated, authBusy, signInWithGoogle } = useAuth();
+  const { hydrated: authHydrated, isAuthenticated, authBusy, openAuthSheet } = useAuth();
   const [preview, setPreview] = useState<OnlineLobbyPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
@@ -121,15 +121,12 @@ export default function JoinRoomScreen() {
     }
   };
 
-  const handleSignIn = async () => {
+  const handleSignIn = () => {
     triggerLightHaptic();
     const returnTo = validToken
       ? `/join?code=${roomCode}&t=${inviteToken}`
       : `/join?code=${roomCode}`;
-    const res = await signInWithGoogle(returnTo);
-    if (!res.ok && res.error) {
-      setError(res.error);
-    }
+    openAuthSheet(returnTo);
   };
 
   const ruleLine = preview
@@ -181,7 +178,7 @@ export default function JoinRoomScreen() {
               <Heading level={2} style={styles.title}>Sign in to view this table</Heading>
               <Text style={styles.roomBadge}>ROOM {formatRoomCodeDisplay(roomCode)}</Text>
               <Text style={styles.sub}>
-                Online tables and player details are private. Sign in with Google to view open seats and join the game.
+                Online tables and player details are private. Sign in to view open seats and join the game.
               </Text>
               {error && (
                 <View style={styles.errorBox} accessibilityRole="alert" aria-live="assertive">
@@ -190,7 +187,7 @@ export default function JoinRoomScreen() {
               )}
               <View style={styles.ctaWrap}>
                 <ChessButton
-                  title={authBusy ? 'Signing in…' : 'Sign in with Google to Join'}
+                  title={authBusy ? 'Signing in…' : 'Sign in to Join'}
                   subtitle="Reserves your seat and keeps every hand private"
                   variant="primary"
                   size="lg"
@@ -290,7 +287,7 @@ export default function JoinRoomScreen() {
               ) : !isAuthenticated ? (
                 <View style={styles.ctaWrap}>
                   <ChessButton
-                    title={authBusy ? 'Signing in…' : 'Sign in with Google to Join'}
+                    title={authBusy ? 'Signing in…' : 'Sign in to Join'}
                     subtitle="Reserves your seat and keeps every hand private"
                     variant="primary"
                     size="lg"

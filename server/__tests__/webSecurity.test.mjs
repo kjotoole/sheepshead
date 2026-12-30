@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AUTHJS_HOST_CSRF_COOKIE_NAME,
+  AUTHJS_SECURE_SESSION_COOKIE_NAME,
+  AUTHJS_SESSION_COOKIE_NAME,
   buildBaseSecurityHeaders,
   buildClearSessionCookies,
   buildCorsHeaders,
@@ -9,6 +12,7 @@ import {
   FETCH_METADATA_PUBLIC_NAV_PATHS,
   HOST_SESSION_COOKIE_NAME,
   isFetchMetadataAllowed,
+  resolveAuthJsSessionToken,
   resolveSessionCookieToken,
   SESSION_COOKIE_NAME,
 } from '../webSecurity.mjs';
@@ -16,12 +20,21 @@ import {
 test('constants expose safe cookie names, clear-site-data without storage, and public nav paths', () => {
   assert.equal(SESSION_COOKIE_NAME, 'sheepshead_session');
   assert.equal(HOST_SESSION_COOKIE_NAME, '__Host-sheepshead_session');
+  assert.equal(AUTHJS_SESSION_COOKIE_NAME, 'authjs.session-token');
+  assert.equal(AUTHJS_SECURE_SESSION_COOKIE_NAME, '__Secure-authjs.session-token');
+  assert.equal(AUTHJS_HOST_CSRF_COOKIE_NAME, '__Host-authjs.csrf-token');
   assert.equal(CLEAR_SITE_DATA_HEADER_VALUE, '"cookies", "cache"');
   assert.ok(!CLEAR_SITE_DATA_HEADER_VALUE.includes('storage'));
-  assert.deepEqual(
-    [...FETCH_METADATA_PUBLIC_NAV_PATHS],
-    ['/health', '/api/health', '/api/ready', '/api/version', '/api/auth/config', '/api/auth/native-callback'],
-  );
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/health'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/health'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/ready'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/version'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/config'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/providers'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/error'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-start'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-complete'));
+  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-callback'));
 });
 
 test('buildSessionCookie uses __Host- and Secure only when secureCookie is true and clamps Max-Age', () => {
@@ -52,35 +65,63 @@ test('buildSessionCookie uses __Host- and Secure only when secureCookie is true 
   );
 });
 
-test('buildClearSessionCookies clears both cookies under HTTPS and single legacy cookie over HTTP', () => {
+test('buildClearSessionCookies clears Auth.js and legacy cookies', () => {
   const secureCleared = buildClearSessionCookies(true);
   assert.ok(Array.isArray(secureCleared));
-  assert.equal(secureCleared.length, 2);
+  assert.equal(secureCleared.length, 4);
   assert.equal(
     secureCleared[0],
-    '__Host-sheepshead_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    '__Secure-authjs.session-token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
   );
   assert.equal(
     secureCleared[1],
+    'authjs.session-token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+  );
+  assert.equal(
+    secureCleared[2],
+    '__Host-sheepshead_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+  );
+  assert.equal(
+    secureCleared[3],
     'sheepshead_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
   );
 
   const insecureCleared = buildClearSessionCookies(false);
+  assert.ok(Array.isArray(insecureCleared));
+  assert.equal(insecureCleared.length, 2);
   assert.equal(
-    insecureCleared,
+    insecureCleared[0],
+    'authjs.session-token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax',
+  );
+  assert.equal(
+    insecureCleared[1],
     'sheepshead_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax',
   );
 });
 
-test('resolveSessionCookieToken prefers __Host-, falls back to legacy, and returns null when empty', () => {
+test('resolveSessionCookieToken prefers Auth.js secure cookie then Auth.js plain then legacy', () => {
   assert.equal(
     resolveSessionCookieToken(
       new Map([
         [SESSION_COOKIE_NAME, 'legacy'],
         [HOST_SESSION_COOKIE_NAME, 'host'],
+        [AUTHJS_SESSION_COOKIE_NAME, 'authjs'],
+        [AUTHJS_SECURE_SESSION_COOKIE_NAME, 'authjs-secure'],
       ]),
     ),
-    'host',
+    'authjs-secure',
+  );
+  assert.equal(
+    resolveSessionCookieToken(new Map([[AUTHJS_SECURE_SESSION_COOKIE_NAME, 'only-secure']])),
+    'only-secure',
+  );
+  assert.equal(
+    resolveSessionCookieToken(new Map([[AUTHJS_SESSION_COOKIE_NAME, 'only-plain']])),
+    'only-plain',
+  );
+  assert.equal(
+    resolveAuthJsSessionToken(new Map([[HOST_SESSION_COOKIE_NAME, 'legacy-host']])),
+    null,
   );
   assert.equal(
     resolveSessionCookieToken(new Map([[SESSION_COOKIE_NAME, 'legacy']])),
@@ -219,7 +260,7 @@ test('buildCorsHeaders returns CORS headers with Fetch Metadata Vary tokens only
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
     'Access-Control-Allow-Headers':
-      'Content-Type, Authorization, x-requested-with, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform, X-Sheepshead-Profile-Id',
+      'Content-Type, Authorization, x-requested-with, X-Auth-Return-Redirect, X-Sheepshead-Api-Version, X-Sheepshead-App-Version, X-Sheepshead-Platform, X-Sheepshead-Profile-Id',
     'Access-Control-Expose-Headers':
       'X-Sheepshead-Api-Version, X-Sheepshead-Min-Api-Version, X-Sheepshead-Min-App-Version',
     Vary: 'Origin, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site',
@@ -245,4 +286,113 @@ test('buildBaseSecurityHeaders sets hardened defaults and allows explicit overri
   assert.equal(merged.Vary, 'Origin, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site');
   assert.equal(merged['Content-Type'], 'application/json; charset=utf-8');
   assert.equal(merged['Cross-Origin-Opener-Policy'], 'same-origin');
+});
+
+test('isFetchMetadataAllowed allows Apple form_post callback navigation only from Apple origin', () => {
+  const allowed = new Set(['https://app.example.com']);
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        origin: 'https://appleid.apple.com',
+      },
+      '/api/auth/callback/apple',
+      'POST',
+      allowed,
+    ),
+    true,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        origin: 'https://evil.example.com',
+      },
+      '/api/auth/callback/apple',
+      'POST',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        origin: 'https://appleid.apple.com',
+      },
+      '/api/auth/callback/google',
+      'POST',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'cors',
+        'sec-fetch-dest': 'document',
+        origin: 'https://appleid.apple.com',
+      },
+      '/api/auth/callback/apple',
+      'POST',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'iframe',
+        origin: 'https://appleid.apple.com',
+      },
+      '/api/auth/callback/apple',
+      'POST',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        origin: 'https://appleid.apple.com',
+      },
+      '/api/auth/callback/apple',
+      'DELETE',
+      allowed,
+    ),
+    false,
+  );
+  // Auth.js GET callback/signin navigation prefixes allowed only as prefix
+  for (const prefixPath of ['/api/auth/signin/google', '/api/auth/callback/google']) {
+    assert.equal(
+      isFetchMetadataAllowed(
+        { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
+        prefixPath,
+        'GET',
+        allowed,
+      ),
+      true,
+    );
+  }
+  assert.equal(
+    isFetchMetadataAllowed(
+      { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
+      '/foo/api/auth/callback/',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
 });

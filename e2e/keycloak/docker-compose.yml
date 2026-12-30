@@ -1,0 +1,25 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1.4
+    container_name: sheepshead-keycloak-e2e
+    command:
+      - start-dev
+      - --import-realm
+      - --health-enabled=true
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin-e2e-change-me
+      KC_HTTP_ENABLED: 'true'
+    ports:
+      - '127.0.0.1:8085:8080'
+    volumes:
+      - ./realm-export.json:/opt/keycloak/data/import/realm.json:ro
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "exec 3<>/dev/tcp/127.0.0.1/8080 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200' <&3",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20

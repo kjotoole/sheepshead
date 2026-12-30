@@ -198,9 +198,11 @@ jobs:
             -e PORT=8080 \
             -e NODE_ENV=production \
             -e STORAGE_BACKEND=file \
+            -e ALLOW_DEGRADED_AUTH=1 \
+            -e AUTH_SECRET="$DAST_SESSION_SECRET" \
             -e SESSION_SECRET="$DAST_SESSION_SECRET" \
             -e ALLOWED_ORIGINS="http://127.0.0.1:8080,http://localhost:8080" \
-            -e ALLOWED_REDIRECT_URIS="http://127.0.0.1:8080/auth/callback,sheepshead://auth/callback" \
+            -e ALLOWED_REDIRECT_URIS="http://127.0.0.1:8080/api/auth/callback/google,sheepshead://auth/callback" \
             sheepshead-dast:ci
           READY=0
           for i in $(seq 1 30); do

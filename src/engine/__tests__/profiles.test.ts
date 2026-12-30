@@ -16,16 +16,20 @@ import {
   deriveProfileIdFromGoogleSub,
   deriveProfileIdFromGoogleSubSync,
   generateOAuthRequestParams,
+  getAuthProviderLabel,
   getLinkedAccount,
+  getPrimaryAuthProvider,
   getProfileStorageKeys,
   getSafeReturnRoute,
   GUEST_PROFILE_ID,
   hasMeaningfulGuestProgress,
+  hasVerifiedAuthAccount,
   isNativeOAuthState,
   isOAuthPendingRequestFresh,
   LEGACY_ACTIVE_MATCH_STORAGE_KEY,
   LEGACY_SETTINGS_STORAGE_KEY,
   linkGooglePlayAccount,
+  mapAuthJsErrorCodeToMessage,
   maskEmailForDisplay,
   mergeGuestProfileIntoRegistered,
   NATIVE_OAUTH_STATE_PREFIX,
@@ -422,4 +426,71 @@ test('sanitizeAuthErrorForUi replaces technical jargon with friendly messages', 
   assert.equal(sanitizeAuthErrorForUi('Unsupported API version', fb), fb);
   assert.equal(sanitizeAuthErrorForUi('Origin not allowed', fb), fb);
   assert.equal(sanitizeAuthErrorForUi('Please try again later.', fb), 'Please try again later.');
+});
+
+test('Auth.js primary provider helpers, labels, and error mapping cover Google, Apple, and Keycloak', () => {
+  const guest = createGuestProfile(100);
+  assert.equal(getPrimaryAuthProvider(guest), null);
+  assert.equal(getPrimaryAuthProvider(null), null);
+  assert.equal(hasVerifiedAuthAccount(guest), false);
+
+  const googleUser = createProfileFromGoogleIdentity(
+    { sub: 'g-1', name: 'Gina', email: 'gina@example.com' },
+    100,
+  );
+  assert.equal(getPrimaryAuthProvider(googleUser), 'google');
+  assert.equal(hasVerifiedAuthAccount(googleUser), true);
+
+  const appleUser = {
+    ...googleUser,
+    linkedAccounts: [
+      {
+        provider: 'apple' as const,
+        providerAccountId: 'a-1',
+        displayName: 'Alex',
+        linkedAt: 100,
+        verified: true,
+      },
+    ],
+  };
+  assert.equal(getPrimaryAuthProvider(appleUser), 'apple');
+  assert.equal(hasVerifiedAuthAccount(appleUser), true);
+
+  const keycloakUser = {
+    ...googleUser,
+    linkedAccounts: [
+      {
+        provider: 'keycloak' as const,
+        providerAccountId: 'k-1',
+        displayName: 'Bob',
+        linkedAt: 100,
+        verified: true,
+      },
+    ],
+  };
+  assert.equal(getPrimaryAuthProvider(keycloakUser), 'keycloak');
+  assert.equal(hasVerifiedAuthAccount(keycloakUser), true);
+
+  const unverifiedUser = {
+    ...appleUser,
+    linkedAccounts: [{ ...appleUser.linkedAccounts[0], verified: false }],
+  };
+  assert.equal(getPrimaryAuthProvider(unverifiedUser), null);
+  assert.equal(hasVerifiedAuthAccount(unverifiedUser), false);
+
+  assert.equal(getAuthProviderLabel('google'), 'Google');
+  assert.equal(getAuthProviderLabel('apple'), 'Apple');
+  assert.equal(getAuthProviderLabel('keycloak'), 'Keycloak');
+
+  assert.ok(/another sign-in method/i.test(mapAuthJsErrorCodeToMessage('OAuthAccountNotLinked')));
+  assert.ok(/declined|not verified/i.test(mapAuthJsErrorCodeToMessage('AccessDenied')));
+  assert.ok(/Could not finish signing in/i.test(mapAuthJsErrorCodeToMessage('OAuthCallbackError')));
+  assert.ok(/Could not finish signing in/i.test(mapAuthJsErrorCodeToMessage('OAuthSignin')));
+  assert.ok(/not configured/i.test(mapAuthJsErrorCodeToMessage('Configuration')));
+  assert.ok(/expired/i.test(mapAuthJsErrorCodeToMessage('Verification')));
+  assert.ok(/Guest/i.test(mapAuthJsErrorCodeToMessage('Unknown')));
+  assert.ok(/Guest/i.test(mapAuthJsErrorCodeToMessage(undefined)));
+
+  assert.throws(() => unlinkProviderFromProfile(appleUser, 'apple'));
+  assert.throws(() => unlinkProviderFromProfile(keycloakUser, 'keycloak'));
 });

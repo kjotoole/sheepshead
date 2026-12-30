@@ -31,7 +31,7 @@ import {
   formatTrickPauseLabel,
 } from '../engine/tablePace';
 import { CoachAssistMode, DeckColorMode } from '../engine/types';
-import { getLinkedAccount } from '../engine/profiles';
+import { getAuthProviderLabel, getLinkedAccount, getPrimaryAuthProvider } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAuth } from '../state/AuthContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
@@ -74,6 +74,8 @@ export default function SettingsScreen() {
   const { activeMatch } = useActiveMatch();
   const { activeProfile, isAuthenticated, isGuest, updateProfileDisplayName } = useAuth();
   const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
+  const primaryProvider = getPrimaryAuthProvider(activeProfile);
+  const providerLabel = primaryProvider ? getAuthProviderLabel(primaryProvider) : 'Account';
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
 
   const {
@@ -279,15 +281,15 @@ export default function SettingsScreen() {
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text style={{ color: THEME.textPrimary, fontSize: 13, fontWeight: '800' }}>
                       {isGuest
-                        ? 'Sign in with Google or Link Google Play'
+                        ? 'Sign in with Google or Apple'
                         : `Signed in as ${activeProfile.displayName}`}
                     </Text>
                     <Text style={{ color: THEME.textSecondary, fontSize: 11.5 }}>
                       {isGuest
                         ? 'Save your stats, lessons & paused games (guest play always stays open)'
                         : playLinked
-                          ? 'Google Verified · Google Play Games Linked · Career Stats'
-                          : 'Google Verified · Tap to link Google Play Games or view Career Stats'}
+                          ? `${providerLabel} Verified · Google Play Games Linked · Career Stats`
+                          : `${providerLabel} Verified · Tap to manage your account or view Career Stats`}
                     </Text>
                   </View>
                   <Text style={{ color: THEME.goldLight, fontSize: 12, fontWeight: '900' }}>

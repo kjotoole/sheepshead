@@ -8,6 +8,9 @@
     "npm": ">=12.0.0"
   },
   "dependencies": {
+    "@auth/core": "^0.41.3",
+    "@auth/express": "^0.12.3",
+    "@auth/firebase-adapter": "^2.11.3",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.5",
     "expo-asset": "~58.0.21",
@@ -21,6 +24,8 @@
     "expo-secure-store": "~58.0.4",
     "expo-status-bar": "~58.0.6",
     "expo-web-browser": "~58.1.0",
+    "express": "^4.22.3",
+    "firebase-admin": "^13.10.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
@@ -117,6 +122,7 @@
     },
     "node-forge": "^1.5.0",
     "qs": "^6.17.2",
+    "uuid": "^11.1.1",
     "react-native-svg": {
       "css-select": "^7.0.0"
     }

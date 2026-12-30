@@ -4,16 +4,16 @@ The Sheepshead Fold runs in the browser as a static Expo Router single-page app 
 
 Why Cloud Run:
 
-- **Fits GCP Always Free tier**: Scales down to `0` instances when idle, uses ~256 MiB RAM, and gives 2M requests/month free in eligible regions (such as `us-central1`).
+- **Fits GCP Always Free tier**: Scales down to `0` instances when idle, uses `512Mi` RAM (supporting `firebase-admin` + Auth.js Express server alongside `nginx`), and gives 2M requests/month free in eligible regions (such as `us-central1`).
 - **Instant HTTPS URL for phones**: Works directly in iOS Safari and Android Chrome and supports **Add to Home Screen** as a standalone app.
 - **Full SPA routing & security headers**: `deploy/nginx.conf.template` serves `/play`, `/settings`, `/training`, and `/multiplayer` with SPA fallback to `index.html`, gzip compression, immutable caching for hashed bundles/assets, `/health` (and `/healthz` internally), and the same security headers defined in `public/_headers`.
-- **Authoritative Online Multiplayer**: The same container serves the Expo Web SPA via `nginx` and proxies `/api/*` to the loopback Node.js 22+ Auth & Multiplayer Room API (`server/authServer.mjs` + `server/roomService.mjs`) backed by Firestore Native Mode.
+- **Authoritative Online Multiplayer**: The same container serves the Expo Web SPA via `nginx` and proxies `/api/*` to the loopback Node.js 22+ Express + Auth.js (`@auth/express` + `@auth/firebase-adapter`) Auth & Multiplayer Room API (`server/authServer.mjs` + `server/roomService.mjs`) backed by Firestore Native Mode.
 
 ## Current Live Deployment
 
 - **Service URL**: <https://your-service.example.run.app>
 - **Project / Region / Service**: `<YOUR_GCP_PROJECT_ID>` (`<YOUR_PROJECT_NUMBER>`) · `us-central1` · `the-sheepshead-fold`
-- **Tier Config**: `--min-instances 0`, `--max-instances 3`, `--memory 256Mi`, `--cpu 1`, `--port 8080`, `--allow-unauthenticated`
+- **Tier Config**: `--min-instances 0`, `--max-instances 3`, `--memory 512Mi`, `--cpu 1`, `--port 8080`, `--allow-unauthenticated`
 
 ## Files
 
@@ -34,20 +34,22 @@ For production Google OAuth & Play Games linking on Cloud Run:
 - Run Cloud Run as a **dedicated least-privilege service account** (`runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`), NOT the default Compute Engine SA, granting `roles/secretmanager.secretAccessor` *only* on those specific secrets.
 - Mount secrets via `--set-secrets="SESSION_SECRET=session-secret-name:latest,GOOGLE_CLIENT_SECRET=google-client-secret-name:latest"`.
 - Serving `/api/*` through `nginx` on the **same origin** eliminates cross-site `*.run.app` cookie issues (since `run.app` is on the Public Suffix List) and keeps `HttpOnly; Secure; SameSite=Lax` cookies and `connect-src 'self'` strict.
-- **Durable persistence (Firestore Native Mode)**: `server/firestoreStore.mjs` talks directly to the Firestore v1 REST API with zero extra npm dependencies using Cloud Run's metadata server ADC tokens (no JSON keys!). Collections are server-only via IAM `roles/datastore.user` on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`:
-  - `profiles/{profileId}` (`profileJson`, `displayName`, `syncVersion`, `updatedAt`, `hasActiveMatch`, `settingsJson`, `activeMatchJson`) with `currentDocument.updateTime` optimistic concurrency.
-  - `sessions/{sha256(sessionId)}` (hashed doc IDs + `expireAt` TTL timestamp; raw session tokens never stored).
-  - `playIdIndex/{sha256(playerId)}` (atomic `currentDocument.exists=false` uniqueness enforcement).
-  - `rooms/{roomCode}` (authoritative multiplayer room documents with `version`, `status`, `updatedAt`, `expiresAt`, `expireAt` TTL timestamp, and `memberProfileIds`).
-  - `playerBehaviors/{profileId}` (`memoryJson`, `handsObserved`, `updatedAt`) storing per-player behavioral style memory so adaptive expert online bots adjust against each unique player (deleted on `DELETE /api/profile`).
+- **Durable persistence (Firestore Native Mode + Auth.js Adapter)**: `server/authAdapter.mjs` initializes `firebase-admin` Firestore via Application Default Credentials (ADC) and wraps the official `@auth/firebase-adapter` `FirestoreAdapter(firestoreDb)` alongside `server/firestoreStore.mjs` for app data. On the initial deploy of Auth.js v2, `server/index.mjs` runs `ensureAuthJsFreshStart(firestoreDb)` (`server/firestoreReset.mjs`) **before** listening: if `systemMeta/authjs_schema_version` does not hold `'authjs-v2-fresh-start'`, it recursively deletes all non-`systemMeta` collections once and writes the marker doc so subsequent boots leave new users untouched. Collections are server-only via IAM `roles/datastore.user` on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`:
+  - **Auth.js collections** (managed by `@auth/firebase-adapter`): `users`, `accounts`, `sessions`, `verification_tokens`.
+  - **Schema marker**: `systemMeta/authjs_schema_version` (one-time reset gate; operators can also run `node scripts/clear-firestore.mjs --confirm [--force]`).
+  - **App collections**: `profiles/{profileId}` (`profileJson`, `displayName`, `syncVersion`, `updatedAt`, `hasActiveMatch`, `settingsJson`, `activeMatchJson`), `playIdIndex/{sha256(playerId)}`, `rooms/{roomCode}`, and `playerBehaviors/{profileId}` (deleted on `DELETE /api/profile`).
 
 ### Current Secret Manager & Runtime Identity Setup
 
-- **Runtime service account**: `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` (least-privilege; holds `roles/secretmanager.secretAccessor` only on the two secrets below).
+- **Runtime service account**: `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` (least-privilege; holds `roles/secretmanager.secretAccessor` only on the mounted secrets and `roles/datastore.user` for Firestore).
 - **Secrets** (region `us-central1`, `user-managed` replication):
-  - `session-secret-name` — mounted as `SESSION_SECRET` (`:latest`).
+  - `session-secret-name` — mounted as `SESSION_SECRET` (`:latest`, also read as `AUTH_SECRET` fallback).
   - `google-client-secret-name` — mounted as `GOOGLE_CLIENT_SECRET` (`:latest`).
-- **Non-secret Cloud Run env vars**: `ALLOWED_ORIGINS`, `ALLOWED_REDIRECT_URIS`, `GOOGLE_CLIENT_ID`, `ALLOW_DEGRADED_AUTH=0`.
+  - **Optional Apple Sign In secrets** (not required until Apple is enabled in Apple Developer Portal; add to Secret Manager and `deploy/service.yaml` when ready): `APPLE_ID` (Services ID), `APPLE_SECRET` (pre-signed ES256 client secret JWT) **or** `APPLE_TEAM_ID` + `APPLE_KEY_ID` + `APPLE_PRIVATE_KEY` (auto-signed on boot).
+- **Non-secret Cloud Run env vars**: `ALLOWED_ORIGINS`, `ALLOWED_REDIRECT_URIS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLOUD_PROJECT`, `FIRESTORE_PROJECT_ID`, `ALLOW_DEGRADED_AUTH=0`.
+- **OAuth Redirect / Callback URLs**:
+  - Google Cloud Console: `https://<YOUR_SERVICE_URL>/api/auth/callback/google`
+  - Apple Developer Portal (`form_post` Return URL): `https://<YOUR_SERVICE_URL>/api/auth/callback/apple`
 - **Cloud Build image**: built via `deploy/cloudbuild.yaml` with **only public** `EXPO_PUBLIC_GOOGLE_CLIENT_ID` and `EXPO_PUBLIC_AUTH_API_URL` baked into `dist/`.
 
 ### Repeatable Runbook: Adding or Rotating OAuth Secrets
@@ -200,10 +202,11 @@ https://the-sheepshead-fold-XXXXXXXXXX-uc.a.run.app
   - `GET /auth/callback?code=smoke_code&state=native.0123456789abcdef` (no redirect follow) → `302` with `Location: sheepshead://auth/callback?code=smoke_code&state=native.0123456789abcdef` and `Cache-Control: no-store`
   - `GET /manifest.json` → `200` JSON containing `"The Sheepshead Fold"`
   - `GET /.well-known/assetlinks.json` → `200` `application/json` containing `"dev.otoole.sheepshead"` and the Play signing SHA-256 fingerprint
-  - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api"}`
-  - `GET /api/ready` & `GET /api/v1/ready` → `200` `{"ok":true,"status":"ready","storageBackend":"firestore","checks":{"engine":"ok","storage":"ok","authConfig":"ok"}}` (performs a lightweight Firestore sentinel read, cached 5s; returns `503` if storage or production auth config is unavailable)
-  - `GET /api/auth/config` → `200` `{"ok":true,"oauthConfigured":true,"storageBackend":"firestore"}`
-  - `GET /api/auth/session` → `200` `{"authenticated":false}`
+  - `GET /api/health` → `200` `{"ok":true,"service":"sheepshead-auth-api","authEngine":"authjs"}`
+  - `GET /api/ready` & `GET /api/v1/ready` → `200` `{"ok":true,"status":"ready","authEngine":"authjs","storageBackend":"firestore","checks":{"engine":"ok","storage":"ok","authConfig":"ok"}}` (performs a lightweight Firestore sentinel read, cached 5s; returns `503` if storage or production auth config is unavailable)
+  - `GET /api/auth/config` → `200` `{"ok":true,"authEngine":"authjs","oauthConfigured":true,"storageBackend":"firestore"}`
+  - `GET /api/auth/session` → `200` `null` (standard Auth.js unauthenticated response)
+  - `GET /api/auth/me` → `200` `{"authenticated":false}`
   - `POST /api/rooms` (no auth) → `401` (and `403` without `X-Requested-With: SheepsheadFold`), `GET /api/rooms/mine` (no auth) → `401`, `GET /api/rooms/K7P4M9TX2R/preview` (no/bad token) → identical `404`
 - **Troubleshooting notes**:
   - `UREQ_PROJECT_BILLING_NOT_FOUND`: Confirm billing is linked specifically on the target project ID.

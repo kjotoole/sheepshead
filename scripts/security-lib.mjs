@@ -609,7 +609,11 @@ export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
     out = replaceYamlEnvValue(out, 'GOOGLE_CLIENT_ID', assertSingleLine('googleClientId', cfg.googleClientId));
   }
   if (cfg.projectId !== undefined) {
-    out = replaceYamlEnvValue(out, 'FIRESTORE_PROJECT_ID', assertSingleLine('projectId', cfg.projectId));
+    const cleanProjectId = assertSingleLine('projectId', cfg.projectId);
+    out = replaceYamlEnvValue(out, 'FIRESTORE_PROJECT_ID', cleanProjectId);
+    if (/^[ \t]*-[ \t]+name:[ \t]+GOOGLE_CLOUD_PROJECT\b/m.test(out)) {
+      out = replaceYamlEnvValue(out, 'GOOGLE_CLOUD_PROJECT', cleanProjectId);
+    }
   }
   if (cfg.sessionSecretName !== undefined) {
     out = replaceYamlSecretKeyRefName(out, 'SESSION_SECRET', assertSingleLine('sessionSecretName', cfg.sessionSecretName));
@@ -1182,7 +1186,7 @@ export function evaluateSastDastConfigPolicy(configs = {}) {
     if (!/^openapi:\s*3\./m.test(openApiText)) {
       errors.push('security/openapi.yaml must declare OpenAPI 3.x.');
     }
-    for (const requiredPath of ['/api/v1/health:', '/api/v1/auth/google/exchange:', '/api/v1/rooms:']) {
+    for (const requiredPath of ['/api/v1/health:', '/api/v1/auth/me:', '/api/v1/rooms:']) {
       if (!openApiText.includes(requiredPath)) {
         errors.push(`security/openapi.yaml must document "${requiredPath.slice(0, -1)}".`);
       }

@@ -577,7 +577,7 @@ test('evaluateSastDastConfigPolicy validates CodeQL, ZAP, and OpenAPI configs', 
   const good = evaluateSastDastConfigPolicy({
     codeqlConfigText: 'queries:\n  - uses: security-extended\n',
     zapPlanText: 'jobs:\n  - type: openapi\n  - type: passiveScan-wait\n  - type: activeScan\n  - type: report\n    parameters:\n      template: "sarif-json"\n  - type: report\n    parameters:\n      template: "traditional-json-plus"\n',
-    openApiText: 'openapi: 3.0.3\npaths:\n  /api/v1/health:\n  /api/v1/auth/google/exchange:\n  /api/v1/rooms:\n',
+    openApiText: 'openapi: 3.0.3\npaths:\n  /api/v1/health:\n  /api/v1/auth/me:\n  /api/v1/rooms:\n',
   });
   assert.deepEqual(good.errors, []);
 

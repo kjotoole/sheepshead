@@ -28,7 +28,7 @@ import {
 } from '../engine/academyMeta';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
-import { getLinkedAccount } from '../engine/profiles';
+import { getAuthProviderLabel, getLinkedAccount, getPrimaryAuthProvider } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAppCompatibility } from '../state/AppCompatibilityContext';
 import { useAuth } from '../state/AuthContext';
@@ -68,9 +68,11 @@ export default function HomeScreen() {
     toggleDeckColorMode,
   } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, clearActiveMatch } = useActiveMatch();
-  const { activeProfile, isAuthenticated, isGuest, sessionExpired, refreshProfile } = useAuth();
+  const { activeProfile, isAuthenticated, isGuest, sessionExpired, refreshProfile, openAuthSheet } = useAuth();
   const { updateRecommended, updateRequired, recommendedDismissed, latestAppVersion, storeUrl, dismissRecommended } = useAppCompatibility();
   const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
+  const primaryProvider = getPrimaryAuthProvider(activeProfile);
+  const providerLabel = primaryProvider ? getAuthProviderLabel(primaryProvider) : 'Account';
 
   const [historyMeta, setHistoryMeta] = useState<{ count: number; avgAccuracy: number | null }>({
     count: 0,
@@ -168,39 +170,54 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                router.push('/profile');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Account: ${isGuest ? 'Guest Player' : activeProfile.displayName}. Tap to manage profile or sign in with Google`}
-              style={({ pressed }) => [styles.profileChip, isNarrow && styles.profileChipCompact, pressed && styles.btnPressed]}
-            >
-              <PlayerAvatar
-                avatarId={settings.humanAvatarId}
-                size={isNarrow ? 30 : 34}
-                connectionStatus={
-                  isAuthenticated ? (sessionExpired ? 'reconnecting' : 'connected') : undefined
-                }
-              />
-              {isNarrow ? null : (
-                <View>
-                  <Text style={styles.profileName} numberOfLines={1}>
-                    {isGuest ? (humanPlayer?.name ?? 'Guest') : activeProfile.displayName}
-                  </Text>
-                  <Text style={styles.profileRating}>
-                    {isAuthenticated
-                      ? sessionExpired
-                        ? 'Sign In'
-                        : playLinked
-                          ? 'Google + Play'
-                          : 'Google'
-                      : 'Guest'}
-                  </Text>
-                </View>
-              )}
-            </Pressable>
+            {isGuest ? (
+              <Pressable
+                testID="lobby-login-btn"
+                onPress={() => {
+                  triggerLightHaptic();
+                  openAuthSheet('/');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Log in or sign up"
+                style={({ pressed }) => [styles.loginPillBtn, pressed && styles.btnPressed]}
+              >
+                <Text style={styles.loginPillText}>Log in</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  triggerLightHaptic();
+                  router.push('/profile');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Account: ${activeProfile.displayName}. Tap to manage profile`}
+                style={({ pressed }) => [styles.profileChip, isNarrow && styles.profileChipCompact, pressed && styles.btnPressed]}
+              >
+                <PlayerAvatar
+                  avatarId={settings.humanAvatarId}
+                  size={isNarrow ? 30 : 34}
+                  connectionStatus={
+                    isAuthenticated ? (sessionExpired ? 'reconnecting' : 'connected') : undefined
+                  }
+                />
+                {isNarrow ? null : (
+                  <View>
+                    <Text style={styles.profileName} numberOfLines={1}>
+                      {activeProfile.displayName}
+                    </Text>
+                    <Text style={styles.profileRating}>
+                      {isAuthenticated
+                        ? sessionExpired
+                          ? 'Sign In'
+                          : playLinked
+                            ? `${providerLabel} + Play`
+                            : providerLabel
+                        : humanPlayer?.name ?? 'Account'}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            )}
           </View>
 
           {/* Optional non-blocking native update banner */}
@@ -762,6 +779,22 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 5,
     borderRadius: 10,
+  },
+  loginPillBtn: {
+    minHeight: 38,
+    backgroundColor: THEME.authSheetPillBg,
+    borderWidth: 1,
+    borderColor: THEME.authSheetPillBorder,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loginPillText: {
+    color: THEME.authSheetPillText,
+    fontSize: 13.5,
+    fontWeight: '800',
   },
   profileName: {
     color: THEME.textPrimary,

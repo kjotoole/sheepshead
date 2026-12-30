@@ -28,6 +28,8 @@ export default {
     'src/engine/online.ts',
     'server/roomService.mjs',
     'server/oauthValidation.mjs',
+    'server/authConfig.mjs',
+    'server/firestoreReset.mjs',
     'server/webSecurity.mjs',
     'src/utils/webA11y.ts',
     'src/utils/sheepsheadIcons.ts',

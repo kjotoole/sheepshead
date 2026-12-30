@@ -46,6 +46,11 @@ export const SHEEPSHEAD_ICON_NAMES = [
   'invite-link',
   'play-games',
   'trick-winner',
+  // Auth Providers & Sheet Controls
+  'provider-google',
+  'provider-apple',
+  'provider-keycloak',
+  'close',
   // Online Table Reactions (8)
   'reaction-nice',
   'reaction-schmear',
@@ -133,6 +138,10 @@ export const SHEEPSHEAD_ICON_METADATA: Readonly<
   'invite-link': { category: 'status', defaultLabel: 'Invite link' },
   'play-games': { category: 'status', defaultLabel: 'Google Play Games' },
   'trick-winner': { category: 'status', defaultLabel: 'Trick winner' },
+  'provider-google': { category: 'status', defaultLabel: 'Google' },
+  'provider-apple': { category: 'status', defaultLabel: 'Apple' },
+  'provider-keycloak': { category: 'status', defaultLabel: 'Keycloak' },
+  close: { category: 'navigation', defaultLabel: 'Close' },
   'reaction-nice': { category: 'reaction', defaultLabel: 'Nice!' },
   'reaction-schmear': { category: 'reaction', defaultLabel: 'Schmear!' },
   'reaction-trump': { category: 'reaction', defaultLabel: 'Big trump!' },

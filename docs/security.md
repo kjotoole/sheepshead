@@ -59,8 +59,9 @@ On Windows PowerShell with restricted script execution, invoke `npm.cmd` instead
 
 - **OSV-Scanner (`osv-scanner.toml`)**: Only suppress non-malware advisories with an unpatchable upstream fix using a time-boxed `[[IgnoredVulns]]` entry (`id`, unquoted `ignoreUntil = YYYY-MM-DD`, `reason`). **`MAL-*` (OpenSSF Malicious Packages) advisories are never ignorable** by `scripts/security-check.mjs` and always fail the check.
 - **Supply-Chain Policy (`security-policy.json`)**:
-  - `allowInstallScripts`: keep empty unless a specific package genuinely requires an audited install hook.
-  - `allowedDeprecated`: requires `name`, `devOnly`, `expiresOn` (`YYYY-MM-DD`), and `reason`. Expired entries and production uses of `devOnly` exceptions fail the check automatically.
+  - `allowInstallScripts`: `["@firebase/util", "protobufjs"]` — audited benign `postinstall` hooks pulled transitively by `firebase-admin` / `@auth/firebase-adapter` (scripts still never execute because `.npmrc` sets `strict-allow-scripts=true` and installs/Docker use `--ignore-scripts`).
+  - `allowedDeprecated`: requires `name`, `devOnly`, `expiresOn` (`YYYY-MM-DD`), and `reason`. Expired entries and production uses of `devOnly` exceptions fail the check automatically. Includes `eslint` (`devOnly`, expires `2027-06-30`) and `node-domexception` (`firebase-admin -> google-auth-library -> gaxios -> node-fetch -> fetch-blob`, 0 CVEs, MIT, expires `2027-06-30`).
+  - `allowedLicenseExceptions`: `["limiter"]` — `limiter@1.1.5` (pulled by `firebase-admin -> jwks-rsa`) is MIT-licensed using the legacy `licenses: [{ type: "MIT" }]` array instead of SPDX `license`.
   - `disallowedLicenses`: rejects strong-copyleft-only licenses (`GPL`, `AGPL`, `SSPL`, `LGPL`) while allowing dual licenses that include a permissive `OR` option (e.g., `(BSD-3-Clause OR GPL-2.0)`).
   - `eolDockerBasePatterns`: flags known EOL `nginx` / `node` base tags in `Dockerfile`.
 

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startMockKeycloakIdp } from './mock-keycloak-idp.mjs';
 import {
   createIsolatedPlaywrightEnv,
   findAvailablePort,
@@ -80,11 +81,30 @@ async function main() {
     allowFallback: !explicit,
   });
   const localBaseURL = `http://${HOST}:${port}`;
+  let mockIdp = null;
+  let keycloakEnv = {};
+  if (!process.env.AUTH_KEYCLOAK_ISSUER) {
+    mockIdp = await startMockKeycloakIdp({ host: HOST, port: 0 });
+    keycloakEnv = {
+      AUTH_KEYCLOAK_ID: mockIdp.clientId,
+      AUTH_KEYCLOAK_SECRET: mockIdp.clientSecret,
+      AUTH_KEYCLOAK_ISSUER: mockIdp.issuer,
+      ALLOW_KEYCLOAK_TEST_PROVIDER: '1',
+      TEST_KEYCLOAK_USERNAME: process.env.TEST_KEYCLOAK_USERNAME || 'bob',
+      TEST_KEYCLOAK_PASSWORD: process.env.TEST_KEYCLOAK_PASSWORD || 'sheepshead-test-pass',
+    };
+  } else {
+    keycloakEnv = {
+      ALLOW_KEYCLOAK_TEST_PROVIDER: '1',
+      TEST_KEYCLOAK_USERNAME: process.env.TEST_KEYCLOAK_USERNAME || 'bob',
+      TEST_KEYCLOAK_PASSWORD: process.env.TEST_KEYCLOAK_PASSWORD || 'sheepshead-test-pass',
+    };
+  }
 
   const server = spawn(process.execPath, ['scripts/serve-e2e.mjs'], {
     cwd: ROOT_DIR,
     stdio: ['pipe', 'ignore', 'inherit'],
-    env: { ...process.env, E2E_PORT: String(port), E2E_HOST: HOST },
+    env: { ...process.env, ...keycloakEnv, E2E_PORT: String(port), E2E_HOST: HOST },
   });
 
   let serverExited = false;
@@ -102,6 +122,9 @@ async function main() {
       server.kill('SIGTERM');
     } catch {
       // Ignore exited server
+    }
+    if (mockIdp) {
+      mockIdp.close().catch(() => {});
     }
   };
 
@@ -121,7 +144,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const code = await runPlaywright(localBaseURL, isolated.runnerEnv);
+    const code = await runPlaywright(localBaseURL, { ...isolated.runnerEnv, ...keycloakEnv });
     process.exitCode = code;
   } finally {
     stopServer();
