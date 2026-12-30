@@ -762,3 +762,43 @@ test('dispatchGameAction start-next-hand enforces hand-over unless forced', asyn
   assert.equal(forced.handNumber, state.handNumber + 1);
   assert.equal(forced.dealerSeat, (state.dealerSeat + 1) % 5);
 });
+
+test('mergeLiveSettingsIntoMatch preserves randomized bot seats and disambiguates human name collisions', async () => {
+  const { createRandomSoloPlayers } = await import('../bots');
+  const randomized = createRandomSoloPlayers({
+    playerCount: 5,
+    humanPlayer: { name: 'You', avatarId: 'human-classic', rating: 1200 },
+    rng: () => 0,
+  });
+  assert.deepEqual(
+    randomized.slice(1).map((p) => p.name),
+    ['Karl', 'Kurt', 'Hans', 'Fritz'],
+  );
+
+  // Live settings have different bots and rename the human to "Karl"
+  const livePlayers = createDefaultPlayers(5, 'hard');
+  livePlayers[0] = { ...livePlayers[0], name: 'Karl', avatarId: 'human-cap', rating: 1500 };
+
+  const merged = mergeLiveSettingsIntoMatch({
+    matchPlayers: randomized,
+    matchRules: DEFAULT_HOUSE_RULES,
+    livePlayers,
+    liveRules: DEFAULT_HOUSE_RULES,
+    mode: 'solo-bots',
+    localSeats: [0],
+  });
+
+  // Human metadata updated
+  assert.equal(merged.players[0].name, 'Karl');
+  assert.equal(merged.players[0].avatarId, 'human-cap');
+  assert.equal(merged.players[0].rating, 1500);
+
+  // Randomized bot archetypes preserved (never replaced by livePlayers' Tim/Otto/Klara)
+  assert.deepEqual(
+    merged.players.slice(1).map((p) => p.botId),
+    ['karl', 'karl', 'karl', 'karl'],
+  );
+  // Colliding bot name "Karl" switched to an unused alternate without duplicating any seat name
+  const lowerNames = merged.players.map((p) => p.name.toLowerCase());
+  assert.equal(new Set(lowerNames).size, 5);
+});

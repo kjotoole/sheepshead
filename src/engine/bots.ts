@@ -6,6 +6,7 @@ import {
   BotPlayStyleId,
   Difficulty,
   PlayerConfig,
+  PlayerCount,
   SeatType,
 } from './types';
 
@@ -517,23 +518,90 @@ export function getOnlineExpertBotProfiles(): BotProfile[] {
   }));
 }
 
+export function pickRandomBot(rng: () => number = Math.random): BotProfile {
+  const r = rng();
+  const norm = Number.isFinite(r) ? Math.max(0, Math.min(0.9999999999, r)) : 0;
+  return BOT_CATALOG[Math.floor(norm * BOT_CATALOG.length)];
+}
+
+export function resolveBotDisplayName(
+  bot: BotProfile,
+  usedNames: ReadonlySet<string>,
+): string {
+  const candidates = [bot.name, ...bot.alternateNames, ...FALLBACK_BOT_ALTERNATE_NAMES];
+  for (const candidate of candidates) {
+    if (!usedNames.has(candidate.trim().toLowerCase())) {
+      return candidate;
+    }
+  }
+  let counter = 1;
+  while (usedNames.has(`${bot.name} (${counter})`.toLowerCase())) {
+    counter += 1;
+  }
+  return `${bot.name} (${counter})`;
+}
+
+export function createRandomSoloPlayers(params: {
+  playerCount: PlayerCount;
+  humanPlayer?: Partial<PlayerConfig>;
+  rng?: () => number;
+}): PlayerConfig[] {
+  const { playerCount, humanPlayer, rng = Math.random } = params;
+  const seat0: PlayerConfig = {
+    seat: 0,
+    id: humanPlayer?.id ?? 'local-human-0',
+    name: humanPlayer?.name ?? 'You',
+    isHuman: true,
+    seatType: 'local-human',
+    avatar: humanPlayer?.avatar ?? '★',
+    avatarId: humanPlayer?.avatarId ?? 'human-classic',
+    region: humanPlayer?.region ?? 'WI',
+    ...(humanPlayer?.rating !== undefined ? { rating: humanPlayer.rating } : {}),
+    connectionStatus: 'connected',
+    personality: humanPlayer?.personality ?? {
+      preset: 'balanced',
+      difficulty: 'hard',
+      riskAppetite: 52,
+      goAloneTendency: 38,
+      schmearAggression: 58,
+      trumpAggression: 58,
+      earlyPassTightness: 0,
+    },
+  };
+
+  const usedNames = new Set<string>([seat0.name.trim().toLowerCase()]);
+  const players: PlayerConfig[] = [seat0];
+  for (let seat = 1; seat < playerCount; seat++) {
+    const bot = pickRandomBot(rng);
+    const displayName = resolveBotDisplayName(bot, usedNames);
+    usedNames.add(displayName.trim().toLowerCase());
+    players.push({
+      ...createPlayerFromBot(seat, bot, 'hard'),
+      name: displayName,
+    });
+  }
+  return players;
+}
+
 /**
- * Picks a unique play-style bot for an online seat, deterministically rotating
- * across rooms when `roomSeed` is supplied.
+ * Picks a play-style bot for an online seat by sampling with replacement from
+ * the full 7-bot catalog so any play style can appear multiple times at a table.
  */
 export function pickOnlineExpertBot(
   seatIndex: number,
-  usedBotIds: ReadonlySet<string>,
-  usedNames: ReadonlySet<string>,
+  _usedBotIds: ReadonlySet<string>,
+  _usedNames: ReadonlySet<string>,
   roomSeed = 'online',
+  rng?: () => number,
 ): BotProfile {
   const pool = getOnlineExpertBotProfiles();
-  const available = pool.filter(
-    (b) => !usedBotIds.has(b.id) && !usedNames.has(b.name.toLowerCase()),
-  );
-  const candidates = available.length > 0 ? available : pool;
-  const idx = (hashSeed(`${roomSeed}:pick:${seatIndex}`) + seatIndex) % candidates.length;
-  return candidates[idx];
+  if (typeof rng === 'function') {
+    const r = rng();
+    const norm = Number.isFinite(r) ? Math.max(0, Math.min(0.9999999999, r)) : 0;
+    return pool[Math.floor(norm * pool.length)];
+  }
+  const idx = hashSeed(`${roomSeed}:pick:${seatIndex}`) % pool.length;
+  return pool[idx];
 }
 
 /**

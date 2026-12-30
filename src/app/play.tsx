@@ -70,6 +70,7 @@ import {
   chooseBotPlayCard,
 } from '../engine/botSearch';
 import {
+  createRandomSoloPlayers,
   getBotBanterLine,
 } from '../engine/bots';
 import {
@@ -361,7 +362,12 @@ function PlayTable({
       new LocalMatchTransport(
         {
           mode,
-          players: initialSnapshot ? initialSnapshot.state.players : activePlayers,
+          players: initialSnapshot
+            ? initialSnapshot.state.players
+            : createRandomSoloPlayers({
+                playerCount: settings.rules.playerCount,
+                humanPlayer: settings.players[0],
+              }),
           rules: initialSnapshot ? initialSnapshot.state.rules : settings.rules,
           localSeats,
         },

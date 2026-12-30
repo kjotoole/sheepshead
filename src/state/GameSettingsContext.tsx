@@ -10,7 +10,7 @@ import React, {
 } from 'react';
 import { Dimensions } from 'react-native';
 import { createDefaultPlayers } from '../engine/ai';
-import { createPlayerFromBot, getBotById, normalizePlayerConfig } from '../engine/bots';
+import { normalizePlayerConfig } from '../engine/bots';
 import {
   commitHandToPlayerMemory,
   createEmptyPlayerMemory,
@@ -118,7 +118,6 @@ interface GameSettingsContextValue {
   setShowBotBanter: (val: boolean) => void;
   toggleBotBanter: () => void;
   setHumanAvatarId: (avatarId: AvatarId) => void;
-  assignBotToSeat: (seat: number, botId: string) => void;
   recordHumanHandResult: (seatDelta: number, avgOpponentRating: number) => {
     before: number;
     after: number;
@@ -433,20 +432,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
-  const assignBotToSeat = useCallback(
-    (seat: number, botId: string) => {
-      const bot = getBotById(botId);
-      if (!bot) return;
-      persist((prev) => ({
-        ...prev,
-        players: prev.players.map((p) =>
-          p.seat === seat && !p.isHuman ? createPlayerFromBot(seat, bot) : p,
-        ),
-      }));
-    },
-    [persist],
-  );
-
   const recordHumanHandResult = useCallback(
     (_seatDelta: number, _avgOpponentRating: number) => {
       // Ranking scores have been removed from gameplay; keep return shape for compatibility.
@@ -615,7 +600,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setShowBotBanter,
       toggleBotBanter,
       setHumanAvatarId,
-      assignBotToSeat,
       recordHumanHandResult,
       setShowTrumpBadges,
       setShowPointBadges,
@@ -651,7 +635,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setShowBotBanter,
       toggleBotBanter,
       setHumanAvatarId,
-      assignBotToSeat,
       recordHumanHandResult,
       setShowTrumpBadges,
       setShowPointBadges,

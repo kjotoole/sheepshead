@@ -19,6 +19,7 @@ import {
   getBotBanterLine,
   getOnlineExpertBotProfiles,
   pickOnlineExpertBot,
+  resolveBotDisplayName,
 } from '../bots';
 import { getCard } from '../cards';
 import {
@@ -313,13 +314,14 @@ test('unified 7-bot catalog serves both solo and online play at hard difficulty'
   const usedNames = new Set<string>();
   for (let seat = 0; seat < 4; seat++) {
     const bot = pickOnlineExpertBot(seat, usedIds, usedNames, 'ROOM123456');
+    const displayName = resolveBotDisplayName(bot, usedNames);
     usedIds.add(bot.id);
-    usedNames.add(bot.name.toLowerCase());
+    usedNames.add(displayName.toLowerCase());
     const cfg = createOnlineExpertPlayer(seat, bot, 'ROOM123456');
     assert.equal(cfg.personality.difficulty, 'hard');
     assert.equal(cfg.playStyleLabel, bot.playstyleLabel);
   }
-  assert.equal(usedIds.size, 4);
+  assert.equal(usedNames.size, 4);
 });
 
 test('legacy playerMemory and sanitizePlayerStyleMemory remain valid for server compatibility', () => {

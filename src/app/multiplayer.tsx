@@ -328,7 +328,7 @@ export default function MultiplayerScreen() {
               </View>
             </View>
             <Text style={styles.cardSub}>
-              Empty seats and substitute players are filled by the same 7 strong bots from Solo play—each playing at the highest level with a slight signature style.
+              Empty seats and substitute players are randomly assigned from the same 7 strong bots as Solo play—each playing at the highest level with a slight signature style.
             </Text>
 
             <View style={styles.expertGrid}>

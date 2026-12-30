@@ -1352,8 +1352,13 @@ test('createRoomService strict contracts: exact payloads, boundaries, errors, ev
   assert.equal(rawStarted.gameState.players[0].isHuman, true);
   assert.equal(rawStarted.gameState.players[0].seatType, 'remote-human');
   assert.equal(rawStarted.gameState.players[0].rating, 1440);
-  const botIds = rawStarted.seats.filter((s) => s.seatType === 'bot').map((s) => s.botId);
-  assert.equal(new Set(botIds).size, botIds.length, 'bot IDs must be unique');
+  const botSeats = rawStarted.seats.filter((s) => s.seatType === 'bot');
+  const validBotIds = new Set(loadEngine().bots.BOT_CATALOG.map((b) => b.id));
+  for (const s of botSeats) {
+    assert.ok(validBotIds.has(s.botId), `unknown botId: ${s.botId}`);
+  }
+  const seatNames = rawStarted.seats.map((s) => s.displayName.toLowerCase());
+  assert.equal(new Set(seatNames).size, rawStarted.seats.length, 'seat display names must be unique');
 
   // Verify exact preview while playing (canJoin === false even for open=0)
   const playPreview = await svc.previewRoom(code, tok, 'sc-outsider');
@@ -1765,6 +1770,7 @@ test('scrubProfileFromRooms handles no-op, waiting room host transfer/close, and
   const afterP2Scrub = (await store.getRoom(gameCode)).room;
   assert.equal(afterP2Scrub.status, 'playing');
   assert.equal(afterP2Scrub.seats[1].seatType, 'bot');
+  assert.match(afterP2Scrub.seats[1].displayName, / \(Bot\)$/);
   assert.equal(afterP2Scrub.seats[1].botReplacedHuman, false);
   assert.equal(afterP2Scrub.seats[1].replacedHuman, null);
   assert.equal(afterP2Scrub.seats[2].replacedHuman, null);
@@ -1779,4 +1785,49 @@ test('scrubProfileFromRooms handles no-op, waiting room host transfer/close, and
   assert.equal(afterGameClose.trickAdvanceAt, null);
   assert.equal(afterGameClose.botActionAt, null);
   assert.equal(afterGameClose.turnDeadlineAt, null);
+});
+
+test('startRoom randomly fills bots from the 7-bot catalog and resolves unique alternate names', async () => {
+  const { createMemoryStore } = await import('../firestoreStore.mjs');
+  const { createRoomService } = await import('../roomService.mjs');
+  const { loadEngine } = await import('../engineLoader.mjs');
+  const { bots } = loadEngine();
+
+  const validNames = new Set();
+  for (const bot of bots.BOT_CATALOG) {
+    validNames.add(bot.name.toLowerCase());
+    for (const alt of bot.alternateNames) validNames.add(alt.toLowerCase());
+  }
+  for (const fb of bots.FALLBACK_BOT_ALTERNATE_NAMES) validNames.add(fb.toLowerCase());
+
+  const store = createMemoryStore();
+  const svc = createRoomService({ store, sessionSecret: 'test-secret-random-bots' });
+  const observedLineups = new Set();
+
+  for (let i = 0; i < 12; i++) {
+    const hostProfile = makeUser(`u-rand-${i}`, {
+      displayName: 'Karl',
+      avatarId: 'human-classic',
+      rating: 1200,
+    });
+    const created = await svc.createRoom(hostProfile, { rules: { playerCount: 5, partnerRule: 'called-ace' } });
+    assert.equal(created.ok, true);
+    const started = await svc.startRoom(created.view.roomCode, hostProfile.profile.id);
+    assert.equal(started.ok, true);
+
+    const names = started.view.seats.map((s) => s.displayName);
+    assert.equal(names[0], 'Karl');
+    assert.equal(new Set(names.map((n) => n.toLowerCase())).size, 5, 'All 5 seat names must be unique');
+    for (const seat of started.view.seats.slice(1)) {
+      assert.equal(seat.seatType, 'bot');
+      assert.ok(
+        validNames.has(seat.displayName.toLowerCase()),
+        `Unexpected bot name: ${seat.displayName}`,
+      );
+      assert.ok(!/\(\d+\)$/.test(seat.displayName), `Bot name should use alternate instead of numeric suffix: ${seat.displayName}`);
+    }
+    observedLineups.add(started.view.seats.slice(1).map((s) => `${s.botId}:${s.displayName}`).join(','));
+  }
+
+  assert.ok(observedLineups.size > 1, 'Expected randomized bot lineups across rooms');
 });

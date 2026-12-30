@@ -26,10 +26,8 @@ import {
   getFirstUncompletedLessonSummary,
   normalizeCompletedLessonIds,
 } from '../engine/academyMeta';
-import { getBotPlayStyleShort, getPlayerAvatarId } from '../engine/bots';
 import { getCard, getSuitColors } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
-import { disambiguatePlayers } from '../engine/playerNames';
 import { getLinkedAccount } from '../engine/profiles';
 import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useAppCompatibility } from '../state/AppCompatibilityContext';
@@ -90,7 +88,6 @@ export default function HomeScreen() {
   const cardWidth = isWide ? 84 : Math.max(54, Math.min(74, Math.floor((width - 84) / 4)));
 
   const humanPlayer = settings.players[0];
-  const cpuOpponents = disambiguatePlayers(settings.players).filter((p) => !p.isHuman);
 
   const currentDeck = DECK_STYLES.find((d) => d.id === settings.deckStyle) ?? DECK_STYLES[0];
   const ruleSummary = [
@@ -322,23 +319,8 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            {/* Active Bot Table Lineup */}
-            <View style={styles.lineupBar}>
-              <View style={styles.lineupLeft}>
-                <Text style={styles.lineupKicker}>ACTIVE BOT TABLE</Text>
-                <View style={styles.avatarRow}>
-                  {cpuOpponents.map((bot) => (
-                    <View key={bot.seat} style={styles.miniBotItem}>
-                      <PlayerAvatar avatarId={getPlayerAvatarId(bot)} size={32} />
-                      <Text style={styles.miniBotName} numberOfLines={1}>
-                        {bot.name}
-                      </Text>
-                      <Text style={styles.miniBotRating}>{getBotPlayStyleShort(bot)}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-
+            {/* Hero Action Bar */}
+            <View style={[styles.lineupBar, isWide && styles.lineupBarWide]}>
               <View style={[styles.heroCtaGroup, isWide && styles.heroCtaGroupWide]}>
                 <ChessButton
                   title="Play Online"
@@ -606,24 +588,21 @@ export default function HomeScreen() {
             <Pressable
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/settings?tab=cpu');
+                router.push('/settings?tab=profile');
               }}
               accessibilityRole="button"
-              accessibilityLabel="Bot Roster and Rules settings"
+              accessibilityLabel="Profile, Decks and Rules settings"
               style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
-                <View style={styles.navIconGroup}>
-                  <PlayerAvatar avatarId="bot-otto" size={30} />
-                  <PlayerAvatar avatarId="bot-karl" size={30} />
-                </View>
+                <PlayerAvatar avatarId={settings.humanAvatarId} size={32} />
                 <View style={styles.progressBadge}>
-                  <Text style={styles.progressBadgeText}>7 Bots · 4 Decks</Text>
+                  <Text style={styles.progressBadgeText}>4 Decks · Rules</Text>
                 </View>
               </View>
-              <Heading level={2} style={styles.navTitle}>Bot Roster & Rules</Heading>
+              <Heading level={2} style={styles.navTitle}>Profile, Decks & Rules</Heading>
               <Text style={styles.navDesc}>
-                Pick from 7 strong bots with distinct play styles, customize your profile, card decks, and house rules.
+                Customize your player profile, card decks, app theme, and Wisconsin house rules.
               </Text>
             </Pressable>
           </View>
@@ -825,12 +804,11 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     gap: 14,
   },
-  lineupLeft: {
-    flex: 1,
-    minWidth: 220,
+  lineupBarWide: {
+    paddingHorizontal: 20,
   },
   heroCtaGroup: {
     width: '100%',
@@ -840,33 +818,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     width: 'auto',
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  lineupKicker: {
-    color: THEME.textMuted,
-    fontSize: 11.5,
-    fontWeight: '900',
-    letterSpacing: 0.9,
-    marginBottom: 8,
-  },
-  avatarRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  miniBotItem: {
-    alignItems: 'center',
-    minWidth: 52,
-  },
-  miniBotName: {
-    color: THEME.textPrimary,
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 3,
-  },
-  miniBotRating: {
-    color: THEME.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
+    justifyContent: 'center',
   },
   quickBar: {
     flexDirection: 'row',

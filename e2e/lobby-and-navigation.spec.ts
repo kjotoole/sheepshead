@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import { makePersonality } from '../src/engine/ai';
-import { getOnlineExpertBotProfiles } from '../src/engine/bots';
+import { BOT_CATALOG, FALLBACK_BOT_ALTERNATE_NAMES, getOnlineExpertBotProfiles } from '../src/engine/bots';
 import { getCard } from '../src/engine/cards';
 import { ONLINE_BOT_DELAY_MS, ONLINE_TRICK_PAUSE_MS } from '../src/engine/online';
 import {
@@ -24,6 +24,7 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(versionFooter).toBeVisible();
     await expect(versionFooter).toContainText('Client v1.0.0');
     await expect(versionFooter).toContainText('Server v1.0.0');
+    await expect(page.getByText('ACTIVE BOT TABLE')).toHaveCount(0);
   });
 
   test('quick toggle pills update state and persist across reload', async ({ page }) => {
@@ -560,39 +561,62 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page).toHaveURL(/\/$/);
   });
 
-  test('hides bot personalities at the table, removes fine-tune UI, and uses alternate names for duplicate bots', async ({
+  test('removes bot roster customization from settings and randomly assigns valid unique bots at the table', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/settings');
 
-    // No Fine-Tune customization section or sliders
+    // Profile tab shows Your Player Profile, with zero bot roster / customization UI
+    await expect(page.getByText('Your Player Profile')).toBeVisible();
+    await expect(page.getByText(/Active Table Lineup/i)).toHaveCount(0);
+    await expect(page.getByText(/Bot Roster/i)).toHaveCount(0);
+    await expect(page.getByText('SEAT 2', { exact: true })).toHaveCount(0);
     await expect(page.getByText(/Fine-Tune/i)).toHaveCount(0);
     await expect(page.getByText(/Risk Appetite/i)).toHaveCount(0);
     await expect(page.getByText(/Go-Alone Tendency/i)).toHaveCount(0);
 
-    // Assign Otto Krueger to Seat 2 and Seat 3 (default has Otto in Seat 4 too -> Otto, Oskar, Ernst)
-    await page.getByText('SEAT 2', { exact: true }).click();
-    await page.getByText('Otto Krueger').click();
-    await page.getByText('SEAT 3', { exact: true }).click();
-    await page.getByText('Otto Krueger').click();
+    // Launch Solo vs. Bots and verify 4 unique valid bot names and hidden personality labels
+    const allowedBotNames = new Set<string>();
+    for (const bot of BOT_CATALOG) {
+      allowedBotNames.add(bot.name);
+      for (const alt of bot.alternateNames) allowedBotNames.add(alt);
+    }
+    for (const fb of FALLBACK_BOT_ALTERNATE_NAMES) allowedBotNames.add(fb);
 
-    await expect(page.getByText('Otto (1)')).toHaveCount(0);
-    await expect(page.getByText('Otto (2)')).toHaveCount(0);
-    await expect(page.getByText('Oskar', { exact: true }).first()).toBeVisible();
-
-    // Launch Solo vs. Bots and verify names & hidden personality labels
     await page.goto('/play?mode=solo-bots');
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
-    await expect(page.getByText('Otto', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Oskar', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Otto (1)')).toHaveCount(0);
-    await expect(page.getByText('Otto (2)')).toHaveCount(0);
     await expect(page.getByText('Mauerer', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Balanced', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Aggressive', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Schmearer', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Trump Boss', { exact: true })).toHaveCount(0);
+
+    const seatNames = await page.evaluate((allowed) => {
+      const main = document.querySelector('[role="main"]');
+      if (!main) return [];
+      const botBadges = Array.from(main.querySelectorAll('div')).filter(
+        (el) => el.childElementCount === 0 && el.textContent?.trim() === 'BOT',
+      );
+      return botBadges.map((badge) => {
+        const plate = badge.parentElement?.parentElement?.parentElement;
+        const leafTexts = plate
+          ? Array.from(plate.querySelectorAll('div'))
+              .filter((el) => el.childElementCount === 0)
+              .map((el) => (el.textContent || '').trim())
+          : [];
+        return leafTexts.find((t) => allowed.includes(t)) || leafTexts.join(' ');
+      });
+    }, Array.from(allowedBotNames));
+    expect(seatNames.length).toBe(4);
+    for (const name of seatNames) {
+      expect(
+        allowedBotNames.has(name),
+        `Unexpected bot name at table: "${name}"`,
+      ).toBe(true);
+    }
+    expect(new Set(seatNames.map((n) => n.toLowerCase())).size).toBe(4);
+    await expect(page.getByText(/\(\d+\)/)).toHaveCount(0);
   });
 
   test('online table defers +16 score and trick totals until final trick cards finish replaying', async ({

@@ -21,15 +21,9 @@ import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { SuitText } from '../components/ui/SuitText';
 import { TraitSlider } from '../components/ui/TraitSlider';
 import { VersionInfoCard } from '../components/ui/VersionInfoCard';
-import {
-  BOT_CATALOG,
-  getPlayerAvatarId,
-  getPlayerPlayStyleLabel,
-  HUMAN_AVATAR_OPTIONS,
-} from '../engine/bots';
+import { HUMAN_AVATAR_OPTIONS } from '../engine/bots';
 import { getCard } from '../engine/cards';
 import { describeActiveMatch } from '../engine/matchSession';
-import { disambiguatePlayers } from '../engine/playerNames';
 import { RULE_REMINDER_CATALOG } from '../engine/ruleReminders';
 import {
   ANIMATION_SPEED_ORDER,
@@ -51,7 +45,7 @@ import { formatAccessibleSuitText } from '../utils/suitText';
 import { usePageTitle } from '../utils/usePageTitle';
 import { createTabListKeyDownHandler } from '../utils/webA11y';
 
-type TabId = 'cpu' | 'decks' | 'rules';
+type TabId = 'profile' | 'decks' | 'rules';
 
 const PREVIEW_CARDS = [
   getCard('Q-clubs'),
@@ -68,7 +62,7 @@ export default function SettingsScreen() {
   const { width } = useWindowDimensions();
   const isMobile = width < 520;
   const resolvedParamTab: TabId =
-    params.tab === 'decks' ? 'decks' : params.tab === 'rules' ? 'rules' : 'cpu';
+    params.tab === 'decks' ? 'decks' : params.tab === 'rules' ? 'rules' : 'profile';
   const [tabState, setTabState] = useState<{ param: TabId; active: TabId }>({
     param: resolvedParamTab,
     active: resolvedParamTab,
@@ -76,7 +70,6 @@ export default function SettingsScreen() {
   const activeTab: TabId =
     tabState.param === resolvedParamTab ? tabState.active : resolvedParamTab;
   const setActiveTab = (next: TabId) => setTabState({ param: resolvedParamTab, active: next });
-  const [selectedSeat, setSelectedSeat] = useState<number>(1);
 
   const { activeMatch } = useActiveMatch();
   const { activeProfile, isAuthenticated, isGuest, updateProfileDisplayName } = useAuth();
@@ -92,7 +85,6 @@ export default function SettingsScreen() {
     setCoachMode,
     setShowBotBanter,
     setHumanAvatarId,
-    assignBotToSeat,
     setShowTrumpBadges,
     setShowPointBadges,
     setConfirmSoloBury,
@@ -107,23 +99,7 @@ export default function SettingsScreen() {
   } = useGameSettings();
 
   const humanPlayer = settings.players[0];
-  const disambiguatedPlayers = disambiguatePlayers(settings.players);
-  const shownNameForSeat = (seat: number): string => {
-    const p = disambiguatedPlayers.find((pl) => pl.seat === seat);
-    return p?.name ?? '';
-  };
-  const nameShownAs = (seat: number): string | null => {
-    const orig = settings.players.find((p) => p.seat === seat);
-    const shown = shownNameForSeat(seat);
-    return orig && shown && shown !== orig.name ? shown : null;
-  };
   const [confirmReset, setConfirmReset] = useState(false);
-
-  const cpuPlayers = settings.players.filter((p) => !p.isHuman);
-  const activeSeat = cpuPlayers.some((c) => c.seat === selectedSeat)
-    ? selectedSeat
-    : (cpuPlayers[0]?.seat ?? 1);
-  const activeCpu = cpuPlayers.find((c) => c.seat === activeSeat) ?? cpuPlayers[0];
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -138,7 +114,7 @@ export default function SettingsScreen() {
           <Text style={styles.backText}>← Back</Text>
         </Pressable>
         <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
-          {isMobile ? 'Settings' : 'Bots, Profile & Rules'}
+          {isMobile ? 'Settings' : 'Profile, Decks & Rules'}
         </Heading>
         <ChessButton
           title={params.from === 'play' || activeMatch ? 'Resume →' : 'Play →'}
@@ -170,7 +146,7 @@ export default function SettingsScreen() {
         accessibilityRole="tablist"
         {...({
           onKeyDown: createTabListKeyDownHandler(
-            ['cpu', 'decks', 'rules'] as const,
+            ['profile', 'decks', 'rules'] as const,
             activeTab,
             setActiveTab,
           ),
@@ -178,7 +154,7 @@ export default function SettingsScreen() {
       >
         {(
           [
-            { id: 'cpu', icon: 'bots' as SheepsheadIconName, label: isMobile ? 'Bots' : 'Bots & Profile' },
+            { id: 'profile', icon: 'seats' as SheepsheadIconName, label: 'Profile' },
             { id: 'decks', icon: 'deck' as SheepsheadIconName, label: isMobile ? 'Decks' : 'Card Decks' },
             { id: 'rules', icon: 'house-rules' as SheepsheadIconName, label: isMobile ? 'Rules' : 'Rules & Coach' },
           ] as const
@@ -214,8 +190,8 @@ export default function SettingsScreen() {
         contentContainerStyle={styles.scroll}
       >
         <View style={styles.container}>
-          {/* TAB 1: HERITAGE BOT ROSTER & HUMAN PROFILE */}
-          {activeTab === 'cpu' && (
+          {/* TAB 1: HUMAN PROFILE */}
+          {activeTab === 'profile' && (
             <View style={styles.sectionStack}>
               {/* Human Profile Card */}
               <View style={styles.card}>
@@ -248,14 +224,6 @@ export default function SettingsScreen() {
                       placeholder="Your Name"
                       placeholderTextColor={THEME.textMuted}
                     />
-                    {nameShownAs(0) ? (
-                      <View style={styles.dupNameRow}>
-                        <SheepsheadIcon name="warning" size={14} color={THEME.gold} decorative />
-                        <Text style={styles.dupNameNote}>
-                          Another player has this name. At the table you&apos;ll appear as “{nameShownAs(0)}”.
-                        </Text>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
 
@@ -326,120 +294,6 @@ export default function SettingsScreen() {
                     {isGuest ? 'Account →' : 'Manage →'}
                   </Text>
                 </Pressable>
-              </View>
-
-              {/* Active Bot Table Lineup */}
-              <View style={styles.card}>
-                <Heading level={2} style={styles.cardTitle}>Active Table Lineup</Heading>
-                <Text style={styles.cardSub}>
-                  Tap a seat below, then pick any bot play style from the roster. Every bot plays at the highest level.
-                </Text>
-
-                <View style={styles.seatChipGrid}>
-                  {cpuPlayers.map((cpu) => {
-                    const isSelected = cpu.seat === activeSeat;
-                    return (
-                      <Pressable
-                        key={cpu.seat}
-                        onPress={() => {
-                          triggerLightHaptic();
-                          setSelectedSeat(cpu.seat);
-                        }}
-                        style={[styles.seatChip, isSelected && styles.seatChipActive]}
-                      >
-                        <PlayerAvatar
-                          avatarId={getPlayerAvatarId(cpu)}
-                          size={38}
-                          active={isSelected}
-                        />
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={styles.seatChipSeat}>SEAT {cpu.seat + 1}</Text>
-                          <Text style={styles.seatChipName} numberOfLines={1}>
-                            {shownNameForSeat(cpu.seat) || cpu.name}
-                          </Text>
-                          <Text style={styles.seatChipRating}>
-                            {getPlayerPlayStyleLabel(cpu)}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Unified 7-Bot Play-Style Roster */}
-              <View style={styles.card}>
-                <View style={styles.rosterHeader}>
-                  <Heading level={2} style={styles.cardTitle}>
-                    Bot Roster · Assigning Seat {activeSeat + 1}
-                  </Heading>
-                  <Text style={styles.cardSub}>
-                    All 7 bots play at top strength with a slight, distinct Sheepshead personality. Same roster is used in Solo and Online tables.
-                  </Text>
-                </View>
-
-                <View style={styles.botList}>
-                  {BOT_CATALOG.map((bot) => {
-                    const isAssignedHere = activeCpu?.botId === bot.id;
-                    const assignedElsewhere = cpuPlayers.some(
-                      (c) => c.seat !== activeSeat && c.botId === bot.id,
-                    );
-                    return (
-                      <Pressable
-                        key={bot.id}
-                        onPress={() => {
-                          triggerLightHaptic();
-                          playSound('select', { pitchJitter: 0.06 });
-                          assignBotToSeat(activeSeat, bot.id);
-                        }}
-                        style={[
-                          styles.botCard,
-                          isAssignedHere && styles.botCardSelected,
-                        ]}
-                      >
-                        <PlayerAvatar
-                          avatarId={bot.avatarId}
-                          size={48}
-                          active={isAssignedHere}
-                          badge="BOT"
-                        />
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <View style={styles.botTitleRow}>
-                            <Text style={styles.botName}>{bot.fullName}</Text>
-                            <View style={styles.botRatingPill}>
-                              <Text style={styles.botRatingText}>{bot.playstyleLabel}</Text>
-                            </View>
-                            <View style={styles.regionPill}>
-                              <Text style={styles.regionText}>{bot.region}</Text>
-                            </View>
-                          </View>
-                          <Text style={styles.botBio} numberOfLines={2}>
-                            {bot.bio}
-                          </Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.assignBadge,
-                            isAssignedHere && styles.assignBadgeActive,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.assignBadgeText,
-                              isAssignedHere && styles.assignBadgeTextActive,
-                            ]}
-                          >
-                            {isAssignedHere
-                              ? `Seat ${activeSeat + 1} ✓`
-                              : assignedElsewhere
-                                ? 'Seated'
-                                : 'Select'}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </View>
               </View>
             </View>
           )}
@@ -947,7 +801,7 @@ export default function SettingsScreen() {
               {confirmReset ? (
                 <View style={{ gap: 8 }}>
                   <Text style={[styles.toggleSub, { color: THEME.dangerText }]}>
-                    This resets house rules, deck preferences, bot lineups, and completed lessons. Are you sure?
+                    This resets house rules, deck preferences, profile options, and completed lessons. Are you sure?
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
                     <Pressable
@@ -1228,185 +1082,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
   },
-  seatChipGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 10,
-  },
-  seatChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexBasis: '48%',
-    flexGrow: 1,
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1.5,
-    borderColor: THEME.borderSubtle,
-    borderRadius: 11,
-    padding: 8,
-  },
-  seatChipActive: {
-    borderColor: THEME.gold,
-    backgroundColor: THEME.bgCardElevated,
-  },
-  seatChipSeat: {
-    color: THEME.textMuted,
-    fontSize: 10.5,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-  },
-  seatChipName: {
-    color: THEME.textPrimary,
-    fontSize: 13.5,
-    fontWeight: '800',
-  },
-  seatChipRating: {
-    color: THEME.goldLight,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  rosterHeader: {
-    marginBottom: 10,
-  },
-  tierRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-    marginBottom: 10,
-  },
-  tierTab: {
-    flexGrow: 1,
-    minWidth: 96,
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1.5,
-    borderColor: THEME.borderSubtle,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    alignItems: 'center',
-  },
-  tierFlavorBanner: {
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-    borderRadius: 10,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    marginBottom: 12,
-  },
-  tierFlavorTitle: {
-    color: THEME.gold,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  tierFlavorDesc: {
-    color: THEME.textSecondary,
-    fontSize: 11.5,
-    lineHeight: 16,
-    marginTop: 2,
-  },
-  tierTabActive: {
-    backgroundColor: THEME.actionPrimary,
-    borderColor: THEME.accentEmerald,
-  },
-  tierTitle: {
-    color: THEME.textSecondary,
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  tierTitleActive: {
-    color: THEME.textOnAccent,
-  },
-  tierRange: {
-    color: THEME.textMuted,
-    fontSize: 11.5,
-    fontWeight: '700',
-    marginTop: 1,
-  },
-  tierRangeActive: {
-    color: THEME.actionPrimarySub,
-  },
-  botList: {
-    gap: 9,
-  },
-  botCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1.5,
-    borderColor: THEME.borderSubtle,
-    borderRadius: 12,
-    padding: 10,
-  },
-  botCardSelected: {
-    borderColor: THEME.accentEmerald,
-    backgroundColor: THEME.accentEmeraldSubtle,
-  },
-  botTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  botName: {
-    color: THEME.textPrimary,
-    fontSize: 14.5,
-    fontWeight: '900',
-  },
-  botRatingPill: {
-    backgroundColor: THEME.bgCardElevated,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: 5,
-  },
-  botRatingText: {
-    color: THEME.gold,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  regionPill: {
-    backgroundColor: THEME.neutralTintBg,
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    borderRadius: 4,
-  },
-  regionText: {
-    color: THEME.textSecondary,
-    fontSize: 10.5,
-    fontWeight: '800',
-  },
-  botStyle: {
-    color: THEME.accentEmeraldText,
-    fontSize: 12,
-    fontWeight: '700',
-    marginTop: 1,
-  },
-  botBio: {
-    color: THEME.textSecondary,
-    fontSize: 12.5,
-    lineHeight: 17,
-    marginTop: 2,
-  },
-  assignBadge: {
-    backgroundColor: THEME.secondaryBtn,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  assignBadgeActive: {
-    backgroundColor: THEME.actionPrimary,
-  },
-  assignBadgeText: {
-    color: THEME.textSecondary,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  assignBadgeTextActive: {
-    color: THEME.textOnAccent,
-    fontWeight: '900',
-  },
   subLabel: {
     color: THEME.goldLight,
     fontSize: 11.5,
@@ -1446,18 +1121,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   pillBtnTextActive: {
     color: THEME.textOnAccent,
     fontWeight: '900',
-  },
-  dupNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 4,
-  },
-  dupNameNote: {
-    flex: 1,
-    color: THEME.gold,
-    fontSize: 12,
-    fontWeight: '700',
   },
   nameInput: {
     color: THEME.textPrimary,

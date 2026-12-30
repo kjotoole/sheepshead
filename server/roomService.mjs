@@ -107,11 +107,11 @@ function buildPublicSeatIdentity(userRecord, validHumanAvatarIds = FALLBACK_HUMA
   };
 }
 
-function pickUniqueExpertBotForSeat(botsModule, seatIndex, usedBotIds, usedNames, roomSeed) {
-  const chosen = botsModule.pickOnlineExpertBot(seatIndex, usedBotIds, usedNames, roomSeed);
-  usedBotIds.add(chosen.id);
-  usedNames.add(chosen.name.toLowerCase());
-  return chosen;
+function pickRandomExpertBotForSeat(botsModule, seatIndex, usedNames, roomSeed, rng = csprngFloat) {
+  const bot = botsModule.pickOnlineExpertBot(seatIndex, new Set(), usedNames, roomSeed, rng);
+  const displayName = botsModule.resolveBotDisplayName(bot, usedNames);
+  usedNames.add(displayName.trim().toLowerCase());
+  return { bot, displayName };
 }
 
 function buildPlayerConfigFromSeat(botsModule, seatRec, roomSeed) {
@@ -630,11 +630,10 @@ export function createRoomService({
   }
 
   function replaceSeatWithBotForDisconnect(room, seatRec, now) {
-    const usedBotIds = new Set(room.seats.filter((s) => s.botId).map((s) => s.botId));
     const usedNames = new Set(
       room.seats.filter((s) => s.seat !== seatRec.seat).map((s) => s.displayName.toLowerCase()),
     );
-    const bot = pickUniqueExpertBotForSeat(bots, seatRec.seat, usedBotIds, usedNames, room.roomCode);
+    const { bot } = pickRandomExpertBotForSeat(bots, seatRec.seat, usedNames, room.roomCode, csprngFloat);
     const botCfg = bots.createOnlineExpertPlayer(seatRec.seat, bot, room.roomCode);
     const prevName = seatRec.displayName;
     const prevHuman = {
@@ -1597,8 +1596,7 @@ export function createRoomService({
           return { extra: { viewerSeat }, noWrite: true };
         }
 
-        // Fill any open seats with unique expert adaptive bots
-        const usedBotIds = new Set();
+        // Fill any open seats with random top-level play-style bots (with replacement & alternate names)
         const usedNames = new Set(
           room.seats
             .filter((s) => s.seatType === 'remote-human')
@@ -1606,13 +1604,19 @@ export function createRoomService({
         );
         for (const s of room.seats) {
           if (s.seatType === 'empty') {
-            const bot = pickUniqueExpertBotForSeat(bots, s.seat, usedBotIds, usedNames, room.roomCode);
+            const { bot, displayName } = pickRandomExpertBotForSeat(
+              bots,
+              s.seat,
+              usedNames,
+              room.roomCode,
+              csprngFloat,
+            );
             const botCfg = bots.createOnlineExpertPlayer(s.seat, bot, room.roomCode);
             s.seatType = 'bot';
             s.profileId = undefined;
             s.botId = bot.id;
             s.playStyleLabel = bot.playstyleLabel;
-            s.displayName = bot.name;
+            s.displayName = displayName;
             s.avatarId = bot.avatarId;
             s.avatarUrl = undefined;
             s.rating = typeof botCfg.rating === 'number' ? botCfg.rating : 1200;
@@ -2095,12 +2099,11 @@ export function createRoomService({
           return { extra: { closed: room.status === 'closed' } };
         }
 
-        // Playing: seamlessly replace departing human with an expert adaptive bot substitute
-        const usedBotIds = new Set(room.seats.filter((s) => s.botId).map((s) => s.botId));
+        // Playing: seamlessly replace departing human with a random top-level play-style bot substitute
         const usedNames = new Set(
           room.seats.filter((s) => s.seat !== viewerSeat).map((s) => s.displayName.toLowerCase()),
         );
-        const bot = pickUniqueExpertBotForSeat(bots, viewerSeat, usedBotIds, usedNames, room.roomCode);
+        const { bot } = pickRandomExpertBotForSeat(bots, viewerSeat, usedNames, room.roomCode, csprngFloat);
         const botCfg = bots.createOnlineExpertPlayer(viewerSeat, bot, room.roomCode);
         const prevName = room.seats[viewerSeat].displayName;
         room.seats[viewerSeat] = {
@@ -2176,18 +2179,23 @@ export function createRoomService({
                   lastSeenAt: 0,
                 };
               } else {
-                const usedBotIds = new Set(room.seats.filter((x) => x.botId).map((x) => x.botId));
                 const usedNames = new Set(
                   room.seats.filter((x) => x.seat !== s.seat).map((x) => x.displayName.toLowerCase()),
                 );
-                const bot = pickUniqueExpertBotForSeat(bots, s.seat, usedBotIds, usedNames, room.roomCode);
+                const { bot, displayName } = pickRandomExpertBotForSeat(
+                  bots,
+                  s.seat,
+                  usedNames,
+                  room.roomCode,
+                  csprngFloat,
+                );
                 const botCfg = bots.createOnlineExpertPlayer(s.seat, bot, room.roomCode);
                 room.seats[s.seat] = {
                   seat: s.seat,
                   seatType: 'bot',
                   botId: bot.id,
                   playStyleLabel: bot.playstyleLabel,
-                  displayName: `${bot.name} (Bot)`.slice(0, 16),
+                  displayName: `${displayName} (Bot)`.slice(0, 16),
                   avatarId: bot.avatarId,
                   rating: typeof botCfg.rating === 'number' ? botCfg.rating : 1200,
                   personality: botCfg.personality,

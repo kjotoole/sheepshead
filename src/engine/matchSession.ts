@@ -1,4 +1,5 @@
 import { getCard, MASTER_DECK } from './cards';
+import { disambiguatePlayers } from './playerNames';
 import { FORBIDDEN_KEYS, isPlainObject, sanitizePlayerName } from './settingsValidation';
 import {
   CardId,
@@ -584,25 +585,22 @@ export function mergeLiveSettingsIntoMatch(params: {
             }
           : p,
       );
-      return { players: updated, rules, coreRulesDiffer };
+      return { players: disambiguatePlayers(updated), rules, coreRulesDiffer };
     }
     return { players: matchPlayers, rules, coreRulesDiffer };
   }
 
   const players = matchPlayers.map((matchPlayer, idx) => {
     const livePlayer = livePlayers[idx];
-    if (!livePlayer) return matchPlayer;
-    if (matchPlayer.isHuman) {
-      return livePlayer.isHuman
-        ? {
-            ...matchPlayer,
-            name: livePlayer.name,
-            avatarId: livePlayer.avatarId,
-            rating: livePlayer.rating,
-          }
-        : matchPlayer;
+    if (!matchPlayer.isHuman || !livePlayer?.isHuman) {
+      return matchPlayer;
     }
-    return !livePlayer.isHuman ? { ...livePlayer, seat: matchPlayer.seat } : matchPlayer;
+    return {
+      ...matchPlayer,
+      name: livePlayer.name,
+      avatarId: livePlayer.avatarId,
+      rating: livePlayer.rating,
+    };
   });
-  return { players, rules, coreRulesDiffer };
+  return { players: disambiguatePlayers(players), rules, coreRulesDiffer };
 }
