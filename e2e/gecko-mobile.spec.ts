@@ -513,4 +513,126 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByText('Leave the Table?')).toBeVisible();
   });
+
+  test('switching primary bottom tabs on fresh load shows zero blank dark frames with delayed chunks', async ({
+    page,
+  }) => {
+    const delayedChunks = new Set<string>();
+    await page.route(/\/_expo\/static\/js\/web\/(training|history|settings)-.*\.js/, async (route) => {
+      const url = route.request().url();
+      const match = /\/(training|history|settings)-/.exec(url);
+      if (match && !delayedChunks.has(match[1])) {
+        delayedChunks.add(match[1]);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      await route.continue();
+    });
+
+    await page.setViewportSize({ width: 384, height: 735 });
+    await page.goto('/', { waitUntil: 'load' });
+    await expect(page.getByTestId('home-play-cta')).toBeVisible();
+    await expect(page.getByTestId('bottom-nav-tab-home')).toHaveAttribute('aria-current', 'page');
+
+    await page.evaluate(() => {
+      const blankFrames: {
+        at: number;
+        path: string;
+        hasVisibleNav: boolean;
+        hasVisibleMain: boolean;
+      }[] = [];
+
+      const isVisible = (el: Element): boolean => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        let node: Element | null = el;
+        while (node) {
+          const cs = getComputedStyle(node);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) {
+            return false;
+          }
+          node = node.parentElement;
+        }
+        return true;
+      };
+
+      const sample = () => {
+        const navs = Array.from(document.querySelectorAll('[role="navigation"]'));
+        const mains = Array.from(document.querySelectorAll('[role="main"]'));
+        const hasVisibleNav = navs.some(isVisible);
+        const hasVisibleMain = mains.some(isVisible);
+        if (!hasVisibleNav || !hasVisibleMain) {
+          blankFrames.push({
+            at: Math.round(performance.now()),
+            path: window.location.pathname,
+            hasVisibleNav,
+            hasVisibleMain,
+          });
+        }
+      };
+
+      let running = true;
+      const observer = new MutationObserver(() => sample());
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class'],
+      });
+
+      const tick = () => {
+        if (!running) return;
+        sample();
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+
+      (window as unknown as {
+        __stopBlankFrameMonitor?: () => typeof blankFrames;
+      }).__stopBlankFrameMonitor = () => {
+        running = false;
+        observer.disconnect();
+        sample();
+        return blankFrames;
+      };
+    });
+
+    const homeNav = page.getByTestId('home-bottom-nav');
+    await expect(homeNav.getByTestId('bottom-nav-tab-home')).toHaveAttribute('aria-current', 'page');
+
+    await homeNav.getByTestId('bottom-nav-tab-learn').click();
+    await expect(page).toHaveURL(/\/training$/);
+    const nav = page.getByTestId('primary-bottom-nav');
+    await expect(nav.getByTestId('bottom-nav-tab-learn')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('learn-progress-card')).toBeVisible();
+
+    await nav.getByTestId('bottom-nav-tab-history').click();
+    await expect(page).toHaveURL(/\/history$/);
+    await expect(nav.getByTestId('bottom-nav-tab-history')).toHaveAttribute('aria-current', 'page');
+
+    await nav.getByTestId('bottom-nav-tab-settings').click();
+    await expect(page).toHaveURL(/\/settings/);
+    await expect(nav.getByTestId('bottom-nav-tab-settings')).toHaveAttribute('aria-current', 'page');
+
+    await nav.getByTestId('bottom-nav-tab-home').click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(homeNav.getByTestId('bottom-nav-tab-home')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('home-play-cta')).toBeVisible();
+
+    const blankFrames = await page.evaluate(() => {
+      const stop = (
+        window as unknown as {
+          __stopBlankFrameMonitor?: () => {
+            at: number;
+            path: string;
+            hasVisibleNav: boolean;
+            hasVisibleMain: boolean;
+          }[];
+        }
+      ).__stopBlankFrameMonitor;
+      return stop ? stop() : [];
+    });
+
+    expect(Array.from(delayedChunks).sort()).toEqual(['history', 'settings', 'training']);
+    expect(blankFrames).toEqual([]);
+  });
 });

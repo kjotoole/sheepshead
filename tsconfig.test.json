@@ -26,6 +26,8 @@
     "src/utils/newGamePreset.ts",
     "src/utils/__tests__/newGamePreset.test.ts",
     "src/utils/primaryNav.ts",
-    "src/utils/__tests__/primaryNav.test.ts"
+    "src/utils/__tests__/primaryNav.test.ts",
+    "src/utils/primaryRoutePreload.ts",
+    "src/utils/__tests__/primaryRoutePreload.test.ts"
   ]
 }

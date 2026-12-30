@@ -10,6 +10,7 @@ export const DEFAULT_TEST_GROUPS = [
       '.test-dist/utils/__tests__/sheepsheadIcons.test.js',
       '.test-dist/utils/__tests__/newGamePreset.test.js',
       '.test-dist/utils/__tests__/primaryNav.test.js',
+      '.test-dist/utils/__tests__/primaryRoutePreload.test.js',
       '.test-dist/engine/__tests__/academy.test.js',
       '.test-dist/engine/__tests__/online.test.js',
       '.test-dist/engine/__tests__/handHistory.test.js',
