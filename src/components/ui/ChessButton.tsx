@@ -25,6 +25,7 @@ interface ChessButtonProps {
   numberOfLines?: number;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  testID?: string;
 }
 
 function getVariantStyles(THEME: ThemePalette): Record<
@@ -86,6 +87,7 @@ export const ChessButton = React.memo(function ChessButton({
   numberOfLines,
   style,
   accessibilityLabel,
+  testID,
 }: ChessButtonProps) {
   const appearance = useOptionalDeckAppearance();
   const { theme } = useTheme();
@@ -105,6 +107,7 @@ export const ChessButton = React.memo(function ChessButton({
 
   return (
     <Pressable
+      testID={testID}
       onPress={disabled ? undefined : onPress}
       disabled={disabled}
       accessibilityRole="button"

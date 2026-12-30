@@ -22,6 +22,8 @@
     "src/utils/soundLogic.ts",
     "src/utils/__tests__/soundLogic.test.ts",
     "src/utils/soloBackGuard.ts",
-    "src/utils/__tests__/soloBackGuard.test.ts"
+    "src/utils/__tests__/soloBackGuard.test.ts",
+    "src/utils/newGamePreset.ts",
+    "src/utils/__tests__/newGamePreset.test.ts"
   ]
 }

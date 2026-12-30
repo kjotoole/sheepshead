@@ -33,6 +33,7 @@ export default {
     'server/webSecurity.mjs',
     'src/utils/webA11y.ts',
     'src/utils/sheepsheadIcons.ts',
+    'src/utils/newGamePreset.ts',
   ],
   reporters: ['clear-text', 'progress', 'json'],
   jsonReporter: {

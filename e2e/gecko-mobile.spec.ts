@@ -421,7 +421,7 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 384, height: 735 });
-    await page.goto('/');
+    await page.goto('/new-game');
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     // Wait for the route URL change (before the lazy /play chunk finishes mounting)
     // and immediately press Back to simulate a fast user Back tap on mobile.

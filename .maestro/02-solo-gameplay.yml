@@ -5,11 +5,12 @@ appId: dev.otoole.sheepshead
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 20000
-- scrollUntilVisible:
-    element: "Play vs. Bots"
-    direction: DOWN
+- assertVisible: "Play"
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible: "New Game"
     timeout: 15000
-- tapOn: "Play vs. Bots"
+- tapOn: "Start Game"
 - extendedWaitUntil:
     visible: ".*Hand.*|.*Lobby.*|.*Pick.*"
     timeout: 15000

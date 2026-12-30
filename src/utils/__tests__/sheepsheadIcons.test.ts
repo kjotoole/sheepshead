@@ -38,11 +38,14 @@ test('icon registry has unique names and complete metadata', () => {
     assert.ok(meta.defaultLabel.trim().length > 0, `empty defaultLabel for ${name}`);
   }
   assert.equal(Object.keys(SHEEPSHEAD_ICON_METADATA).length, SHEEPSHEAD_ICON_NAMES.length);
-  assert.equal(SHEEPSHEAD_ICON_NAMES.length, 50);
+  assert.equal(SHEEPSHEAD_ICON_NAMES.length, 53);
   assert.equal(isSheepsheadIconName('provider-google'), true);
   assert.equal(isSheepsheadIconName('provider-apple'), true);
   assert.equal(isSheepsheadIconName('provider-keycloak'), true);
   assert.equal(isSheepsheadIconName('close'), true);
+  assert.equal(isSheepsheadIconName('home'), true);
+  assert.equal(isSheepsheadIconName('chevron-down'), true);
+  assert.equal(isSheepsheadIconName('play-cards'), true);
   assert.equal(isSheepsheadIconName('check'), true);
   assert.equal(isSheepsheadIconName('history'), true);
   assert.equal(isSheepsheadIconName('eye'), true);

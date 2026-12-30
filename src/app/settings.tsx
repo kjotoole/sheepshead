@@ -15,7 +15,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
-import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { SuitText } from '../components/ui/SuitText';
@@ -37,7 +36,6 @@ import { useAuth } from '../state/AuthContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
-import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { getCoachModeIconName, type SheepsheadIconName } from '../utils/sheepsheadIcons';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
@@ -58,7 +56,7 @@ export default function SettingsScreen() {
   usePageTitle('Settings | The Sheepshead Fold');
   const { theme: THEME, systemTheme, resolvedTheme, setThemeMode } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const params = useLocalSearchParams<{ tab?: string; from?: string }>();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const { width } = useWindowDimensions();
   const isMobile = width < 520;
   const resolvedParamTab: TabId =
@@ -118,28 +116,7 @@ export default function SettingsScreen() {
         <Heading level={1} style={styles.headerTitle} numberOfLines={1}>
           {isMobile ? 'Settings' : 'Profile, Decks & Rules'}
         </Heading>
-        <ChessButton
-          title={params.from === 'play' || activeMatch ? 'Resume →' : 'Play →'}
-          onPress={() => {
-            if (params.from === 'play') {
-              if (router.canGoBack()) {
-                router.back();
-              } else {
-                router.replace('/play?mode=solo-bots');
-                armSoloBackGuard('/play?mode=solo-bots');
-              }
-            } else if (activeMatch) {
-              const target = `/play?mode=${activeMatch.mode}&resume=1`;
-              router.push(target);
-              if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
-            } else {
-              router.push('/play?mode=solo-bots');
-              armSoloBackGuard('/play?mode=solo-bots');
-            }
-          }}
-          size="sm"
-          variant="primary"
-        />
+        <View style={styles.headerSpacer} />
       </View>
 
       {/* Tabs */}
@@ -939,6 +916,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flex: 1,
     textAlign: 'center',
     marginHorizontal: 6,
+  },
+  headerSpacer: {
+    width: 72,
   },
   tabRow: {
     flexDirection: 'row',

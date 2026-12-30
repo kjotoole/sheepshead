@@ -7,44 +7,36 @@ appId: dev.otoole.sheepshead
     timeout: 20000
 - assertNotVisible: "UNEXPECTED ERROR"
 
-- scrollUntilVisible:
-    element: "Play vs. Bots"
-    direction: DOWN
+- assertVisible: "Play"
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible: "New Game"
     timeout: 15000
+- assertVisible: "Start Game"
+- assertVisible: "Play Online"
 - assertVisible: "Play vs. Bots"
 
-- scrollUntilVisible:
-    element: "Online Tables"
-    direction: DOWN
-    timeout: 15000
-- tapOn: "Online Tables"
+- tapOn: "Play Online"
 - extendedWaitUntil:
     visible: ".*Private Online Table.*"
     timeout: 15000
 - back
+- back
 
-- scrollUntilVisible:
-    element: "Coach Academy"
-    direction: DOWN
-    timeout: 15000
-- tapOn: "Coach Academy"
+- assertVisible: "Learn"
+- tapOn: "Learn"
 - extendedWaitUntil:
     visible: ".*Academy.*|.*Lesson.*"
     timeout: 15000
 - back
 
-- scrollUntilVisible:
-    element: "Bot Roster & Rules"
-    direction: DOWN
-    timeout: 15000
-- tapOn: "Bot Roster & Rules"
+- assertVisible: "Settings"
+- tapOn: "Settings"
 - extendedWaitUntil:
-    visible: ".*Bot Roster.*|.*Rules.*"
+    visible: ".*Profile.*|.*Rules.*"
     timeout: 15000
+- assertNotVisible: "Play →"
+- assertNotVisible: "Resume →"
 - back
 
-- scrollUntilVisible:
-    element: "The Sheepshead Fold"
-    direction: UP
-    timeout: 15000
 - assertVisible: "The Sheepshead Fold"

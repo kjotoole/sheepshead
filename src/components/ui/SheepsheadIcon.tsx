@@ -904,6 +904,73 @@ function renderGlyph(
           <Line x1={17.5} y1={6.5} x2={6.5} y2={17.5} stroke={ink} strokeWidth={sw + 0.25} strokeLinecap="round" />
         </>
       );
+
+    case 'home':
+      return (
+        <>
+          <Path
+            d="M4 10.6L12 4L20 10.6V19A1.6 1.6 0 0 1 18.4 20.6H5.6A1.6 1.6 0 0 1 4 19V10.6Z"
+            fill={ink}
+            fillOpacity={0.16}
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M9.6 20.6V14.2A1 1 0 0 1 10.6 13.2H13.4A1 1 0 0 1 14.4 14.2V20.6"
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+        </>
+      );
+
+    case 'chevron-down':
+      return (
+        <Path
+          d="M6.5 9.5L12 15L17.5 9.5"
+          stroke={ink}
+          strokeWidth={sw + 0.2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+
+    case 'play-cards':
+      return (
+        <>
+          <G transform="rotate(-12 9 13)">
+            <Rect
+              x={4.2}
+              y={5}
+              width={9.6}
+              height={14}
+              rx={1.8}
+              fill={ink}
+              fillOpacity={0.14}
+              stroke={ink}
+              strokeWidth={sw}
+            />
+          </G>
+          <G transform="rotate(8 14.5 12.5)">
+            <Rect
+              x={9.4}
+              y={4.4}
+              width={10.2}
+              height={14.6}
+              rx={1.8}
+              fill={ink}
+              fillOpacity={0.22}
+              stroke={ink}
+              strokeWidth={sw}
+            />
+            <Path
+              d="M14.5 8.4L16.7 11.7L14.5 15L12.3 11.7Z"
+              fill={ink}
+            />
+          </G>
+        </>
+      );
   }
 }
 

@@ -108,20 +108,6 @@ export default function HomeScreen() {
   const humanPlayer = settings.players[0];
 
   const currentDeck = DECK_STYLES.find((d) => d.id === settings.deckStyle) ?? DECK_STYLES[0];
-  const ruleSummary = [
-    `${settings.rules.playerCount}-Player`,
-    settings.rules.playerCount === 5
-      ? settings.rules.partnerRule === 'called-ace'
-        ? 'Called Ace'
-        : 'Jack of Diamonds'
-      : '1 vs. 2',
-    settings.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
-    settings.rules.allowCracking ? 'Cracking On' : null,
-    settings.rules.doubleOnTheBump ? 'Double on Bump' : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
   const coachLabel =
     settings.coachMode === 'coach'
       ? 'Coach ON'
@@ -135,9 +121,12 @@ export default function HomeScreen() {
   const lessonPct = Math.round((completedCount / totalLessons) * 100);
   const nextAcademyLesson = getFirstUncompletedLessonSummary(normalizedLessons);
 
+  const scrollRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <ScrollView
+        ref={scrollRef}
         bounces={false}
         overScrollMode="never"
         contentContainerStyle={styles.scroll}
@@ -351,40 +340,6 @@ export default function HomeScreen() {
                 ))}
               </View>
             </View>
-
-            {/* Hero Action Bar */}
-            <View style={[styles.lineupBar, isWide && styles.lineupBarWide]}>
-              <View style={[styles.heroCtaGroup, isWide && styles.heroCtaGroupWide]}>
-                <ChessButton
-                  title="Play Online"
-                  subtitle="Private Tables · Top-Level Bots"
-                  variant="primary"
-                  size="lg"
-                  onPress={() => {
-                    triggerLightHaptic();
-                    router.push('/multiplayer');
-                  }}
-                  style={isWide ? { minWidth: 230 } : { width: '100%' }}
-                />
-                <ChessButton
-                  title={activeMatch ? 'New Solo Match' : 'Play vs. Bots'}
-                  subtitle={ruleSummary}
-                  variant="secondary"
-                  size="lg"
-                  onPress={() => {
-                    triggerLightHaptic();
-                    if (activeMatch) {
-                      setAbandonIntent('start-new');
-                      return;
-                    }
-                    preloadCardSounds();
-                    router.push('/play?mode=solo-bots');
-                    armSoloBackGuard('/play?mode=solo-bots');
-                  }}
-                  style={isWide ? { minWidth: 220 } : { width: '100%' }}
-                />
-              </View>
-            </View>
           </View>
 
           {/* Quick Controls Strip */}
@@ -569,25 +524,29 @@ export default function HomeScreen() {
             <Pressable
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/multiplayer');
+                router.push('/play?mode=academy');
               }}
               accessibilityRole="button"
-              accessibilityLabel="Online Tables: Invite friends by link with fair private deals and top-level play-style bots"
-              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, styles.onlineNavCard, pressed && styles.btnPressed]}
+              accessibilityLabel={`Coach Academy: ${completedCount} of ${totalLessons} lessons completed`}
+              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
-                <View style={styles.navIconGroup}>
-                  <PlayerAvatar avatarId="human-classic" size={30} />
-                  <PlayerAvatar avatarId="bot-karl" size={30} />
-                </View>
-                <View style={[styles.progressBadge, styles.badgeGreen]}>
-                  <Text style={styles.badgeGreenText}>Live · Play-Style Bots</Text>
+                <PlayerAvatar avatarId="coach" size={34} badge="COACH" />
+                <View style={styles.progressBadge}>
+                  <Text style={styles.progressBadgeText}>
+                    {completedCount}/{totalLessons} Lessons
+                  </Text>
                 </View>
               </View>
-              <Heading level={2} style={styles.navTitle}>Online Tables</Heading>
+              <Heading level={2} style={styles.navTitle}>Coach Academy</Heading>
               <Text style={styles.navDesc}>
-                Create a private invite-link table with fair, private deals and strong bots with distinct play styles.
+                {completedCount >= totalLessons
+                  ? 'All 15 live-table deals mastered! Replay any rule, tactic, or house rule anytime.'
+                  : `Live-table tutorial from first trick to house rules. Next: ${nextAcademyLesson.number}. ${nextAcademyLesson.shortTitle}.`}
               </Text>
+              <View style={styles.lessonTrack}>
+                <View style={[styles.lessonFill, { width: `${lessonPct}%` }]} />
+              </View>
             </Pressable>
 
             <Pressable
@@ -618,55 +577,6 @@ export default function HomeScreen() {
                 Replay every Online and Solo hand move-by-move with Coach accuracy, mistakes, and all-hands reveal.
               </Text>
             </Pressable>
-
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                router.push('/play?mode=academy');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`Coach Academy: ${completedCount} of ${totalLessons} lessons completed`}
-              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, pressed && styles.btnPressed]}
-            >
-              <View style={styles.navCardTop}>
-                <PlayerAvatar avatarId="coach" size={34} badge="COACH" />
-                <View style={styles.progressBadge}>
-                  <Text style={styles.progressBadgeText}>
-                    {completedCount}/{totalLessons} Lessons
-                  </Text>
-                </View>
-              </View>
-              <Heading level={2} style={styles.navTitle}>Coach Academy</Heading>
-              <Text style={styles.navDesc}>
-                {completedCount >= totalLessons
-                  ? 'All 15 live-table deals mastered! Replay any rule, tactic, or house rule anytime.'
-                  : `Live-table tutorial from first trick to house rules. Next: ${nextAcademyLesson.number}. ${nextAcademyLesson.shortTitle}.`}
-              </Text>
-              <View style={styles.lessonTrack}>
-                <View style={[styles.lessonFill, { width: `${lessonPct}%` }]} />
-              </View>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                router.push('/settings?tab=profile');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Profile, Decks and Rules settings"
-              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, pressed && styles.btnPressed]}
-            >
-              <View style={styles.navCardTop}>
-                <PlayerAvatar avatarId={settings.humanAvatarId} size={32} />
-                <View style={styles.progressBadge}>
-                  <Text style={styles.progressBadgeText}>4 Decks · Rules</Text>
-                </View>
-              </View>
-              <Heading level={2} style={styles.navTitle}>Profile, Decks & Rules</Heading>
-              <Text style={styles.navDesc}>
-                Customize your player profile, card decks, app theme, and Wisconsin house rules.
-              </Text>
-            </Pressable>
           </View>
           </View>
 
@@ -675,6 +585,94 @@ export default function HomeScreen() {
           </View>
         </View>
       </ScrollView>
+
+      {/* Chess.com-style Prominent Docked Play CTA & Bottom Navigation */}
+      <View style={styles.bottomDock}>
+        <View style={styles.bottomDockInner}>
+          <ChessButton
+            testID="home-play-cta"
+            title="Play"
+            icon="play-cards"
+            variant="primary"
+            size="lg"
+            accessibilityLabel="Play — open New Game menu"
+            onPress={() => {
+              triggerLightHaptic();
+              router.push('/new-game');
+            }}
+            style={[styles.playDockBtn, isWide && styles.playDockBtnWide]}
+          />
+          <View
+            role="navigation"
+            aria-label="Primary navigation"
+            accessibilityLabel="Primary navigation"
+            testID="home-bottom-nav"
+            style={styles.bottomNavBar}
+          >
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                scrollRef.current?.scrollTo({ y: 0, animated: true });
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: true }}
+              aria-current="page"
+              accessibilityLabel="Home"
+              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
+            >
+              <SheepsheadIcon name="home" size={20} color={THEME.accentEmeraldText} decorative />
+              <Text style={[styles.bottomNavLabel, styles.bottomNavLabelActive]} numberOfLines={1}>
+                Home
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/play?mode=academy');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Learn"
+              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
+            >
+              <SheepsheadIcon name="academy" size={20} color={THEME.textSecondary} decorative />
+              <Text style={styles.bottomNavLabel} numberOfLines={1}>
+                Learn
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/history');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="History"
+              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
+            >
+              <SheepsheadIcon name="history" size={20} color={THEME.textSecondary} decorative />
+              <Text style={styles.bottomNavLabel} numberOfLines={1}>
+                History
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/settings?tab=profile');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Settings"
+              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
+            >
+              <SheepsheadIcon name="settings" size={20} color={THEME.textSecondary} decorative />
+              <Text style={styles.bottomNavLabel} numberOfLines={1}>
+                Settings
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
 
       <AbandonMatchModal
         visible={abandonIntent !== null && activeSummary !== null}
@@ -825,11 +823,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   feltShowcase: {
     backgroundColor: THEME.bgFelt,
     paddingTop: 18,
-    paddingBottom: 14,
+    paddingBottom: 16,
     paddingHorizontal: 14,
     alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.feltBorder,
   },
   fanRow: {
     flexDirection: 'row',
@@ -1121,5 +1117,55 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.dangerText,
     fontSize: 13,
     fontWeight: '800',
+  },
+  bottomDock: {
+    width: '100%',
+    backgroundColor: THEME.bgDeep,
+    borderTopWidth: 1,
+    borderTopColor: THEME.borderSubtle,
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+  },
+  bottomDockInner: {
+    width: '100%',
+    maxWidth: 940,
+    alignItems: 'center',
+    gap: 8,
+  },
+  playDockBtn: {
+    width: '100%',
+    minHeight: 54,
+    borderRadius: 14,
+  },
+  playDockBtnWide: {
+    maxWidth: 520,
+  },
+  bottomNavBar: {
+    width: '100%',
+    maxWidth: 520,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+  },
+  bottomNavTab: {
+    flex: 1,
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  bottomNavLabel: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  bottomNavLabelActive: {
+    color: THEME.textPrimary,
+    fontWeight: '900',
   },
 });

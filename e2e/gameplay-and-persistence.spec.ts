@@ -14,6 +14,8 @@ test.describe('Gameplay & match persistence', () => {
     page,
   }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
 
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
@@ -49,11 +51,13 @@ test.describe('Gameplay & match persistence', () => {
     await page.getByRole('button', { name: 'Yes, Abandon' }).click();
 
     await expect(page.getByText(/MATCH IN PROGRESS/i)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
+    await expect(page.getByTestId('home-play-cta')).toBeVisible();
   });
 
   test('browser back in a bot game shows leave prompt without remounting', async ({ page }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
 
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
@@ -95,6 +99,8 @@ test.describe('Gameplay & match persistence', () => {
     page,
   }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
@@ -121,6 +127,8 @@ test.describe('Gameplay & match persistence', () => {
 
   test('rapid double-back keeps player guarded at /play with leave modal', async ({ page }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
@@ -204,6 +212,8 @@ test.describe('Gameplay & match persistence', () => {
     page,
   }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByTestId('play-top-bar')).toBeVisible();
@@ -216,6 +226,8 @@ test.describe('Gameplay & match persistence', () => {
 
   test('navigates to online play from lobby hero with no pass & play @smoke', async ({ page }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play Online/i }).click();
 
     await expect(page).toHaveURL(/\/multiplayer/);

@@ -15,8 +15,14 @@ test.describe('Lobby, navigation & API health', () => {
   test('lobby renders cleanly with quick controls @smoke', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByText('The Sheepshead Fold')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Play Online/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Play vs\. Bots/i })).toBeVisible();
+    await expect(page.getByTestId('home-play-cta')).toBeVisible();
+    await expect(page.getByTestId('home-play-cta')).toContainText('Play');
+    const bottomNav = page.getByTestId('home-bottom-nav');
+    await expect(bottomNav).toBeVisible();
+    await expect(bottomNav.getByRole('button', { name: 'Home' })).toBeVisible();
+    await expect(bottomNav.getByRole('button', { name: 'Learn' })).toBeVisible();
+    await expect(bottomNav.getByRole('button', { name: 'History' })).toBeVisible();
+    await expect(bottomNav.getByRole('button', { name: 'Settings' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Table size:/i })).toBeVisible();
     await expect(page.getByRole('switch', { name: /Sound/i })).toBeVisible();
     await expect(page.getByRole('switch', { name: /Table talk/i })).toBeVisible();
@@ -25,6 +31,41 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(versionFooter).toContainText('Client v1.0.0');
     await expect(versionFooter).toContainText('Server v1.0.0');
     await expect(page.getByText('ACTIVE BOT TABLE')).toHaveCount(0);
+  });
+
+  test('prominent Play dock opens Chess.com-style New Game hub with expandable preset and uniform modes', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+
+    await expect(page).toHaveURL(/\/new-game/);
+    await expect(page.getByRole('heading', { name: 'New Game' })).toBeVisible();
+    await expect(page.getByTestId('new-game-start-btn')).toBeVisible();
+    await expect(page.getByTestId('new-game-online-btn')).toBeVisible();
+    await expect(page.getByTestId('new-game-bots-btn')).toBeVisible();
+    await expect(page.getByTestId('new-game-academy-btn')).toBeVisible();
+    await expect(page.getByTestId('new-game-rules-btn')).toBeVisible();
+
+    // Expand quick-start preset selector and toggle table settings
+    const presetToggle = page.getByTestId('new-game-preset-toggle');
+    await expect(presetToggle).toHaveAttribute('aria-expanded', 'false');
+    await presetToggle.click();
+    await expect(presetToggle).toHaveAttribute('aria-expanded', 'true');
+    const panel = page.getByTestId('new-game-preset-panel');
+    await expect(panel).toBeVisible();
+    await panel.getByRole('button', { name: /Jack of Diamonds/i }).click();
+    await expect(presetToggle).toContainText('5-Player');
+    await panel.getByRole('button', { name: '3-Player' }).click();
+    await expect(presetToggle).toContainText('3-Player');
+    await panel.getByRole('button', { name: '5-Player' }).click();
+    await panel.getByRole('button', { name: 'Called Ace' }).click();
+    await presetToggle.click();
+    await expect(presetToggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Play Online entry opens /multiplayer cleanly
+    await page.getByTestId('new-game-online-btn').click();
+    await expect(page).toHaveURL(/\/multiplayer/);
   });
 
   test('quick toggle pills update state and persist across reload', async ({ page }) => {
@@ -73,6 +114,7 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(tabs).toBeVisible();
     await expect(tabs.getByRole('tab')).toHaveCount(3);
     await expect(page.getByRole('button', { name: 'Go back' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^(Play|Resume)\s*→$/i })).toHaveCount(0);
 
     await tabs.getByRole('tab').nth(1).click();
     await expect(page.getByText(/4-Color|2-Color/i).first()).toBeVisible();
@@ -181,6 +223,8 @@ test.describe('Lobby, navigation & API health', () => {
     page,
   }) => {
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play Online/i }).click();
     await expect(page).toHaveURL(/\/multiplayer/);
 
@@ -409,6 +453,8 @@ test.describe('Lobby, navigation & API health', () => {
     });
 
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play Online/i }).click();
     await expect(page).toHaveURL(/\/multiplayer/);
 
@@ -450,8 +496,10 @@ test.describe('Lobby, navigation & API health', () => {
     await page.getByTestId('leave-online-modal').getByRole('button', { name: /^Leave Table$/i }).click();
     await expect(page).toHaveURL(/\/multiplayer/);
 
-    // A single Back press from /multiplayer should return straight to the main menu (no duplicate /multiplayer entry).
+    // A single Back press from /multiplayer returns to /new-game (no duplicate /multiplayer entry).
     await page.getByRole('button', { name: /Back to Lobby/i }).click();
+    await expect(page).toHaveURL(/\/new-game/);
+    await page.getByRole('button', { name: 'Go back' }).click();
     await expect(page).toHaveURL(/\/$/);
   });
 
@@ -547,6 +595,8 @@ test.describe('Lobby, navigation & API health', () => {
     });
 
     await page.goto('/');
+    await page.getByTestId('home-play-cta').click();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play Online/i }).click();
     await expect(page).toHaveURL(/\/multiplayer/);
 
@@ -557,9 +607,9 @@ test.describe('Lobby, navigation & API health', () => {
     await page.getByText('Leave Table').click();
     await expect(page).toHaveURL(/\/multiplayer/);
 
-    // Single click on "← Lobby" returns straight to main menu (/).
+    // Single click on "← Lobby" returns cleanly to /new-game, then Back to /.
     await page.getByRole('button', { name: /Back to Lobby/i }).click();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/new-game/);
 
     // Repeat with browser Back button to verify browser history stack has no duplicate /multiplayer entry.
     await page.getByRole('button', { name: /Play Online/i }).click();
@@ -571,6 +621,8 @@ test.describe('Lobby, navigation & API health', () => {
     await page.getByRole('button', { name: /Back to Tables/i }).click();
     await expect(page).toHaveURL(/\/multiplayer/);
 
+    await page.goBack();
+    await expect(page).toHaveURL(/\/new-game/);
     await page.goBack();
     await expect(page).toHaveURL(/\/$/);
   });

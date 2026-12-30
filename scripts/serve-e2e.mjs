@@ -77,6 +77,8 @@ const authServer = createAuthServer({
   allowKeycloakTestProvider: process.env.ALLOW_KEYCLOAK_TEST_PROVIDER === '1',
   allowedOrigins: [apiOrigin, `http://localhost:${PORT}`],
   secureCookie: false,
+  rateLimitMax: 300,
+  profileRateLimitMax: 1000,
   logger: silentLogger,
 });
 

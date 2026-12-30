@@ -67,6 +67,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
 
     const routes = [
       { path: '/', label: 'desktop-lobby' },
+      { path: '/new-game', label: 'desktop-new-game' },
       { path: '/training', label: 'desktop-training' },
       { path: '/multiplayer', label: 'desktop-multiplayer' },
       { path: '/history', label: 'desktop-history' },
@@ -100,6 +101,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
 
     for (const r of [
       { path: '/', label: 'mobile-lobby' },
+      { path: '/new-game', label: 'mobile-new-game' },
       { path: '/history', label: 'mobile-history' },
       { path: '/settings', label: 'mobile-settings' },
       { path: '/play?mode=solo-bots', label: 'mobile-play' },
@@ -154,6 +156,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
 
     for (const r of [
       { path: '/', label: 'light-desktop-lobby' },
+      { path: '/new-game', label: 'light-desktop-new-game' },
       { path: '/training', label: 'light-desktop-training' },
       { path: '/multiplayer', label: 'light-desktop-multiplayer' },
       { path: '/profile', label: 'light-desktop-profile' },
@@ -169,6 +172,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     await page.setViewportSize({ width: 384, height: 735 });
     for (const r of [
       { path: '/', label: 'light-mobile-lobby' },
+      { path: '/new-game', label: 'light-mobile-new-game' },
       { path: '/settings?tab=decks', label: 'light-mobile-settings-decks' },
       { path: '/play?mode=solo-bots', label: 'light-mobile-play' },
     ]) {
@@ -214,7 +218,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
 
     // 2. WCAG 1.4.10 Reflow at 320x568
     await page.setViewportSize({ width: 320, height: 568 });
-    for (const path of ['/', '/settings']) {
+    for (const path of ['/', '/new-game', '/settings']) {
       await page.goto(path, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('[role="banner"]', { timeout: 15_000 });
       await page.waitForTimeout(200);
