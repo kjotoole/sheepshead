@@ -9,6 +9,7 @@ import {
   evaluateSastDastConfigPolicy,
   evaluateSarifReport,
   evaluateWorkflowPinningPolicy,
+  evaluateWorkflowToolchainPolicy,
   evaluateZapReport,
   extractTrafficTagTarget,
   mapZapUriToRepoPath,
@@ -189,16 +190,18 @@ test('evaluateDockerfilePolicy enforces --ignore-scripts, pinned global npm upgr
 
   const badGlobal = [
     'FROM node:26-alpine AS deps',
-    'RUN npm install -g npm@12 --ignore-scripts',
-    'RUN npm install -g npm --ignore-scripts',
-    'RUN npm install -g npm@12.2.3 --no-audit',
+    'RUN npm install -g npm@12 --ignore-scripts --no-audit --no-fund',
+    'RUN npm install -g npm --ignore-scripts --no-audit --no-fund',
+    'RUN npm install -g npm@12.2.3',
     'RUN npm ci --ignore-scripts --no-audit --no-fund',
   ].join('\n');
   const badGlobalRes = evaluateDockerfilePolicy(badGlobal, BASE_POLICY);
-  assert.equal(badGlobalRes.errors.length, 3);
+  assert.equal(badGlobalRes.errors.length, 5);
   assert.ok(badGlobalRes.errors.some((e) => e.includes('"npm@12"') && e.includes('exact semver pin')));
   assert.ok(badGlobalRes.errors.some((e) => e.includes('"npm"') && e.includes('exact semver pin')));
   assert.ok(badGlobalRes.errors.some((e) => e.includes('npm@12.2.3') && e.includes('--ignore-scripts')));
+  assert.ok(badGlobalRes.errors.some((e) => e.includes('npm@12.2.3') && e.includes('--no-audit')));
+  assert.ok(badGlobalRes.errors.some((e) => e.includes('npm@12.2.3') && e.includes('--no-fund')));
 
   const good = [
     'FROM node:26-alpine AS deps',
@@ -421,7 +424,7 @@ test('selectActiveLiveRevision ignores 0% candidate revisions and extractTraffic
   assert.equal(selectActiveLiveRevision({ status: { latestReadyRevisionName: 'svc-00001-init' } }), 'svc-00001-init');
 });
 
-test('evaluateWorkflowPinningPolicy enforces 40-char commit SHAs on third-party actions', () => {
+test('evaluateWorkflowPinningPolicy enforces 40-char commit SHAs on workflows and composite actions', () => {
   const res = evaluateWorkflowPinningPolicy([
     {
       file: '.github/workflows/ci.yml',
@@ -430,13 +433,67 @@ jobs:
   a:
     uses: ./.github/workflows/security.yml
     steps:
+      - uses: ./.github/actions/setup-toolchain
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@v7
 `,
     },
+    {
+      file: '.github/actions/setup-toolchain/action.yml',
+      content: `
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+`,
+    },
   ]);
-  assert.equal(res.errors.length, 1);
-  assert.ok(res.errors[0].includes('actions/setup-node@v7'));
+  assert.equal(res.errors.length, 2);
+  assert.ok(res.errors.some((e) => e.includes('.github/workflows/ci.yml') && e.includes('actions/setup-node@v7')));
+  assert.ok(res.errors.some((e) => e.includes('.github/actions/setup-toolchain/action.yml') && e.includes('actions/setup-node@v7')));
+});
+
+test('evaluateWorkflowToolchainPolicy enforces CI/Dockerfile npm version and flag parity', () => {
+  const dockerfile = 'FROM node:26-alpine AS deps\nRUN npm install -g npm@12.2.3 --ignore-scripts --no-audit --no-fund && npm cache clean --force\n';
+  const goodFiles = [
+    {
+      file: '.github/actions/setup-toolchain/action.yml',
+      content: '      run: npm install -g npm@12.2.3 --ignore-scripts --no-audit --no-fund\n',
+    },
+    {
+      file: '.github/workflows/ci-cd.yml',
+      content: '      - run: npm ci --ignore-scripts --no-audit --no-fund\n',
+    },
+  ];
+  assert.deepEqual(evaluateWorkflowToolchainPolicy(goodFiles, dockerfile).errors, []);
+
+  const driftFiles = [
+    {
+      file: '.github/actions/setup-toolchain/action.yml',
+      content: '      run: npm install -g npm@12.2.2 --ignore-scripts\n',
+    },
+    {
+      file: '.github/workflows/ci-cd.yml',
+      content: '      - run: npm ci --no-audit\n',
+    },
+  ];
+  const driftRes = evaluateWorkflowToolchainPolicy(driftFiles, dockerfile);
+  assert.ok(driftRes.errors.some((e) => e.includes('drifting from Dockerfile pinned "npm@12.2.3"')));
+  assert.ok(driftRes.errors.some((e) => e.includes('--no-audit')));
+  assert.ok(driftRes.errors.some((e) => e.includes('--no-fund')));
+  assert.ok(driftRes.errors.some((e) => e.includes('"npm ci" without "--ignore-scripts"')));
+
+  const unpinnedRes = evaluateWorkflowToolchainPolicy(
+    [{ file: '.github/actions/setup-toolchain/action.yml', content: '      run: npm install -g npm@12 --ignore-scripts --no-audit --no-fund\n' }],
+    dockerfile,
+  );
+  assert.ok(unpinnedRes.errors.some((e) => e.includes('exact semver pin')));
+
+  const missingUpgradeRes = evaluateWorkflowToolchainPolicy(
+    [{ file: '.github/workflows/ci-cd.yml', content: '      - run: npm ci --ignore-scripts --no-audit --no-fund\n' }],
+    dockerfile,
+  );
+  assert.ok(missingUpgradeRes.errors.some((e) => e.includes('without any global "npm@12.2.3" upgrade step')));
 });
 
 test('evaluateSarifReport categorizes findings and enforces failLevel', () => {

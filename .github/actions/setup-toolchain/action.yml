@@ -1,0 +1,20 @@
+name: Setup Node.js 26 LTS and npm 12
+description: Configures Node.js 26 LTS with npm caching and upgrades global npm to the exact pinned npm 12 release.
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js 26
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: 26
+        cache: 'npm'
+    - name: Upgrade npm to 12.2.3
+      shell: bash
+      run: |
+        npm install -g npm@12.2.3 --ignore-scripts --no-audit --no-fund
+        ACTUAL_NPM="$(npm --version)"
+        echo "Active npm version: ${ACTUAL_NPM}"
+        if [ "${ACTUAL_NPM}" != "12.2.3" ]; then
+          echo "Expected npm 12.2.3, got ${ACTUAL_NPM}"
+          exit 1
+        fi

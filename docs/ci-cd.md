@@ -23,7 +23,7 @@ flowchart LR
   Val --> Play["7. eas submit\nGoogle Play Internal Track"]
 ```
 
-All npm-based GitHub Actions jobs run on **Node.js 26 LTS** with bundled npm upgraded to exact-pinned **`npm@12.2.3`** (`--ignore-scripts`) and enforced via root `.npmrc` (`strict-allow-scripts=true`, `allow-git=none`, `allow-remote=none`).
+All npm-based GitHub Actions jobs share the local composite action [`.github/actions/setup-toolchain/action.yml`](../.github/actions/setup-toolchain/action.yml) (**Node.js 26 LTS** + exact-pinned **`npm@12.2.3`** with `--ignore-scripts --no-audit --no-fund` and runtime version assertion), enforced for exact version/flag parity with `Dockerfile` by `scripts/security-lib.mjs` and configured via root `.npmrc` (`strict-allow-scripts=true`, `allow-git=none`, `allow-remote=none`).
 
 ## API Versioning & Play Store Backward Compatibility
 

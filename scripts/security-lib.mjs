@@ -405,8 +405,10 @@ export function evaluateDockerfilePolicy(dockerfileText, policy = {}) {
       if (!/^npm@\d+\.\d+\.\d+$/.test(pkgSpec)) {
         errors.push(`Dockerfile line ${idx + 1} installs global "${pkgSpec}" without an exact semver pin (expected npm@X.Y.Z).`);
       }
-      if (!/--ignore-scripts\b/.test(trimmed)) {
-        errors.push(`Dockerfile line ${idx + 1} runs global "npm install -g ${pkgSpec}" without "--ignore-scripts".`);
+      for (const flag of ['--ignore-scripts', '--no-audit', '--no-fund']) {
+        if (!new RegExp(`${flag}\\b`).test(trimmed)) {
+          errors.push(`Dockerfile line ${idx + 1} runs global "npm install -g ${pkgSpec}" without "${flag}".`);
+        }
       }
     }
   }
@@ -807,8 +809,8 @@ export function evaluateCloudRunServicePolicy(serviceYamlText) {
 }
 
 /**
- * Validate that every third-party GitHub Action `uses:` entry across workflow files
- * is pinned to a full 40-character lowercase hex commit SHA.
+ * Validate that every third-party GitHub Action `uses:` entry across workflow and
+ * local composite action files is pinned to a full 40-character lowercase hex commit SHA.
  * @param {Array<{ file: string, content: string }>} workflowFiles
  * @returns {{ errors: string[], warnings: string[] }}
  */
@@ -828,6 +830,72 @@ export function evaluateWorkflowPinningPolicy(workflowFiles) {
         errors.push(`${wf.file}:${i + 1} uses unpinned action "${target}" (must pin a 40-char commit SHA).`);
       }
     }
+  }
+
+  return { errors, warnings };
+}
+
+/**
+ * Validate CI workflow & composite action npm toolchain hygiene and exact version/flag
+ * parity with `Dockerfile`.
+ * @param {Array<{ file: string, content: string }>} workflowFiles
+ * @param {string} [dockerfileText]
+ * @returns {{ errors: string[], warnings: string[] }}
+ */
+export function evaluateWorkflowToolchainPolicy(workflowFiles, dockerfileText = '') {
+  const errors = [];
+  const warnings = [];
+
+  let dockerPinnedNpm = '';
+  for (const rawLine of String(dockerfileText || '').split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const m = /^RUN\b.*\bnpm\s+(?:install|i)\s+(?:-g|--global)\s+(npm@\d+\.\d+\.\d+)(?=$|\s|[&;|])/i.exec(trimmed);
+    if (m) {
+      dockerPinnedNpm = m[1].toLowerCase();
+      break;
+    }
+  }
+
+  const globalNpmRe = /\bnpm\s+(?:install|i)\s+(?:-g|--global)\s+(npm(?:@[^\s&;|]+)?)(?=$|\s|[&;|])/i;
+  let sawNpmCi = false;
+  let sawMatchingGlobalPin = false;
+
+  for (const wf of workflowFiles || []) {
+    const lines = String(wf.content || '').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+
+      if (/\bnpm\s+ci\b/i.test(trimmed)) {
+        sawNpmCi = true;
+        if (!/--ignore-scripts\b/.test(trimmed)) {
+          errors.push(`${wf.file}:${i + 1} runs "npm ci" without "--ignore-scripts".`);
+        }
+      }
+
+      const globalMatch = globalNpmRe.exec(trimmed);
+      if (globalMatch) {
+        const pkgSpec = globalMatch[1];
+        const lowerSpec = pkgSpec.toLowerCase();
+        if (!/^npm@\d+\.\d+\.\d+$/.test(lowerSpec)) {
+          errors.push(`${wf.file}:${i + 1} installs global "${pkgSpec}" without an exact semver pin (expected npm@X.Y.Z).`);
+        } else if (dockerPinnedNpm && lowerSpec !== dockerPinnedNpm) {
+          errors.push(`${wf.file}:${i + 1} installs "${pkgSpec}", drifting from Dockerfile pinned "${dockerPinnedNpm}".`);
+        } else if (dockerPinnedNpm && lowerSpec === dockerPinnedNpm) {
+          sawMatchingGlobalPin = true;
+        }
+        for (const flag of ['--ignore-scripts', '--no-audit', '--no-fund']) {
+          if (!new RegExp(`${flag}\\b`).test(trimmed)) {
+            errors.push(`${wf.file}:${i + 1} runs global "npm install -g ${pkgSpec}" without "${flag}".`);
+          }
+        }
+      }
+    }
+  }
+
+  if (dockerPinnedNpm && sawNpmCi && !sawMatchingGlobalPin) {
+    errors.push(`Workflows run "npm ci" without any global "${dockerPinnedNpm}" upgrade step matching Dockerfile.`);
   }
 
   return { errors, warnings };

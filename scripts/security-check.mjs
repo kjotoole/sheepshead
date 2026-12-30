@@ -10,6 +10,7 @@ import {
   evaluateOsvFindings,
   evaluateSastDastConfigPolicy,
   evaluateWorkflowPinningPolicy,
+  evaluateWorkflowToolchainPolicy,
   extractLockfilePackages,
   parseOsvToml,
   queryOsvBatch,
@@ -130,16 +131,34 @@ function runLockfileLint() {
 }
 
 function readWorkflowFiles() {
+  const files = [];
   const wfDir = path.join(ROOT_DIR, '.github', 'workflows');
-  if (!fs.existsSync(wfDir)) return [];
-  return fs
-    .readdirSync(wfDir)
-    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
-    .sort()
-    .map((name) => ({
-      file: `.github/workflows/${name}`,
-      content: fs.readFileSync(path.join(wfDir, name), 'utf8'),
-    }));
+  if (fs.existsSync(wfDir)) {
+    for (const name of fs.readdirSync(wfDir).sort()) {
+      if (name.endsWith('.yml') || name.endsWith('.yaml')) {
+        files.push({
+          file: `.github/workflows/${name}`,
+          content: fs.readFileSync(path.join(wfDir, name), 'utf8'),
+        });
+      }
+    }
+  }
+  const actionsDir = path.join(ROOT_DIR, '.github', 'actions');
+  if (fs.existsSync(actionsDir)) {
+    for (const entry of fs.readdirSync(actionsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory()) continue;
+      for (const actionFile of ['action.yml', 'action.yaml']) {
+        const full = path.join(actionsDir, entry.name, actionFile);
+        if (fs.existsSync(full)) {
+          files.push({
+            file: `.github/actions/${entry.name}/${actionFile}`,
+            content: fs.readFileSync(full, 'utf8'),
+          });
+        }
+      }
+    }
+  }
+  return files;
 }
 
 function runPolicyAudit(pkgJson, lockJson, policy) {
@@ -154,7 +173,9 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
     : { errors: [], warnings: [] };
   const kicsResult = evaluateKicsConfigPolicy(readTextIfExists('kics.config'));
   const serviceResult = evaluateCloudRunServicePolicy(readTextIfExists('deploy/service.yaml'));
-  const workflowResult = evaluateWorkflowPinningPolicy(readWorkflowFiles());
+  const workflowFiles = readWorkflowFiles();
+  const workflowResult = evaluateWorkflowPinningPolicy(workflowFiles);
+  const toolchainResult = evaluateWorkflowToolchainPolicy(workflowFiles, dockerfileText);
   const sastDastResult = evaluateSastDastConfigPolicy({
     codeqlConfigText: readTextIfExists('.github/codeql/codeql-config.yml'),
     zapPlanText: readTextIfExists('security/zap-plan.yaml'),
@@ -167,6 +188,7 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
     ...kicsResult.errors,
     ...serviceResult.errors,
     ...workflowResult.errors,
+    ...toolchainResult.errors,
     ...sastDastResult.errors,
   ];
   const warnings = [
@@ -175,6 +197,7 @@ function runPolicyAudit(pkgJson, lockJson, policy) {
     ...kicsResult.warnings,
     ...serviceResult.warnings,
     ...workflowResult.warnings,
+    ...toolchainResult.warnings,
     ...sastDastResult.warnings,
   ];
   const s = lockResult.stats;
