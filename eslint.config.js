@@ -11,6 +11,7 @@ module.exports = defineConfig([
       '.server-dist/*',
       '.android-export-check/*',
       '.stryker-tmp/*',
+      '.playwright-tmp/*',
       'playwright-report/*',
       'test-results/*',
       'reports/*',
