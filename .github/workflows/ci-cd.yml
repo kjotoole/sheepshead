@@ -124,6 +124,7 @@ jobs:
           fi
       - name: Run Playwright E2E tests
         env:
+          E2E_PORT: '4173'
           AUTH_KEYCLOAK_ID: sheepshead-authjs
           AUTH_KEYCLOAK_ISSUER: http://127.0.0.1:8085/realms/sheepshead-test
           ALLOW_KEYCLOAK_TEST_PROVIDER: '1'

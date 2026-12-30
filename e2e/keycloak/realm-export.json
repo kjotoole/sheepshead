@@ -15,8 +15,12 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": true,
       "redirectUris": [
-        "http://127.0.0.1:*/api/auth/callback/keycloak",
-        "http://localhost:*/api/auth/callback/keycloak"
+        "http://127.0.0.1:4173/api/auth/callback/keycloak",
+        "http://localhost:4173/api/auth/callback/keycloak",
+        "http://127.0.0.1:8080/api/auth/callback/keycloak",
+        "http://localhost:8080/api/auth/callback/keycloak",
+        "http://127.0.0.1:8787/api/auth/callback/keycloak",
+        "http://localhost:8787/api/auth/callback/keycloak"
       ],
       "webOrigins": ["+"],
       "attributes": {
