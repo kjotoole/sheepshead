@@ -24,6 +24,8 @@
     "src/utils/soloBackGuard.ts",
     "src/utils/__tests__/soloBackGuard.test.ts",
     "src/utils/newGamePreset.ts",
-    "src/utils/__tests__/newGamePreset.test.ts"
+    "src/utils/__tests__/newGamePreset.test.ts",
+    "src/utils/primaryNav.ts",
+    "src/utils/__tests__/primaryNav.test.ts"
   ]
 }

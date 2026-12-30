@@ -11,7 +11,7 @@
     { "metric": "audioTotalRawBytes", "max": 350000, "unit": "B", "label": "Audio WAV assets (raw)" },
     { "metric": "imagesTotalRawBytes", "max": 580000, "unit": "B", "label": "Image assets (raw)" },
     { "metric": "totalDistGzipBytes", "max": 1500000, "unit": "B", "label": "Total dist/ (gzip)" },
-    { "metric": "totalDistRawBytes", "max": 3300000, "unit": "B", "label": "Total dist/ (raw)" }
+    { "metric": "totalDistRawBytes", "max": 3350000, "unit": "B", "label": "Total dist/ (raw)" }
   ],
   "engine": [
     { "metric": "startNewHand_5p_opsSec", "min": 100000, "unit": "ops/s", "label": "startNewHand (5P)" },

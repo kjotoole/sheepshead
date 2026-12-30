@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -16,6 +16,7 @@ import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
 import { Heading } from '../components/ui/Heading';
+import { PrimaryBottomNav } from '../components/ui/PrimaryBottomNav';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { SuitText } from '../components/ui/SuitText';
 import { TraitSlider } from '../components/ui/TraitSlider';
@@ -100,6 +101,7 @@ export default function SettingsScreen() {
 
   const humanPlayer = settings.players[0];
   const [confirmReset, setConfirmReset] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -164,6 +166,7 @@ export default function SettingsScreen() {
 
       <View role="main" style={{ flex: 1 }}>
       <ScrollView
+        ref={scrollRef}
         bounces={false}
         overScrollMode="never"
         contentContainerStyle={styles.scroll}
@@ -818,6 +821,10 @@ export default function SettingsScreen() {
         </View>
       </ScrollView>
       </View>
+      <PrimaryBottomNav
+        activeTab="settings"
+        onActiveTabPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
+      />
     </SafeAreaView>
   );
 }

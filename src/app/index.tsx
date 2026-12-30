@@ -19,6 +19,7 @@ import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
 import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { PrimaryBottomNav } from '../components/ui/PrimaryBottomNav';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { VersionFooter } from '../components/ui/VersionInfoCard';
 import {
@@ -587,8 +588,11 @@ export default function HomeScreen() {
       </ScrollView>
 
       {/* Chess.com-style Prominent Docked Play CTA & Bottom Navigation */}
-      <View style={styles.bottomDock}>
-        <View style={styles.bottomDockInner}>
+      <PrimaryBottomNav
+        activeTab="home"
+        testID="home-bottom-nav"
+        onActiveTabPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
+        topSlot={
           <ChessButton
             testID="home-play-cta"
             title="Play"
@@ -602,77 +606,8 @@ export default function HomeScreen() {
             }}
             style={[styles.playDockBtn, isWide && styles.playDockBtnWide]}
           />
-          <View
-            role="navigation"
-            aria-label="Primary navigation"
-            accessibilityLabel="Primary navigation"
-            testID="home-bottom-nav"
-            style={styles.bottomNavBar}
-          >
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                scrollRef.current?.scrollTo({ y: 0, animated: true });
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ selected: true }}
-              aria-current="page"
-              accessibilityLabel="Home"
-              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
-            >
-              <SheepsheadIcon name="home" size={20} color={THEME.accentEmeraldText} decorative />
-              <Text style={[styles.bottomNavLabel, styles.bottomNavLabelActive]} numberOfLines={1}>
-                Home
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                router.push('/play?mode=academy');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Learn"
-              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
-            >
-              <SheepsheadIcon name="academy" size={20} color={THEME.textSecondary} decorative />
-              <Text style={styles.bottomNavLabel} numberOfLines={1}>
-                Learn
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                router.push('/history');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="History"
-              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
-            >
-              <SheepsheadIcon name="history" size={20} color={THEME.textSecondary} decorative />
-              <Text style={styles.bottomNavLabel} numberOfLines={1}>
-                History
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                router.push('/settings?tab=profile');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Settings"
-              style={({ pressed }) => [styles.bottomNavTab, pressed && styles.btnPressed]}
-            >
-              <SheepsheadIcon name="settings" size={20} color={THEME.textSecondary} decorative />
-              <Text style={styles.bottomNavLabel} numberOfLines={1}>
-                Settings
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
+        }
+      />
 
       <AbandonMatchModal
         visible={abandonIntent !== null && activeSummary !== null}
@@ -1118,22 +1053,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
   },
-  bottomDock: {
-    width: '100%',
-    backgroundColor: THEME.bgDeep,
-    borderTopWidth: 1,
-    borderTopColor: THEME.borderSubtle,
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 6,
-  },
-  bottomDockInner: {
-    width: '100%',
-    maxWidth: 940,
-    alignItems: 'center',
-    gap: 8,
-  },
   playDockBtn: {
     width: '100%',
     minHeight: 54,
@@ -1141,31 +1060,5 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   playDockBtnWide: {
     maxWidth: 520,
-  },
-  bottomNavBar: {
-    width: '100%',
-    maxWidth: 520,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-  },
-  bottomNavTab: {
-    flex: 1,
-    minHeight: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    borderRadius: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-  },
-  bottomNavLabel: {
-    color: THEME.textSecondary,
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  bottomNavLabelActive: {
-    color: THEME.textPrimary,
-    fontWeight: '900',
   },
 });

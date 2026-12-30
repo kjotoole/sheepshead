@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -21,6 +21,7 @@ import {
 } from '../components/history/HandReplayBoard';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { PrimaryBottomNav } from '../components/ui/PrimaryBottomNav';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { SuitText } from '../components/ui/SuitText';
 import { getCard, sortHand } from '../engine/cards';
@@ -162,6 +163,7 @@ export default function HistoryScreen() {
   const [showAllHands, setShowAllHands] = useState(false);
   const [analysisTab, setAnalysisTab] = useState<AnalysisTab>('moves');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const archiveScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const refreshArchive = useCallback(
     async (opts?: { appendBefore?: number }) => {
@@ -1074,6 +1076,10 @@ export default function HistoryScreen() {
             </ScrollView>
           )}
         </View>
+        <PrimaryBottomNav
+          activeTab="history"
+          onActiveTabPress={() => router.replace('/history')}
+        />
       </SafeAreaView>
     );
   }
@@ -1124,6 +1130,7 @@ export default function HistoryScreen() {
 
       <View role="main" style={{ flex: 1 }}>
         <ScrollView
+          ref={archiveScrollRef}
           bounces={false}
           overScrollMode="never"
           contentContainerStyle={styles.scroll}
@@ -1513,6 +1520,10 @@ export default function HistoryScreen() {
           </View>
         </ScrollView>
       </View>
+      <PrimaryBottomNav
+        activeTab="history"
+        onActiveTabPress={() => archiveScrollRef.current?.scrollTo({ y: 0, animated: true })}
+      />
     </SafeAreaView>
   );
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ACADEMY_CHAPTERS,
+  ACADEMY_LESSON_CATALOG,
   ACADEMY_LESSON_IDS,
   ACADEMY_LESSON_SUMMARIES,
   ACADEMY_LESSONS,
@@ -10,6 +11,8 @@ import {
   evaluateCheckpointAction,
   findActiveCheckpoint,
   getAcademyCardLockState,
+  getAcademyCatalogByChapter,
+  getAcademyCatalogEntry,
   getAcademyLessonById,
   getExpectedGameAction,
   getFirstUncompletedLesson,
@@ -57,6 +60,59 @@ test('academy curriculum has 4 chapters and 15 valid unique 32-card deals', () =
       number: l.number,
       shortTitle: l.shortTitle,
     })),
+  );
+  assert.deepEqual(
+    ACADEMY_LESSON_CATALOG,
+    ACADEMY_LESSONS.map((l) => ({
+      id: l.id,
+      number: l.number,
+      chapter: l.chapter,
+      title: l.title,
+      shortTitle: l.shortTitle,
+      subtitle: l.subtitle,
+      levelLabel: l.levelLabel,
+    })),
+  );
+
+  assert.deepEqual(
+    ACADEMY_CHAPTERS.map((c) => ({ id: c.id, number: c.number })),
+    [
+      { id: 'basics', number: 1 },
+      { id: 'core', number: 2 },
+      { id: 'strategy', number: 3 },
+      { id: 'house-rules', number: 4 },
+    ],
+  );
+  const validChapterIds = new Set(ACADEMY_CHAPTERS.map((c) => c.id));
+  const validLevels = new Set(['Beginner', 'Core Rules', 'Strategy', 'House Rule']);
+  for (const chapter of ACADEMY_CHAPTERS) {
+    assert.ok(chapter.title.trim().length > 0, `Chapter ${chapter.id} missing title`);
+    assert.ok(chapter.subtitle.trim().length > 0, `Chapter ${chapter.id} missing subtitle`);
+    const byChapter = getAcademyCatalogByChapter(chapter.id);
+    const expected = ACADEMY_LESSONS.filter((l) => l.chapter === chapter.id).map((l) => l.id);
+    assert.deepEqual(
+      byChapter.map((l) => l.id),
+      expected,
+      `Chapter ${chapter.id} catalog mismatch`,
+    );
+  }
+  for (const entry of ACADEMY_LESSON_CATALOG) {
+    assert.ok(validChapterIds.has(entry.chapter), `Invalid chapter ${entry.chapter}`);
+    assert.ok(validLevels.has(entry.levelLabel), `Invalid level ${entry.levelLabel}`);
+    assert.ok(entry.title.trim().length > 0, `Lesson ${entry.id} missing title`);
+    assert.ok(entry.subtitle.trim().length > 0, `Lesson ${entry.id} missing subtitle`);
+  }
+  assert.equal(getAcademyCatalogEntry('core-pick-bury-call').number, 4);
+  let missingCatalogErr: unknown = null;
+  try {
+    getAcademyCatalogEntry('does-not-exist');
+  } catch (err) {
+    missingCatalogErr = err;
+  }
+  assert.ok(missingCatalogErr instanceof Error);
+  assert.equal(
+    missingCatalogErr.message,
+    'Unknown academy lesson catalog id: does-not-exist',
   );
 
   ACADEMY_LESSONS.forEach((lesson, idx) => {

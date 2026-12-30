@@ -33,6 +33,47 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByText('ACTIVE BOT TABLE')).toHaveCount(0);
   });
 
+  test('bottom navigation persists and highlights active tab across Home, Learn, History, and Settings', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await page.goto('/');
+
+    const homeNav = page.getByTestId('home-bottom-nav');
+    await expect(homeNav).toBeVisible();
+    await expect(homeNav.getByTestId('bottom-nav-tab-home')).toHaveAttribute('aria-current', 'page');
+
+    // Home -> Learn
+    await homeNav.getByTestId('bottom-nav-tab-learn').click();
+    await expect(page).toHaveURL(/\/training/);
+    const nav = page.getByTestId('primary-bottom-nav');
+    await expect(nav).toBeVisible();
+    await expect(nav.getByTestId('bottom-nav-tab-learn')).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByTestId('bottom-nav-tab-home')).not.toHaveAttribute('aria-current', 'page');
+
+    // Learn -> History
+    await nav.getByTestId('bottom-nav-tab-history').click();
+    await expect(page).toHaveURL(/\/history/);
+    await expect(nav).toBeVisible();
+    await expect(nav.getByTestId('bottom-nav-tab-history')).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByTestId('bottom-nav-tab-learn')).not.toHaveAttribute('aria-current', 'page');
+
+    // History -> Settings
+    await nav.getByTestId('bottom-nav-tab-settings').click();
+    await expect(page).toHaveURL(/\/settings/);
+    await expect(nav).toBeVisible();
+    await expect(nav.getByTestId('bottom-nav-tab-settings')).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByTestId('bottom-nav-tab-history')).not.toHaveAttribute('aria-current', 'page');
+
+    // Settings -> Home
+    await nav.getByTestId('bottom-nav-tab-home').click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId('home-bottom-nav').getByTestId('bottom-nav-tab-home')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+
   test('prominent Play dock opens Chess.com-style New Game hub with expandable preset and uniform modes', async ({
     page,
   }) => {

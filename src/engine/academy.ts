@@ -1,4 +1,14 @@
 import {
+  ACADEMY_CHAPTERS,
+  ACADEMY_LESSON_CATALOG,
+  type AcademyChapterId,
+  type AcademyChapterMeta,
+  type AcademyLessonCatalogEntry,
+  type AcademyLevelLabel,
+  getAcademyCatalogByChapter,
+  getAcademyCatalogEntry,
+} from './academyCatalog';
+import {
   ACADEMY_LESSON_IDS,
   ACADEMY_LESSON_SUMMARIES,
   type AcademyLessonSummary,
@@ -23,16 +33,22 @@ import {
 } from './types';
 
 export {
+  ACADEMY_CHAPTERS,
+  ACADEMY_LESSON_CATALOG,
   ACADEMY_LESSON_IDS,
   ACADEMY_LESSON_SUMMARIES,
+  type AcademyChapterId,
+  type AcademyChapterMeta,
+  type AcademyLessonCatalogEntry,
   type AcademyLessonSummary,
+  type AcademyLevelLabel,
+  getAcademyCatalogByChapter,
+  getAcademyCatalogEntry,
   getFirstUncompletedLessonSummary,
   LEGACY_LESSON_ID_MAP,
   normalizeCompletedLessonIds,
   VALID_ACADEMY_LESSON_ID_SET,
 };
-
-export type AcademyChapterId = 'basics' | 'core' | 'strategy' | 'house-rules';
 
 export type AcademyVisualAid =
   | 'points-and-suits'
@@ -40,15 +56,6 @@ export type AcademyVisualAid =
   | 'scoring-tiers'
   | 'leaster-summary'
   | 'house-rules-summary';
-
-export type AcademyLevelLabel = 'Beginner' | 'Core Rules' | 'Strategy' | 'House Rule';
-
-export interface AcademyChapterMeta {
-  id: AcademyChapterId;
-  number: number;
-  title: string;
-  subtitle: string;
-}
 
 export interface AcademyCheckpointMatch {
   phase: GamePhase;
@@ -136,33 +143,6 @@ export interface CheckpointEvaluationResult {
   feedback: string;
 }
 
-export const ACADEMY_CHAPTERS: readonly AcademyChapterMeta[] = [
-  {
-    id: 'basics',
-    number: 1,
-    title: 'Trick-Taking Basics',
-    subtitle: 'Brand new to card games? Learn tricks, points, trump, and following suit on a live table.',
-  },
-  {
-    id: 'core',
-    number: 2,
-    title: 'Core Sheepshead Rules',
-    subtitle: 'Pick up the blind, bury smartly, call a secret partner, and hit 61 points to win.',
-  },
-  {
-    id: 'strategy',
-    number: 3,
-    title: 'Strategy & Tactics',
-    subtitle: 'Feed points to allies, starve opponents, bleed trump early, and go it alone with monster hands.',
-  },
-  {
-    id: 'house-rules',
-    number: 4,
-    title: 'House Rules & Modes',
-    subtitle: 'Master Leasters, Cracking, Doublers, Jack of Diamonds, Call-10, Unknown Aces, and 3-Player mode.',
-  },
-];
-
 const BASE_5P_RULES: HouseRules = {
   ...DEFAULT_HOUSE_RULES,
   playerCount: 5,
@@ -181,13 +161,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
   // CHAPTER 1: TRICK-TAKING BASICS
   // =========================================================================
   {
-    id: 'basics-tricks-and-points',
-    number: 1,
-    chapter: 'basics',
-    title: 'Tricks, Suits & Card Points',
-    shortTitle: 'Tricks & Points',
-    subtitle: 'Your first trick: follow suit, beat the high card, and count card points.',
-    levelLabel: 'Beginner',
+    ...getAcademyCatalogEntry('basics-tricks-and-points'),
     conceptSummary:
       'In a trick-taking game, each player puts one card face-up in the center to form a "trick." Whoever plays the highest card wins the whole trick and collects the points on every card inside it.',
     keyTakeaways: [
@@ -275,13 +249,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You just played your first complete Sheepshead hand—following suit, winning a trick with A♣, counting 10s as 10 points, and leading after a win!',
   },
   {
-    id: 'basics-trump-power',
-    number: 2,
-    chapter: 'basics',
-    title: 'The 14 Permanent Trumps',
-    shortTitle: 'Trump Power',
-    subtitle: 'When you are out of a suit ("void"), even the lowest trump beats a fail Ace.',
-    levelLabel: 'Beginner',
+    ...getAcademyCatalogEntry('basics-trump-power'),
     conceptSummary:
       'Fourteen cards in Sheepshead are ALWAYS trump—they form a super-suit that beats every other suit. All 4 Queens, all 4 Jacks, and all 6 remaining Diamonds are permanent trumps.',
     keyTakeaways: [
@@ -374,13 +342,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You now know the golden rule of trump: Queens beat Jacks, Jacks beat Diamonds, and even 7♦ beats any fail Ace!',
   },
   {
-    id: 'basics-follow-suit',
-    number: 3,
-    chapter: 'basics',
-    title: 'Queens & Jacks Are Trump',
-    shortTitle: 'Following Suit',
-    subtitle: 'Learn the #1 beginner gotcha: Q♣ and J♣ do NOT count as Clubs!',
-    levelLabel: 'Beginner',
+    ...getAcademyCatalogEntry('basics-follow-suit'),
     conceptSummary:
       'Even though Q♣ and J♣ have green Club symbols printed on them, in Sheepshead they belong 100% to the TRUMP suit—NOT fail Clubs. Watch how the table automatically locks them when Clubs is led.',
     keyTakeaways: [
@@ -471,13 +433,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
   // CHAPTER 2: CORE SHEEPSHEAD RULES
   // =========================================================================
   {
-    id: 'core-pick-bury-call',
-    number: 4,
-    chapter: 'core',
-    title: 'Picking, Burying & Calling an Ace',
-    shortTitle: 'Pick, Bury & Call',
-    subtitle: 'Turn a strong hand and the 2-card blind into a winning 61-point plan.',
-    levelLabel: 'Core Rules',
+    ...getAcademyCatalogEntry('core-pick-bury-call'),
     conceptSummary:
       'Each hand starts with 2 face-down cards called the "blind." Take turns deciding whether to Pick it up (becoming the Picker) or Pass. The Picker buries 2 cards face-down (those points count for the Picker!) and calls a fail Ace to gain a secret partner.',
     keyTakeaways: [
@@ -563,13 +519,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You mastered the full Picker loop: Pick a strong hand, bury points + create a void, call a fail Ace using a hold card, and lead trump!',
   },
   {
-    id: 'core-secret-partner',
-    number: 5,
-    chapter: 'core',
-    title: 'Playing as the Secret Partner',
-    shortTitle: 'Secret Partner',
-    subtitle: 'Protect your secret identity, feed points to the Picker, and obey called-suit rules.',
-    levelLabel: 'Core Rules',
+    ...getAcademyCatalogEntry('core-secret-partner'),
     conceptSummary:
       'When the Picker calls an Ace you hold, YOU are their secret partner! Nobody else knows until that Ace hits the felt—so you can surprise Defenders by quietly helping the Picker.',
     keyTakeaways: [
@@ -655,13 +605,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You know how to shine as the secret partner: schmear 10s onto the Picker’s unbeatable tricks and reveal A♣ when the called suit is led!',
   },
   {
-    id: 'core-scoring-schneider',
-    number: 6,
-    chapter: 'core',
-    title: '61 to Win, Schneider & Schwarz',
-    shortTitle: 'Scoring & Bonuses',
-    subtitle: 'See how 61, Schneider (2×), and No-Tricker/Schwarz (3×) multiply payouts.',
-    levelLabel: 'Core Rules',
+    ...getAcademyCatalogEntry('core-scoring-schneider'),
     conceptSummary:
       'In Sheepshead, all 120 points are split between the Picker side and the Defenders. Winning is only the start—crushing the opponent under 31 points (Schneider) doubles stakes, and holding them to 0 tricks (Schwarz) triples them!',
     keyTakeaways: [
@@ -764,13 +708,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
   // CHAPTER 3: STRATEGY & TACTICS
   // =========================================================================
   {
-    id: 'tactics-schmearing',
-    number: 7,
-    chapter: 'strategy',
-    title: 'Schmearing & Starving Opponents',
-    shortTitle: 'Schmear & Starve',
-    subtitle: 'Throw 10s to winning allies and 0-point trash to winning opponents.',
-    levelLabel: 'Strategy',
+    ...getAcademyCatalogEntry('tactics-schmearing'),
     conceptSummary:
       'Point management wins close hands. "Schmearing" means throwing high-point fail cards (10s or Aces) into a trick your teammate is guaranteed to win. When an opponent is winning, do the opposite: play 0-point cards to starve them!',
     keyTakeaways: [
@@ -864,13 +802,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'Schmear 10s to allies, duck with 0s to opponents—that single habit adds 10–15 points per hand!',
   },
   {
-    id: 'tactics-lead-trump',
-    number: 8,
-    chapter: 'strategy',
-    title: 'Leading Trump to Bleed Defenders',
-    shortTitle: 'Lead Trump Early',
-    subtitle: 'Why Pickers march out Queens first to clear the path for fail Aces.',
-    levelLabel: 'Strategy',
+    ...getAcademyCatalogEntry('tactics-lead-trump'),
     conceptSummary:
       'When you pick with strong trump AND an outside fail Ace (like A♥), leading trump early pulls Defenders’ small trumps out of the way so your fail Ace cannot get trumped later!',
     keyTakeaways: [
@@ -955,13 +887,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'Pull trump first when you hold the top Queens—then watch your outside Aces win uncontested!',
   },
   {
-    id: 'tactics-go-alone',
-    number: 9,
-    chapter: 'strategy',
-    title: 'Going It Alone (1 vs. 4)',
-    shortTitle: 'Go It Alone',
-    subtitle: 'When to skip calling a partner and play solo for double the Picker payout.',
-    levelLabel: 'Strategy',
+    ...getAcademyCatalogEntry('tactics-go-alone'),
     conceptSummary:
       'In 5-player Sheepshead, a Picker with a monster hand can choose "Go It Alone" instead of calling a partner. You play 1 vs. 4 for ±4 base stakes (+8 Schneider, +12 Schwarz!)—no partner to split the reward.',
     keyTakeaways: [
@@ -1045,13 +971,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
   // CHAPTER 4: HOUSE RULES & MODES
   // =========================================================================
   {
-    id: 'house-leasters',
-    number: 10,
-    chapter: 'house-rules',
-    title: 'Leasters (Lowest Points Wins)',
-    shortTitle: 'Leasters',
-    subtitle: 'When everyone passes, flip the game upside down: fewest points wins!',
-    levelLabel: 'House Rule',
+    ...getAcademyCatalogEntry('house-leasters'),
     conceptSummary:
       'In Leasters mode, if every player passes, there is no Picker and no partner. Every player plays solo trying to take AT LEAST 1 trick with the LOWEST total points! The 2-card blind goes to whoever wins the last trick.',
     keyTakeaways: [
@@ -1142,13 +1062,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You mastered Leasters: dump 10s onto others, dodge bloated tricks, and snag 1 cheap trick to qualify!',
   },
   {
-    id: 'house-cracking-doublers',
-    number: 11,
-    chapter: 'house-rules',
-    title: 'Cracking, Doublers & Bump',
-    shortTitle: 'Cracking & Doublers',
-    subtitle: 'Stack huge multipliers when you catch a reckless Picker.',
-    levelLabel: 'House Rule',
+    ...getAcademyCatalogEntry('house-cracking-doublers'),
     conceptSummary:
       'House rules let bold Defenders raise the stakes! Doublers carry 2×–8× from all-pass redeals, Cracking doubles stakes against the Picker (who can Recrack for 4×!), and Double on the Bump doubles payouts whenever the Picker loses.',
     keyTakeaways: [
@@ -1242,13 +1156,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'Now you know the high-stakes Wisconsin multipliers: Doublers, Cracking, Recracking, and Double on the Bump!',
   },
   {
-    id: 'house-jack-of-diamonds',
-    number: 12,
-    chapter: 'house-rules',
-    title: 'Jack of Diamonds Partner Mode',
-    shortTitle: 'Jack of Diamonds',
-    subtitle: 'No calling phase! Whoever holds J♦ is automatically the secret partner.',
-    levelLabel: 'House Rule',
+    ...getAcademyCatalogEntry('house-jack-of-diamonds'),
     conceptSummary:
       'In Jack of Diamonds (J♦) mode, the Picker never calls a fail Ace—the game skips calling completely! Whoever holds J♦ is automatically the secret partner. If the Picker holds or buries J♦, they are secretly playing alone.',
     keyTakeaways: [
@@ -1327,13 +1235,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You know Jack of Diamonds mode—no call phase, instant secret partner, and hidden solos when the Picker holds J♦!',
   },
   {
-    id: 'house-call-ten',
-    number: 13,
-    chapter: 'house-rules',
-    title: 'Call-10 Fallback (All 3 Fail Aces)',
-    shortTitle: 'Call-10 Rule',
-    subtitle: 'What happens when a lucky Picker holds A♣, A♠, AND A♥?',
-    levelLabel: 'House Rule',
+    ...getAcademyCatalogEntry('house-call-ten'),
     conceptSummary:
       'Normally you call a fail Ace you don’t hold. With the Call-10 house rule enabled, if the Picker holds ALL 3 fail Aces (across hand + bury), they unlock the option to call a fail 10 instead of going alone!',
     keyTakeaways: [
@@ -1411,13 +1313,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You pulled off the rare Call-10—burying 22 points in Aces and summoning your partner’s 10♥ straight onto A♥!',
   },
   {
-    id: 'house-unknown-card-under',
-    number: 14,
-    chapter: 'house-rules',
-    title: 'Unknown Ace & Card Under',
-    shortTitle: 'Unknown / Under',
-    subtitle: 'Void in an unheld Ace suit? Call it "Unknown" with a face-down Card Under!',
-    levelLabel: 'House Rule',
+    ...getAcademyCatalogEntry('house-unknown-card-under'),
     conceptSummary:
       'With the Unknown / Card Under house rule enabled, if you have NO fail card of a missing Ace’s suit (and don’t hold all 3 fail Aces), you can still call that Ace by placing 1 fail card face-down as your "Card Under." That card cannot win when the called suit is played.',
     keyTakeaways: [
@@ -1496,13 +1392,7 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       'You mastered the Unknown / Card Under house rule—turning a void suit into a secret partner!',
   },
   {
-    id: 'house-three-player',
-    number: 15,
-    chapter: 'house-rules',
-    title: '3-Player Sheepshead (1 vs. 2)',
-    shortTitle: '3-Player Mode',
-    subtitle: 'Ten cards each, ten tricks, no partner—pure tactical duel!',
-    levelLabel: 'House Rule',
+    ...getAcademyCatalogEntry('house-three-player'),
     conceptSummary:
       'With 3 players, the 32-card deck splits into 10 cards each plus the 2-card blind (10 tricks total!). There is NO calling phase and NO secret partner—the Picker always plays 1 vs. 2 Defenders.',
     keyTakeaways: [

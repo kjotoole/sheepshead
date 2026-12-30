@@ -102,6 +102,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     for (const r of [
       { path: '/', label: 'mobile-lobby' },
       { path: '/new-game', label: 'mobile-new-game' },
+      { path: '/training', label: 'mobile-training' },
       { path: '/history', label: 'mobile-history' },
       { path: '/settings', label: 'mobile-settings' },
       { path: '/play?mode=solo-bots', label: 'mobile-play' },
@@ -173,6 +174,8 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     for (const r of [
       { path: '/', label: 'light-mobile-lobby' },
       { path: '/new-game', label: 'light-mobile-new-game' },
+      { path: '/training', label: 'light-mobile-training' },
+      { path: '/history', label: 'light-mobile-history' },
       { path: '/settings?tab=decks', label: 'light-mobile-settings-decks' },
       { path: '/play?mode=solo-bots', label: 'light-mobile-play' },
     ]) {

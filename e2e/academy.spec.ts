@@ -159,11 +159,45 @@ test.describe('Coach Academy live-table tutorial', () => {
     await expect(page.getByRole('button', { name: /Coach Academy: 1 of 15 lessons completed/i })).toBeVisible();
   });
 
+  test('Learn tab renders chapter-grouped lesson selector with highlighted bottom nav and launches selected lesson', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 384, height: 735 });
+    await page.goto('/');
+
+    const homeNav = page.getByTestId('home-bottom-nav');
+    await expect(homeNav.getByTestId('bottom-nav-tab-home')).toHaveAttribute('aria-current', 'page');
+    await homeNav.getByTestId('bottom-nav-tab-learn').click();
+
+    await expect(page).toHaveURL(/\/training/);
+    await expect(page.getByTestId('learn-progress-card')).toBeVisible();
+    await expect(page.getByTestId('learn-curriculum-list')).toBeVisible();
+
+    const learnNav = page.getByTestId('primary-bottom-nav');
+    await expect(learnNav).toBeVisible();
+    await expect(learnNav.getByTestId('bottom-nav-tab-learn')).toHaveAttribute('aria-current', 'page');
+    await expect(learnNav.getByTestId('bottom-nav-tab-home')).not.toHaveAttribute('aria-current', 'page');
+
+    // All 4 chapters and 15 lessons are selectable directly on Learn
+    await expect(page.getByText(/CHAPTER 1 · TRICK-TAKING BASICS/i)).toBeVisible();
+    await expect(page.getByText(/CHAPTER 2 · CORE SHEEPSHEAD RULES/i)).toBeVisible();
+    await expect(page.getByText(/CHAPTER 3 · STRATEGY & TACTICS/i)).toBeVisible();
+    await expect(page.getByText(/CHAPTER 4 · HOUSE RULES & MODES/i)).toBeVisible();
+    await expect(page.locator('[data-testid^="academy-lesson-row-"]')).toHaveCount(15);
+
+    await expectNoHorizontalOverflow(page, 'learn-curriculum-mobile');
+
+    // Selecting Lesson 4 launches live Academy on Lesson 4
+    await page.getByTestId('academy-lesson-row-core-pick-bury-call').click();
+    await expect(page).toHaveURL(/\/play\?mode=academy&lesson=core-pick-bury-call/);
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/15');
+  });
+
   test('curriculum modal switches lessons, locks non-recommended bury cards with tooltips, and avoids truncation on mobile', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 384, height: 735 });
-    await page.goto('/training');
+    await page.goto('/play?mode=academy');
 
     await expect(page.getByTestId('play-arena')).toBeVisible();
     await expect(page.getByTestId('academy-lesson-selector')).toContainText('1/15');
