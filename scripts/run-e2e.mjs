@@ -3,21 +3,25 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createIsolatedPlaywrightEnv } from './playwright-env.mjs';
+import {
+  createIsolatedPlaywrightEnv,
+  findAvailablePort,
+  resolvePreferredE2EPort,
+} from './playwright-env.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(__dirname, '..');
-const PORT = Number(process.env.E2E_PORT || 4173);
+const HOST = (process.env.E2E_HOST || '127.0.0.1').trim();
 const externalBaseURL = process.env.E2E_BASE_URL?.trim();
-const localBaseURL = `http://127.0.0.1:${PORT}`;
 const PLAYWRIGHT_CLI = require.resolve('@playwright/test/cli');
 const extraArgs = process.argv.slice(2);
 
-async function waitForHealth(url, timeoutMs = 15_000) {
+async function waitForHealth(url, timeoutMs = 15_000, hasExited = () => false) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    if (hasExited()) return false;
     try {
       const res = await fetch(`${url}/health`);
       if (res.ok) return true;
@@ -67,10 +71,25 @@ async function main() {
     process.exit(1);
   }
 
+  const { port: preferredPort, explicit } = resolvePreferredE2EPort({
+    argv: extraArgs,
+    env: process.env,
+  });
+  const port = await findAvailablePort(preferredPort, {
+    host: HOST,
+    allowFallback: !explicit,
+  });
+  const localBaseURL = `http://${HOST}:${port}`;
+
   const server = spawn(process.execPath, ['scripts/serve-e2e.mjs'], {
     cwd: ROOT_DIR,
     stdio: ['pipe', 'ignore', 'inherit'],
-    env: { ...process.env, E2E_PORT: String(PORT) },
+    env: { ...process.env, E2E_PORT: String(port), E2E_HOST: HOST },
+  });
+
+  let serverExited = false;
+  server.on('exit', () => {
+    serverExited = true;
   });
 
   const stopServer = () => {
@@ -96,7 +115,7 @@ async function main() {
   });
 
   try {
-    const healthy = await waitForHealth(localBaseURL);
+    const healthy = await waitForHealth(localBaseURL, 15_000, () => serverExited);
     if (!healthy) {
       console.error(`[run-e2e] Local E2E server at ${localBaseURL} failed health check.`);
       process.exitCode = 1;
