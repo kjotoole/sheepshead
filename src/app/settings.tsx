@@ -901,6 +901,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
+    minHeight: 51,
     backgroundColor: THEME.bgInset,
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,

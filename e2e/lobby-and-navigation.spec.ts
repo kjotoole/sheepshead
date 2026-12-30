@@ -50,6 +50,8 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(nav).toBeVisible();
     await expect(nav.getByTestId('bottom-nav-tab-learn')).toHaveAttribute('aria-current', 'page');
     await expect(nav.getByTestId('bottom-nav-tab-home')).not.toHaveAttribute('aria-current', 'page');
+    const trainingBanner = await page.getByRole('banner').boundingBox();
+    expect(trainingBanner).not.toBeNull();
 
     // Learn -> History
     await nav.getByTestId('bottom-nav-tab-history').click();
@@ -57,6 +59,9 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(nav).toBeVisible();
     await expect(nav.getByTestId('bottom-nav-tab-history')).toHaveAttribute('aria-current', 'page');
     await expect(nav.getByTestId('bottom-nav-tab-learn')).not.toHaveAttribute('aria-current', 'page');
+    const historyBanner = await page.getByRole('banner').boundingBox();
+    expect(historyBanner).not.toBeNull();
+    expect(Math.abs(historyBanner!.height - trainingBanner!.height)).toBeLessThanOrEqual(2);
 
     // History -> Settings
     await nav.getByTestId('bottom-nav-tab-settings').click();
@@ -64,6 +69,9 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(nav).toBeVisible();
     await expect(nav.getByTestId('bottom-nav-tab-settings')).toHaveAttribute('aria-current', 'page');
     await expect(nav.getByTestId('bottom-nav-tab-history')).not.toHaveAttribute('aria-current', 'page');
+    const settingsBanner = await page.getByRole('banner').boundingBox();
+    expect(settingsBanner).not.toBeNull();
+    expect(Math.abs(settingsBanner!.height - trainingBanner!.height)).toBeLessThanOrEqual(2);
 
     // Settings -> Home
     await nav.getByTestId('bottom-nav-tab-home').click();
