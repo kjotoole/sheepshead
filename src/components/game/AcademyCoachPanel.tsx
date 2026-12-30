@@ -3,8 +3,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AcademyCheckpoint } from '../../engine/academy';
 import type { AdviceSuggestion, DeckColorMode, MoveReviewEntry } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import { CoachPanel } from './AdviceBanner';
 
@@ -44,6 +45,7 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
   tight = false,
   hideAvatar = false,
 }: AcademyCoachPanelProps) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
 
   // State 1: Wrong-move gentle nudge in Guided Mode
@@ -228,8 +230,16 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
             <>
               <View style={styles.metaRow}>
                 <View style={styles.successPill}>
+                  {feedback?.ok ? (
+                    <SheepsheadIcon
+                      name="check"
+                      size={11}
+                      color={THEME.accentEmeraldText}
+                      decorative
+                    />
+                  ) : null}
                   <Text style={styles.successPillText}>
-                    {feedback?.ok ? '✓ GREAT MOVE' : 'COACH NOTE'}
+                    {feedback?.ok ? 'GREAT MOVE' : 'COACH NOTE'}
                   </Text>
                 </View>
                 {!tight && (
@@ -252,8 +262,16 @@ export const AcademyCoachPanel = React.memo(function AcademyCoachPanel({
             <View style={styles.headerRow}>
               <View style={styles.titleWrap}>
                 <View style={styles.successPill}>
+                  {feedback?.ok ? (
+                    <SheepsheadIcon
+                      name="check"
+                      size={11}
+                      color={THEME.accentEmeraldText}
+                      decorative
+                    />
+                  ) : null}
                   <Text style={styles.successPillText}>
-                    {feedback?.ok ? '✓ GREAT MOVE' : 'COACH NOTE'}
+                    {feedback?.ok ? 'GREAT MOVE' : 'COACH NOTE'}
                   </Text>
                 </View>
                 <Text style={styles.headline}>
@@ -412,6 +430,9 @@ const createStyles = (THEME: ThemePalette) =>
       letterSpacing: 0.4,
     },
     successPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
       backgroundColor: THEME.accentEmeraldSubtleStrong,
       borderWidth: 1,
       borderColor: THEME.accentEmerald,

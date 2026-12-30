@@ -3,8 +3,8 @@
 const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const RGBA_RE = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i;
 const COLOR_LITERAL_RE = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g;
-// Disallow OS-rendered emojis / pictographs in UI files while allowing playing-card suit symbols (♣♠♥♦) and typography glyphs
-const UI_EMOJI_RE = /(?![♣♠♥♦©®™])(?:\p{Extended_Pictographic}|[\u{1F0A0}-\u{1F0FF}])/gu;
+// Disallow OS-rendered emojis / pictographs and stray ★/↺ glyphs in UI files while allowing suit symbols (♣♠♥♦) and typography glyphs
+const UI_EMOJI_RE = /(?![♣♠♥♦©®™])(?:\p{Extended_Pictographic}|[\u{1F0A0}-\u{1F0FF}\u2605\u21BA])/gu;
 
 /**
  * Parse a CSS `#hex` or `rgb()/rgba()` color into `[r, g, b, a]` (0..255 RGB, 0..1 alpha).

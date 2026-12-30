@@ -1817,7 +1817,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                         accessibilityRole="button"
                         accessibilityLabel="Inspect previous trick"
                       >
-                        <Text style={styles.lastTrickPillText}>↺ Last</Text>
+                        <SheepsheadIcon name="replay" size={11} color={THEME.goldLight} decorative />
+                        <Text style={styles.lastTrickPillText}>Last</Text>
                       </Pressable>
                     )}
                   </View>
@@ -2514,6 +2515,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   lastTrickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: THEME.bgDeep,
     borderWidth: 1,
     borderColor: THEME.borderGold,

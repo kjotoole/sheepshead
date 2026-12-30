@@ -258,7 +258,8 @@ export const AcademyLessonGuideModal = React.memo(function AcademyLessonGuideMod
                 }}
               />
               <ChessButton
-                title="↺ Replay Deal"
+                icon="replay"
+                title="Replay Deal"
                 variant="secondary"
                 size="sm"
                 onPress={() => {

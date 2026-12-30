@@ -37,6 +37,7 @@ export const SHEEPSHEAD_ICON_NAMES = [
   // Status, Account & Honors
   'warning',
   'verified',
+  'check',
   'invite-link',
   'play-games',
   'trick-winner',
@@ -118,6 +119,7 @@ export const SHEEPSHEAD_ICON_METADATA: Readonly<
   'chevron-right': { category: 'playback', defaultLabel: 'Next' },
   warning: { category: 'status', defaultLabel: 'Warning' },
   verified: { category: 'status', defaultLabel: 'Verified' },
+  check: { category: 'status', defaultLabel: 'Checked' },
   'invite-link': { category: 'status', defaultLabel: 'Invite link' },
   'play-games': { category: 'status', defaultLabel: 'Google Play Games' },
   'trick-winner': { category: 'status', defaultLabel: 'Trick winner' },

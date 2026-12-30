@@ -6,7 +6,8 @@ import {
   normalizeCompletedLessonIds,
 } from '../../engine/academy';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -27,6 +28,7 @@ export const AcademyCurriculumModal = React.memo(function AcademyCurriculumModal
   onSelectLesson,
   onClose,
 }: AcademyCurriculumModalProps) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   if (!visible) return null;
 
@@ -114,14 +116,23 @@ export const AcademyCurriculumModal = React.memo(function AcademyCurriculumModal
                               isCurrent && styles.numBadgeCurrent,
                             ]}
                           >
-                            <Text
-                              style={[
-                                styles.numText,
-                                (isDone || isCurrent) && styles.numTextActive,
-                              ]}
-                            >
-                              {isDone ? '✓' : lesson.number}
-                            </Text>
+                            {isDone ? (
+                              <SheepsheadIcon
+                                name="check"
+                                size={13}
+                                color={THEME.textOnAccent}
+                                decorative
+                              />
+                            ) : (
+                              <Text
+                                style={[
+                                  styles.numText,
+                                  isCurrent && styles.numTextActive,
+                                ]}
+                              >
+                                {lesson.number}
+                              </Text>
+                            )}
                           </View>
 
                           <View style={styles.lessonMeta}>

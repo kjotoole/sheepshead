@@ -92,21 +92,21 @@ describe('wcag-lib', () => {
     assert.ok(bad.failures.length > 0);
   });
 
-  it('flags standard UI emoji literals while allowing comments, suit symbols, and typography glyphs', () => {
+  it('flags standard UI emoji literals plus stray ★/↺ glyphs while allowing comments, suit symbols, and typography glyphs', () => {
     const result = scanUiEmojiLiterals([
       {
         path: 'src/app/clean.tsx',
-        content: '// 🔊 ignored comment\n* 🃏 ignored jsdoc\nconst s = "♣ ♠ ♥ ♦ ← → ⇄ ↺ ✓ ✕ •";',
+        content: '// 🔊 ignored comment\n* 🃏 ignored jsdoc\nconst s = "♣ ♠ ♥ ♦ ← → ⇄ ✓ ✕ •";',
       },
       {
         path: 'src/app/dirty.tsx',
-        content: 'const a = "🔊 Sound";\nconst b = "🃏 Deck";\nconst c = "⚠️ Warn";\nconst d = "⏸ ▶ ◀ 🂠";',
+        content: 'const a = "🔊 Sound";\nconst b = "🃏 Deck";\nconst c = "⚠️ Warn";\nconst d = "⏸ ▶ ◀ 🂠 ★ ↺";',
       },
     ]);
     assert.equal(result.passed, false);
     assert.deepEqual(
       result.violations.map((v) => v.glyph),
-      ['🔊', '🃏', '⚠', '⏸', '▶', '◀', '🂠'],
+      ['🔊', '🃏', '⚠', '⏸', '▶', '◀', '🂠', '★', '↺'],
     );
   });
 

@@ -11,12 +11,13 @@ import { pluralize } from '../../engine/grammar';
 import { BuryGoAloneWarning } from '../../engine/rules';
 import { Card, DeckColorMode, DeckStyleId } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { formatAccessibleSuitText } from '../../utils/suitText';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 
 interface SoloBuryConfirmModalProps {
@@ -38,6 +39,7 @@ export function SoloConfirmCheckbox({
   checked: boolean;
   onToggle: () => void;
 }) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createSoloConfirmStyles);
   return (
     <Pressable
@@ -58,7 +60,9 @@ export function SoloConfirmCheckbox({
           checked && styles.checkboxBoxChecked,
         ]}
       >
-        {checked ? <Text style={styles.checkboxMark}>✓</Text> : null}
+        {checked ? (
+          <SheepsheadIcon name="check" size={13} color={THEME.textOnAccent} decorative />
+        ) : null}
       </View>
       <View style={styles.checkboxTextCol}>
         <Text style={styles.checkboxLabel}>

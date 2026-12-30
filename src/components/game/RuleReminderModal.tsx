@@ -9,10 +9,11 @@ import {
 import { RuleReminderContent } from '../../engine/ruleReminders';
 import { DeckColorMode } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 
 interface RuleReminderModalProps {
@@ -28,6 +29,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
   colorMode = '4-color',
   onDismiss,
 }: RuleReminderModalProps) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
@@ -123,7 +125,9 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
                   dontShowAgain && styles.checkboxBoxChecked,
                 ]}
               >
-                {dontShowAgain ? <Text style={styles.checkboxMark}>✓</Text> : null}
+                {dontShowAgain ? (
+                  <SheepsheadIcon name="check" size={13} color={THEME.textOnAccent} decorative />
+                ) : null}
               </View>
               <View style={styles.checkboxTextCol}>
                 <Text style={styles.checkboxLabel}>

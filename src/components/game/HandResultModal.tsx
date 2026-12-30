@@ -29,11 +29,13 @@ import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { FONT_FAMILY } from '../../theme/typography';
 import { createTabListKeyDownHandler } from '../../utils/webA11y';
+import type { SheepsheadIconName } from '../../utils/sheepsheadIcons';
 import { PlayerAvatar } from '../avatars/PlayerAvatar';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import { MoveBadge } from './MoveBadge';
 import { ReviewTrickInspector } from './ReviewTrickInspector';
@@ -56,7 +58,12 @@ interface HandResultModalProps {
   primaryActionTitle?: string;
   primaryActionVariant?: 'primary' | 'secondary';
   primaryActionDisabled?: boolean;
-  secondaryFooterAction?: { title: string; onPress: () => void; disabled?: boolean };
+  secondaryFooterAction?: {
+    title: string;
+    icon?: SheepsheadIconName;
+    onPress: () => void;
+    disabled?: boolean;
+  };
 }
 
 const REVIEW_ORDER: MoveClassification[] = ['best', 'good', 'mistake', 'blunder'];
@@ -81,7 +88,7 @@ export const HandResultModal = React.memo(function HandResultModal({
   primaryActionDisabled = false,
   secondaryFooterAction,
 }: HandResultModalProps) {
-  const { theme: THEME, moveClassStyle: MOVE_CLASS_STYLE } = useTheme();
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [tab, setTab] = useState<'summary' | 'review'>('summary');
   const [inspectedTrickNumber, setInspectedTrickNumber] = useState<number | null>(null);
@@ -851,7 +858,12 @@ export const HandResultModal = React.memo(function HandResultModal({
                             {p.name}
                           </Text>
                           {seatReadyMap?.[p.seat] ? (
-                            <Text style={styles.readyTag}>✓</Text>
+                            <SheepsheadIcon
+                              name="check"
+                              size={12}
+                              color={THEME.accentEmeraldText}
+                              decorative
+                            />
                           ) : null}
                         </View>
                         <Text
@@ -952,16 +964,21 @@ export const HandResultModal = React.memo(function HandResultModal({
                       <View style={styles.countsRow}>
                         {REVIEW_ORDER.map((cls) => {
                           const count = reviewSummary.counts[cls];
-                          const style = MOVE_CLASS_STYLE[cls];
+                          const label =
+                            cls === 'best'
+                              ? 'Best'
+                              : cls === 'good'
+                                ? 'Good'
+                                : cls === 'mistake'
+                                  ? 'Mistake'
+                                  : 'Blunder';
                           return (
                             <View key={cls} style={styles.countChip}>
-                              <View style={[styles.countDot, { backgroundColor: style.bg }]}>
-                                <Text style={[styles.countSymbol, { color: style.text }]}>
-                                  {style.symbol}
-                                </Text>
+                              <View style={styles.countBadgeWrap}>
+                                <MoveBadge classification={cls} size="md" />
                               </View>
                               <Text style={styles.countNum}>{count}</Text>
-                              <Text style={styles.countLabel}>{style.label}</Text>
+                              <Text style={styles.countLabel}>{label}</Text>
                             </View>
                           );
                         })}
@@ -1148,6 +1165,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                   >
                     {secondaryFooterAction ? (
                       <ChessButton
+                        icon={secondaryFooterAction.icon}
                         title={secondaryFooterAction.title}
                         onPress={secondaryFooterAction.onPress}
                         disabled={secondaryFooterAction.disabled}
@@ -1900,18 +1918,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderWidth: 1,
     borderColor: THEME.borderSubtle,
   },
-  countDot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
+  countBadgeWrap: {
     marginBottom: 3,
-  },
-  countSymbol: {
-    fontSize: 10,
-    lineHeight: 12,
-    fontWeight: '900',
   },
   countNum: {
     color: THEME.textPrimary,

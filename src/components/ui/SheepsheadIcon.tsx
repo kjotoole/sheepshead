@@ -512,6 +512,17 @@ function renderGlyph(name: SheepsheadIconName, ink: string, sw: number): React.R
         </>
       );
 
+    case 'check':
+      return (
+        <Path
+          d="M5 12.6L9.8 17.4L19 7.2"
+          stroke={ink}
+          strokeWidth={sw + 0.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+
     case 'invite-link':
       return (
         <>

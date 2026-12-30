@@ -1131,8 +1131,9 @@ function AcademyTableInner({
                           pressed && styles.tapAdvanceBtnPressed,
                         ]}
                       >
+                        <SheepsheadIcon name="replay" size={11} color={THEME.goldLight} decorative />
                         <Text style={styles.lastTrickPillText}>
-                          {isMobile ? '↺ Last' : '↺ Last Trick'}
+                          {isMobile ? 'Last' : 'Last Trick'}
                         </Text>
                       </Pressable>
                     )}
@@ -1407,7 +1408,8 @@ function AcademyTableInner({
           }
         }}
         secondaryFooterAction={{
-          title: '↺ Replay Lesson',
+          icon: 'replay',
+          title: 'Replay Lesson',
           onPress: handleReplayLesson,
         }}
         onRequestLeave={handleBackToLobby}
@@ -1769,6 +1771,9 @@ const createStyles = (THEME: ThemePalette) =>
       fontVariant: ['tabular-nums'],
     },
     lastTrickPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       backgroundColor: THEME.bgDeep,
       borderWidth: 1,
       borderColor: THEME.borderGold,

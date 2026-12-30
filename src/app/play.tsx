@@ -2726,8 +2726,9 @@ function PlayTable({
                         pressed && styles.tapAdvanceBtnPressed,
                       ]}
                     >
+                      <SheepsheadIcon name="replay" size={11} color={THEME.goldLight} decorative />
                       <Text style={styles.lastTrickPillText}>
-                        {isMobile ? '↺ Last' : '↺ Last Trick'}
+                        {isMobile ? 'Last' : 'Last Trick'}
                       </Text>
                     </Pressable>
                   )}
@@ -2756,8 +2757,16 @@ function PlayTable({
                             settings.autoAdvanceTricks && styles.autoAdvanceTextActive,
                           ]}
                         >
-                          {settings.autoAdvanceTricks ? 'Auto ✓' : 'Manual'}
+                          {settings.autoAdvanceTricks ? 'Auto' : 'Manual'}
                         </Text>
+                        {settings.autoAdvanceTricks ? (
+                          <SheepsheadIcon
+                            name="check"
+                            size={11}
+                            color={THEME.accentEmeraldText}
+                            decorative
+                          />
+                        ) : null}
                       </Pressable>
                       {settings.autoAdvanceTricks && (
                         <Pressable
@@ -3642,6 +3651,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingVertical: 2,
   },
   autoAdvancePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: THEME.bgDeep,
     borderWidth: 1,
     borderColor: THEME.borderStrong,
@@ -3663,6 +3675,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontWeight: '700',
   },
   lastTrickPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: THEME.bgDeep,
     borderWidth: 1,
     borderColor: THEME.borderGold,

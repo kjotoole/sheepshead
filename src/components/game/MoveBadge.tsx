@@ -23,7 +23,7 @@ export const MoveBadge = React.memo(function MoveBadge({
     classification === 'best'
       ? 'trick-winner'
       : classification === 'good'
-        ? 'verified'
+        ? 'check'
         : null;
   const iconSize = showLabel ? 12 : size === 'sm' ? 11.5 : 14;
 
