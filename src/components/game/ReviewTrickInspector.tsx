@@ -20,6 +20,7 @@ import {
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import { MoveBadge } from './MoveBadge';
 import { RoleBadge } from './RoleBadge';
@@ -208,7 +209,12 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
             accessibilityRole="button"
             accessibilityLabel="Previous trick"
           >
-            <Text style={[styles.stepBtnText, !canPrev && styles.stepBtnTextDisabled]}>◀</Text>
+            <SheepsheadIcon
+              name="chevron-left"
+              size={14}
+              color={canPrev ? THEME.textPrimary : THEME.textMuted}
+              decorative
+            />
           </Pressable>
           <Pressable
             onPress={() => canNext && onSelectTrick(trickNumber + 1)}
@@ -221,7 +227,12 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
             accessibilityRole="button"
             accessibilityLabel="Next trick"
           >
-            <Text style={[styles.stepBtnText, !canNext && styles.stepBtnTextDisabled]}>▶</Text>
+            <SheepsheadIcon
+              name="chevron-right"
+              size={14}
+              color={canNext ? THEME.textPrimary : THEME.textMuted}
+              decorative
+            />
           </Pressable>
         </View>
       </View>
@@ -291,14 +302,14 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
               timingBorder = THEME.neutralTintBorder;
               timingText = THEME.textSecondary;
             } else if (play.isFinalWinner && play.timing === 'after') {
-              timingLabel = '★ WON';
+              timingLabel = 'WON';
               timingBg = THEME.goldSubtle;
               timingBorder = THEME.borderGold;
               timingText = THEME.goldLight;
             } else if (play.timing === 'after') {
               timingLabel = 'AFTER';
             } else if (play.isFinalWinner) {
-              timingLabel = '★ WON';
+              timingLabel = 'WON';
               timingBg = THEME.goldSubtle;
               timingBorder = THEME.borderGold;
               timingText = THEME.goldLight;
@@ -334,6 +345,9 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                       <Text style={[styles.timingText, { color: timingText }]}>
                         {timingLabel}
                       </Text>
+                      {timingLabel === 'WON' ? (
+                        <SheepsheadIcon name="trick-winner" size={9.5} color={timingText} decorative />
+                      ) : null}
                     </View>
                   ) : null}
                 </View>
@@ -365,16 +379,20 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                   showPointBadge={showPointBadges}
                 />
 
-                <Text
-                  style={[
-                    styles.playerTag,
-                    { maxWidth: Math.max(trickCardWidth + 14, 72) },
-                    play.isFinalWinner && styles.playerTagWinner,
-                  ]}
-                >
-                  {play.isFinalWinner ? '★ ' : ''}
-                  {play.playerName}
-                </Text>
+                <View style={styles.playerTagRow}>
+                  {play.isFinalWinner ? (
+                    <SheepsheadIcon name="trick-winner" size={10} color={THEME.goldLight} decorative />
+                  ) : null}
+                  <Text
+                    style={[
+                      styles.playerTag,
+                      { maxWidth: Math.max(trickCardWidth + (play.isFinalWinner ? 4 : 14), 64) },
+                      play.isFinalWinner && styles.playerTagWinner,
+                    ]}
+                  >
+                    {play.playerName}
+                  </Text>
+                </View>
 
                 <Text
                   style={[
@@ -646,14 +664,12 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
           >
             {snapshot.handAtDecision.map((item) => {
               const isBestOrEquiv = item.isBest || item.isEquivalentBest;
-              const tagLabel =
-                item.isPlayed && isBestOrEquiv
-                  ? 'PLAYED ★'
-                  : item.isPlayed
-                    ? 'PLAYED'
-                    : isBestOrEquiv
-                      ? 'BEST'
-                      : null;
+              const tagLabel = item.isPlayed
+                ? 'PLAYED'
+                : isBestOrEquiv
+                  ? 'BEST'
+                  : null;
+              const showTagStar = item.isPlayed && isBestOrEquiv;
               return (
                 <View key={item.card.id} testID="review-hand-col" style={styles.handCardCol}>
                   <View style={styles.handTagSlot}>
@@ -666,6 +682,9 @@ export const ReviewTrickInspector = React.memo(function ReviewTrickInspector({
                         ]}
                       >
                         <Text style={styles.handTagText}>{tagLabel}</Text>
+                        {showTagStar ? (
+                          <SheepsheadIcon name="trick-winner" size={9.5} color={THEME.textOnAccent} decorative />
+                        ) : null}
                       </View>
                     ) : null}
                   </View>
@@ -833,6 +852,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
   },
   timingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 6,
@@ -847,6 +870,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.textMuted,
     fontSize: 11,
     fontWeight: '800',
+  },
+  playerTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
   },
   playerTag: {
     color: THEME.textSecondary,
@@ -1109,6 +1138,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
   },
   handTagPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2.5,
     borderRadius: 4,
     paddingHorizontal: 5,
     paddingVertical: 1,

@@ -7,6 +7,7 @@ export const DEFAULT_TEST_GROUPS = [
     name: 'engine-utils',
     files: [
       '.test-dist/utils/__tests__/webA11y.test.js',
+      '.test-dist/utils/__tests__/sheepsheadIcons.test.js',
       '.test-dist/engine/__tests__/online.test.js',
     ],
     timeoutMs: 8_000,

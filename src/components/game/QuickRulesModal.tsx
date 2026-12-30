@@ -135,7 +135,8 @@ export const QuickRulesModal = React.memo(function QuickRulesModal({
             {onOpenAcademy && (
               <View style={styles.academyCtaWrap}>
                 <ChessButton
-                  title="🎓 Learn in Coach Academy (15 Live Deals)"
+                  icon="academy"
+                  title="Learn in Coach Academy (15 Live Deals)"
                   onPress={() => {
                     onClose();
                     onOpenAcademy();

@@ -10,6 +10,7 @@ import {
   parseColor,
   parseThemeTokensFromSource,
   scanHardcodedUiColors,
+  scanUiEmojiLiterals,
   validateThemeMetadataSync,
 } from '../wcag-lib.mjs';
 
@@ -89,6 +90,24 @@ describe('wcag-lib', () => {
     });
     assert.equal(bad.passed, false);
     assert.ok(bad.failures.length > 0);
+  });
+
+  it('flags standard UI emoji literals while allowing comments, suit symbols, and typography glyphs', () => {
+    const result = scanUiEmojiLiterals([
+      {
+        path: 'src/app/clean.tsx',
+        content: '// 🔊 ignored comment\n* 🃏 ignored jsdoc\nconst s = "♣ ♠ ♥ ♦ ← → ⇄ ↺ ✓ ✕ •";',
+      },
+      {
+        path: 'src/app/dirty.tsx',
+        content: 'const a = "🔊 Sound";\nconst b = "🃏 Deck";\nconst c = "⚠️ Warn";\nconst d = "⏸ ▶ ◀ 🂠";',
+      },
+    ]);
+    assert.equal(result.passed, false);
+    assert.deepEqual(
+      result.violations.map((v) => v.glyph),
+      ['🔊', '🃏', '⚠', '⏸', '▶', '◀', '🂠'],
+    );
   });
 
   it('keeps active-turn tokens distinct from Picker gold and Partner emerald in both themes', () => {

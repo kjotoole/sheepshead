@@ -8,6 +8,7 @@ import {
   parseLightSuitColorsFromSource,
   parseThemeTokensFromSource,
   scanHardcodedUiColors,
+  scanUiEmojiLiterals,
   validateThemeMetadataSync,
 } from './wcag-lib.mjs';
 
@@ -59,6 +60,7 @@ function main() {
 
   const uiFiles = [...walkTsFiles('src/app'), ...walkTsFiles('src/components')];
   const colorDrift = scanHardcodedUiColors(uiFiles);
+  const uiEmoji = scanUiEmojiLiterals(uiFiles);
   const metadataSync = validateThemeMetadataSync({
     theme: darkTheme,
     indexHtml,
@@ -68,7 +70,7 @@ function main() {
     assetFontFiles: listDirFiles('assets/fonts'),
   });
 
-  const passed = contrastPassed && colorDrift.passed && metadataSync.passed;
+  const passed = contrastPassed && colorDrift.passed && uiEmoji.passed && metadataSync.passed;
   const report = {
     timestamp: new Date().toISOString(),
     passed,
@@ -94,6 +96,12 @@ function main() {
       violationCount: colorDrift.violations.length,
       violations: colorDrift.violations,
     },
+    uiEmoji: {
+      scannedFiles: uiFiles.length,
+      passed: uiEmoji.passed,
+      violationCount: uiEmoji.violations.length,
+      violations: uiEmoji.violations,
+    },
     metadataSync,
   };
 
@@ -111,6 +119,9 @@ function main() {
     `  ${colorDrift.passed ? 'PASS' : 'FAIL'}  Hardcoded UI color drift: ${colorDrift.violations.length} violation(s) across ${uiFiles.length} files`,
   );
   console.log(
+    `  ${uiEmoji.passed ? 'PASS' : 'FAIL'}  Standard UI emoji literals: ${uiEmoji.violations.length} violation(s) across ${uiFiles.length} files`,
+  );
+  console.log(
     `  ${metadataSync.passed ? 'PASS' : 'FAIL'}  Metadata & font asset sync: ${metadataSync.errors.length} error(s)`,
   );
 
@@ -124,6 +135,12 @@ function main() {
     console.error('\nHardcoded UI color literals found:');
     for (const v of colorDrift.violations.slice(0, 30)) {
       console.error(`  - ${v.path}:${v.line} -> ${v.literal}`);
+    }
+  }
+  if (!uiEmoji.passed) {
+    console.error('\nStandard UI emoji literals found (use SheepsheadIcon SVG instead):');
+    for (const v of uiEmoji.violations.slice(0, 30)) {
+      console.error(`  - ${v.path}:${v.line} -> ${v.glyph}`);
     }
   }
   if (!metadataSync.passed) {

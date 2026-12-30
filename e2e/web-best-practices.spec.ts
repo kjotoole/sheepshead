@@ -190,8 +190,10 @@ async function auditCurrentRoute(
         }
       }
 
-      // WCAG AA contrast on visible non-SVG text nodes
+      // WCAG AA contrast & zero OS-emoji guard on visible non-SVG text nodes
       const lowContrast: string[] = [];
+      const strayEmojis: string[] = [];
+      const uiEmojiRe = /(?![♣♠♥♦©®™])(?:\p{Extended_Pictographic}|[\u{1F0A0}-\u{1F0FF}])/gu;
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       let node = walker.nextNode();
       while (node) {
@@ -210,6 +212,10 @@ async function auditCurrentRoute(
             cs.visibility !== 'hidden' &&
             effOpacity > 0.85
           ) {
+            const emojiHits = text.match(uiEmojiRe);
+            if (emojiHits) {
+              strayEmojis.push(`"${text.slice(0, 32)}" -> ${emojiHits.join(' ')}`);
+            }
             const rawFg = parseRgba(cs.color);
             const bg = getEffectiveBg(el);
             const fg = compositeOver(rawFg, bg);
@@ -239,6 +245,7 @@ async function auditCurrentRoute(
         nestedSwitchControls,
         tinyTargets,
         lowContrast,
+        strayEmojis,
       };
     },
     { expectedTitle: route.expectedTitle, checkTargets: Boolean(route.checkTargets) },
@@ -260,6 +267,7 @@ async function auditCurrentRoute(
   expect(report.nestedSwitchControls, `${route.path} nested controls inside switch`).toEqual([]);
   expect(report.tinyTargets, `${route.path} targets smaller than 24x24`).toEqual([]);
   expect(report.lowContrast, `${route.path} WCAG AA contrast violations`).toEqual([]);
+  expect(report.strayEmojis, `${route.path} OS-rendered emoji glyphs found`).toEqual([]);
 }
 
 test.describe('Web Best Practices', () => {

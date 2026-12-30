@@ -44,16 +44,18 @@ import { TABLE_PACE_MS } from '../../engine/tablePace';
 import type { CallOption, CardId, GameState, MoveReviewEntry } from '../../engine/types';
 import { useGameSettings } from '../../state/GameSettingsContext';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import {
   triggerLightHaptic,
   triggerMediumHaptic,
   triggerSuccessHaptic,
 } from '../../utils/haptics';
+import { getSoundIconName } from '../../utils/sheepsheadIcons';
 import { playDealBurst, playShuffleAndDeal, playSound } from '../../utils/sounds';
 import { isImeComposingEvent } from '../../utils/webA11y';
 import { DECK_STYLES } from '../cards/deckStyles';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import type { AcademyCoachFeedback } from './AcademyCoachPanel';
 import type { RectLayout } from './BotBanterBubble';
@@ -122,6 +124,7 @@ function AcademyTableInner({
     AcademyCurriculumModal,
     AcademyLessonGuideModal,
   } = bundle;
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const {
     settings,
@@ -873,10 +876,11 @@ function AcademyTableInner({
             accessibilityRole="button"
             accessibilityLabel={`Lesson ${lesson.number} of ${ACADEMY_LESSONS.length}: ${lesson.title}. Tap to switch lessons`}
           >
+            <SheepsheadIcon name="academy" size={14} color={THEME.coachTealText} decorative />
             <Text style={styles.lessonPillText} numberOfLines={1}>
               {isMobile
-                ? `🎓 ${lesson.number}/${ACADEMY_LESSONS.length} ▾`
-                : `🎓 ${lesson.number}/${ACADEMY_LESSONS.length} · ${lesson.shortTitle} ▾`}
+                ? `${lesson.number}/${ACADEMY_LESSONS.length} ▾`
+                : `${lesson.number}/${ACADEMY_LESSONS.length} · ${lesson.shortTitle} ▾`}
             </Text>
           </Pressable>
 
@@ -907,7 +911,8 @@ function AcademyTableInner({
             accessibilityRole="button"
             accessibilityLabel="Open lesson guide"
           >
-            <Text style={styles.topBtnText}>{isMobile ? '📘' : '📘 Guide'}</Text>
+            <SheepsheadIcon name="guide" size={isMobile ? 16 : 14} color={THEME.textPrimary} decorative />
+            {!isMobile && <Text style={styles.topBtnText}>Guide</Text>}
           </Pressable>
 
           {!isMobile && (
@@ -917,7 +922,8 @@ function AcademyTableInner({
               accessibilityRole="button"
               accessibilityLabel="Replay this lesson"
             >
-              <Text style={styles.topBtnText}>↺ Replay</Text>
+              <SheepsheadIcon name="replay" size={14} color={THEME.textPrimary} decorative />
+              <Text style={styles.topBtnText}>Replay</Text>
             </Pressable>
           )}
 
@@ -938,9 +944,12 @@ function AcademyTableInner({
             aria-checked={settings.soundEnabled}
             accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
           >
-            <Text style={[styles.topBtnText, settings.soundEnabled && styles.topBtnTextActive]}>
-              {settings.soundEnabled ? '🔊' : '🔇'}
-            </Text>
+            <SheepsheadIcon
+              name={getSoundIconName(settings.soundEnabled)}
+              size={isMobile ? 16 : 15}
+              color={settings.soundEnabled ? THEME.accentEmeraldText : THEME.textSecondary}
+              decorative
+            />
           </Pressable>
 
           {!isMobile && (
@@ -951,7 +960,8 @@ function AcademyTableInner({
                 accessibilityRole="button"
                 accessibilityLabel="Cycle card deck style"
               >
-                <Text style={styles.topBtnText}>🃏 Deck</Text>
+                <SheepsheadIcon name="deck" size={14} color={THEME.textPrimary} decorative />
+                <Text style={styles.topBtnText}>Deck</Text>
               </Pressable>
               <Pressable
                 onPress={() => setShowRulesModal(true)}
@@ -959,7 +969,8 @@ function AcademyTableInner({
                 accessibilityRole="button"
                 accessibilityLabel="Open quick rules reference"
               >
-                <Text style={styles.topBtnText}>📖 Rules</Text>
+                <SheepsheadIcon name="rules" size={14} color={THEME.textPrimary} decorative />
+                <Text style={styles.topBtnText}>Rules</Text>
               </Pressable>
             </>
           )}
@@ -974,7 +985,7 @@ function AcademyTableInner({
               accessibilityRole="button"
               accessibilityLabel="Open table menu"
             >
-              <Text style={[styles.topBtnText, styles.topMenuGlyph]}>⋯</Text>
+              <SheepsheadIcon name="more-menu" size={17} color={THEME.textPrimary} decorative />
             </Pressable>
           )}
         </View>
@@ -1526,6 +1537,8 @@ const createStyles = (THEME: ThemePalette) =>
       flexShrink: 0,
     },
     topBtn: {
+      flexDirection: 'row',
+      gap: 5,
       backgroundColor: THEME.bgCard,
       borderWidth: 1,
       borderColor: THEME.borderStrong,
@@ -1565,6 +1578,9 @@ const createStyles = (THEME: ThemePalette) =>
       color: THEME.accentEmeraldText,
     },
     lessonPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       backgroundColor: THEME.coachSubtle,
       borderWidth: 1,
       borderColor: THEME.coachTeal,

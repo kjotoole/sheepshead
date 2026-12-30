@@ -20,6 +20,7 @@ import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import { RoleBadge } from './RoleBadge';
 
@@ -109,12 +110,15 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                 />
               )}
               <View style={styles.summaryTextCol}>
-                <SuitText
-                  text={`★ ${subjectName(winner?.name)} won with ${winningPlay ? formatCardShort(winningPlay.card) : '—'}`}
-                  colorMode={colorMode}
-                  style={styles.summaryTitle}
-                  numberOfLines={1}
-                />
+                <View style={styles.summaryTitleRow}>
+                  <SheepsheadIcon name="trick-winner" size={12} color={THEME.goldLight} decorative />
+                  <SuitText
+                    text={`${subjectName(winner?.name)} won with ${winningPlay ? formatCardShort(winningPlay.card) : '—'}`}
+                    colorMode={colorMode}
+                    style={[styles.summaryTitle, { flexShrink: 1 }]}
+                    numberOfLines={1}
+                  />
+                </View>
                 <SuitText
                   text={`Led by ${objectName(leadPlayer?.name)} · ${leadSuitLabel}`}
                   colorMode={colorMode}
@@ -213,17 +217,21 @@ export const LastTrickModal = React.memo(function LastTrickModal({
                       showPointBadge={showPointBadges}
                     />
 
-                    <Text
-                      style={[
-                        styles.playerName,
-                        { maxWidth: Math.max(cardWidth + 8, 66) },
-                        isWinner && styles.playerNameWinner,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {isWinner ? '★ ' : ''}
-                      {playerName}
-                    </Text>
+                    <View style={styles.playerNameRow}>
+                      {isWinner ? (
+                        <SheepsheadIcon name="trick-winner" size={10} color={THEME.goldLight} decorative />
+                      ) : null}
+                      <Text
+                        style={[
+                          styles.playerName,
+                          { maxWidth: Math.max(cardWidth + (isWinner ? -2 : 8), 58) },
+                          isWinner && styles.playerNameWinner,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {playerName}
+                      </Text>
+                    </View>
 
                     <Text
                       style={[
@@ -333,6 +341,11 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     minWidth: 0,
     gap: 2,
   },
+  summaryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   summaryTitle: {
     color: THEME.goldLight,
     fontSize: 14,
@@ -410,6 +423,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   orderTextLead: {
     color: THEME.goldLight,
+  },
+  playerNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
   },
   playerName: {
     color: THEME.textSecondary,

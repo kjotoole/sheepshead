@@ -19,6 +19,7 @@ import { AbandonMatchModal } from '../components/game/AbandonMatchModal';
 import { APP_NAME, APP_SUBTITLE, AppLogo } from '../components/ui/AppLogo';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { VersionFooter } from '../components/ui/VersionInfoCard';
 import {
   ACADEMY_LESSON_SUMMARIES,
@@ -38,6 +39,12 @@ import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
+import {
+  getCoachModeIconName,
+  getSoundIconName,
+  getTalkIconName,
+  getThemeIconName,
+} from '../utils/sheepsheadIcons';
 import { playSound, preloadCardSounds } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
 
@@ -376,6 +383,7 @@ export default function HomeScreen() {
               accessibilityLabel={`Table size: ${settings.rules.playerCount} players. Tap to switch`}
               style={styles.quickPill}
             >
+              <SheepsheadIcon name="seats" size={13} color={THEME.textSecondary} decorative />
               <Text style={styles.quickPillLabel}>Seats:</Text>
               <Text style={styles.quickPillValue}>{settings.rules.playerCount}-Player ⇄</Text>
             </Pressable>
@@ -392,6 +400,16 @@ export default function HomeScreen() {
                 settings.coachMode !== 'challenge' && styles.quickPillActive,
               ]}
             >
+              <SheepsheadIcon
+                name={getCoachModeIconName(settings.coachMode)}
+                size={13}
+                color={
+                  settings.coachMode !== 'challenge'
+                    ? THEME.accentEmeraldText
+                    : THEME.textSecondary
+                }
+                decorative
+              />
               <Text style={styles.quickPillLabel}>Assist:</Text>
               <Text style={styles.quickPillValue}>{coachLabel} ⇄</Text>
             </Pressable>
@@ -411,9 +429,15 @@ export default function HomeScreen() {
               accessibilityLabel={settings.soundEnabled ? 'Sound on. Tap to mute' : 'Sound off. Tap to enable'}
               style={[styles.quickPill, settings.soundEnabled && styles.quickPillActive]}
             >
+              <SheepsheadIcon
+                name={getSoundIconName(settings.soundEnabled)}
+                size={13}
+                color={settings.soundEnabled ? THEME.accentEmeraldText : THEME.textSecondary}
+                decorative
+              />
               <Text style={styles.quickPillLabel}>Sound:</Text>
               <Text style={styles.quickPillValue}>
-                {settings.soundEnabled ? '🔊 ON' : '🔇 OFF'}
+                {settings.soundEnabled ? 'ON' : 'OFF'}
               </Text>
             </Pressable>
 
@@ -432,9 +456,15 @@ export default function HomeScreen() {
               }
               style={[styles.quickPill, settings.showBotBanter && styles.quickPillActive]}
             >
+              <SheepsheadIcon
+                name={getTalkIconName(settings.showBotBanter)}
+                size={13}
+                color={settings.showBotBanter ? THEME.accentEmeraldText : THEME.textSecondary}
+                decorative
+              />
               <Text style={styles.quickPillLabel}>Talk:</Text>
               <Text style={styles.quickPillValue}>
-                {settings.showBotBanter ? '💬 ON' : 'OFF'}
+                {settings.showBotBanter ? 'ON' : 'OFF'}
               </Text>
             </Pressable>
 
@@ -450,6 +480,7 @@ export default function HomeScreen() {
               accessibilityLabel={`Card deck style: ${currentDeck.name}. Tap to cycle`}
               style={styles.quickPill}
             >
+              <SheepsheadIcon name="deck" size={13} color={THEME.textSecondary} decorative />
               <Text style={styles.quickPillLabel}>Deck:</Text>
               <Text style={styles.quickPillValue}>{currentDeck.name} ⇄</Text>
             </Pressable>
@@ -467,6 +498,16 @@ export default function HomeScreen() {
                 settings.deckColorMode === '4-color' && styles.quickPillActive,
               ]}
             >
+              <SheepsheadIcon
+                name="suit-colors"
+                size={13}
+                color={
+                  settings.deckColorMode === '4-color'
+                    ? THEME.accentEmeraldText
+                    : THEME.textSecondary
+                }
+                decorative
+              />
               <Text style={styles.quickPillLabel}>Colors:</Text>
               <Text style={styles.quickPillValue}>
                 {settings.deckColorMode === '4-color' ? '4-Color ⇄' : '2-Color ⇄'}
@@ -491,6 +532,12 @@ export default function HomeScreen() {
                 themeMode === 'system' && styles.quickPillActive,
               ]}
             >
+              <SheepsheadIcon
+                name={getThemeIconName(resolvedTheme)}
+                size={13}
+                color={themeMode === 'system' ? THEME.accentEmeraldText : THEME.textSecondary}
+                decorative
+              />
               <Text style={styles.quickPillLabel}>Theme:</Text>
               <Text style={styles.quickPillValue}>
                 {themeMode === 'system'

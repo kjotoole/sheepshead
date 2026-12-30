@@ -3,6 +3,8 @@
 const HEX_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const RGBA_RE = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i;
 const COLOR_LITERAL_RE = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]+\)/g;
+// Disallow OS-rendered emojis / pictographs in UI files while allowing playing-card suit symbols (♣♠♥♦) and typography glyphs
+const UI_EMOJI_RE = /(?![♣♠♥♦©®™])(?:\p{Extended_Pictographic}|[\u{1F0A0}-\u{1F0FF}])/gu;
 
 /**
  * Parse a CSS `#hex` or `rgb()/rgba()` color into `[r, g, b, a]` (0..255 RGB, 0..1 alpha).
@@ -215,6 +217,7 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['textOnAccent on actionPrimaryHover', T.textOnAccent, T.actionPrimaryHover, 4.5],
     ['textPrimary on secondaryBtn', T.textPrimary, T.secondaryBtn, 4.5],
     ['textPrimary on bgCardElevated', T.textPrimary, T.bgCardElevated, 4.5],
+    ['textSecondary on bgCardElevated', T.textSecondary, T.bgCardElevated, 4.5],
     ['textSecondary on secondaryBtn', T.textSecondary, T.secondaryBtn, 4.5],
     ['textOnAccent on coachAction', T.textOnAccent, T.coachAction, 4.5],
     ['textOnAccent on coachActionLip', T.textOnAccent, T.coachActionLip, 4.5],
@@ -254,6 +257,11 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['textPrimary on dangerSubtle+bgCard', T.textPrimary, T.dangerSubtle, T.bgCard, 4.5],
     ['coachTealText on coachSubtle+bgCard', T.coachTealText, T.coachSubtle, T.bgCard, 4.5],
     ['turnActiveText on turnActiveSubtle+bgCard', T.turnActiveText, T.turnActiveSubtle, T.bgCard, 4.5],
+    ['goldLight on overlaySurface+bgFelt', T.goldLight, T.overlaySurface, T.bgFelt, 4.5],
+    ['goldLight on overlaySurface+bgDeep', T.goldLight, T.overlaySurface, T.bgDeep, 4.5],
+    ['accentEmeraldText on accentEmeraldSubtleStrong+bgCard', T.accentEmeraldText, T.accentEmeraldSubtleStrong, T.bgCard, 4.5],
+    ['goldLight on goldSubtleStrong+bgCard', T.goldLight, T.goldSubtleStrong, T.bgCard, 4.5],
+    ['goldLight on goldSubtleStrong+bgInset', T.goldLight, T.goldSubtleStrong, T.bgInset, 4.5],
     ['turnActiveText on turnActiveSubtle+bgFeltLight', T.turnActiveText, T.turnActiveSubtle, T.bgFeltLight, 4.5],
   ];
   for (const [name, fg, tint, base, min] of tintedPairs) {
@@ -313,6 +321,29 @@ export function scanHardcodedUiColors(files, allowlist = DEFAULT_ILLUSTRATION_AL
       if (!matches) continue;
       for (const literal of matches) {
         violations.push({ path: norm, line: i + 1, literal });
+      }
+    }
+  }
+  return { passed: violations.length === 0, violations };
+}
+
+/**
+ * Scan UI source files for standard OS-rendered emojis / pictographs (excluding playing-card suit symbols).
+ * @param {Array<{ path: string, content: string }>} files
+ * @returns {{ passed: boolean, violations: Array<{ path: string, line: number, glyph: string }> }}
+ */
+export function scanUiEmojiLiterals(files) {
+  const violations = [];
+  for (const file of files) {
+    const norm = file.path.replace(/\\/g, '/');
+    const lines = file.content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*\/\//.test(line) || /^\s*\*/.test(line)) continue;
+      const matches = line.match(UI_EMOJI_RE);
+      if (!matches) continue;
+      for (const glyph of matches) {
+        violations.push({ path: norm, line: i + 1, glyph });
       }
     }
   }

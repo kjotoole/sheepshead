@@ -17,9 +17,10 @@ import type {
   GameState,
 } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
 import { ChessButton } from '../ui/ChessButton';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 
 export interface FeltPhasePromptProps {
@@ -58,6 +59,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
   callOptions,
   waitingSeat,
 }: FeltPhasePromptProps) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const activeSeat = waitingSeat ?? state.turnSeat;
 
@@ -128,13 +130,14 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
         !autoPlay &&
         selectedBuryWarning?.forcesGoAlone && (
           <View style={styles.soloBuryWarnPill}>
+            <SheepsheadIcon name="warning" size={14} color={THEME.goldLight} decorative />
             <SuitText
               text={
                 selectedBuryWarning.reason === 'holding-jack-diamonds'
-                  ? '⚠️ Hold J♦ — Secretly Going Alone (4x)'
+                  ? 'Hold J♦ — Secretly Going Alone (4x)'
                   : selectedBuryWarning.reason === 'no-fail-cards'
-                    ? '⚠️ No fail cards left — Going It Alone (4x)'
-                    : '⚠️ No callable partner — Going It Alone (4x)'
+                    ? 'No fail cards left — Going It Alone (4x)'
+                    : 'No callable partner — Going It Alone (4x)'
               }
               colorMode={colorMode}
               style={styles.soloBuryWarnText}
@@ -426,6 +429,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontWeight: '800',
   },
   soloBuryWarnPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: THEME.goldSubtle,
     borderWidth: 1,
     borderColor: THEME.borderGold,

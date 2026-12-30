@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MoveClassification } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 
 interface MoveBadgeProps {
   classification: MoveClassification;
@@ -18,6 +19,13 @@ export const MoveBadge = React.memo(function MoveBadge({
   const { moveClassStyle } = useTheme();
   const styles = useThemedStyles(createStyles);
   const style = moveClassStyle[classification];
+  const vectorName =
+    classification === 'best'
+      ? 'trick-winner'
+      : classification === 'good'
+        ? 'verified'
+        : null;
+  const iconSize = showLabel ? 12 : size === 'sm' ? 11.5 : 14;
 
   if (!showLabel) {
     return (
@@ -28,22 +36,30 @@ export const MoveBadge = React.memo(function MoveBadge({
           { backgroundColor: style.bg },
         ]}
       >
-        <Text
-          style={[
-            styles.symbol,
-            size === 'sm' ? styles.symbolSm : styles.symbolMd,
-            { color: style.text },
-          ]}
-        >
-          {style.symbol}
-        </Text>
+        {vectorName ? (
+          <SheepsheadIcon name={vectorName} size={iconSize} color={style.text} decorative />
+        ) : (
+          <Text
+            style={[
+              styles.symbol,
+              size === 'sm' ? styles.symbolSm : styles.symbolMd,
+              { color: style.text },
+            ]}
+          >
+            {style.symbol}
+          </Text>
+        )}
       </View>
     );
   }
 
   return (
     <View style={[styles.pill, { backgroundColor: style.bg }]}>
-      <Text style={[styles.pillSymbol, { color: style.text }]}>{style.symbol}</Text>
+      {vectorName ? (
+        <SheepsheadIcon name={vectorName} size={iconSize} color={style.text} decorative />
+      ) : (
+        <Text style={[styles.pillSymbol, { color: style.text }]}>{style.symbol}</Text>
+      )}
       <Text style={[styles.pillLabel, { color: style.text }]}>{style.label}</Text>
     </View>
   );

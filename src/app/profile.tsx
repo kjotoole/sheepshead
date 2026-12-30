@@ -13,9 +13,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
+import { SuitIcon } from '../components/cards/SuitIcon';
 import { AppModal } from '../components/ui/AppModal';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { describeActiveMatch } from '../engine/matchSession';
 import {
   getLinkedAccount,
@@ -343,6 +345,14 @@ export default function ProfileScreen() {
                         : styles.accountPillGuest,
                     ]}
                   >
+                    {isAuthenticated ? (
+                      <SheepsheadIcon
+                        name={sessionExpired ? 'warning' : 'verified'}
+                        size={12}
+                        color={sessionExpired ? THEME.goldLight : THEME.accentEmeraldText}
+                        decorative
+                      />
+                    ) : null}
                     <Text
                       style={[
                         styles.accountPillText,
@@ -353,14 +363,20 @@ export default function ProfileScreen() {
                     >
                       {isAuthenticated
                         ? sessionExpired
-                          ? '⚠ SIGN IN TO SYNC'
-                          : '✓ GOOGLE VERIFIED'
+                          ? 'SIGN IN TO SYNC'
+                          : 'GOOGLE VERIFIED'
                         : 'GUEST SESSION'}
                     </Text>
                   </View>
                   {playAccount ? (
                     <View style={[styles.accountPill, styles.accountPillPlay]}>
-                      <Text style={styles.accountPillTextPlay}>🎮 PLAY LINKED</Text>
+                      <SheepsheadIcon
+                        name="play-games"
+                        size={12}
+                        color={THEME.coachTealText}
+                        decorative
+                      />
+                      <Text style={styles.accountPillTextPlay}>PLAY LINKED</Text>
                     </View>
                   ) : null}
                 </View>
@@ -529,7 +545,7 @@ export default function ProfileScreen() {
                   {/* Google Play Games Linking */}
                   <View style={styles.providerRow}>
                     <View style={[styles.providerIcon, styles.playIconBg]}>
-                      <Text style={styles.playIconText}>▶</Text>
+                      <SheepsheadIcon name="play-games" size={17} color={THEME.textOnAccent} decorative />
                     </View>
                     <View style={styles.providerInfo}>
                       <Text style={styles.providerName}>Google Play Games</Text>
@@ -625,13 +641,17 @@ export default function ProfileScreen() {
 
                 <View style={styles.securityList}>
                   <View style={styles.securityItem}>
-                    <Text style={styles.securityBullet}>●</Text>
+                    <View style={styles.securityBulletWrap}>
+                      <SuitIcon suit="diamonds" size={9} color={THEME.accentEmeraldText} decorative />
+                    </View>
                     <Text style={styles.securityText}>
                       <Text style={styles.securityBold}>Status:</Text> {syncLabel}
                     </Text>
                   </View>
                   <View style={styles.securityItem}>
-                    <Text style={styles.securityBullet}>●</Text>
+                    <View style={styles.securityBulletWrap}>
+                      <SuitIcon suit="diamonds" size={9} color={THEME.accentEmeraldText} decorative />
+                    </View>
                     <Text style={styles.securityText}>
                       <Text style={styles.securityBold}>Private &amp; Protected:</Text> Your sign-in
                       is handled directly through Google, and your email is never shown to other
@@ -639,14 +659,18 @@ export default function ProfileScreen() {
                     </Text>
                   </View>
                   <View style={styles.securityItem}>
-                    <Text style={styles.securityBullet}>●</Text>
+                    <View style={styles.securityBulletWrap}>
+                      <SuitIcon suit="diamonds" size={9} color={THEME.accentEmeraldText} decorative />
+                    </View>
                     <Text style={styles.securityText}>
                       <Text style={styles.securityBold}>Secure Sign-In:</Text> Your account stays
                       protected using your device’s built-in security.
                     </Text>
                   </View>
                   <View style={styles.securityItem}>
-                    <Text style={styles.securityBullet}>●</Text>
+                    <View style={styles.securityBulletWrap}>
+                      <SuitIcon suit="diamonds" size={9} color={THEME.accentEmeraldText} decorative />
+                    </View>
                     <Text style={styles.securityText}>
                       <Text style={styles.securityBold}>Multi-Device Sync:</Text> Hands, stats,
                       and lessons automatically stay up to date across your devices.
@@ -1070,6 +1094,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 6,
   },
   accountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
@@ -1403,10 +1430,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 8,
     alignItems: 'flex-start',
   },
-  securityBullet: {
-    color: THEME.accentEmeraldText,
-    fontSize: 11,
-    marginTop: 3,
+  securityBulletWrap: {
+    marginTop: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   securityText: {
     flex: 1,

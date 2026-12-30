@@ -12,9 +12,17 @@ import { CoachAssistMode, DeckColorMode, DeckStyleId, ResolvedTheme, ThemeMode }
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
+import {
+  getCoachModeIconName,
+  getSoundIconName,
+  getTalkIconName,
+  getThemeIconName,
+  type SheepsheadIconName,
+} from '../../utils/sheepsheadIcons';
 import { DECK_STYLES } from '../cards/deckStyles';
 import { AppModal } from '../ui/AppModal';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 
 interface MobileTableMenuModalProps {
@@ -63,7 +71,7 @@ function MenuRow({
   onPress,
   accessibilityLabel,
 }: {
-  icon: string;
+  icon: SheepsheadIconName;
   label: string;
   value?: string;
   active?: boolean;
@@ -71,7 +79,13 @@ function MenuRow({
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const iconColor = highlightGold
+    ? THEME.goldLight
+    : active
+      ? THEME.accentEmeraldText
+      : THEME.textSecondary;
   return (
     <Pressable
       onPress={() => {
@@ -88,7 +102,9 @@ function MenuRow({
       ]}
     >
       <View style={styles.rowLeft}>
-        <Text style={styles.rowIcon}>{icon}</Text>
+        <View style={styles.rowIconWrap}>
+          <SheepsheadIcon name={icon} size={18} color={iconColor} decorative />
+        </View>
         <Text style={styles.rowLabel}>{label}</Text>
       </View>
       {value ? (
@@ -196,7 +212,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             {academyMenu && (
               <>
                 <MenuRow
-                  icon="🎓"
+                  icon="academy"
                   label="All Academy Lessons"
                   value={academyMenu.lessonLabel}
                   active
@@ -206,7 +222,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
                   }}
                 />
                 <MenuRow
-                  icon="📘"
+                  icon="guide"
                   label="Lesson Guide & Visual Aid"
                   onPress={() => {
                     onClose();
@@ -214,14 +230,14 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
                   }}
                 />
                 <MenuRow
-                  icon="🧭"
+                  icon="guided-compass"
                   label="Guided Mode"
                   value={academyMenu.guidedMode ? 'On' : 'Free Play'}
                   active={academyMenu.guidedMode}
                   onPress={academyMenu.onToggleGuidedMode}
                 />
                 <MenuRow
-                  icon="↺"
+                  icon="replay"
                   label="Replay This Lesson"
                   onPress={() => {
                     onClose();
@@ -235,7 +251,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             {canCustomizeProgression && !autoPlay && (
               <>
                 <MenuRow
-                  icon="⏭️"
+                  icon="auto-advance"
                   label="Auto-Advance Tricks"
                   value={autoAdvanceTricks ? 'Auto ✓' : 'Manual'}
                   active={autoAdvanceTricks}
@@ -243,7 +259,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
                 />
                 {autoAdvanceTricks && (
                   <MenuRow
-                    icon="⏱️"
+                    icon="pace-timer"
                     label="Table Pace"
                     value={`${formatAnimationSpeedLabel(animationSpeed)} (${formatTrickPauseLabel(animationSpeed)})`}
                     onPress={onCycleAnimationSpeed}
@@ -254,7 +270,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
 
             {supportsAutoSim && (
               <MenuRow
-                icon={autoPlay ? '⏸' : '▶'}
+                icon={autoPlay ? 'pause-auto' : 'play-auto'}
                 label="Auto-Play"
                 value={autoPlay ? 'Running' : 'Off'}
                 highlightGold={autoPlay}
@@ -267,7 +283,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
 
             {supportsCoachLive && (
               <MenuRow
-                icon="💡"
+                icon={getCoachModeIconName(coachMode)}
                 label="Coach Assist"
                 value={coachLabel}
                 active={coachMode !== 'challenge'}
@@ -276,7 +292,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             )}
 
             <MenuRow
-              icon={soundEnabled ? '🔊' : '🔇'}
+              icon={getSoundIconName(soundEnabled)}
               label="Card Sound Effects"
               value={soundEnabled ? 'On' : 'Muted'}
               active={soundEnabled}
@@ -285,7 +301,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
 
             {supportsBotBanter && (
               <MenuRow
-                icon="💬"
+                icon={getTalkIconName(showBotBanter)}
                 label="Table Talk (Bot Chat)"
                 value={showBotBanter ? 'On' : 'Off'}
                 active={showBotBanter}
@@ -294,14 +310,14 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             )}
 
             <MenuRow
-              icon="🃏"
+              icon="deck"
               label="Card Deck Style"
               value={currentDeck.name}
               onPress={onCycleDeckStyle}
             />
 
             <MenuRow
-              icon={resolvedTheme === 'light' ? '☀️' : '🌙'}
+              icon={getThemeIconName(resolvedTheme)}
               label="Theme"
               value={themeLabel}
               active={themeMode === 'system'}
@@ -312,7 +328,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             <View style={styles.divider} />
 
             <MenuRow
-              icon="📖"
+              icon="rules"
               label="Quick Rules & Trump Order"
               onPress={() => {
                 onClose();
@@ -322,7 +338,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
 
             {onOpenAcademy && !academyMenu && (
               <MenuRow
-                icon="🎓"
+                icon="academy"
                 label="Coach Academy (Tutorial)"
                 onPress={() => {
                   onClose();
@@ -332,7 +348,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             )}
 
             <MenuRow
-              icon="⚙️"
+              icon="settings"
               label="Full Settings"
               onPress={() => {
                 onClose();
@@ -449,10 +465,11 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  rowIcon: {
-    fontSize: 16,
+  rowIconWrap: {
     width: 22,
-    textAlign: 'center',
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rowLabel: {
     color: THEME.textPrimary,

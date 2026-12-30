@@ -66,12 +66,18 @@ import {
   toggleOnlineReady,
 } from '../../utils/onlineApi';
 import { copyTextToClipboard } from '../../utils/shareInvite';
+import {
+  getReactionIconName,
+  getReactionIconTone,
+  getSoundIconName,
+} from '../../utils/sheepsheadIcons';
 import { playSound } from '../../utils/sounds';
 import { isImeComposingEvent } from '../../utils/webA11y';
 import { DECK_STYLES } from '../cards/deckStyles';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import type { RectLayout } from './BotBanterBubble';
 import { HandResultModal } from './HandResultModal';
@@ -1500,7 +1506,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               accessibilityRole="button"
               accessibilityLabel="Copy invite link"
             >
-              <Text style={styles.topBtnText}>{copiedFlash ? 'Copied!' : '🔗 Invite'}</Text>
+              <SheepsheadIcon
+                name={copiedFlash ? 'verified' : 'invite-link'}
+                size={14}
+                color={copiedFlash ? THEME.accentEmeraldText : THEME.textPrimary}
+                decorative
+              />
+              <Text style={styles.topBtnText}>{copiedFlash ? 'Copied!' : 'Invite'}</Text>
             </Pressable>
           )}
           <Pressable
@@ -1509,7 +1521,13 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             accessibilityRole="button"
             accessibilityLabel="Table reactions"
           >
-            <Text style={styles.topBtnText}>{isMobile ? '💬' : '💬 React'}</Text>
+            <SheepsheadIcon
+              name="table-talk"
+              size={isMobile ? 16 : 14}
+              color={reactOpen ? THEME.accentEmeraldText : THEME.textPrimary}
+              decorative
+            />
+            {!isMobile && <Text style={styles.topBtnText}>React</Text>}
           </Pressable>
           <Pressable
             onPress={() => {
@@ -1522,7 +1540,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             accessibilityState={{ checked: settings.soundEnabled }}
             aria-checked={settings.soundEnabled}
           >
-            <Text style={styles.topBtnText}>{settings.soundEnabled ? '🔊' : '🔇'}</Text>
+            <SheepsheadIcon
+              name={getSoundIconName(settings.soundEnabled)}
+              size={isMobile ? 16 : 15}
+              color={settings.soundEnabled ? THEME.accentEmeraldText : THEME.textSecondary}
+              decorative
+            />
           </Pressable>
           {!isMobile && (
             <>
@@ -1532,7 +1555,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 accessibilityRole="button"
                 accessibilityLabel="Cycle card deck style"
               >
-                <Text style={styles.topBtnText}>🃏 Deck</Text>
+                <SheepsheadIcon name="deck" size={14} color={THEME.textPrimary} decorative />
+                <Text style={styles.topBtnText}>Deck</Text>
               </Pressable>
               <Pressable
                 onPress={() => setRulesVisible(true)}
@@ -1540,7 +1564,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 accessibilityRole="button"
                 accessibilityLabel="Quick rules reference"
               >
-                <Text style={styles.topBtnText}>📖 Rules</Text>
+                <SheepsheadIcon name="rules" size={14} color={THEME.textPrimary} decorative />
+                <Text style={styles.topBtnText}>Rules</Text>
               </Pressable>
             </>
           )}
@@ -1554,7 +1579,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
               accessibilityRole="button"
               accessibilityLabel="Open table menu for deck, rules, and settings"
             >
-              <Text style={styles.topBtnText}>⋯</Text>
+              <SheepsheadIcon name="more-menu" size={17} color={THEME.textPrimary} decorative />
             </Pressable>
           )}
         </View>
@@ -1641,7 +1666,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 accessibilityRole="button"
                 accessibilityLabel={`Send reaction ${rx.label}`}
               >
-                <Text style={styles.reactEmoji}>{rx.emoji}</Text>
+                <SheepsheadIcon
+                  name={getReactionIconName(rx.id)}
+                  size={16}
+                  tone={getReactionIconTone(rx.id)}
+                  decorative
+                />
                 <Text style={styles.reactLabel}>{rx.label}</Text>
               </Pressable>
             ))}
@@ -1730,8 +1760,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             >
               {activeReaction && reactionDef && (
                 <View style={styles.reactionToast}>
+                  <SheepsheadIcon
+                    name={getReactionIconName(reactionDef.id)}
+                    size={15}
+                    color={THEME.goldLight}
+                    decorative
+                  />
                   <Text style={styles.reactionToastText}>
-                    {reactionDef.emoji} {gs.players[activeReaction.seat]?.name ?? 'Player'}: {reactionDef.label}
+                    {gs.players[activeReaction.seat]?.name ?? 'Player'}: {reactionDef.label}
                   </Text>
                 </View>
               )}
@@ -2248,6 +2284,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   topRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   topRightMobile: { gap: 3 },
   topBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
     backgroundColor: THEME.bgCard,
     borderWidth: 1,
     borderColor: THEME.borderStrong,
@@ -2349,7 +2389,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  reactEmoji: { fontSize: 14 },
   reactLabel: { color: THEME.textPrimary, fontSize: 12.5, fontWeight: '700' },
   arena: {
     flex: 1,
@@ -2487,6 +2526,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     position: 'absolute',
     top: 32,
     alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     zIndex: 20,
     backgroundColor: THEME.overlaySurface,
     borderWidth: 1,

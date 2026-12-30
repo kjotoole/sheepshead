@@ -792,20 +792,14 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
         </G>
       )}
 
-      {/* Coach Recommended Star Badge */}
+      {/* Coach Recommended Star Badge (vector Bavarian/Trump diamond star) */}
       {highlighted && !selected && (
         <G transform={`translate(17, ${coachStarY})`}>
           <Circle cx={0} cy={0} r={9.5} fill={THEME.actionPrimary} stroke={THEME.textOnAccent} strokeWidth={1.4} />
-          <SvgText
-            x={0}
-            y={3.8}
-            textAnchor="middle"
-            fontSize={11}
-            fontWeight="900"
+          <Path
+            d="M 0 -5.6 L 1.7 -1.7 L 5.6 0 L 1.7 1.7 L 0 5.6 L -1.7 1.7 L -5.6 0 L -1.7 -1.7 Z"
             fill={THEME.textOnAccent}
-          >
-            ★
-          </SvgText>
+          />
         </G>
       )}
     </Svg>

@@ -17,6 +17,7 @@ import { DECK_STYLES } from '../components/cards/deckStyles';
 import { SvgCard } from '../components/cards/SvgCard';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { SuitText } from '../components/ui/SuitText';
 import { TraitSlider } from '../components/ui/TraitSlider';
 import { VersionInfoCard } from '../components/ui/VersionInfoCard';
@@ -43,6 +44,7 @@ import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
+import { getCoachModeIconName, type SheepsheadIconName } from '../utils/sheepsheadIcons';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
 import { formatAccessibleSuitText } from '../utils/suitText';
@@ -176,9 +178,9 @@ export default function SettingsScreen() {
       >
         {(
           [
-            { id: 'cpu', label: isMobile ? '🤖 Bots' : '🤖 Bots & Profile' },
-            { id: 'decks', label: isMobile ? '🃏 Decks' : '🃏 Card Decks' },
-            { id: 'rules', label: isMobile ? '⚖️ Rules' : '⚖️ Rules & Coach' },
+            { id: 'cpu', icon: 'bots' as SheepsheadIconName, label: isMobile ? 'Bots' : 'Bots & Profile' },
+            { id: 'decks', icon: 'deck' as SheepsheadIconName, label: isMobile ? 'Decks' : 'Card Decks' },
+            { id: 'rules', icon: 'house-rules' as SheepsheadIconName, label: isMobile ? 'Rules' : 'Rules & Coach' },
           ] as const
         ).map((t) => (
           <Pressable
@@ -192,6 +194,12 @@ export default function SettingsScreen() {
             aria-selected={activeTab === t.id}
             style={[styles.tabBtn, activeTab === t.id && styles.tabBtnActive]}
           >
+            <SheepsheadIcon
+              name={t.icon}
+              size={15}
+              color={activeTab === t.id ? THEME.textOnAccent : THEME.textSecondary}
+              decorative
+            />
             <Text style={[styles.tabText, activeTab === t.id && styles.tabTextActive]}>
               {t.label}
             </Text>
@@ -241,9 +249,12 @@ export default function SettingsScreen() {
                       placeholderTextColor={THEME.textMuted}
                     />
                     {nameShownAs(0) ? (
-                      <Text style={styles.dupNameNote}>
-                        ⚠ Another player has this name. At the table you&apos;ll appear as “{nameShownAs(0)}”.
-                      </Text>
+                      <View style={styles.dupNameRow}>
+                        <SheepsheadIcon name="warning" size={14} color={THEME.gold} decorative />
+                        <Text style={styles.dupNameNote}>
+                          Another player has this name. At the table you&apos;ll appear as “{nameShownAs(0)}”.
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
                 </View>
@@ -455,8 +466,8 @@ export default function SettingsScreen() {
                 <View style={styles.chipRow}>
                   {(
                     [
-                      { id: 'light', label: '☀️ Light' },
-                      { id: 'dark', label: '🌙 Dark' },
+                      { id: 'light', icon: 'theme-light' as SheepsheadIconName, label: 'Light' },
+                      { id: 'dark', icon: 'theme-dark' as SheepsheadIconName, label: 'Dark' },
                     ] as const
                   ).map((opt) => {
                     const isSelected = resolvedTheme === opt.id;
@@ -474,6 +485,12 @@ export default function SettingsScreen() {
                         accessibilityLabel={`${opt.id === 'light' ? 'Light' : 'Dark'} theme${settings.themeMode === 'system' && isSelected ? ' (active via system)' : isManual ? ' (selected)' : ''}`}
                         style={[styles.pillBtn, isSelected && styles.pillBtnActive]}
                       >
+                        <SheepsheadIcon
+                          name={opt.icon}
+                          size={15}
+                          color={isSelected ? THEME.textOnAccent : THEME.textSecondary}
+                          decorative
+                        />
                         <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextActive]}>
                           {opt.label}
                           {settings.themeMode === 'system' && isSelected ? ' (System)' : ''}
@@ -591,9 +608,9 @@ export default function SettingsScreen() {
                 <View style={styles.chipRow}>
                   {(
                     [
-                      { id: 'coach', label: '💡 Coach (Live Advice)' },
-                      { id: 'hints', label: '❔ Hints (Ask Coach)' },
-                      { id: 'challenge', label: '🎯 Challenge (Review Only)' },
+                      { id: 'coach', label: 'Coach (Live Advice)' },
+                      { id: 'hints', label: 'Hints (Ask Coach)' },
+                      { id: 'challenge', label: 'Challenge (Review Only)' },
                     ] as { id: CoachAssistMode; label: string }[]
                   ).map((m) => {
                     const active = settings.coachMode === m.id;
@@ -606,6 +623,12 @@ export default function SettingsScreen() {
                         }}
                         style={[styles.pillBtn, active && styles.pillBtnActive]}
                       >
+                        <SheepsheadIcon
+                          name={getCoachModeIconName(m.id)}
+                          size={15}
+                          color={active ? THEME.textOnAccent : THEME.textSecondary}
+                          decorative
+                        />
                         <Text style={[styles.pillBtnText, active && styles.pillBtnTextActive]}>
                           {m.label}
                         </Text>
@@ -875,7 +898,8 @@ export default function SettingsScreen() {
                       }}
                       style={[styles.pillBtn, styles.testSoundBtn]}
                     >
-                      <Text style={styles.pillBtnText}>🔊 Test Shuffle & Deal Sound</Text>
+                      <SheepsheadIcon name="sound-on" size={15} color={THEME.textSecondary} decorative />
+                      <Text style={styles.pillBtnText}>Test Shuffle & Deal Sound</Text>
                     </Pressable>
                   </View>
                 )}
@@ -1069,6 +1093,9 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   tabBtn: {
     flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
     maxWidth: 240,
     backgroundColor: THEME.bgCard,
     borderWidth: 1.5,
@@ -1396,6 +1423,10 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     marginTop: 8,
   },
   pillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     backgroundColor: THEME.bgInset,
     borderWidth: 1,
     borderColor: THEME.borderStrong,
@@ -1416,11 +1447,17 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.textOnAccent,
     fontWeight: '900',
   },
+  dupNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+  },
   dupNameNote: {
+    flex: 1,
     color: THEME.gold,
     fontSize: 12,
     fontWeight: '700',
-    marginTop: 4,
   },
   nameInput: {
     color: THEME.textPrimary,

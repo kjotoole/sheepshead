@@ -16,8 +16,9 @@ import {
   PlayerConfig,
 } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
-import { useThemedStyles } from '../../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { SvgCard } from '../cards/SvgCard';
+import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { RoleBadge } from './RoleBadge';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -61,6 +62,7 @@ export const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   blockBackdropPress?: boolean;
   reduceMotion?: boolean;
 }) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const [anim] = useState(() => new Animated.Value(reduceMotion ? 1 : 0));
   const [winScale] = useState(() => new Animated.Value(1));
@@ -141,18 +143,27 @@ export const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
         showTrumpBadge={showTrumpBadge}
         showPointBadge={showPointBadge}
       />
-      <Text
-        style={[
-          styles.trickPlayerTag,
-          compact && styles.trickPlayerTagCompact,
-          { maxWidth: Math.max(width + 12, compact ? 76 : 92) },
-          isWinner && styles.trickWinnerTag,
-        ]}
-        numberOfLines={1}
-      >
-        {isWinner ? '★ ' : ''}
-        {playerName}
-      </Text>
+      <View style={styles.trickPlayerRow}>
+        {isWinner ? (
+          <SheepsheadIcon
+            name="trick-winner"
+            size={compact ? 10 : 11}
+            color={THEME.goldLight}
+            decorative
+          />
+        ) : null}
+        <Text
+          style={[
+            styles.trickPlayerTag,
+            compact && styles.trickPlayerTagCompact,
+            { maxWidth: Math.max(width + (isWinner ? 2 : 12), compact ? 66 : 80) },
+            isWinner && styles.trickWinnerTag,
+          ]}
+          numberOfLines={1}
+        >
+          {playerName}
+        </Text>
+      </View>
       <View style={[styles.trickRoleSlot, compact && styles.trickRoleSlotCompact]}>
         {isCardUnder ? (
           <View style={styles.cardUnderBadge}>
@@ -386,6 +397,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   trickCardSlotPressed: {
     opacity: 0.82,
+  },
+  trickPlayerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
   },
   trickPlayerTag: {
     color: THEME.textSecondary,

@@ -33,7 +33,13 @@ import { SoloPickConfirmModal } from '../components/game/SoloPickConfirmModal';
 import { FeltPhasePrompt, TableActionDock } from '../components/game/TablePhaseControls';
 import { TrickCardsGrid } from '../components/game/TrickCardsGrid';
 import { Heading } from '../components/ui/Heading';
+import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { SuitText } from '../components/ui/SuitText';
+import {
+  getCoachModeIconName,
+  getSoundIconName,
+  getTalkIconName,
+} from '../utils/sheepsheadIcons';
 import { getStrategicAdvice } from '../engine/advisor';
 import {
   chooseBury,
@@ -136,7 +142,7 @@ import { disambiguatePlayers } from '../engine/playerNames';
 import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
-import { useThemedStyles } from '../theme/ThemeContext';
+import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
   triggerLightHaptic,
   triggerMediumHaptic,
@@ -296,6 +302,7 @@ function PlayTable({
   mode: ActiveMatchMode;
   initialSnapshot: ActiveMatchSnapshot | null;
 }) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const {
     settings,
@@ -2109,18 +2116,12 @@ function PlayTable({
       state.phase === 'playing' ||
       (state.phase === 'calling' && activePendingUnknownOption !== null));
 
-  const coachPillLabel =
+  const coachModeText =
     settings.coachMode === 'coach'
-      ? isMobile
-        ? '💡'
-        : '💡 Coach'
+      ? 'Coach'
       : settings.coachMode === 'hints'
-        ? isMobile
-          ? '❔'
-          : '❔ Hints'
-        : isMobile
-          ? '🎯'
-          : '🎯 Solo';
+        ? 'Hints'
+        : 'Solo';
 
   const handleCardPointerEnter = useCallback((cardId: CardId) => {
     setHoveredHandCardId(cardId);
@@ -2384,8 +2385,14 @@ function PlayTable({
               accessibilityState={{ selected: autoPlay }}
               accessibilityLabel="Toggle auto-play"
             >
+              <SheepsheadIcon
+                name={autoPlay ? 'pause-auto' : 'play-auto'}
+                size={13}
+                color={autoPlay ? THEME.goldLight : THEME.textPrimary}
+                decorative
+              />
               <Text style={[styles.topBtnText, autoPlay && styles.topBtnAutoText]}>
-                {autoPlay ? '⏸ Stop Auto' : '▶ Auto-Play'}
+                {autoPlay ? 'Stop Auto' : 'Auto-Play'}
               </Text>
             </Pressable>
           )}
@@ -2403,14 +2410,26 @@ function PlayTable({
               accessibilityRole="button"
               accessibilityLabel="Cycle coach assist mode"
             >
-              <Text
-                style={[
-                  styles.topBtnText,
-                  settings.coachMode !== 'challenge' && styles.topBtnTextActive,
-                ]}
-              >
-                {coachPillLabel}
-              </Text>
+              <SheepsheadIcon
+                name={getCoachModeIconName(settings.coachMode)}
+                size={isMobile ? 16 : 14}
+                color={
+                  settings.coachMode !== 'challenge'
+                    ? THEME.accentEmeraldText
+                    : THEME.textPrimary
+                }
+                decorative
+              />
+              {!isMobile && (
+                <Text
+                  style={[
+                    styles.topBtnText,
+                    settings.coachMode !== 'challenge' && styles.topBtnTextActive,
+                  ]}
+                >
+                  {coachModeText}
+                </Text>
+              )}
             </Pressable>
           )}
           <Pressable
@@ -2432,9 +2451,12 @@ function PlayTable({
             aria-checked={settings.soundEnabled}
             accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
           >
-            <Text style={[styles.topBtnText, settings.soundEnabled && styles.topBtnTextActive]}>
-              {settings.soundEnabled ? '🔊' : '🔇'}
-            </Text>
+            <SheepsheadIcon
+              name={getSoundIconName(settings.soundEnabled)}
+              size={isMobile ? 16 : 15}
+              color={settings.soundEnabled ? THEME.accentEmeraldText : THEME.textSecondary}
+              decorative
+            />
           </Pressable>
           {!isMobile && transport.capabilities.supportsBotBanter && (
             <Pressable
@@ -2452,13 +2474,19 @@ function PlayTable({
                   : 'Table talk off. Tap to enable bot chat and banter'
               }
             >
+              <SheepsheadIcon
+                name={getTalkIconName(settings.showBotBanter)}
+                size={14}
+                color={settings.showBotBanter ? THEME.accentEmeraldText : THEME.textMuted}
+                decorative
+              />
               <Text
                 style={[
                   styles.topBtnText,
                   settings.showBotBanter ? styles.topBtnTextActive : styles.talkTextOff,
                 ]}
               >
-                {settings.showBotBanter ? '💬 Talk' : '💬 Off'}
+                {settings.showBotBanter ? 'Talk' : 'Off'}
               </Text>
             </Pressable>
           )}
@@ -2470,7 +2498,8 @@ function PlayTable({
                 accessibilityRole="button"
                 accessibilityLabel="Cycle card deck style"
               >
-                <Text style={styles.topBtnText}>🃏 Deck</Text>
+                <SheepsheadIcon name="deck" size={14} color={THEME.textPrimary} decorative />
+                <Text style={styles.topBtnText}>Deck</Text>
               </Pressable>
               <Pressable
                 onPress={() => setShowRulesModal(true)}
@@ -2478,7 +2507,8 @@ function PlayTable({
                 accessibilityRole="button"
                 accessibilityLabel="Open quick rules reference"
               >
-                <Text style={styles.topBtnText}>📖 Rules</Text>
+                <SheepsheadIcon name="rules" size={14} color={THEME.textPrimary} decorative />
+                <Text style={styles.topBtnText}>Rules</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -2489,7 +2519,7 @@ function PlayTable({
                 accessibilityRole="button"
                 accessibilityLabel="Open settings"
               >
-                <Text style={styles.topBtnText}>⚙️</Text>
+                <SheepsheadIcon name="settings" size={15} color={THEME.textPrimary} decorative />
               </Pressable>
             </>
           )}
@@ -2507,9 +2537,12 @@ function PlayTable({
               accessibilityRole="button"
               accessibilityLabel="Open table menu for pace, deck, rules, auto-play, and settings"
             >
-              <Text style={[styles.topBtnText, styles.topMenuGlyph, autoPlay && styles.topBtnAutoText]}>
-                ⋯
-              </Text>
+              <SheepsheadIcon
+                name="more-menu"
+                size={17}
+                color={autoPlay ? THEME.goldLight : THEME.textPrimary}
+                decorative
+              />
               {autoPlay && <View style={styles.autoSimDot} pointerEvents="none" />}
             </Pressable>
           )}
@@ -2978,7 +3011,7 @@ function PlayTable({
                       {autoPlay
                         ? isMobile
                           ? 'Auto-Play on'
-                          : 'Auto-Play on (tap ⏸ to take over)'
+                          : 'Auto-Play on (tap Stop Auto to take over)'
                         : state.phase === 'trick-over'
                           ? !trickPolicy.canSkipTrickWait
                             ? 'Auto-advancing...'
@@ -3264,6 +3297,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     gap: 3,
   },
   topBtn: {
+    flexDirection: 'row',
+    gap: 5,
     backgroundColor: THEME.bgCard,
     borderWidth: 1,
     borderColor: THEME.borderStrong,

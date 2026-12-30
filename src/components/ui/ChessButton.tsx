@@ -7,7 +7,9 @@ import type { ThemePalette } from '../../theme/colors';
 import { FONT_FAMILY } from '../../theme/typography';
 import { formatAccessibleSuitText, hasSuitSymbol, parseSuitText } from '../../utils/suitText';
 import { isGeometricDeckStyle, SuitIcon } from '../cards/SuitIcon';
+import { SheepsheadIcon } from './SheepsheadIcon';
 import { SuitText } from './SuitText';
+import type { SheepsheadIconName } from '../../utils/sheepsheadIcons';
 
 export type ChessButtonVariant = 'primary' | 'secondary' | 'coach' | 'danger' | 'gold';
 export type ChessButtonSize = 'sm' | 'md' | 'lg';
@@ -15,6 +17,7 @@ export type ChessButtonSize = 'sm' | 'md' | 'lg';
 interface ChessButtonProps {
   title: string;
   subtitle?: string;
+  icon?: SheepsheadIconName;
   onPress: () => void;
   variant?: ChessButtonVariant;
   size?: ChessButtonSize;
@@ -75,6 +78,7 @@ function getVariantStyles(THEME: ThemePalette): Record<
 export const ChessButton = React.memo(function ChessButton({
   title,
   subtitle,
+  icon,
   onPress,
   variant = 'primary',
   size = 'md',
@@ -95,6 +99,7 @@ export const ChessButton = React.memo(function ChessButton({
   const titleSizeStyle =
     size === 'sm' ? styles.titleSm : size === 'lg' ? styles.titleLg : styles.titleMd;
   const miniIconSize = size === 'sm' ? 11 : size === 'lg' ? 14 : 12.5;
+  const leadingIconSize = size === 'sm' ? 14 : size === 'lg' ? 17 : 15;
   const computedA11yLabel =
     accessibilityLabel ?? (titleHasSuit ? formatAccessibleSuitText(title) : title);
 
@@ -121,6 +126,9 @@ export const ChessButton = React.memo(function ChessButton({
     >
       {titleHasSuit ? (
         <View style={styles.titleSuitRow}>
+          {icon ? (
+            <SheepsheadIcon name={icon} size={leadingIconSize} color={palette.text} decorative />
+          ) : null}
           {parseSuitText(title).map((seg, idx) => {
             if (seg.type === 'text') {
               const trimmed = seg.text.trim();
@@ -185,6 +193,16 @@ export const ChessButton = React.memo(function ChessButton({
             );
           })}
         </View>
+      ) : icon ? (
+        <View style={styles.iconTitleRow}>
+          <SheepsheadIcon name={icon} size={leadingIconSize} color={palette.text} decorative />
+          <Text
+            style={[styles.title, titleSizeStyle, { color: palette.text }]}
+            numberOfLines={numberOfLines}
+          >
+            {title}
+          </Text>
+        </View>
       ) : (
         <Text
           style={[styles.title, titleSizeStyle, { color: palette.text }]}
@@ -241,6 +259,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     justifyContent: 'center',
     flexWrap: 'wrap',
     gap: 4,
+  },
+  iconTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
   },
   inlineSuitWrap: {
     flexDirection: 'row',
