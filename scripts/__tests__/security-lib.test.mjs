@@ -180,14 +180,32 @@ test('evaluateLockfilePolicy rejects expired deprecated exception and prod use o
   assert.ok(expiredRes.errors.some((e) => e.includes('expired on 2027-06-30')));
 });
 
-test('evaluateDockerfilePolicy enforces --ignore-scripts and blocks EOL base tags', () => {
+test('evaluateDockerfilePolicy enforces --ignore-scripts, pinned global npm upgrades, and blocks EOL base tags', () => {
   const bad = 'FROM node:22-alpine AS deps\nRUN npm ci --no-audit\nFROM nginx:1.27-alpine AS runtime\n';
   const badRes = evaluateDockerfilePolicy(bad, BASE_POLICY);
   assert.equal(badRes.errors.length, 2);
   assert.ok(badRes.errors.some((e) => e.includes('--ignore-scripts')));
   assert.ok(badRes.errors.some((e) => e.includes('nginx:1.27-alpine')));
 
-  const good = 'FROM node:22-alpine AS deps\nRUN npm ci --ignore-scripts --no-audit --no-fund\nFROM nginx:1.30-alpine AS runtime\n';
+  const badGlobal = [
+    'FROM node:26-alpine AS deps',
+    'RUN npm install -g npm@12 --ignore-scripts',
+    'RUN npm install -g npm --ignore-scripts',
+    'RUN npm install -g npm@12.2.3 --no-audit',
+    'RUN npm ci --ignore-scripts --no-audit --no-fund',
+  ].join('\n');
+  const badGlobalRes = evaluateDockerfilePolicy(badGlobal, BASE_POLICY);
+  assert.equal(badGlobalRes.errors.length, 3);
+  assert.ok(badGlobalRes.errors.some((e) => e.includes('"npm@12"') && e.includes('exact semver pin')));
+  assert.ok(badGlobalRes.errors.some((e) => e.includes('"npm"') && e.includes('exact semver pin')));
+  assert.ok(badGlobalRes.errors.some((e) => e.includes('npm@12.2.3') && e.includes('--ignore-scripts')));
+
+  const good = [
+    'FROM node:26-alpine AS deps',
+    'RUN npm install -g npm@12.2.3 --ignore-scripts --no-audit --no-fund && npm cache clean --force',
+    'RUN npm ci --ignore-scripts --no-audit --no-fund',
+    'FROM nginx:1.30-alpine AS runtime',
+  ].join('\n');
   const goodRes = evaluateDockerfilePolicy(good, BASE_POLICY);
   assert.deepEqual(goodRes.errors, []);
 });

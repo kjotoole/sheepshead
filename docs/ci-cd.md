@@ -23,6 +23,8 @@ flowchart LR
   Val --> Play["7. eas submit\nGoogle Play Internal Track"]
 ```
 
+All npm-based GitHub Actions jobs run on **Node.js 26 LTS** with bundled npm upgraded to exact-pinned **`npm@12.2.3`** (`--ignore-scripts`) and enforced via root `.npmrc` (`strict-allow-scripts=true`, `allow-git=none`, `allow-remote=none`).
+
 ## API Versioning & Play Store Backward Compatibility
 
 Because Google Cloud Run deploys immediately on green `main` pushes while Android builds on the Play Store update gradually, the backend and client enforce a strict compatibility contract:

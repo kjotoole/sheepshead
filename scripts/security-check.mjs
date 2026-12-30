@@ -68,6 +68,14 @@ function resolveNpmCliJs() {
   if (process.env.npm_execpath && fs.existsSync(process.env.npm_execpath) && process.env.npm_execpath.endsWith('.js')) {
     return process.env.npm_execpath;
   }
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    try {
+      const globalNpmCliJs = path.join(process.env.APPDATA, 'npm', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+      if (fs.existsSync(globalNpmCliJs)) return globalNpmCliJs;
+    } catch {
+      // Fall back to Node's bundled npm when APPDATA is unreadable (e.g., restricted sandbox)
+    }
+  }
   const sibling = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   if (fs.existsSync(sibling)) return sibling;
   return null;

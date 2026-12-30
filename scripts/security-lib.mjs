@@ -371,7 +371,7 @@ export function evaluateLockfilePolicy(pkgJson, lockJson, policy, options = {}) 
 }
 
 /**
- * Evaluate Dockerfile for supply-chain hygiene (`npm ci --ignore-scripts` and non-EOL base images).
+ * Evaluate Dockerfile for supply-chain hygiene (`npm ci --ignore-scripts`, exact-pinned global npm upgrades, and non-EOL base images).
  * @param {string} dockerfileText
  * @param {object} policy
  * @returns {{ errors: string[], warnings: string[] }}
@@ -397,6 +397,17 @@ export function evaluateDockerfilePolicy(dockerfileText, policy = {}) {
 
     if (/^RUN\b/i.test(trimmed) && /\bnpm\s+ci\b/i.test(trimmed) && !/--ignore-scripts\b/.test(trimmed)) {
       errors.push(`Dockerfile line ${idx + 1} runs "npm ci" without "--ignore-scripts".`);
+    }
+
+    const globalNpmMatch = /^RUN\b.*\bnpm\s+(?:install|i)\s+(?:-g|--global)\s+(npm(?:@[^\s&;|]+)?)(?=$|\s|[&;|])/i.exec(trimmed);
+    if (globalNpmMatch) {
+      const pkgSpec = globalNpmMatch[1];
+      if (!/^npm@\d+\.\d+\.\d+$/.test(pkgSpec)) {
+        errors.push(`Dockerfile line ${idx + 1} installs global "${pkgSpec}" without an exact semver pin (expected npm@X.Y.Z).`);
+      }
+      if (!/--ignore-scripts\b/.test(trimmed)) {
+        errors.push(`Dockerfile line ${idx + 1} runs global "npm install -g ${pkgSpec}" without "--ignore-scripts".`);
+      }
     }
   }
 

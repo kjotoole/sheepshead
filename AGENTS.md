@@ -36,7 +36,7 @@ Expo ships breaking changes every SDK release. APIs you remember are likely rena
 
 ## Commands
 
-Use `bunx` instead of `npx` if `bun.lock` is present. On Windows PowerShell with script execution restricted, invoke `npm.cmd` / `npx.cmd`.
+Use `bunx` instead of `npx` if `bun.lock` is present. Local, Docker, and CI builds target **Node.js 26 LTS** + **npm 12 (`12.2.3`)** with `.npmrc` explicit-trust defaults (`strict-allow-scripts=true`, `allow-git=none`, `allow-remote=none`). On Windows PowerShell with script execution restricted, invoke `npm.cmd` / `npx.cmd`.
 
 ```bash
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions

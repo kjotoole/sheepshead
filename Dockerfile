@@ -7,7 +7,10 @@ FROM node:26-alpine AS deps
 WORKDIR /app
 ENV CI=1 EXPO_NO_TELEMETRY=1
 
-COPY package.json package-lock.json ./
+# Upgrade bundled npm 11 on Node 26 LTS to pinned npm 12 (cached separately from app deps)
+RUN npm install -g npm@12.2.3 --ignore-scripts --no-audit --no-fund && npm cache clean --force
+
+COPY .npmrc package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
 # 2. Pure TypeScript engine build for the Node.js server (isolated from UI, server/*.mjs, and deploy/* edits)
