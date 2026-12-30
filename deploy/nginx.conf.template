@@ -11,7 +11,7 @@ map $http_x_forwarded_proto $client_forwarded_proto {
 }
 
 server {
-  listen ${PORT};
+  listen ${PORT} default_server;
   server_name _;
 
   root /usr/share/nginx/html;

@@ -571,6 +571,70 @@ function replaceYamlSecretKeyRefName(yamlText, envName, secretName) {
   return yamlText.replace(re, `$1${secretName}`);
 }
 
+function normalizeHttpsOrigin(label, raw) {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`buildCloudRunOriginConfig invalid ${label}: "${trimmed}".`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`buildCloudRunOriginConfig ${label} must use https:// (got "${trimmed}").`);
+  }
+  return parsed.origin;
+}
+
+/**
+ * Build deduplicated ALLOWED_ORIGINS, ALLOWED_REDIRECT_URIS, and optional canonicalHost
+ * values for Cloud Run supporting both an optional custom domain and the direct *.run.app URL.
+ * @param {{ cloudRunUrl?: string, customDomainUrl?: string, additionalOrigins?: string[] }} options
+ * @returns {{ origins: string[], allowedOrigins: string, allowedRedirectUris: string, canonicalHost: string }}
+ */
+export function buildCloudRunOriginConfig({
+  cloudRunUrl = '',
+  customDomainUrl = '',
+  additionalOrigins = [],
+} = {}) {
+  const origins = [];
+  const seen = new Set();
+  const normalizedCustomOrigin = normalizeHttpsOrigin('customDomainUrl', customDomainUrl);
+  const candidates = [
+    ['customDomainUrl', normalizedCustomOrigin],
+    ['cloudRunUrl', cloudRunUrl],
+    ...(Array.isArray(additionalOrigins)
+      ? additionalOrigins.map((value, idx) => [`additionalOrigins[${idx}]`, value])
+      : []),
+  ];
+
+  for (const [label, raw] of candidates) {
+    const origin = normalizeHttpsOrigin(label, raw);
+    if (origin && !seen.has(origin)) {
+      seen.add(origin);
+      origins.push(origin);
+    }
+  }
+
+  if (origins.length === 0) {
+    throw new Error('buildCloudRunOriginConfig requires at least one valid https:// origin.');
+  }
+
+  const canonicalHost = normalizedCustomOrigin
+    ? new URL(normalizedCustomOrigin).hostname.toLowerCase().replace(/^www\./, '')
+    : '';
+  const allowedOrigins = origins.join(',');
+  const allowedRedirectUris = [
+    ...origins.flatMap((origin) => [
+      `${origin}/api/auth/callback/google`,
+      `${origin}/api/auth/callback/apple`,
+    ]),
+    'sheepshead://auth/callback',
+  ].join(',');
+
+  return { origins, allowedOrigins, allowedRedirectUris, canonicalHost };
+}
+
 /**
  * Render deploy/service.yaml with a concrete container image reference and optional
  * runtime config injected from CI secrets / local gitignored deploy env.
@@ -604,6 +668,15 @@ export function renderCloudRunServiceYaml(serviceYamlText, imageOrConfig) {
   }
   if (cfg.allowedRedirectUris !== undefined) {
     out = replaceYamlEnvValue(out, 'ALLOWED_REDIRECT_URIS', assertSingleLine('allowedRedirectUris', cfg.allowedRedirectUris));
+  }
+  if (cfg.canonicalHost !== undefined) {
+    const cleanHost = String(cfg.canonicalHost || '').trim().toLowerCase();
+    if (cleanHost && /[\r\n]/.test(cleanHost)) {
+      throw new Error('renderCloudRunServiceYaml canonicalHost must be a single line.');
+    }
+    if (/^[ \t]*-[ \t]+name:[ \t]+CANONICAL_HOST\b/m.test(out)) {
+      out = replaceYamlEnvValue(out, 'CANONICAL_HOST', cleanHost || "''");
+    }
   }
   if (cfg.googleClientId !== undefined) {
     out = replaceYamlEnvValue(out, 'GOOGLE_CLIENT_ID', assertSingleLine('googleClientId', cfg.googleClientId));

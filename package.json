@@ -89,7 +89,7 @@
     "perf:web": "node scripts/run-perf.mjs --suite=web",
     "perf:live": "node scripts/run-perf.mjs --suite=live",
     "test:perf": "node --test perf/__tests__/*.test.mjs",
-    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs scripts/__tests__/playwright-env.test.mjs scripts/__tests__/mutation-runner.test.mjs",
+    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs scripts/__tests__/playwright-env.test.mjs scripts/__tests__/mutation-runner.test.mjs scripts/__tests__/custom-domain.test.mjs",
     "test:wcag:unit": "node --test scripts/__tests__/wcag-lib.test.mjs",
     "test:wcag:tokens": "node scripts/validate-wcag-tokens.mjs",
     "test:wcag:web": "node scripts/run-wcag.mjs --web-only",
@@ -106,6 +106,7 @@
     "verify:live": "node scripts/verify-live.mjs",
     "verify:live:all": "node scripts/verify-live.mjs --smoke",
     "verify:gh": "node scripts/verify-gh.mjs",
+    "gcp:domain": "node scripts/setup-custom-domain.mjs",
     "deploy:cloudrun": "node scripts/deploy-cloudrun.mjs",
     "build:android:bundle": "expo export --platform android --output-dir .android-export-check"
   },

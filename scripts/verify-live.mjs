@@ -32,6 +32,13 @@ const getArgValue = (prefix) => {
 const expectBuild = getArgValue('--expect-build=');
 const expectStorage = getArgValue('--expect-storage=');
 const expectedOriginArg = getArgValue('--expected-origin=').replace(/\/+$/, '');
+const extraOrigins = [...new Set(
+  rawArgs
+    .filter((a) => a.startsWith('--extra-origin='))
+    .flatMap((a) => a.slice('--extra-origin='.length).split(','))
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+)];
 const positionalUrl = rawArgs.find((a) => !a.startsWith('--'));
 
 const baseUrl = (
@@ -356,6 +363,19 @@ async function run() {
     goodCors.status === 204 && goodCors.headers.get('access-control-allow-origin') === expectedOrigin,
     `status=${goodCors.status} acao=${goodCors.headers.get('access-control-allow-origin')}`,
   );
+
+  for (const extraOrigin of extraOrigins) {
+    if (extraOrigin === expectedOrigin) continue;
+    const extraCors = await fetch(`${baseUrl}/api/auth/session`, {
+      method: 'OPTIONS',
+      headers: { Origin: extraOrigin },
+    });
+    assertCheck(
+      `OPTIONS /api/auth/session (extra allowlisted Origin ${extraOrigin}) -> 204`,
+      extraCors.status === 204 && extraCors.headers.get('access-control-allow-origin') === extraOrigin,
+      `status=${extraCors.status} acao=${extraCors.headers.get('access-control-allow-origin')}`,
+    );
+  }
 
   // 7. Profile, History & Rooms CSRF + Auth guards (every protected API rejects unauthenticated access)
   const profileUnauth = await fetch(`${baseUrl}/api/profile`);

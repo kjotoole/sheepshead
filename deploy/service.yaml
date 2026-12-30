@@ -52,6 +52,8 @@ spec:
               value: https://your-service.example.run.app
             - name: ALLOWED_REDIRECT_URIS
               value: https://your-service.example.run.app/api/auth/callback/google,https://your-service.example.run.app/api/auth/callback/apple,sheepshead://auth/callback
+            - name: CANONICAL_HOST
+              value: ''
             - name: GOOGLE_CLIENT_ID
               # Public OAuth 2.0 client identifier (not a secret; client secret is mounted via secretKeyRef below)
               # kics-scan ignore-line

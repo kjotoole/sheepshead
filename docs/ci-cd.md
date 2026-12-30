@@ -78,6 +78,7 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | `GCP_REGION` | Cloud Run & Artifact Registry region (e.g. `us-central1`) |
 | `CLOUD_RUN_SERVICE` | Cloud Run service name (e.g. `the-sheepshead-fold`) |
 | `CLOUD_RUN_URL` | Deployed Cloud Run HTTPS base URL |
+| `CUSTOM_DOMAIN_URL` | Optional custom domain HTTPS origin (e.g. `https://<YOUR_CUSTOM_DOMAIN>`); kept in Secrets so public repos never expose the domain |
 | `EXPO_PUBLIC_GOOGLE_CLIENT_ID` | Public Google OAuth 2.0 Web client ID |
 | `GCP_RUNTIME_SERVICE_ACCOUNT` | Least-privilege Cloud Run runtime service account email |
 | `GCP_ARTIFACT_REPO` | Artifact Registry image repository path |

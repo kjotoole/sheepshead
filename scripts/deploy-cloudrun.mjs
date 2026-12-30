@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  buildCloudRunOriginConfig,
   extractTrafficTagTarget,
   renderCloudRunServiceYaml,
   selectActiveLiveRevision,
@@ -46,6 +47,12 @@ const IMAGE_REPO = (
 const RUNTIME_SERVICE_ACCOUNT = requireEnv('GCP_RUNTIME_SERVICE_ACCOUNT');
 const PUBLIC_GOOGLE_CLIENT_ID = requireEnv('EXPO_PUBLIC_GOOGLE_CLIENT_ID');
 const PUBLIC_AUTH_API_URL = requireEnv('CLOUD_RUN_URL').replace(/\/+$/, '');
+const CUSTOM_DOMAIN_URL = (process.env.CUSTOM_DOMAIN_URL || '').trim().replace(/\/+$/, '');
+const ORIGIN_CONFIG = buildCloudRunOriginConfig({
+  cloudRunUrl: PUBLIC_AUTH_API_URL,
+  customDomainUrl: CUSTOM_DOMAIN_URL,
+});
+const EXTRA_ORIGINS = ORIGIN_CONFIG.origins.filter((o) => o !== PUBLIC_AUTH_API_URL);
 const ANDROID_ASSETLINKS_SHA256 = (process.env.ANDROID_ASSETLINKS_SHA256 || '').trim();
 const SESSION_SECRET_NAME = requireEnv('GCP_SESSION_SECRET_NAME');
 const GOOGLE_CLIENT_SECRET_NAME = requireEnv('GCP_GOOGLE_CLIENT_SECRET_NAME');
@@ -275,8 +282,9 @@ const renderedServiceYaml = renderCloudRunServiceYaml(
     image,
     serviceAccount: RUNTIME_SERVICE_ACCOUNT,
     projectId: PROJECT_ID,
-    allowedOrigins: PUBLIC_AUTH_API_URL,
-    allowedRedirectUris: `${PUBLIC_AUTH_API_URL}/api/auth/callback/google,${PUBLIC_AUTH_API_URL}/api/auth/callback/apple,sheepshead://auth/callback`,
+    allowedOrigins: ORIGIN_CONFIG.allowedOrigins,
+    allowedRedirectUris: ORIGIN_CONFIG.allowedRedirectUris,
+    canonicalHost: ORIGIN_CONFIG.canonicalHost,
     googleClientId: PUBLIC_GOOGLE_CLIENT_ID,
     sessionSecretName: SESSION_SECRET_NAME,
     googleClientSecretName: GOOGLE_CLIENT_SECRET_NAME,
@@ -341,6 +349,7 @@ if (prevRevision) {
     ...(appBuild ? [`--expect-build=${appBuild}`] : []),
     '--expect-storage=firestore',
     `--expected-origin=${PUBLIC_AUTH_API_URL}`,
+    ...EXTRA_ORIGINS.map((origin) => `--extra-origin=${origin}`),
   ];
   console.log(`\n[deploy-cloudrun] 3/5 Pre-traffic readiness & live validation (${candidateUrl})`);
   console.log(`  > ${process.execPath} ${candidateVerifyArgs.join(' ')}`);
@@ -385,6 +394,7 @@ if (!skipVerify) {
     '--wait-ready',
     ...(appBuild ? [`--expect-build=${appBuild}`] : []),
     '--expect-storage=firestore',
+    ...EXTRA_ORIGINS.map((origin) => `--extra-origin=${origin}`),
     '--smoke',
   ];
   console.log('\n[deploy-cloudrun] 5/5 Post-promotion live HTTP + Playwright @smoke validation');

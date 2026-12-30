@@ -220,6 +220,7 @@ jobs:
       GCP_REGION: ${{ secrets.GCP_REGION }}
       CLOUD_RUN_SERVICE: ${{ secrets.CLOUD_RUN_SERVICE }}
       CLOUD_RUN_URL: ${{ secrets.CLOUD_RUN_URL }}
+      CUSTOM_DOMAIN_URL: ${{ secrets.CUSTOM_DOMAIN_URL }}
       EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
       GCP_RUNTIME_SERVICE_ACCOUNT: ${{ secrets.GCP_RUNTIME_SERVICE_ACCOUNT }}
       ARTIFACT_REPO: ${{ secrets.GCP_ARTIFACT_REPO }}
@@ -309,9 +310,14 @@ jobs:
         run: |
           node --input-type=module -e '
             import fs from "node:fs";
-            import { renderCloudRunServiceYaml } from "./scripts/security-lib.mjs";
+            import {
+              buildCloudRunOriginConfig,
+              renderCloudRunServiceYaml,
+            } from "./scripts/security-lib.mjs";
             const src = fs.readFileSync("deploy/service.yaml", "utf8");
             const baseUrl = process.env.CLOUD_RUN_URL.replace(/\/+$/, "");
+            const customDomainUrl = (process.env.CUSTOM_DOMAIN_URL || "").trim().replace(/\/+$/, "");
+            const originConfig = buildCloudRunOriginConfig({ cloudRunUrl: baseUrl, customDomainUrl });
             const prevRev = (process.env.PREV_REVISION || "").trim();
             fs.writeFileSync(
               "/tmp/service.rendered.yaml",
@@ -319,8 +325,9 @@ jobs:
                 image: process.env.BUILT_IMAGE,
                 serviceAccount: process.env.GCP_RUNTIME_SERVICE_ACCOUNT,
                 projectId: process.env.GCP_PROJECT_ID,
-                allowedOrigins: baseUrl,
-                allowedRedirectUris: `${baseUrl}/api/auth/callback/google,${baseUrl}/api/auth/callback/apple,sheepshead://auth/callback`,
+                allowedOrigins: originConfig.allowedOrigins,
+                allowedRedirectUris: originConfig.allowedRedirectUris,
+                canonicalHost: originConfig.canonicalHost,
                 googleClientId: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID,
                 sessionSecretName: process.env.GCP_SESSION_SECRET_NAME,
                 googleClientSecretName: process.env.GCP_GOOGLE_CLIENT_SECRET_NAME,
@@ -371,11 +378,16 @@ jobs:
           CANDIDATE_URL: ${{ steps.deploy_candidate.outputs.url }}
           SHORT_SHA: ${{ steps.build.outputs.short_sha }}
         run: |
+          EXTRA_ARGS=()
+          if [ -n "$CUSTOM_DOMAIN_URL" ]; then
+            EXTRA_ARGS+=(--extra-origin="$CUSTOM_DOMAIN_URL")
+          fi
           node scripts/verify-live.mjs "$CANDIDATE_URL" \
             --wait-ready \
             --expect-build="$SHORT_SHA" \
             --expect-storage=firestore \
-            --expected-origin="$CLOUD_RUN_URL"
+            --expected-origin="$CLOUD_RUN_URL" \
+            "${EXTRA_ARGS[@]}"
       - name: Promote validated candidate revision to 100% live traffic
         if: steps.check-creds.outputs.configured == 'true' && steps.deploy_candidate.outputs.revision != ''
         id: promote
@@ -395,10 +407,15 @@ jobs:
         env:
           SHORT_SHA: ${{ steps.build.outputs.short_sha }}
         run: |
+          EXTRA_ARGS=()
+          if [ -n "$CUSTOM_DOMAIN_URL" ]; then
+            EXTRA_ARGS+=(--extra-origin="$CUSTOM_DOMAIN_URL")
+          fi
           node scripts/verify-live.mjs "$CLOUD_RUN_URL" \
             --wait-ready \
             --expect-build="$SHORT_SHA" \
-            --expect-storage=firestore
+            --expect-storage=firestore \
+            "${EXTRA_ARGS[@]}"
       - name: Remove temporary candidate tag on pre-traffic failure (live traffic untouched)
         if: failure() && steps.check-creds.outputs.configured == 'true' && steps.deploy_candidate.outcome == 'success' && steps.deploy_candidate.outputs.url != '' && steps.promote.outcome != 'success'
         env:

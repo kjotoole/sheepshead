@@ -54,6 +54,22 @@ fi
 # Render nginx template using PORT only (preserve nginx $uri, $host, etc.)
 envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
 
+# Render optional canonical www -> apex 301 redirect when CANONICAL_HOST is set at runtime.
+# Uses a strict hostname allowlist so no arbitrary nginx directives can be injected.
+if [ -n "${CANONICAL_HOST:-}" ] && printf '%s' "$CANONICAL_HOST" | grep -Eq '^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$' && ! printf '%s' "$CANONICAL_HOST" | grep -Eq '^www\.'; then
+  cat > /etc/nginx/conf.d/www-redirect.conf <<EOF
+server {
+  listen ${PORT};
+  server_name www.${CANONICAL_HOST};
+  server_tokens off;
+  add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+  return 301 https://${CANONICAL_HOST}\$request_uri;
+}
+EOF
+else
+  rm -f /etc/nginx/conf.d/www-redirect.conf
+fi
+
 nginx -g 'daemon off;' &
 NGINX_PID=$!
 

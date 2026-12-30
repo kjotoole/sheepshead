@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildCloudRunOriginConfig,
   evaluateCloudRunServicePolicy,
   evaluateDockerfilePolicy,
   evaluateKicsConfigPolicy,
@@ -616,4 +617,66 @@ test('normalizeZapSarifForGitHub rewrites HTTP URIs to repo-relative paths and p
   assert.equal(loc.uri, 'deploy/security-headers.conf');
   assert.equal('uriBaseId' in loc, false);
   assert.ok(normalized.runs[0].results[0].message.text.includes('http://127.0.0.1:8080/'));
+});
+
+test('buildCloudRunOriginConfig deduplicates, orders custom domain first, extracts canonicalHost, and validates https origins', () => {
+  const combined = buildCloudRunOriginConfig({
+    cloudRunUrl: 'https://service.example.run.app/',
+    customDomainUrl: 'https://app.example.com/',
+    additionalOrigins: [
+      'https://app.example.com',
+      'https://service.example.run.app',
+      'https://preview.example.com/',
+    ],
+  });
+  assert.deepEqual(combined.origins, [
+    'https://app.example.com',
+    'https://service.example.run.app',
+    'https://preview.example.com',
+  ]);
+  assert.equal(combined.canonicalHost, 'app.example.com');
+  assert.equal(
+    combined.allowedOrigins,
+    'https://app.example.com,https://service.example.run.app,https://preview.example.com',
+  );
+  assert.equal(
+    combined.allowedRedirectUris,
+    [
+      'https://app.example.com/api/auth/callback/google',
+      'https://app.example.com/api/auth/callback/apple',
+      'https://service.example.run.app/api/auth/callback/google',
+      'https://service.example.run.app/api/auth/callback/apple',
+      'https://preview.example.com/api/auth/callback/google',
+      'https://preview.example.com/api/auth/callback/apple',
+      'sheepshead://auth/callback',
+    ].join(','),
+  );
+
+  const wwwStripped = buildCloudRunOriginConfig({
+    cloudRunUrl: 'https://service.example.run.app',
+    customDomainUrl: 'https://www.example.com',
+  });
+  assert.equal(wwwStripped.canonicalHost, 'example.com');
+
+  const fallback = buildCloudRunOriginConfig({
+    cloudRunUrl: 'https://service.example.run.app',
+  });
+  assert.deepEqual(fallback.origins, ['https://service.example.run.app']);
+  assert.equal(fallback.canonicalHost, '');
+
+  const renderedWithHost = renderCloudRunServiceYaml(
+    'spec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: gcr.io/p/s:1\n          env:\n            - name: CANONICAL_HOST\n              value: \'\'\n',
+    { image: 'gcr.io/p/s:2', canonicalHost: 'app.example.com' },
+  );
+  assert.ok(renderedWithHost.includes('value: app.example.com'));
+
+  const renderedEmptyHost = renderCloudRunServiceYaml(renderedWithHost, {
+    image: 'gcr.io/p/s:3',
+    canonicalHost: '',
+  });
+  assert.ok(renderedEmptyHost.includes("value: ''"));
+
+  assert.throws(() => buildCloudRunOriginConfig({ cloudRunUrl: '', customDomainUrl: '' }));
+  assert.throws(() => buildCloudRunOriginConfig({ customDomainUrl: 'http://app.example.com' }));
+  assert.throws(() => buildCloudRunOriginConfig({ customDomainUrl: 'not-a-url' }));
 });

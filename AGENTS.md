@@ -93,6 +93,7 @@ npm run verify:full         # run full local validation (adds E2E, perf:quick, A
 npm run verify:live         # verify live Cloud Run endpoints, headers, /api/v1/version & auth guards
 npm run verify:live:all     # verify live Cloud Run endpoints + live Playwright @smoke E2E
 npm run verify:gh           # wait for & verify all GitHub check-runs and commit statuses on HEAD
+npm run gcp:domain          # check/create Cloud Run custom domain mappings (env/flag driven) & print Cloudflare DNS
 npm run deploy:cloudrun     # build via deploy/cloudbuild.yaml, roll out Cloud Run & run verify:live:all
 npm run build:android:bundle # export Android JS bundle check to .android-export-check/
 npx expo-doctor             # diagnose dependency and config issues
