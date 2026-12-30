@@ -44,6 +44,7 @@ Why Google OIDC (`sub`) is primary instead of Play Games-only:
      - `POST /api/profile/link/google-play` (verifies `games_lite` / `games` scope and queries `games.googleapis.com/games/v1/players/me`; prevents duplicate Play ID hijacking with `409`)
      - `DELETE /api/profile/link/google-play`
      - `DELETE /api/profile` (permanent account & data erasure)
+     - `GET /api/history` / `POST /api/history` / `GET /api/history/:handId` / `DELETE /api/history/:handId` (cursor-paginated `profiles/{profileId}/handHistory` subcollection storing completed Online & Solo hands with strict owner isolation and right-to-erasure cleanup)
 3. **Client Auth & Storage Layer**:
    - `src/utils/secureStorage.ts` — `expo-secure-store` on native; tab-scoped `sessionStorage` only for ephemeral PKCE pending state on web (one-time-use consume-on-read).
    - `src/utils/authConfig.ts` — Reads `EXPO_PUBLIC_*` variables and enforces HTTPS outside `localhost`.

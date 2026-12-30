@@ -8,6 +8,7 @@ export const ID_TOKEN_CLOCK_SKEW_SECONDS = 60;
 
 export const LEGACY_SETTINGS_STORAGE_KEY = 'sheepshead_club_settings_v1';
 export const LEGACY_ACTIVE_MATCH_STORAGE_KEY = 'sheepshead_club_active_match_v1';
+export const LEGACY_HAND_HISTORY_STORAGE_KEY = 'sheepshead_club_hand_history_v1';
 export const PROFILE_STORE_STORAGE_KEY = 'sheepshead_club_profiles_v1';
 
 export type AuthProviderId = 'google' | 'google-play';
@@ -52,6 +53,7 @@ const ALLOWED_INTERNAL_ROUTES = new Set<string>([
   '/play',
   '/multiplayer',
   '/training',
+  '/history',
   '/join',
   '/room',
 ]);
@@ -172,6 +174,7 @@ export interface ProfileStorageKeys {
   settingsKey: string;
   activeMatchKey: string;
   syncMetaKey: string;
+  handHistoryKey: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -757,12 +760,14 @@ export function getProfileStorageKeys(profileId: string): ProfileStorageKeys {
       settingsKey: LEGACY_SETTINGS_STORAGE_KEY,
       activeMatchKey: LEGACY_ACTIVE_MATCH_STORAGE_KEY,
       syncMetaKey: 'sheepshead_club_guest_sync_meta_v1',
+      handHistoryKey: LEGACY_HAND_HISTORY_STORAGE_KEY,
     };
   }
   return {
     settingsKey: `sheepshead_club_profile_${safeId}_settings_v1`,
     activeMatchKey: `sheepshead_club_profile_${safeId}_active_match_v1`,
     syncMetaKey: `sheepshead_club_profile_${safeId}_sync_meta_v1`,
+    handHistoryKey: `sheepshead_club_profile_${safeId}_hand_history_v1`,
   };
 }
 

@@ -45,6 +45,7 @@ import {
 } from '../utils/sheepsheadIcons';
 import { playSound, preloadCardSounds } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
+import { loadLocalHandHistorySummaries } from '../utils/handHistoryStore';
 
 const HERO_QUEENS = [
   getCard('Q-clubs'),
@@ -71,12 +72,27 @@ export default function HomeScreen() {
   const { updateRecommended, updateRequired, recommendedDismissed, latestAppVersion, storeUrl, dismissRecommended } = useAppCompatibility();
   const playLinked = Boolean(getLinkedAccount(activeProfile, 'google-play'));
 
+  const [historyMeta, setHistoryMeta] = useState<{ count: number; avgAccuracy: number | null }>({
+    count: 0,
+    avgAccuracy: null,
+  });
+
   useFocusEffect(
     React.useCallback(() => {
       if (isAuthenticated) {
         refreshProfile().catch(() => {});
       }
-    }, [isAuthenticated, refreshProfile]),
+      loadLocalHandHistorySummaries(activeProfile.id)
+        .then((items) => {
+          const scored = items.filter((i) => i.accuracy !== null && i.decisionCount > 0);
+          const avg =
+            scored.length > 0
+              ? Math.round(scored.reduce((s, i) => s + (i.accuracy ?? 0), 0) / scored.length)
+              : null;
+          setHistoryMeta({ count: items.length, avgAccuracy: avg });
+        })
+        .catch(() => {});
+    }, [activeProfile.id, isAuthenticated, refreshProfile]),
   );
   const [abandonIntent, setAbandonIntent] = useState<'start-new' | 'abandon-only' | null>(null);
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
@@ -540,7 +556,7 @@ export default function HomeScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel="Online Tables: Invite friends by link with fair private deals and top-level play-style bots"
-              style={({ pressed }) => [styles.navCard, styles.onlineNavCard, pressed && styles.btnPressed]}
+              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, styles.onlineNavCard, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
                 <View style={styles.navIconGroup}>
@@ -560,11 +576,40 @@ export default function HomeScreen() {
             <Pressable
               onPress={() => {
                 triggerLightHaptic();
+                router.push('/history');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Game History and Review: ${historyMeta.count} archived hands`}
+              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, pressed && styles.btnPressed]}
+            >
+              <View style={styles.navCardTop}>
+                <View style={styles.historyIconTile}>
+                  <SheepsheadIcon name="history" size={20} color={THEME.goldLight} decorative />
+                </View>
+                <View style={styles.progressBadge}>
+                  <Text style={styles.progressBadgeText}>
+                    {historyMeta.count > 0
+                      ? `${historyMeta.count} Hand${historyMeta.count === 1 ? '' : 's'}${
+                          historyMeta.avgAccuracy !== null ? ` · ${historyMeta.avgAccuracy}%` : ''
+                        }`
+                      : 'Online & Solo'}
+                  </Text>
+                </View>
+              </View>
+              <Heading level={2} style={styles.navTitle}>Game History & Review</Heading>
+              <Text style={styles.navDesc}>
+                Replay every Online and Solo hand move-by-move with Coach accuracy, mistakes, and all-hands reveal.
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                triggerLightHaptic();
                 router.push('/play?mode=academy');
               }}
               accessibilityRole="button"
               accessibilityLabel={`Coach Academy: ${completedCount} of ${totalLessons} lessons completed`}
-              style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
+              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
                 <PlayerAvatar avatarId="coach" size={34} badge="COACH" />
@@ -592,7 +637,7 @@ export default function HomeScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel="Profile, Decks and Rules settings"
-              style={({ pressed }) => [styles.navCard, pressed && styles.btnPressed]}
+              style={({ pressed }) => [styles.navCard, isWide && styles.navCardWide, pressed && styles.btnPressed]}
             >
               <View style={styles.navCardTop}>
                 <PlayerAvatar avatarId={settings.humanAvatarId} size={32} />
@@ -859,6 +904,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   gridWide: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
   },
   navCard: {
     flex: 1,
@@ -868,6 +914,20 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderRadius: 14,
     padding: 15,
     minHeight: 146,
+  },
+  navCardWide: {
+    flex: 0,
+    flexBasis: '48.8%',
+  },
+  historyIconTile: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: THEME.goldSubtle,
+    borderWidth: 1,
+    borderColor: THEME.borderGold,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   onlineNavCard: {
     borderColor: THEME.accentEmerald,

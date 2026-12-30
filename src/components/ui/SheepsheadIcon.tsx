@@ -761,6 +761,86 @@ function renderGlyph(name: SheepsheadIconName, ink: string, sw: number): React.R
           <Polygon points="12,8.4 14.6,12 12,15.6 9.4,12" fill={ink} />
         </>
       );
+
+    case 'history':
+      return (
+        <>
+          <Path
+            d="M4.5 12A7.5 7.5 0 1 0 7 6.4L4.5 8.8"
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M4.5 4.8V8.8H8.5"
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Path
+            d="M12 8.2V12.2L15 14"
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      );
+
+    case 'eye':
+      return (
+        <>
+          <Path
+            d="M2.8 12C4.8 7.9 8.2 5.8 12 5.8C15.8 5.8 19.2 7.9 21.2 12C19.2 16.1 15.8 18.2 12 18.2C8.2 18.2 4.8 16.1 2.8 12Z"
+            fill={ink}
+            fillOpacity={0.14}
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+          <Circle cx={12} cy={12} r={2.8} stroke={ink} strokeWidth={sw} />
+        </>
+      );
+
+    case 'eye-off':
+      return (
+        <>
+          <Path
+            d="M3 12C4.9 8.1 8.2 6 12 6C13.6 6 15.1 6.4 16.5 7.1M21 12C19.4 15.2 16.7 17.2 13.6 17.8M9.4 17.5C7.1 16.7 5.1 15.1 3.6 12.9"
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Line x1={4.2} y1={4.2} x2={19.8} y2={19.8} stroke={ink} strokeWidth={sw} strokeLinecap="round" />
+        </>
+      );
+
+    case 'target':
+      return (
+        <>
+          <Circle cx={12} cy={12} r={8.2} stroke={ink} strokeWidth={sw} />
+          <Circle cx={12} cy={12} r={4.4} stroke={ink} strokeWidth={sw} />
+          <Circle cx={12} cy={12} r={1.6} fill={ink} />
+        </>
+      );
+
+    case 'trash':
+      return (
+        <>
+          <Path
+            d="M4.5 7H19.5M9.5 4.2H14.5M7 7L7.9 19.2A1.5 1.5 0 0 0 9.4 20.5H14.6A1.5 1.5 0 0 0 16.1 19.2L17 7"
+            stroke={ink}
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Line x1={10.2} y1={10.6} x2={10.4} y2={16.8} stroke={ink} strokeWidth={sw} strokeLinecap="round" />
+          <Line x1={13.8} y1={10.6} x2={13.6} y2={16.8} stroke={ink} strokeWidth={sw} strokeLinecap="round" />
+        </>
+      );
   }
 }
 

@@ -287,7 +287,7 @@ export function createRoomService({
   longPollCheckIntervalMs = 1200,
 }) {
   const engine = loadEngine();
-  const { ai, bots, botSearch, online, playerMemory, protocol, rules: rulesMod, settingsValidation } = engine;
+  const { ai, bots, botSearch, handHistory, online, playerMemory, protocol, rules: rulesMod, settingsValidation } = engine;
   const inviteEncKey = deriveInviteEncKey(sessionSecret);
   const effectiveReconnectingMs =
     typeof reconnectingThresholdMs === 'number'
@@ -425,6 +425,103 @@ export function createRoomService({
     }
     room.handObservations = obs;
     room.committedBehaviorHand = null;
+  }
+
+  function initHandTapeInPlace(room) {
+    if (!room.gameState) {
+      room.handTape = null;
+      return;
+    }
+    const baseTape = handHistory.createInProgressHandTape(room.gameState);
+    room.handTape = {
+      ...baseTape,
+      archivedHandNumber: null,
+      reviewsBySeat: {},
+      handIdsBySeat: {},
+    };
+  }
+
+  function appendHandTapeActionInPlace(room, action) {
+    if (!room.handTape || !action) return;
+    const recorded = handHistory.toRecordedHandAction(action);
+    if (!recorded) return;
+    if (!Array.isArray(room.handTape.actions)) room.handTape.actions = [];
+    if (room.handTape.actions.length < 64) {
+      room.handTape.actions.push(recorded);
+    }
+  }
+
+  function commitCompletedHandHistoryInPlace(room, now) {
+    const gs = room.gameState;
+    if (!gs || gs.phase !== 'hand-over' || !gs.lastHandResult || !room.handTape) {
+      return [];
+    }
+    if (room.handTape.archivedHandNumber === gs.handNumber) {
+      return [];
+    }
+    room.handTape.archivedHandNumber = gs.handNumber;
+    if (!room.handTape.reviewsBySeat || typeof room.handTape.reviewsBySeat !== 'object') {
+      room.handTape.reviewsBySeat = {};
+    }
+    if (!room.handTape.handIdsBySeat || typeof room.handTape.handIdsBySeat !== 'object') {
+      room.handTape.handIdsBySeat = {};
+    }
+
+    const pendingSaves = [];
+    const matchId = `online_${room.roomCode}`;
+    const createdSuffix = (room.createdAt || now).toString(36);
+
+    for (const s of room.seats) {
+      const ownerProfileId =
+        s.seatType === 'remote-human' && s.profileId
+          ? s.profileId
+          : s.replacedHuman && typeof s.replacedHuman.profileId === 'string' && s.replacedHuman.profileId
+            ? s.replacedHuman.profileId
+            : null;
+      if (!ownerProfileId) continue;
+
+      const handId = `online_${room.roomCode}_h${gs.handNumber}_s${s.seat}_${createdSuffix}`;
+      try {
+        const record = handHistory.buildCompletedHandRecordFromTape({
+          id: handId,
+          mode: 'online-multiplayer',
+          matchId,
+          roomCode: room.roomCode,
+          tape: room.handTape,
+          finalState: gs,
+          viewerSeat: s.seat,
+          completedAt: now,
+          includeMonteCarlo: false,
+        });
+        room.handTape.reviewsBySeat[s.seat] = record.review;
+        room.handTape.handIdsBySeat[s.seat] = record.id;
+        pendingSaves.push({ profileId: ownerProfileId, record });
+      } catch (err) {
+        if (logger) {
+          logger.warn('room_hand_history_build_failed', err?.message || 'Failed to build hand history record', {
+            context: { roomCode: room.roomCode, seat: s.seat, handNumber: gs.handNumber },
+          });
+        }
+      }
+    }
+
+    return pendingSaves;
+  }
+
+  async function flushPendingHandHistory(entries, roomCode) {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    if (typeof store.putHandHistory !== 'function') return;
+    for (const entry of entries) {
+      try {
+        await store.putHandHistory(entry.profileId, entry.record);
+      } catch (err) {
+        if (logger) {
+          logger.warn('room_hand_history_persist_failed', err?.message || 'Failed to persist hand history', {
+            context: { roomCode, handId: entry.record?.id },
+          });
+        }
+      }
+    }
   }
 
   function recordHumanBehaviorInPlace(room, seat, action, stateBefore, stateAfter) {
@@ -831,6 +928,14 @@ export function createRoomService({
         ? decryptInviteToken(room.inviteTokenEnc, inviteEncKey)
         : undefined;
 
+    const isHandOver = room.gameState?.phase === 'hand-over';
+    const completedHandReview = isHandOver
+      ? room.handTape?.reviewsBySeat?.[viewerSeat] ?? null
+      : undefined;
+    const completedHandId = isHandOver
+      ? room.handTape?.handIdsBySeat?.[viewerSeat] ?? null
+      : undefined;
+
     return {
       roomCode: room.roomCode,
       status: room.status,
@@ -853,6 +958,7 @@ export function createRoomService({
       eventSeq: room.eventSeq ?? 0,
       readyNextHandCount,
       humanCount: humanSeats.length,
+      ...(isHandOver ? { completedHandReview, completedHandId } : {}),
       createdAt: room.createdAt,
       updatedAt: room.updatedAt,
       expiresAt: room.expiresAt,
@@ -914,6 +1020,7 @@ export function createRoomService({
       s.readyForNextHand = false;
     }
     initHandObservationsInPlace(room);
+    initHandTapeInPlace(room);
     room.recentEvents = [];
     room.eventSeq = 0;
     room.handStartedAt = now;
@@ -1141,6 +1248,7 @@ export function createRoomService({
         }
       }
       const delayMs = phase === 'playing' ? online.ONLINE_BOT_DELAY_MS : 480;
+      appendHandTapeActionInPlace(room, executedAction);
       appendPublicEvent(room, prev, room.gameState, executedAction, delayMs);
       totalAnimMs += delayMs;
     }
@@ -1207,6 +1315,7 @@ export function createRoomService({
               return false;
             }
           }
+          appendHandTapeActionInPlace(room, executedAction);
           appendPublicEvent(room, prev, room.gameState, executedAction, 350);
           runBotChainInPlace(room, now);
           if (logger) {
@@ -1492,7 +1601,8 @@ export function createRoomService({
           if (isActiveHuman) seatRec.lastSeenAt = now;
           syncPlayerStatusesIntoGameState(room, now);
           const pendingBehaviorUpdates = commitCompletedHandBehaviorsInPlace(room);
-          return { extra: { viewerSeat, pendingBehaviorUpdates } };
+          const pendingHistorySaves = commitCompletedHandHistoryInPlace(room, now);
+          return { extra: { viewerSeat, pendingBehaviorUpdates, pendingHistorySaves } };
         });
       }
 
@@ -1500,6 +1610,9 @@ export function createRoomService({
       if (!res.ok) return res;
       if (res.extra?.pendingBehaviorUpdates?.length) {
         await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+      }
+      if (res.extra?.pendingHistorySaves?.length) {
+        await flushPendingHandHistory(res.extra.pendingHistorySaves, roomCode);
       }
 
       // Long-poll: wait for a room notification, next scheduled tick, disconnect threshold, or timeout
@@ -1537,6 +1650,9 @@ export function createRoomService({
           if (!res.ok) return res;
           if (res.extra?.pendingBehaviorUpdates?.length) {
             await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+          }
+          if (res.extra?.pendingHistorySaves?.length) {
+            await flushPendingHandHistory(res.extra.pendingHistorySaves, roomCode);
           }
           if (res.room.version !== sinceVersion) break;
         }
@@ -1797,13 +1913,15 @@ export function createRoomService({
             );
           }
         }
+        appendHandTapeActionInPlace(room, dispatchable);
         appendPublicEvent(room, prev, room.gameState, dispatchable, 0);
         recordHumanBehaviorInPlace(room, viewerSeat, dispatchable, prev, room.gameState);
         // Precompute ALL consecutive bots & trick clears in ONE atomic write & ONE HTTP response!
         runBotChainInPlace(room, now);
         syncPlayerStatusesIntoGameState(room, now);
         const pendingBehaviorUpdates = commitCompletedHandBehaviorsInPlace(room);
-        return { extra: { viewerSeat, pendingBehaviorUpdates } };
+        const pendingHistorySaves = commitCompletedHandHistoryInPlace(room, now);
+        return { extra: { viewerSeat, pendingBehaviorUpdates, pendingHistorySaves } };
       });
 
       if (!res.ok) {
@@ -1821,6 +1939,9 @@ export function createRoomService({
 
       if (res.extra?.pendingBehaviorUpdates?.length) {
         await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+      }
+      if (res.extra?.pendingHistorySaves?.length) {
+        await flushPendingHandHistory(res.extra.pendingHistorySaves, roomCode);
       }
 
       return {
@@ -2146,12 +2267,16 @@ export function createRoomService({
           }
         }
         const pendingBehaviorUpdates = commitCompletedHandBehaviorsInPlace(room);
-        return { extra: { closed: room.status === 'closed', pendingBehaviorUpdates } };
+        const pendingHistorySaves = commitCompletedHandHistoryInPlace(room, now);
+        return { extra: { closed: room.status === 'closed', pendingBehaviorUpdates, pendingHistorySaves } };
       });
 
       if (!res.ok) return res;
       if (res.extra?.pendingBehaviorUpdates?.length) {
         await flushPendingBehaviorUpdates(res.extra.pendingBehaviorUpdates, roomCode);
+      }
+      if (res.extra?.pendingHistorySaves?.length) {
+        await flushPendingHandHistory(res.extra.pendingHistorySaves, roomCode);
       }
       return { ok: true, status: 200, closed: Boolean(res.extra?.closed) };
     },

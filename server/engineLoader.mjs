@@ -21,6 +21,8 @@ export function loadEngine() {
     bots: require(path.join(distRoot, 'bots.js')),
     botSearch: require(path.join(distRoot, 'botSearch.js')),
     cards: require(path.join(distRoot, 'cards.js')),
+    handHistory: require(path.join(distRoot, 'handHistory.js')),
+    handHistoryMeta: require(path.join(distRoot, 'handHistoryMeta.js')),
     online: require(path.join(distRoot, 'online.js')),
     playerMemory: require(path.join(distRoot, 'playerMemory.js')),
     protocol: require(path.join(distRoot, 'protocol.js')),

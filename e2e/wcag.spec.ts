@@ -69,6 +69,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
       { path: '/', label: 'desktop-lobby' },
       { path: '/training', label: 'desktop-training' },
       { path: '/multiplayer', label: 'desktop-multiplayer' },
+      { path: '/history', label: 'desktop-history' },
       { path: '/profile', label: 'desktop-profile' },
       { path: '/play?mode=solo-bots', label: 'desktop-play' },
       { path: '/join?code=INVALID', label: 'desktop-join-invalid' },
@@ -99,6 +100,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
 
     for (const r of [
       { path: '/', label: 'mobile-lobby' },
+      { path: '/history', label: 'mobile-history' },
       { path: '/settings', label: 'mobile-settings' },
       { path: '/play?mode=solo-bots', label: 'mobile-play' },
     ]) {

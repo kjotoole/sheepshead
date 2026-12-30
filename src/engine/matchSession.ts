@@ -1,4 +1,8 @@
 import { getCard, MASTER_DECK } from './cards';
+import {
+  InProgressHandTape,
+  validateInProgressHandTape,
+} from './handHistoryMeta';
 import { disambiguatePlayers } from './playerNames';
 import { FORBIDDEN_KEYS, isPlainObject, sanitizePlayerName } from './settingsValidation';
 import {
@@ -29,6 +33,7 @@ export interface ActiveMatchSnapshot {
     byViewer: Record<number, number[]>;
   };
   ratingChange: { before: number; after: number; delta: number } | null;
+  handTape?: InProgressHandTape | null;
   savedAt: number;
 }
 
@@ -424,6 +429,11 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     if (!Array.isArray(list) || list.length > playerCount || !list.every((s) => isValidSeatIndex(s, playerCount))) {
       return false;
     }
+  }
+
+  if (raw.handTape !== undefined && raw.handTape !== null) {
+    const validTape = validateInProgressHandTape(raw.handTape, playerCount);
+    if (!validTape) return false;
   }
 
   state.rules.allowUnknown = state.rules.allowUnknown === true;

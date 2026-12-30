@@ -98,6 +98,13 @@ import {
   objectName,
 } from '../engine/grammar';
 import { evaluateHumanDecision, summarizeHandReview } from '../engine/coachReview';
+import {
+  appendActionToHandTape,
+  buildCompletedHandRecordFromTape,
+  canCreateHandTape,
+  createInProgressHandTape,
+} from '../engine/handHistory';
+import type { InProgressHandTape } from '../engine/handHistoryMeta';
 import { LocalMatchTransport } from '../engine/matchController';
 import {
   ACTIVE_MATCH_SCHEMA_VERSION,
@@ -156,6 +163,7 @@ import {
   playSound,
 } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
+import { saveHandHistoryRecord } from '../utils/handHistoryStore';
 import { isImeComposingEvent } from '../utils/webA11y';
 import {
   disarmSoloBackGuard,
@@ -318,7 +326,7 @@ function PlayTable({
     recordHandMemory,
   } = useGameSettings();
   const { saveActiveMatch, flushActiveMatch, clearActiveMatch } = useActiveMatch();
-  const { recordProfileHandResult } = useAuth();
+  const { activeProfile, isAuthenticated, recordProfileHandResult } = useAuth();
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -454,6 +462,19 @@ function PlayTable({
   const hoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const banterTickAtRef = useRef<number>(0);
   const reviewSnapshotsRef = useRef<ReviewDecisionSnapshot[]>([]);
+  const handReviewEntriesRef = useRef<MoveReviewEntry[]>(
+    initialSnapshot?.handReviewEntries ?? [],
+  );
+  const handTapeRef = useRef<InProgressHandTape | null>(
+    initialSnapshot?.handTape
+      ? initialSnapshot.handTape
+      : canCreateHandTape(transport.getState())
+        ? createInProgressHandTape(transport.getState())
+        : null,
+  );
+  const archivedHandRef = useRef<number>(
+    initialSnapshot?.state.phase === 'hand-over' ? initialSnapshot.state.handNumber : 0,
+  );
   const handStyleObsRef = useRef<HandStyleObservation>(createEmptyHandObservation(0));
   const currentTurnKey = `${state.handNumber}-${state.phase}-${state.turnSeat}-${state.currentTrick.plays.length}`;
   const hintRequested = hintTurnKey === currentTurnKey;
@@ -491,7 +512,12 @@ function PlayTable({
     transport.syncConfig(merged.players, merged.rules);
   }, [transport, activePlayers, settings.rules, mode, localSeats]);
 
+  useEffect(() => {
+    handReviewEntriesRef.current = handReviewEntries;
+  }, [handReviewEntries]);
+
   const buildSnapshot = useCallback((): ActiveMatchSnapshot => {
+    const tape = handTapeRef.current;
     return {
       version: ACTIVE_MATCH_SCHEMA_VERSION,
       matchId,
@@ -503,6 +529,7 @@ function PlayTable({
       lastMoveReview,
       suspectsState,
       ratingChange: null,
+      ...(tape ? { handTape: tape } : {}),
       savedAt: Date.now(),
     };
   }, [transport, matchId, mode, localSeats, handReviewEntries, lastMoveReview, suspectsState]);
@@ -564,8 +591,10 @@ function PlayTable({
   // Auto-save active match snapshot so navigation/refresh/backgrounding never loses progress
   useEffect(() => {
     if (isExitingRef.current) return;
+    const tape = handTapeRef.current;
     saveActiveMatch({
       ...currentSnapshot,
+      ...(tape ? { handTape: tape } : {}),
       savedAt: Date.now(),
     });
   }, [currentSnapshot, saveActiveMatch]);
@@ -777,6 +806,7 @@ function PlayTable({
         setPendingSoloBuryIds(null);
         setDismissedReminderKeys([]);
         setHandReviewEntries([]);
+        handReviewEntriesRef.current = [];
         reviewSnapshotsRef.current = [];
         setLastMoveReview(null);
         setBanterQueue(createInitialBanterQueue());
@@ -837,10 +867,19 @@ function PlayTable({
             });
           }
           setLastMoveReview(entry);
-          setHandReviewEntries((prev) => [...prev, entry]);
+          const nextEntries = [...handReviewEntriesRef.current, entry];
+          handReviewEntriesRef.current = nextEntries;
+          setHandReviewEntries(nextEntries);
         }
       }
       const next = transport.dispatch(action);
+      if (action.type === 'start-next-hand') {
+        handTapeRef.current = canCreateHandTape(next)
+          ? createInProgressHandTape(next, before.scores)
+          : null;
+      } else if (action.type !== 'advance-trick' && handTapeRef.current !== null) {
+        handTapeRef.current = appendActionToHandTape(handTapeRef.current, action);
+      }
       if (action.type === 'start-next-hand' || next.phase === 'hand-over') {
         setShowLastTrickModal(false);
       }
@@ -851,32 +890,56 @@ function PlayTable({
         setSuspectsState({ handNumber: next.handNumber, byViewer: {} });
       }
 
-      // Update persistent style memory, career stats & run Monte Carlo Coach Review enrichment at hand-over
+      // Update persistent style memory, career stats, MC Coach Review & Hand History archive at hand-over
       let handHighlight: PlayerHandHighlight | null = null;
       if (
         mode === 'solo-bots' &&
         before.phase !== 'hand-over' &&
         next.phase === 'hand-over' &&
-        next.lastHandResult &&
-        !next.lastHandResult.isDoublerRedeal
+        next.lastHandResult
       ) {
         const viewer = transport.getViewerSeat();
         const delta = next.lastHandResult.seatDeltas[viewer] ?? 0;
         if (!autoPlay) {
+          let finalEntries = handReviewEntriesRef.current;
           if (reviewSnapshotsRef.current.length > 0) {
             const snaps = reviewSnapshotsRef.current;
             reviewSnapshotsRef.current = [];
-            setHandReviewEntries((prev) =>
-              enrichHandReviewWithMonteCarlo(prev, snaps, { rollouts: 24 }),
-            );
+            finalEntries = enrichHandReviewWithMonteCarlo(finalEntries, snaps, { rollouts: 24 });
+            handReviewEntriesRef.current = finalEntries;
+            setHandReviewEntries(finalEntries);
           }
-          handHighlight = recordHandMemory(handStyleObsRef.current, next);
-          recordProfileHandResult(delta, {
-            isPicker: next.pickerSeat === viewer,
-            isSolo: next.pickerSeat === viewer && next.goingAlone,
-            isLeaster: next.lastHandResult.isLeaster,
-            trickPoints: next.trickPoints[viewer] ?? 0,
-          });
+          if (archivedHandRef.current !== next.handNumber) {
+            archivedHandRef.current = next.handNumber;
+            const completedTape = handTapeRef.current;
+            if (completedTape !== null) {
+              try {
+                const record = buildCompletedHandRecordFromTape({
+                  id: `solo_${matchId}_h${next.handNumber}`,
+                  mode: 'solo-bots',
+                  matchId,
+                  tape: completedTape,
+                  finalState: next,
+                  viewerSeat: viewer,
+                  existingReviewEntries: finalEntries,
+                });
+                saveHandHistoryRecord(activeProfile.id, record, {
+                  syncToServer: isAuthenticated,
+                }).catch(() => {});
+              } catch {
+                // Ignore history archive errors during live gameplay
+              }
+            }
+          }
+          if (!next.lastHandResult.isDoublerRedeal) {
+            handHighlight = recordHandMemory(handStyleObsRef.current, next);
+            recordProfileHandResult(delta, {
+              isPicker: next.pickerSeat === viewer,
+              isSolo: next.pickerSeat === viewer && next.goingAlone,
+              isLeaster: next.lastHandResult.isLeaster,
+              trickPoints: next.trickPoints[viewer] ?? 0,
+            });
+          }
         }
       }
 
@@ -907,6 +970,9 @@ function PlayTable({
       autoPlay,
       triggerBanter,
       mode,
+      matchId,
+      activeProfile.id,
+      isAuthenticated,
       recordHandMemory,
       recordProfileHandResult,
     ],

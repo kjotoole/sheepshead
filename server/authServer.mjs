@@ -445,7 +445,7 @@ export function createAuthServer(config = {}) {
   const logRateLimitMax = config.logRateLimitMax ?? 20;
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
   const log = config.logger || createStructuredLogger({ component: 'auth-api' });
-  const { apiVersion, settingsValidation } = loadEngine();
+  const { apiVersion, handHistoryMeta, settingsValidation } = loadEngine();
   const rawMinApi = Number(config.minSupportedApiVersion ?? process.env.MIN_SUPPORTED_API_VERSION ?? apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION);
   const minSupportedApiVersion =
     Number.isInteger(rawMinApi) && rawMinApi >= 1 ? rawMinApi : apiVersion.DEFAULT_MIN_SUPPORTED_API_VERSION;
@@ -1711,6 +1711,9 @@ export function createAuthServer(config = {}) {
         if (typeof store.deletePlayerBehavior === 'function') {
           await store.deletePlayerBehavior(profileId);
         }
+        if (typeof store.deleteHandHistoryForProfile === 'function') {
+          await store.deleteHandHistoryForProfile(profileId);
+        }
         await store.deleteUser(profileId);
         sendJson(
           res,
@@ -1723,6 +1726,82 @@ export function createAuthServer(config = {}) {
           },
         );
         return;
+      }
+
+      // 8b. Game History Endpoints (/api/history/*)
+      if (pathname === '/api/history' && method === 'GET') {
+        if (!checkRoomPollRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
+        const auth = await authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const rawLimit = urlObj.searchParams.get('limit');
+        const limit = rawLimit && /^\d+$/.test(rawLimit)
+          ? Math.max(1, Math.min(handHistoryMeta.MAX_HISTORY_LIST_LIMIT, Number(rawLimit)))
+          : 50;
+        const rawBefore = urlObj.searchParams.get('before');
+        const before = rawBefore && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
+        const page = await store.listHandHistory(auth.userRecord.profile.id, { limit, before });
+        sendJson(res, 200, page, corsHeaders);
+        return;
+      }
+
+      if (pathname === '/api/history' && method === 'POST') {
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
+        const auth = await authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        const body = await readJsonBody(req, 64 * 1024);
+        const validated = handHistoryMeta.validateCompletedHandRecord(body?.hand);
+        if (!validated) {
+          sendJson(res, 400, { error: 'Invalid hand history record' }, corsHeaders);
+          return;
+        }
+        delete validated.syncedToServer;
+        const summary = await store.putHandHistory(auth.userRecord.profile.id, validated);
+        sendJson(res, 201, { ok: true, id: validated.id, summary }, corsHeaders);
+        return;
+      }
+
+      const historyMatch = /^\/api\/history\/([A-Za-z0-9_-]+)$/.exec(pathname);
+      if (historyMatch) {
+        const handId = historyMatch[1];
+        if (!checkRateLimit(req)) {
+          sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+          return;
+        }
+        const auth = await authenticateRequest(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
+          return;
+        }
+        if (!handHistoryMeta.isValidHandHistoryId(handId)) {
+          sendJson(res, 400, { error: 'Invalid hand ID' }, corsHeaders);
+          return;
+        }
+        if (method === 'GET') {
+          const hand = await store.getHandHistory(auth.userRecord.profile.id, handId);
+          if (!hand) {
+            sendJson(res, 404, { error: 'Hand not found' }, corsHeaders);
+            return;
+          }
+          sendJson(res, 200, { hand }, corsHeaders);
+          return;
+        }
+        if (method === 'DELETE') {
+          await store.deleteHandHistory(auth.userRecord.profile.id, handId);
+          sendJson(res, 200, { ok: true, deleted: true }, corsHeaders);
+          return;
+        }
       }
 
       // 9. Online Multiplayer Room Endpoints (/api/rooms/*)

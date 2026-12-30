@@ -174,6 +174,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const versionRef = useRef<number | undefined>(undefined);
   const phaseRef = useRef<string | null>(null);
   const isExitingRef = useRef(false);
+  const handResultBackRef = useRef<(() => boolean) | null>(null);
   const disablePreventionRef = useRef<() => void>(() => {});
   const exitNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitPopCleanupRef = useRef<(() => void) | null>(null);
@@ -1025,6 +1026,9 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const handlePreventRemove = useCallback(() => {
     if (isExitingRef.current || leaveConfirmVisible) return;
+    if (handResultBackRef.current?.()) {
+      return;
+    }
     if (showMobileMenu) {
       setShowMobileMenu(false);
       return;
@@ -2113,6 +2117,8 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         viewerSeat={viewerSeat}
         kickerSuffix="ONLINE TABLE"
         seatReadyMap={seatReadyMap}
+        reviewSummary={room.completedHandReview ?? null}
+        backHandlerRef={handResultBackRef}
         primaryActionTitle={
           mySeatSummary?.readyForNextHand
             ? `Waiting (${room.readyNextHandCount}/${room.humanCount} Ready)`
@@ -2128,7 +2134,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 onPress: () => handleToggleReadyNextHand(true),
                 disabled: actionBusy,
               }
-            : undefined
+            : room.completedHandId
+              ? {
+                  title: 'Full Replay',
+                  icon: 'history',
+                  onPress: () =>
+                    router.push(`/history?hand=${encodeURIComponent(room.completedHandId!)}`),
+                }
+              : undefined
         }
         onRequestLeave={handleOpenLeaveModal}
       />

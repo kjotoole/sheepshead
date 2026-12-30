@@ -2,7 +2,7 @@ This is **The Sheepshead Fold**, a cross-platform Expo/React Native + TypeScript
 
 ## Project Map
 
-- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`, `join.tsx`, `room.tsx`). Keep non-route code outside `src/app/`.
+- `src/app/` — Expo Router screens (`_layout.tsx`, `index.tsx`, `play.tsx`, `history.tsx`, `profile.tsx`, `auth/callback.tsx`, `settings.tsx`, `training.tsx`, `multiplayer.tsx`, `join.tsx`, `room.tsx`). Keep non-route code outside `src/app/`.
 - `src/engine/` — Pure TypeScript game engine (cards, rules, AI, DD/PIMC/CFR+ `botSearch.ts` + `cfrTables.ts`, advisor, coach review, bots, table roles, profiles/OAuth security, protocol/transport, and Node unit tests in `__tests__/`). Zero React Native dependencies.
 - `src/state/` — Global persisted state (`AppCompatibilityContext.tsx`, `AuthContext.tsx`, profile-scoped `GameSettingsContext.tsx`, and `ActiveMatchContext.tsx` via `AsyncStorage` + optional Auth API sync).
 - `server/` — Zero-dependency Node.js 22+ Auth, Profile Sync & Authoritative Multiplayer Room API (`authServer.mjs`, `roomService.mjs`, `engineLoader.mjs`, `firestoreStore.mjs`, `logger.mjs`, `webSecurity.mjs`, `index.mjs`, `__tests__/*.test.mjs`) handling server-side Google OAuth PKCE exchange, JWKS RS256 verification, `__Host-` HttpOnly cookie/bearer sessions, Fetch Metadata isolation, `Clear-Site-Data`, Google Play Games `games_lite` linking, invite-by-link online rooms with strict hidden-information sanitization, structured Cloud Logging JSON ingestion (`POST /api/logs`), and durable persistence via Firestore Native Mode REST API (with atomic file & in-memory adapters).

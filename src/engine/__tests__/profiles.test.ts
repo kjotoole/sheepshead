@@ -399,6 +399,15 @@ test('sanitizeGoogleAvatarUrl and getSafeReturnRoute reject consecutive unsafe b
   assert.equal(getSafeReturnRoute(evilRoute, '/'), '/');
 });
 
+test('getSafeReturnRoute permits /history and getProfileStorageKeys isolates handHistoryKey', () => {
+  assert.equal(getSafeReturnRoute('/history', '/'), '/history');
+  const guestKeys = getProfileStorageKeys(GUEST_PROFILE_ID);
+  const userKeys = getProfileStorageKeys('google_0123456789abcdef01234567');
+  assert.equal(guestKeys.handHistoryKey, 'sheepshead_club_hand_history_v1');
+  assert.notEqual(userKeys.handHistoryKey, guestKeys.handHistoryKey);
+  assert.ok(userKeys.handHistoryKey.includes('google_0123456789abcdef01234567'));
+});
+
 test('sanitizeAuthErrorForUi replaces technical jargon with friendly messages', () => {
   const fb = 'Could not sign in. Please try again.';
   assert.equal(sanitizeAuthErrorForUi(null, fb), fb);

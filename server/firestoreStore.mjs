@@ -11,6 +11,33 @@ function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
 }
 
+const MAX_SERVER_HAND_HISTORY = 200;
+
+function extractSummaryForStore(record) {
+  const {
+    initialHands: _ih,
+    initialBlind: _ib,
+    scoresBefore: _sb,
+    scoresAfter: _sa,
+    actions: _act,
+    buriedCardIds: _bc,
+    result: _res,
+    review: _rev,
+    ...summary
+  } = record;
+  return { ...summary, syncedToServer: true };
+}
+
+function pruneHistoryMap(mapObj, maxCount = MAX_SERVER_HAND_HISTORY) {
+  const entries = Object.values(mapObj);
+  if (entries.length <= maxCount) return;
+  entries.sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+  const keepIds = new Set(entries.slice(0, maxCount).map((e) => e.id));
+  for (const id of Object.keys(mapObj)) {
+    if (!keepIds.has(id)) delete mapObj[id];
+  }
+}
+
 function encodeStringField(str) {
   return { stringValue: String(str) };
 }
@@ -126,6 +153,7 @@ export function createMemoryStore() {
   const rooms = new Map();
   const roomRevSeq = new Map();
   const playerBehaviors = new Map();
+  const handHistories = new Map();
 
   return {
     backend: 'memory',
@@ -254,6 +282,54 @@ export function createMemoryStore() {
     async deletePlayerBehavior(profileId) {
       playerBehaviors.delete(profileId);
     },
+    async putHandHistory(profileId, record) {
+      let bucket = handHistories.get(profileId);
+      if (!bucket) {
+        bucket = {};
+        handHistories.set(profileId, bucket);
+      }
+      const cleanRecord = { ...structuredClone(record), syncedToServer: true };
+      bucket[cleanRecord.id] = cleanRecord;
+      pruneHistoryMap(bucket);
+      return extractSummaryForStore(cleanRecord);
+    },
+    async listHandHistory(profileId, opts = {}) {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(opts.limit) || 50)));
+      const before =
+        typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : null;
+      const bucket = handHistories.get(profileId);
+      if (!bucket) return { items: [], nextBefore: null, hasMore: false };
+      let list = Object.values(bucket);
+      if (before !== null) {
+        list = list.filter((rec) => (rec.completedAt || 0) < before);
+      }
+      list.sort(
+        (a, b) =>
+          (b.completedAt || 0) - (a.completedAt || 0) ||
+          (b.handNumber || 0) - (a.handNumber || 0) ||
+          String(b.id).localeCompare(String(a.id)),
+      );
+      const hasMore = list.length > limit;
+      const page = list.slice(0, limit).map((rec) => extractSummaryForStore(structuredClone(rec)));
+      const nextBefore = hasMore && page.length > 0 ? page[page.length - 1].completedAt : null;
+      return { items: page, nextBefore, hasMore };
+    },
+    async getHandHistory(profileId, handId) {
+      const bucket = handHistories.get(profileId);
+      const rec = bucket ? bucket[handId] : null;
+      return rec ? structuredClone(rec) : null;
+    },
+    async deleteHandHistory(profileId, handId) {
+      const bucket = handHistories.get(profileId);
+      if (bucket && bucket[handId]) {
+        delete bucket[handId];
+        return true;
+      }
+      return false;
+    },
+    async deleteHandHistoryForProfile(profileId) {
+      handHistories.delete(profileId);
+    },
   };
 }
 
@@ -279,12 +355,24 @@ export function createFileStore(dataDir) {
             parsed.playerBehaviors && typeof parsed.playerBehaviors === 'object'
               ? parsed.playerBehaviors
               : {},
+          handHistories:
+            parsed.handHistories && typeof parsed.handHistories === 'object'
+              ? parsed.handHistories
+              : {},
         };
       }
     } catch {
       // Fresh DB
     }
-    return { users: {}, sessions: {}, playIdIndex: {}, rooms: {}, roomRevs: {}, playerBehaviors: {} };
+    return {
+      users: {},
+      sessions: {},
+      playIdIndex: {},
+      rooms: {},
+      roomRevs: {},
+      playerBehaviors: {},
+      handHistories: {},
+    };
   }
 
   function save(db) {
@@ -481,6 +569,64 @@ export function createFileStore(dataDir) {
       const db = load();
       if (db.playerBehaviors && db.playerBehaviors[profileId]) {
         delete db.playerBehaviors[profileId];
+        save(db);
+      }
+    },
+    async putHandHistory(profileId, record) {
+      const db = load();
+      if (!db.handHistories || typeof db.handHistories !== 'object') {
+        db.handHistories = {};
+      }
+      if (!db.handHistories[profileId] || typeof db.handHistories[profileId] !== 'object') {
+        db.handHistories[profileId] = {};
+      }
+      const cleanRecord = { ...record, syncedToServer: true };
+      db.handHistories[profileId][cleanRecord.id] = cleanRecord;
+      pruneHistoryMap(db.handHistories[profileId]);
+      save(db);
+      return extractSummaryForStore(cleanRecord);
+    },
+    async listHandHistory(profileId, opts = {}) {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(opts.limit) || 50)));
+      const before =
+        typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : null;
+      const db = load();
+      const bucket = db.handHistories?.[profileId];
+      if (!bucket || typeof bucket !== 'object') {
+        return { items: [], nextBefore: null, hasMore: false };
+      }
+      let list = Object.values(bucket);
+      if (before !== null) {
+        list = list.filter((rec) => (rec.completedAt || 0) < before);
+      }
+      list.sort(
+        (a, b) =>
+          (b.completedAt || 0) - (a.completedAt || 0) ||
+          (b.handNumber || 0) - (a.handNumber || 0) ||
+          String(b.id).localeCompare(String(a.id)),
+      );
+      const hasMore = list.length > limit;
+      const page = list.slice(0, limit).map((rec) => extractSummaryForStore(rec));
+      const nextBefore = hasMore && page.length > 0 ? page[page.length - 1].completedAt : null;
+      return { items: page, nextBefore, hasMore };
+    },
+    async getHandHistory(profileId, handId) {
+      const db = load();
+      return db.handHistories?.[profileId]?.[handId] ?? null;
+    },
+    async deleteHandHistory(profileId, handId) {
+      const db = load();
+      if (db.handHistories?.[profileId]?.[handId]) {
+        delete db.handHistories[profileId][handId];
+        save(db);
+        return true;
+      }
+      return false;
+    },
+    async deleteHandHistoryForProfile(profileId) {
+      const db = load();
+      if (db.handHistories && db.handHistories[profileId]) {
+        delete db.handHistories[profileId];
         save(db);
       }
     },
@@ -1022,6 +1168,128 @@ export function createFirestoreStore(options = {}) {
     },
     async deletePlayerBehavior(profileId) {
       await deleteDoc('playerBehaviors', profileId);
+    },
+    async putHandHistory(profileId, record) {
+      const cleanRecord = { ...record, syncedToServer: true };
+      const summary = extractSummaryForStore(cleanRecord);
+      const url = `${docUrl('profiles', profileId)}/handHistory/${encodeURIComponent(cleanRecord.id)}`;
+      const resp = await authedFetch(url, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fields: {
+            summaryJson: encodeStringField(JSON.stringify(summary)),
+            recordJson: encodeStringField(JSON.stringify(cleanRecord)),
+            completedAt: encodeIntField(cleanRecord.completedAt),
+            mode: encodeStringField(cleanRecord.mode),
+            matchId: encodeStringField(cleanRecord.matchId),
+            updatedAt: encodeIntField(nowFn()),
+          },
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Firestore PATCH handHistory failed (status ${resp.status})`);
+      }
+      return summary;
+    },
+    async listHandHistory(profileId, opts = {}) {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(opts.limit) || 50)));
+      const before =
+        typeof opts.before === 'number' && Number.isFinite(opts.before) ? opts.before : null;
+      const queryUrl = `${docUrl('profiles', profileId)}:runQuery`;
+      const structuredQuery = {
+        from: [{ collectionId: 'handHistory' }],
+        orderBy: [{ field: { fieldPath: 'completedAt' }, direction: 'DESCENDING' }],
+        select: { fields: [{ fieldPath: 'summaryJson' }, { fieldPath: 'completedAt' }] },
+        limit: limit + 1,
+      };
+      if (before !== null) {
+        structuredQuery.where = {
+          fieldFilter: {
+            field: { fieldPath: 'completedAt' },
+            op: 'LESS_THAN',
+            value: encodeIntField(before),
+          },
+        };
+      }
+      const resp = await authedFetch(queryUrl, {
+        method: 'POST',
+        body: JSON.stringify({ structuredQuery }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Firestore runQuery handHistory failed (status ${resp.status})`);
+      }
+      const rows = await resp.json();
+      if (!Array.isArray(rows)) {
+        return { items: [], nextBefore: null, hasMore: false };
+      }
+      const parsed = [];
+      for (const row of rows) {
+        const fields = row?.document?.fields;
+        if (!fields) continue;
+        const summary = decodeJsonField(fields.summaryJson, null);
+        if (summary && typeof summary === 'object') {
+          parsed.push({ ...summary, syncedToServer: true });
+        }
+      }
+      const hasMore = parsed.length > limit;
+      const items = parsed.slice(0, limit);
+      const nextBefore = hasMore && items.length > 0 ? items[items.length - 1].completedAt : null;
+      return { items, nextBefore, hasMore };
+    },
+    async getHandHistory(profileId, handId) {
+      const url = `${docUrl('profiles', profileId)}/handHistory/${encodeURIComponent(handId)}`;
+      const resp = await authedFetch(url, { method: 'GET' });
+      if (resp.status === 404) return null;
+      if (!resp.ok) {
+        throw new Error(`Firestore GET handHistory failed (status ${resp.status})`);
+      }
+      const doc = await resp.json();
+      const record = decodeJsonField(doc?.fields?.recordJson, null);
+      if (!record || typeof record !== 'object') return null;
+      return { ...record, syncedToServer: true };
+    },
+    async deleteHandHistory(profileId, handId) {
+      const url = `${docUrl('profiles', profileId)}/handHistory/${encodeURIComponent(handId)}`;
+      const resp = await authedFetch(url, { method: 'DELETE' });
+      if (resp.status === 404) return false;
+      if (!resp.ok) {
+        throw new Error(`Firestore DELETE handHistory failed (status ${resp.status})`);
+      }
+      return true;
+    },
+    async deleteHandHistoryForProfile(profileId) {
+      const queryUrl = `${docUrl('profiles', profileId)}:runQuery`;
+      const resp = await authedFetch(queryUrl, {
+        method: 'POST',
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'handHistory' }],
+            select: { fields: [{ fieldPath: '__name__' }] },
+          },
+        }),
+      });
+      if (!resp.ok) {
+        throw new Error(`Firestore runQuery handHistory delete failed (status ${resp.status})`);
+      }
+      const rows = await resp.json();
+      if (!Array.isArray(rows)) return;
+      const writes = rows
+        .map((r) => r?.document?.name)
+        .filter((name) => typeof name === 'string' && name.includes('/handHistory/'))
+        .map((name) => ({ delete: name }));
+      if (writes.length === 0) return;
+
+      const commitUrl = `${docsBaseUrl}:commit`;
+      for (let i = 0; i < writes.length; i += 400) {
+        const batch = writes.slice(i, i + 400);
+        const commitResp = await authedFetch(commitUrl, {
+          method: 'POST',
+          body: JSON.stringify({ writes: batch }),
+        });
+        if (!commitResp.ok) {
+          throw new Error(`Firestore batch delete handHistory failed (status ${commitResp.status})`);
+        }
+      }
     },
   };
 }

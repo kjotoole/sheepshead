@@ -823,9 +823,21 @@ export default function ProfileScreen() {
                 <Text style={styles.cardKicker}>LIFETIME RECORD</Text>
                 <Heading level={2} style={styles.cardTitle}>Career Stats</Heading>
                 <Text style={styles.cardSub}>
-                  Tracked in Solo vs. Bots matches (Auto-Play excluded) and saved with your active
+                  Tracked across Online and Solo vs. Bots matches (Auto-Play excluded) and saved with your active
                   profile.
                 </Text>
+
+                <ChessButton
+                  title="Game History & Hand Review →"
+                  variant="secondary"
+                  size="sm"
+                  icon="history"
+                  onPress={() => {
+                    triggerLightHaptic();
+                    router.push('/history');
+                  }}
+                  style={{ alignSelf: 'flex-start', marginBottom: 12 }}
+                />
 
                 <View style={styles.statGrid}>
                   <View style={styles.statTile}>

@@ -314,6 +314,19 @@ export default function MultiplayerScreen() {
                 <Text style={styles.onlineErrorText}>{onlineError}</Text>
               </View>
             )}
+
+            <ChessButton
+              title="Review Online Game History →"
+              subtitle="Replay past online hands with Coach accuracy & mistake jumps"
+              variant="secondary"
+              size="md"
+              icon="history"
+              onPress={() => {
+                triggerLightHaptic();
+                router.push('/history?mode=online');
+              }}
+              style={{ marginTop: 12 }}
+            />
           </View>
 
           {/* Online Table Bots Info Card */}

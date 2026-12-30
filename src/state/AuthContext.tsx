@@ -45,6 +45,10 @@ import {
   validatePersistedSettings,
 } from '../engine/settingsValidation';
 import { AuthRuntimeConfig, getAuthRuntimeConfig } from '../utils/authConfig';
+import {
+  clearLocalHandHistoryForProfile,
+  copyGuestHandHistoryToProfile,
+} from '../utils/handHistoryStore';
 import { logger } from '../utils/logger';
 import {
   completeGoogleOAuthCallback,
@@ -1390,6 +1394,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         let mergedProfile: UserProfileRecord | null = null;
+        await copyGuestHandHistoryToProfile(pending.targetProfileId).catch(() => {});
         localProfileRevRef.current += 1;
         persistStore((prev) => {
           const guest = prev.profiles.find((p) => p.id === GUEST_PROFILE_ID);
@@ -1451,6 +1456,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         AsyncStorage.removeItem(keys.settingsKey).catch(() => {}),
         AsyncStorage.removeItem(keys.activeMatchKey).catch(() => {}),
         AsyncStorage.removeItem(keys.syncMetaKey).catch(() => {}),
+        clearLocalHandHistoryForProfile(targetId).catch(() => {}),
       ]);
       baselineByProfileRef.current.delete(targetId);
       backendSessionActiveRef.current = false;

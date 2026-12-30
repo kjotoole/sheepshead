@@ -8,15 +8,18 @@ interface RouteExpectation {
 
 const DESKTOP_ROUTES: RouteExpectation[] = [
   { path: '/', expectedTitle: 'The Sheepshead Fold', checkTargets: true },
+  { path: '/history', expectedTitle: 'Game History | The Sheepshead Fold', checkTargets: true },
   { path: '/settings', expectedTitle: 'Settings | The Sheepshead Fold', checkTargets: true },
   { path: '/training', expectedTitle: 'Academy | The Sheepshead Fold', checkTargets: true },
   { path: '/multiplayer', expectedTitle: 'Play Online | The Sheepshead Fold', checkTargets: true },
+  { path: '/history', expectedTitle: 'Game History | The Sheepshead Fold', checkTargets: true },
   { path: '/profile', expectedTitle: 'Profile | The Sheepshead Fold', checkTargets: true },
   { path: '/play', expectedTitle: 'Play | The Sheepshead Fold', checkTargets: false },
 ];
 
 const MOBILE_ROUTES: RouteExpectation[] = [
   { path: '/', expectedTitle: 'The Sheepshead Fold', checkTargets: true },
+  { path: '/history', expectedTitle: 'Game History | The Sheepshead Fold', checkTargets: true },
   { path: '/settings', expectedTitle: 'Settings | The Sheepshead Fold', checkTargets: true },
   { path: '/play', expectedTitle: 'Play | The Sheepshead Fold', checkTargets: false },
 ];

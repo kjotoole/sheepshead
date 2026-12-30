@@ -38,8 +38,13 @@ test('icon registry has unique names and complete metadata', () => {
     assert.ok(meta.defaultLabel.trim().length > 0, `empty defaultLabel for ${name}`);
   }
   assert.equal(Object.keys(SHEEPSHEAD_ICON_METADATA).length, SHEEPSHEAD_ICON_NAMES.length);
-  assert.equal(SHEEPSHEAD_ICON_NAMES.length, 41);
+  assert.equal(SHEEPSHEAD_ICON_NAMES.length, 46);
   assert.equal(isSheepsheadIconName('check'), true);
+  assert.equal(isSheepsheadIconName('history'), true);
+  assert.equal(isSheepsheadIconName('eye'), true);
+  assert.equal(isSheepsheadIconName('eye-off'), true);
+  assert.equal(isSheepsheadIconName('target'), true);
+  assert.equal(isSheepsheadIconName('trash'), true);
 });
 
 test('isSheepsheadIconName rejects invalid inputs', () => {
