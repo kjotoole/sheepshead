@@ -99,36 +99,41 @@ jobs:
         run: npx playwright install --with-deps chromium firefox
       - name: Start Keycloak E2E OIDC provider (official Auth.js testing guide)
         run: |
+          KC_ADMIN_PW="$(openssl rand -hex 24)"
           docker run -d --name keycloak-e2e \
             -p 127.0.0.1:8085:8080 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
-            -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin-e2e-change-me \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_ADMIN_PW" \
             -e KC_HTTP_ENABLED=true \
+            -e KC_HOSTNAME=http://127.0.0.1:8085 \
             -v "${{ github.workspace }}/e2e/keycloak/realm-export.json:/opt/keycloak/data/import/realm.json:ro" \
             quay.io/keycloak/keycloak:26.1.4 \
-            start-dev --import-realm --health-enabled=true
+            start-dev --import-realm
           READY=0
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8085/health/ready >/dev/null 2>&1; then
+            if curl -fsS http://127.0.0.1:8085/realms/sheepshead-test/.well-known/openid-configuration >/dev/null 2>&1; then
               READY=1
               break
             fi
             sleep 2
           done
           if [ "$READY" -ne 1 ]; then
-            echo "Keycloak failed health check"
+            echo "Keycloak failed OIDC discovery check"
             docker logs keycloak-e2e || true
             exit 1
           fi
       - name: Run Playwright E2E tests
         env:
           AUTH_KEYCLOAK_ID: sheepshead-authjs
-          AUTH_KEYCLOAK_SECRET: sheepshead-keycloak-test-secret
           AUTH_KEYCLOAK_ISSUER: http://127.0.0.1:8085/realms/sheepshead-test
           ALLOW_KEYCLOAK_TEST_PROVIDER: '1'
           TEST_KEYCLOAK_USERNAME: bob
-          TEST_KEYCLOAK_PASSWORD: sheepshead-test-pass
-        run: npm run test:e2e
+        run: |
+          AUTH_KEYCLOAK_SECRET="$(node -e "const r=require('./e2e/keycloak/realm-export.json'); process.stdout.write(r.clients[0].secret);")"
+          TEST_KEYCLOAK_PASSWORD="$(node -e "const r=require('./e2e/keycloak/realm-export.json'); process.stdout.write(r.users[0].credentials[0].value);")"
+          echo "::add-mask::$AUTH_KEYCLOAK_SECRET"
+          echo "::add-mask::$TEST_KEYCLOAK_PASSWORD"
+          AUTH_KEYCLOAK_SECRET="$AUTH_KEYCLOAK_SECRET" TEST_KEYCLOAK_PASSWORD="$TEST_KEYCLOAK_PASSWORD" npm run test:e2e
       - name: Stop Keycloak E2E container
         if: always()
         run: docker rm -f keycloak-e2e || true
