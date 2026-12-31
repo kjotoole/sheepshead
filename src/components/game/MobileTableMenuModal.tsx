@@ -190,7 +190,9 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
           <View style={styles.header}>
             <View style={styles.headerText}>
               <Heading level={1} style={styles.kicker}>
-                {rounds.menuKicker} · TABLE OPTIONS
+                {academyMenu
+                  ? `LESSON ${academyMenu.lessonLabel} · TABLE OPTIONS`
+                  : `${rounds.menuKicker} · TABLE OPTIONS`}
               </Heading>
               <SuitText
                 text={contractStatus}
@@ -331,7 +333,11 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
                   label={leaveLabel}
                   highlightGold
                   accessibilityLabel={
-                    leaveLabel === 'Leave Table' ? 'Leave table' : 'Leave or pause match'
+                    leaveLabel === 'Leave Table'
+                      ? 'Leave table'
+                      : leaveLabel === 'Back to Lobby'
+                        ? 'Back to Lobby'
+                        : 'Leave or pause match'
                   }
                   onPress={() => {
                     onClose();

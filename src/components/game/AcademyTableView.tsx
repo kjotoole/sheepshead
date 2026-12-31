@@ -1,12 +1,9 @@
 import { useIsFocused } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo,
   ActivityIndicator,
-  LayoutChangeEvent,
   Platform,
   Pressable,
-  StyleSheet,
   Text,
   useWindowDimensions,
   View,
@@ -42,13 +39,11 @@ import {
 } from '../../engine/rules';
 import {
   computeTableLayout,
-  formatCompactContractStatus,
   formatContractStatus,
 } from '../../engine/tableLayout';
 import { TABLE_PACE_MS } from '../../engine/tablePace';
 import type { CallOption, CardId, GameState, MoveReviewEntry } from '../../engine/types';
 import { useGameSettings } from '../../state/GameSettingsContext';
-import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { pushRoute, replaceRoute, useWarmRoutes } from '../../utils/appNavigation';
 import {
@@ -56,24 +51,25 @@ import {
   triggerMediumHaptic,
   triggerSuccessHaptic,
 } from '../../utils/haptics';
-import { getSoundIconName } from '../../utils/sheepsheadIcons';
+import { useReduceMotion } from '../../utils/useReduceMotion';
 import { playDealBurst, playShuffleAndDeal, playSound } from '../../utils/sounds';
 import { isImeComposingEvent } from '../../utils/webA11y';
 import { DECK_STYLES } from '../cards/deckStyles';
 import { Heading } from '../ui/Heading';
 import { SheepsheadIcon } from '../ui/SheepsheadIcon';
-import { SuitText } from '../ui/SuitText';
 import type { AcademyCoachFeedback } from './AcademyCoachPanel';
-import type { RectLayout } from './BotBanterBubble';
 import { HandResultModal } from './HandResultModal';
 import { IllegalPlayTooltip } from './IllegalPlayTooltip';
 import { LastTrickModal } from './LastTrickModal';
 import { MobileTableMenuModal } from './MobileTableMenuModal';
-import { PlayerHandFan } from './PlayerHandFan';
 import { PlayerSeatBadge } from './PlayerSeatBadge';
-import { QuickRulesModal } from './QuickRulesModal';
+import { TableActionTicker } from './TableActionTicker';
+import { createTableArenaStyles } from './tableArenaStyles';
+import { TableFeltStatusBar } from './TableFeltStatusBar';
+import { TableHumanZone } from './TableHumanZone';
 import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
 import { TrickCardsGrid } from './TrickCardsGrid';
+import { useIllegalPlayTooltip } from './useIllegalPlayTooltip';
 
 interface AcademyTableViewProps {
   initialLessonId?: string;
@@ -83,7 +79,7 @@ const VIEWER_SEAT = 0;
 
 export function AcademyTableView({ initialLessonId }: AcademyTableViewProps) {
   const { theme: THEME } = useTheme();
-  const styles = useThemedStyles(createStyles);
+  const styles = useThemedStyles(createTableArenaStyles);
   const [bundle, setBundle] = useState<AcademyBundle | null>(() => getCachedAcademyBundle());
 
   useEffect(() => {
@@ -136,7 +132,7 @@ function AcademyTableInner({
     AcademyLessonGuideModal,
   } = bundle;
   const { theme: THEME } = useTheme();
-  const styles = useThemedStyles(createStyles);
+  const styles = useThemedStyles(createTableArenaStyles);
   useWarmRoutes(['play', 'academy-bundle'], ['settings', 'home']);
   const {
     settings,
@@ -148,23 +144,7 @@ function AcademyTableInner({
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled?.()
-      .then((enabled) => {
-        if (active) setReduceMotion(Boolean(enabled));
-      })
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
-      setReduceMotion(Boolean(enabled));
-    });
-    return () => {
-      active = false;
-      sub?.remove?.();
-    };
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   const [lesson, setLesson] = useState<AcademyLesson>(() =>
     initialLessonId
@@ -184,19 +164,14 @@ function AcademyTableInner({
 
   const [showCurriculumModal, setShowCurriculumModal] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
-  const [showRulesModal, setShowRulesModal] = useState(false);
   const [showLastTrickModal, setShowLastTrickModal] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
 
-  const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
   const [tappedBlocked, setTappedBlocked] = useState<{ cardId: CardId; turnKey: string } | null>(null);
   const blockedTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const blockedTurnKey = `${lesson.id}:${state.phase}:${state.turnSeat}:${state.currentTrick.number}:${state.currentTrick.plays.length}`;
   const tappedBlockedCardId =
     tappedBlocked && tappedBlocked.turnKey === blockedTurnKey ? tappedBlocked.cardId : null;
-  const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
-  const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
-  const [handSlotLayouts, setHandSlotLayouts] = useState<Partial<Record<CardId, RectLayout>>>({});
 
   const stateRef = useRef<GameState>(state);
   const completedRef = useRef<string | null>(null);
@@ -343,7 +318,6 @@ function AcademyTableInner({
   const anyModalOpen =
     showCurriculumModal ||
     showGuideModal ||
-    showRulesModal ||
     showLastTrickModal ||
     showMobileMenu;
 
@@ -623,7 +597,6 @@ function AcademyTableInner({
         opponentCount: opponents.length,
         showCoachSlot: !isLandscapeShort,
         coachSlotHeightOverride,
-        hasTopBar: true,
       }),
     [
       width,
@@ -645,6 +618,7 @@ function AcademyTableInner({
     handOverlap,
     useLeftAlignedHandIndices,
     coachSlotHeight,
+    tableInfoBarHeight,
     useTwoRowTrick,
     trickCardWidth,
     opponentBadgeWidth,
@@ -664,11 +638,7 @@ function AcademyTableInner({
   const isTrickOver = state.phase === 'trick-over';
 
   const contractStatus = useMemo(
-    () => formatContractStatus(state, { modeTag: 'ACADEMY · ', viewerSeat: VIEWER_SEAT }),
-    [state],
-  );
-  const compactContractStatus = useMemo(
-    () => formatCompactContractStatus(state, { viewerSeat: VIEWER_SEAT }),
+    () => formatContractStatus(state, { viewerSeat: VIEWER_SEAT }),
     [state],
   );
 
@@ -717,7 +687,6 @@ function AcademyTableInner({
 
       if (e.key === 'Escape') {
         if (showMobileMenu) setShowMobileMenu(false);
-        else if (showRulesModal) setShowRulesModal(false);
         else if (showLastTrickModal) setShowLastTrickModal(false);
         else if (showGuideModal) setShowGuideModal(false);
         else if (showCurriculumModal) setShowCurriculumModal(false);
@@ -728,10 +697,6 @@ function AcademyTableInner({
       const key = e.key.toLowerCase();
       if (key === 'm') {
         toggleSound();
-        return;
-      }
-      if (key === 'r') {
-        setShowRulesModal(true);
         return;
       }
       if (key === 'g') {
@@ -778,7 +743,6 @@ function AcademyTableInner({
     isFocused,
     anyModalOpen,
     showMobileMenu,
-    showRulesModal,
     showLastTrickModal,
     showGuideModal,
     showCurriculumModal,
@@ -794,47 +758,41 @@ function AcademyTableInner({
     handleHandCardPress,
   ]);
 
-  const handleCardPointerEnter = useCallback((cardId: CardId) => {
-    setHoveredHandCardId(cardId);
-  }, []);
-  const handleCardPointerLeave = useCallback((cardId: CardId) => {
-    setHoveredHandCardId((cur) => (cur === cardId ? null : cur));
+  const {
+    activeIllegalTooltip,
+    handleHumanZoneLayout,
+    handleHandFanLayout,
+    handleCardSlotLayout,
+    handleCardPointerEnter,
+    handleCardPointerLeave,
+  } = useIllegalPlayTooltip({
+    enabled: isHumanTurn && !anyModalOpen && cardLock.allowedCardIds !== null,
+    fallbackCardId: tappedBlockedCardId,
+    reasons: cardLock.blockedReasons,
+    isShort,
+    fallbackToFanCenter: true,
+  });
+
+  const handleOpenCurriculum = useCallback(() => {
+    triggerLightHaptic();
+    setShowCurriculumModal(true);
   }, []);
 
-  const activeIllegalTooltip = useMemo(() => {
-    if (!isHumanTurn || anyModalOpen || cardLock.allowedCardIds === null) return null;
-    const tooltipCardId =
-      hoveredHandCardId && cardLock.blockedReasons[hoveredHandCardId]
-        ? hoveredHandCardId
-        : tappedBlockedCardId;
-    if (!tooltipCardId) return null;
-    const reason = cardLock.blockedReasons[tooltipCardId];
-    if (!reason || !humanZoneLayout || !handFanLayout) return null;
-    const slotLayout = handSlotLayouts[tooltipCardId];
-    const arenaBottomPad = isShort ? 5 : 8;
-    if (slotLayout) {
-      return {
-        reason,
-        anchorCenterX: humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2,
-        anchorBottomOffset: arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6,
-      };
-    }
-    return {
-      reason,
-      anchorCenterX: humanZoneLayout.x + handFanLayout.x + handFanLayout.width / 2,
-      anchorBottomOffset: arenaBottomPad + humanZoneLayout.height - handFanLayout.y + 6,
-    };
-  }, [
-    isHumanTurn,
-    anyModalOpen,
-    cardLock,
-    hoveredHandCardId,
-    tappedBlockedCardId,
-    handSlotLayouts,
-    humanZoneLayout,
-    handFanLayout,
-    isShort,
-  ]);
+  const handleOpenMenu = useCallback(() => {
+    triggerLightHaptic();
+    setShowMobileMenu(true);
+  }, []);
+
+  const academyLessonBar = useMemo(
+    () => ({
+      number: lesson.number,
+      totalLessons: ACADEMY_LESSONS.length,
+      title: lesson.title,
+      shortTitle: lesson.shortTitle,
+      onOpenCurriculum: handleOpenCurriculum,
+    }),
+    [lesson.number, lesson.title, lesson.shortTitle, ACADEMY_LESSONS.length, handleOpenCurriculum],
+  );
 
   const selectedHandCardIds = useMemo(
     () =>
@@ -862,158 +820,6 @@ function AcademyTableInner({
       ]}
       edges={['top', 'bottom']}
     >
-      {/* Top Bar */}
-      <View
-        testID="play-top-bar"
-        role="banner"
-        style={[styles.topBar, (isMobile || isLandscapeShort) && styles.topBarMobile]}
-      >
-        <View style={styles.topLeft}>
-          <Pressable
-            onPress={handleBackToLobby}
-            style={[styles.topBtn, isMobile && styles.topBtnCompact]}
-            accessibilityRole="button"
-            accessibilityLabel="Back to Lobby"
-          >
-            <Text style={styles.topBtnText}>{isMobile ? '←' : '← Lobby'}</Text>
-          </Pressable>
-
-          <Pressable
-            testID="academy-lesson-selector"
-            onPress={() => {
-              triggerLightHaptic();
-              setShowCurriculumModal(true);
-            }}
-            style={[styles.lessonPill, isMobile && styles.lessonPillMobile]}
-            accessibilityRole="button"
-            accessibilityLabel={`Lesson ${lesson.number} of ${ACADEMY_LESSONS.length}: ${lesson.title}. Tap to switch lessons`}
-          >
-            <SheepsheadIcon name="academy" size={14} color={THEME.coachTealText} decorative />
-            <Text style={styles.lessonPillText} numberOfLines={1}>
-              {isMobile
-                ? `${lesson.number}/${ACADEMY_LESSONS.length} ▾`
-                : `${lesson.number}/${ACADEMY_LESSONS.length} · ${lesson.shortTitle} ▾`}
-            </Text>
-          </Pressable>
-
-          {isWide && (
-            <View style={styles.contractPill}>
-              <SuitText text={contractStatus} colorMode={settings.deckColorMode} style={styles.contractText} />
-            </View>
-          )}
-          {isMobile && (
-            <View style={styles.mobileInlineContractPill}>
-              <SuitText
-                text={compactContractStatus}
-                colorMode={settings.deckColorMode}
-                style={[styles.contractText, styles.mobileInlineContractText]}
-                numberOfLines={1}
-              />
-            </View>
-          )}
-        </View>
-
-        <View style={styles.topRight}>
-          <Pressable
-            onPress={() => {
-              triggerLightHaptic();
-              setShowGuideModal(true);
-            }}
-            style={[styles.topBtn, isMobile && styles.topBtnMobile]}
-            accessibilityRole="button"
-            accessibilityLabel="Open lesson guide"
-          >
-            <SheepsheadIcon name="guide" size={isMobile ? 16 : 14} color={THEME.textPrimary} decorative />
-            {!isMobile && <Text style={styles.topBtnText}>Guide</Text>}
-          </Pressable>
-
-          {!isMobile && (
-            <Pressable
-              onPress={handleReplayLesson}
-              style={styles.topBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Replay this lesson"
-            >
-              <SheepsheadIcon name="replay" size={14} color={THEME.textPrimary} decorative />
-              <Text style={styles.topBtnText}>Replay</Text>
-            </Pressable>
-          )}
-
-          <Pressable
-            onPress={() => {
-              triggerLightHaptic();
-              const turningOn = !settings.soundEnabled;
-              toggleSound();
-              if (turningOn) setTimeout(() => playSound('select'), 20);
-            }}
-            style={[
-              styles.topBtn,
-              isMobile && styles.topBtnMobile,
-              settings.soundEnabled && styles.topBtnActive,
-            ]}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: settings.soundEnabled }}
-            aria-checked={settings.soundEnabled}
-            accessibilityLabel={settings.soundEnabled ? 'Mute card sounds' : 'Enable card sounds'}
-          >
-            <SheepsheadIcon
-              name={getSoundIconName(settings.soundEnabled)}
-              size={isMobile ? 16 : 15}
-              color={settings.soundEnabled ? THEME.accentEmeraldText : THEME.textSecondary}
-              decorative
-            />
-          </Pressable>
-
-          {!isMobile && (
-            <>
-              <Pressable
-                onPress={handleCycleDeck}
-                style={styles.topBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Cycle card deck style"
-              >
-                <SheepsheadIcon name="deck" size={14} color={THEME.textPrimary} decorative />
-                <Text style={styles.topBtnText}>Deck</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setShowRulesModal(true)}
-                style={styles.topBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Open quick rules reference"
-              >
-                <SheepsheadIcon name="rules" size={14} color={THEME.textPrimary} decorative />
-                <Text style={styles.topBtnText}>Rules</Text>
-              </Pressable>
-            </>
-          )}
-
-          {isMobile && (
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                setShowMobileMenu(true);
-              }}
-              style={[styles.topBtn, styles.topBtnMobile]}
-              accessibilityRole="button"
-              accessibilityLabel="Open table menu"
-            >
-              <SheepsheadIcon name="more-menu" size={17} color={THEME.textPrimary} decorative />
-            </Pressable>
-          )}
-        </View>
-      </View>
-
-      {!isWide && !isMobile && (
-        <View style={styles.mobileContractStrip}>
-          <SuitText
-            text={contractStatus}
-            colorMode={settings.deckColorMode}
-            style={styles.contractText}
-            numberOfLines={1}
-          />
-        </View>
-      )}
-
       {/* Main Tournament Felt Arena */}
       <View
         testID="play-arena"
@@ -1088,14 +894,26 @@ function AcademyTableInner({
                   onPress={handleAdvanceTrick}
                   accessibilityRole="button"
                   accessibilityLabel={`${formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} the trick. Tap anywhere in trick area to continue`}
-                  style={({ pressed }) => [
-                    StyleSheet.absoluteFill,
+                      style={({ pressed }) => [
                     styles.feltTapOverlay,
+                    { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
                     pressed && styles.feltTapOverlayPressed,
                   ]}
                 />
               )}
 
+              <TableFeltStatusBar
+                state={state}
+                viewerSeat={VIEWER_SEAT}
+                colorMode={settings.deckColorMode}
+                height={tableInfoBarHeight}
+                isMobile={isMobile}
+                isLandscapeShort={isLandscapeShort}
+                academyLesson={academyLessonBar}
+                onOpenMenu={handleOpenMenu}
+              />
+
+              <View style={styles.feltBody} pointerEvents="box-none">
               <FeltPhasePrompt
                 phase={state.phase}
                 state={state}
@@ -1202,22 +1020,16 @@ function AcademyTableInner({
                   </View>
                 </View>
               )}
+              </View>
             </View>
 
-            {!isLandscapeShort && (
-              <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]} />
-            )}
-            {!isLandscapeShort && latestLog && !(isMobile && isTrickOver) ? (
-              <View style={styles.tickerAnchor} pointerEvents="none">
-                <View style={[styles.ticker, isMobile && styles.tickerMobile]}>
-                  <SuitText
-                    text={latestLog.text}
-                    colorMode={settings.deckColorMode}
-                    style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
-                  />
-                </View>
-              </View>
-            ) : null}
+            <TableActionTicker
+              text={latestLog?.text ?? null}
+              colorMode={settings.deckColorMode}
+              isMobile={isMobile}
+              isLandscapeShort={isLandscapeShort}
+              hideTicker={isMobile && isTrickOver}
+            />
           </View>
         </View>
 
@@ -1276,114 +1088,51 @@ function AcademyTableInner({
         )}
 
         {/* Viewer Seat + Hand Fan */}
-        <View
-          testID="play-human-zone"
-          onLayout={(e: LayoutChangeEvent) => {
-            const { x, y, width: w, height: h } = e.nativeEvent.layout;
-            setHumanZoneLayout((prev) =>
-              prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
-                ? prev
-                : { x, y, width: w, height: h },
-            );
-          }}
-          style={[
-            styles.humanZone,
-            isShort && styles.humanZoneShort,
-            isMobile && styles.humanZoneMobile,
-            isLandscapeShort && styles.humanZoneLandscape,
-          ]}
-        >
-          {!isLandscapeShort ? (
-            <View
-              style={[
-                styles.humanHeaderRow,
-                (isVeryShort || isMobile) && styles.humanHeaderRowTight,
-              ]}
-            >
-              <PlayerSeatBadge
-                player={state.players[VIEWER_SEAT]}
-                state={state}
-                viewerSeat={VIEWER_SEAT}
-                compact
-                slim={isMobile || isVeryShort}
-                showPillsInSlim={isMobile}
-                width={isMobile ? Math.min(242, Math.max(196, width - 126)) : 176}
-              />
-              {isHumanTurn ? (
-                <View style={[styles.yourTurnPill, isMobile && styles.yourTurnPillMobile]}>
-                  <Text style={styles.yourTurnText}>
-                    {isMobile
-                      ? state.phase === 'burying'
-                        ? 'BURY 2'
-                        : 'YOUR TURN'
-                      : state.phase === 'burying'
-                        ? 'YOUR TURN · Bury 2 cards'
-                        : state.phase === 'playing'
-                          ? 'YOUR TURN · Play a card'
-                          : 'YOUR TURN'}
-                  </Text>
-                </View>
-              ) : (
-                <Text style={styles.handHint} numberOfLines={1}>
-                  {isTrickOver ? 'Tap felt to continue' : 'Trumps ← Fail →'}
-                </Text>
-              )}
-            </View>
-          ) : (
-            <PlayerSeatBadge
-              player={state.players[VIEWER_SEAT]}
-              state={state}
-              viewerSeat={VIEWER_SEAT}
-              compact
-              slim
-              width={136}
-            />
-          )}
-
-          <PlayerHandFan
-            handSlots={handSlots}
-            state={state}
-            viewerSeat={VIEWER_SEAT}
-            deckStyle={settings.deckStyle}
-            colorMode={settings.deckColorMode}
-            showTrumpBadges={settings.showTrumpBadges}
-            showPointBadges={settings.showPointBadges}
-            useTwoRowHand={useTwoRowHand}
-            handCardWidth={handCardWidth}
-            handCardHeight={handCardHeight}
-            handOverlap={handOverlap}
-            useLeftAlignedHandIndices={useLeftAlignedHandIndices}
-            isShort={isShort}
-            isMobile={isMobile}
-            isLandscapeShort={isLandscapeShort}
-            canInteract={canInteractWithHand}
-            onCardPress={handleHandCardPress}
-            onDisabledCardPress={handleDisabledCardPress}
-            selectedCardIds={selectedHandCardIds}
-            legalPlayIds={cardLock.allowedCardIds ?? view.legalPlayIds}
-            illegalPlayReasons={cardLock.blockedReasons}
-            isPlayDisabledActive={cardLock.allowedCardIds !== null}
-            suggestedCardIds={suggestedCardIds}
-            onHandFanLayout={setHandFanLayout}
-            onCardSlotLayout={(cardId, l) =>
-              setHandSlotLayouts((prev) => {
-                const cur = prev[cardId];
-                if (
-                  cur &&
-                  cur.x === l.x &&
-                  cur.y === l.y &&
-                  cur.width === l.width &&
-                  cur.height === l.height
-                ) {
-                  return prev;
-                }
-                return { ...prev, [cardId]: l };
-              })
-            }
-            onCardPointerEnter={handleCardPointerEnter}
-            onCardPointerLeave={handleCardPointerLeave}
-          />
-        </View>
+        <TableHumanZone
+          width={width}
+          isVeryShort={isVeryShort}
+          isMyTurn={isHumanTurn}
+          turnLabel={
+            isMobile
+              ? state.phase === 'burying'
+                ? 'BURY 2'
+                : 'YOUR TURN'
+              : state.phase === 'burying'
+                ? 'YOUR TURN · Bury 2 cards'
+                : state.phase === 'playing'
+                  ? 'YOUR TURN · Play a card'
+                  : 'YOUR TURN'
+          }
+          idleHint={isTrickOver ? 'Tap felt to continue' : 'Trumps ← Fail →'}
+          onHumanZoneLayout={handleHumanZoneLayout}
+          handSlots={handSlots}
+          state={state}
+          viewerSeat={VIEWER_SEAT}
+          deckStyle={settings.deckStyle}
+          colorMode={settings.deckColorMode}
+          showTrumpBadges={settings.showTrumpBadges}
+          showPointBadges={settings.showPointBadges}
+          useTwoRowHand={useTwoRowHand}
+          handCardWidth={handCardWidth}
+          handCardHeight={handCardHeight}
+          handOverlap={handOverlap}
+          useLeftAlignedHandIndices={useLeftAlignedHandIndices}
+          isShort={isShort}
+          isMobile={isMobile}
+          isLandscapeShort={isLandscapeShort}
+          canInteract={canInteractWithHand}
+          onCardPress={handleHandCardPress}
+          onDisabledCardPress={handleDisabledCardPress}
+          selectedCardIds={selectedHandCardIds}
+          legalPlayIds={cardLock.allowedCardIds ?? view.legalPlayIds}
+          illegalPlayReasons={cardLock.blockedReasons}
+          isPlayDisabledActive={cardLock.allowedCardIds !== null}
+          suggestedCardIds={suggestedCardIds}
+          onHandFanLayout={handleHandFanLayout}
+          onCardSlotLayout={handleCardSlotLayout}
+          onCardPointerEnter={handleCardPointerEnter}
+          onCardPointerLeave={handleCardPointerLeave}
+        />
 
         {activeIllegalTooltip && (
           <IllegalPlayTooltip
@@ -1452,14 +1201,6 @@ function AcademyTableInner({
         onClose={() => setShowGuideModal(false)}
       />
 
-      {/* Quick Rules Modal */}
-      <QuickRulesModal
-        visible={showRulesModal}
-        deckStyle={settings.deckStyle}
-        colorMode={settings.deckColorMode}
-        onClose={() => setShowRulesModal(false)}
-      />
-
       {/* Last Trick Inspector */}
       <LastTrickModal
         visible={showLastTrickModal && lastCompletedTrick !== null && state.phase !== 'hand-over'}
@@ -1506,443 +1247,9 @@ function AcademyTableInner({
         onToggleAutoAdvance={() => {}}
         onCycleAnimationSpeed={handleCycleSpeed}
         onCycleDeckStyle={handleCycleDeck}
+        onRequestLeave={handleBackToLobby}
+        leaveLabel="Back to Lobby"
       />
     </SafeAreaView>
   );
 }
-
-const createStyles = (THEME: ThemePalette) =>
-  StyleSheet.create({
-    safe: {
-      flex: 1,
-      backgroundColor: THEME.bgDeep,
-    },
-    loadingWrap: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 12,
-      padding: 24,
-    },
-    loadingText: {
-      color: THEME.textSecondary,
-      fontSize: 14,
-      fontWeight: '700',
-    },
-    topBar: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderBottomWidth: 1,
-      borderBottomColor: THEME.borderSubtle,
-      backgroundColor: THEME.bgInset,
-      gap: 8,
-    },
-    topBarMobile: {
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      gap: 4,
-    },
-    topLeft: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      flexShrink: 1,
-      minWidth: 0,
-    },
-    topRight: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      flexShrink: 0,
-    },
-    topBtn: {
-      flexDirection: 'row',
-      gap: 5,
-      backgroundColor: THEME.bgCard,
-      borderWidth: 1,
-      borderColor: THEME.borderStrong,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 8,
-      minHeight: 32,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    topBtnCompact: {
-      paddingHorizontal: 8,
-      paddingVertical: 5,
-      minWidth: 32,
-    },
-    topBtnMobile: {
-      paddingHorizontal: 8,
-      paddingVertical: 5,
-      minWidth: 34,
-      minHeight: 34,
-    },
-    topMenuGlyph: {
-      fontSize: 18,
-      lineHeight: 18,
-      fontWeight: '900',
-    },
-    topBtnActive: {
-      backgroundColor: THEME.accentEmeraldSubtleStrong,
-      borderColor: THEME.accentEmerald,
-    },
-    topBtnText: {
-      color: THEME.textPrimary,
-      fontSize: 13,
-      fontWeight: '700',
-    },
-    topBtnTextActive: {
-      color: THEME.accentEmeraldText,
-    },
-    lessonPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 5,
-      backgroundColor: THEME.coachSubtle,
-      borderWidth: 1,
-      borderColor: THEME.coachTeal,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 8,
-      minHeight: 32,
-      justifyContent: 'center',
-      flexShrink: 1,
-    },
-    lessonPillMobile: {
-      paddingHorizontal: 8,
-      paddingVertical: 5,
-      minHeight: 34,
-    },
-    lessonPillText: {
-      color: THEME.coachTealText,
-      fontSize: 12.5,
-      fontWeight: '900',
-    },
-    contractPill: {
-      backgroundColor: THEME.bgCard,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: THEME.borderSubtle,
-    },
-    mobileInlineContractPill: {
-      backgroundColor: THEME.bgCard,
-      paddingHorizontal: 7,
-      paddingVertical: 4,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: THEME.borderSubtle,
-      flexShrink: 1,
-    },
-    mobileInlineContractText: {
-      fontSize: 12,
-    },
-    mobileContractStrip: {
-      backgroundColor: THEME.bgInset,
-      paddingVertical: 4,
-      paddingHorizontal: 10,
-      alignItems: 'center',
-      borderBottomWidth: 1,
-      borderBottomColor: THEME.borderSubtle,
-    },
-    contractText: {
-      color: THEME.goldLight,
-      fontSize: 13,
-      fontWeight: '700',
-    },
-    arena: {
-      flex: 1,
-      position: 'relative',
-      backgroundColor: THEME.bgFelt,
-      justifyContent: 'space-between',
-      paddingTop: 8,
-      paddingBottom: 8,
-      overflow: 'hidden',
-      ...(Platform.OS === 'web'
-        ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
-        : {}),
-    },
-    arenaShort: {
-      paddingTop: 5,
-      paddingBottom: 5,
-    },
-    arenaMobile: {
-      paddingTop: 3,
-      paddingBottom: 3,
-    },
-    opponentsRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      justifyContent: 'center',
-      gap: 8,
-      paddingHorizontal: 10,
-      zIndex: 20,
-    },
-    opponentsRowMobile: {
-      flexWrap: 'nowrap',
-      gap: 4,
-      paddingHorizontal: 5,
-    },
-    feltCenter: {
-      flex: 1,
-      justifyContent: 'center',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingVertical: 4,
-    },
-    feltCenterShort: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    feltCenterMobile: {
-      paddingHorizontal: 4,
-      paddingVertical: 2,
-    },
-    feltCenterInner: {
-      width: '100%',
-      alignItems: 'center',
-      position: 'relative',
-    },
-    feltOval: {
-      width: '100%',
-      maxWidth: 880,
-      backgroundColor: THEME.bgFeltLight,
-      borderRadius: 20,
-      borderWidth: 2,
-      borderColor: THEME.feltBorder,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      justifyContent: 'center',
-      alignItems: 'center',
-      overflow: 'hidden',
-    },
-    feltOvalShort: {
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      borderRadius: 16,
-    },
-    feltOvalMobile: {
-      paddingHorizontal: 6,
-      paddingVertical: 4,
-      borderRadius: 14,
-    },
-    feltOvalLandscape: {
-      paddingVertical: 6,
-    },
-    feltOvalCompactPrompt: {
-      paddingVertical: 10,
-    },
-    feltOvalCompactPromptMobile: {
-      paddingVertical: 8,
-    },
-    feltOvalTrickOver: {
-      borderColor: THEME.borderGold,
-    },
-    feltTapOverlay: {
-      borderRadius: 18,
-    },
-    feltTapOverlayPressed: {
-      backgroundColor: THEME.goldSubtle,
-    },
-    trickBox: {
-      flex: 1,
-      width: '100%',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 3,
-    },
-    trickHeader: {
-      height: 28,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexWrap: 'nowrap',
-      gap: 8,
-    },
-    trickHeaderMobile: {
-      gap: 5,
-    },
-    headerPillCompact: {
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-    },
-    feltLabel: {
-      color: THEME.goldLight,
-      fontSize: 12.5,
-      fontWeight: '900',
-      letterSpacing: 1.0,
-    },
-    trickPtsPill: {
-      backgroundColor: THEME.bgDeep,
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: 999,
-    },
-    trickPtsText: {
-      color: THEME.accentEmeraldText,
-      fontSize: 12.5,
-      fontWeight: '800',
-      fontVariant: ['tabular-nums'],
-    },
-    lastTrickPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      backgroundColor: THEME.bgDeep,
-      borderWidth: 1,
-      borderColor: THEME.borderGold,
-      paddingHorizontal: 8,
-      paddingVertical: 2.5,
-      borderRadius: 999,
-    },
-    lastTrickPillText: {
-      color: THEME.goldLight,
-      fontSize: 12,
-      fontWeight: '800',
-    },
-    trickCardsArea: {
-      width: '100%',
-      justifyContent: 'center',
-      alignItems: 'center',
-      paddingTop: 8,
-    },
-    trickCardsAreaTwoRow: {
-      paddingTop: 0,
-    },
-    trickFooterSlot: {
-      width: '100%',
-      justifyContent: 'center',
-      alignItems: 'center',
-      overflow: 'hidden',
-    },
-    tapAdvanceBtn: {
-      backgroundColor: THEME.bgCard,
-      borderWidth: 1,
-      borderColor: THEME.borderGold,
-      paddingHorizontal: 12,
-      paddingVertical: 4.5,
-      borderRadius: 999,
-    },
-    tapAdvanceBtnPressed: {
-      opacity: 0.78,
-    },
-    tapAdvanceText: {
-      color: THEME.goldLight,
-      fontSize: 13,
-      fontWeight: '800',
-    },
-    tickerSlot: {
-      height: 28,
-      width: '100%',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    tickerSlotMobile: {
-      height: 26,
-    },
-    tickerAnchor: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
-      alignItems: 'center',
-      zIndex: 20,
-    },
-    ticker: {
-      backgroundColor: THEME.overlaySurface,
-      paddingHorizontal: 12,
-      paddingVertical: 3.5,
-      borderRadius: 13,
-      maxWidth: '96%',
-      alignSelf: 'center',
-    },
-    tickerMobile: {
-      paddingHorizontal: 10,
-      paddingVertical: 3,
-    },
-    tickerText: {
-      color: THEME.textSecondary,
-      fontSize: 13,
-      lineHeight: 17,
-      fontWeight: '600',
-      textAlign: 'center',
-    },
-    tickerTextMobile: {
-      fontSize: 12,
-      lineHeight: 16,
-    },
-    coachSlot: {
-      width: '100%',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    humanZone: {
-      paddingHorizontal: 10,
-      paddingTop: 2,
-      alignItems: 'center',
-    },
-    humanZoneShort: {
-      paddingHorizontal: 8,
-      paddingTop: 0,
-    },
-    humanZoneMobile: {
-      paddingHorizontal: 6,
-      paddingTop: 0,
-      paddingBottom: 2,
-    },
-    humanZoneLandscape: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 12,
-      paddingHorizontal: 12,
-      paddingBottom: 2,
-    },
-    humanHeaderRow: {
-      width: '100%',
-      maxWidth: 820,
-      height: 68,
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 2,
-      paddingHorizontal: 4,
-      gap: 6,
-    },
-    humanHeaderRowTight: {
-      height: 48,
-      marginBottom: 0,
-    },
-    yourTurnPill: {
-      backgroundColor: THEME.turnActiveSubtle,
-      borderWidth: 1,
-      borderColor: THEME.turnActiveBorder,
-      borderRadius: 999,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-    },
-    yourTurnPillMobile: {
-      paddingHorizontal: 9,
-      paddingVertical: 3.5,
-      flexShrink: 0,
-    },
-    yourTurnText: {
-      color: THEME.turnActiveText,
-      fontSize: 12.5,
-      fontWeight: '900',
-      letterSpacing: 0.4,
-    },
-    handHint: {
-      color: THEME.textSecondary,
-      fontSize: 12.5,
-      fontWeight: '600',
-      flexShrink: 1,
-      textAlign: 'right',
-    },
-  });

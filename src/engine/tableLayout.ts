@@ -15,7 +15,6 @@ export interface TableLayoutInput {
   showCoachSlot: boolean;
   coachSlotHeightOverride?: number;
   extraChromeHeight?: number;
-  hasTopBar?: boolean;
 }
 
 export interface TableLayoutMetrics {
@@ -64,7 +63,6 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     showCoachSlot,
     coachSlotHeightOverride,
     extraChromeHeight = 0,
-    hasTopBar = false,
   } = input;
 
   const isMobile = width < 600;
@@ -74,14 +72,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const isVeryShort = height < 680;
   const isLandscapeShort = height < 520;
 
-  const tableInfoBarHeight = hasTopBar
-    ? 0
-    : isLandscapeShort
-      ? 30
-      : isMobile
-        ? 38
-        : 42;
-  const mobileTopBarH = hasTopBar ? 44 : 0;
+  const tableInfoBarHeight = isLandscapeShort ? 30 : isMobile ? 38 : 42;
 
   const handSlotCount = Math.max(1, rawHandSlotCount);
   const coachSlotHeight = coachSlotHeightOverride ?? (isVeryShort ? 62 : isMobile ? 74 : 84);
@@ -93,7 +84,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     const candidateH = Math.round(candidateW * 1.4);
     const minFeltNeeded = tableInfoBarHeight + 28 + (48 * 1.4 + 46) + 32 + 18; // minimum 1-row trick felt height
     const chromeWithoutHand =
-      insetTop + insetBottom + mobileTopBarH + 6 + 76 + 4 + 26 + (showCoachSlot ? coachSlotHeight : 0) + 48 + extraChromeHeight;
+      insetTop + insetBottom + 6 + 76 + 4 + 26 + (showCoachSlot ? coachSlotHeight : 0) + 48 + extraChromeHeight;
     if (height - chromeWithoutHand - (candidateH * 2 + 26) < Math.ceil(minFeltNeeded)) {
       useTwoRowHand = false;
     }
@@ -105,8 +96,6 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   let tabletFeltOverheadH = 0;
   let tabletAvailableForCards = 0;
   if (isTabletBand) {
-    const topBarH = hasTopBar ? 52 : 0;
-    const contractStripH = hasTopBar ? 30 : 0;
     const arenaPadV = isShort ? 10 : 16;
     const opponentsRowH = 68;
     const feltCenterPadV = isShort ? 6 : 8;
@@ -118,8 +107,6 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     tabletChromeWithoutCards =
       insetTop +
       insetBottom +
-      topBarH +
-      contractStripH +
       arenaPadV +
       opponentsRowH +
       feltCenterPadV +
@@ -242,7 +229,6 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const mobileHandFanChromeH = useTwoRowHand ? 26 : 18;
   let mobileAvailableForFelt = 0;
   if (isMobile && !isLandscapeShort) {
-    const topBarH = mobileTopBarH;
     const arenaPadV = 6;
     const opponentsRowH = 76;
     const feltCenterPadV = 4;
@@ -255,7 +241,6 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     const used =
       insetTop +
       insetBottom +
-      topBarH +
       arenaPadV +
       opponentsRowH +
       feltCenterPadV +

@@ -1,7 +1,6 @@
 import { useIsFocused, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo,
   ActivityIndicator,
   LayoutChangeEvent,
   Platform,
@@ -26,16 +25,18 @@ import { OnlineTableView } from '../components/game/OnlineTableView';
 import { PlayerSeatBadge } from '../components/game/PlayerSeatBadge';
 import { LeaveMatchModal } from '../components/game/LeaveMatchModal';
 import { MobileTableMenuModal } from '../components/game/MobileTableMenuModal';
-import { PlayerHandFan } from '../components/game/PlayerHandFan';
 import { RuleReminderModal } from '../components/game/RuleReminderModal';
 import { SoloBuryConfirmModal } from '../components/game/SoloBuryConfirmModal';
 import { SoloPickConfirmModal } from '../components/game/SoloPickConfirmModal';
+import { TableActionTicker } from '../components/game/TableActionTicker';
+import { createTableArenaStyles } from '../components/game/tableArenaStyles';
 import { TableFeltStatusBar } from '../components/game/TableFeltStatusBar';
+import { TableHumanZone } from '../components/game/TableHumanZone';
 import { FeltPhasePrompt, TableActionDock } from '../components/game/TablePhaseControls';
 import { TrickCardsGrid } from '../components/game/TrickCardsGrid';
+import { useIllegalPlayTooltip } from '../components/game/useIllegalPlayTooltip';
 import { Heading } from '../components/ui/Heading';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
-import { SuitText } from '../components/ui/SuitText';
 import { getStrategicAdvice } from '../engine/advisor';
 import {
   BotBanterContext,
@@ -154,6 +155,7 @@ import {
 } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
 import { saveHandHistoryRecord } from '../utils/handHistoryStore';
+import { useReduceMotion } from '../utils/useReduceMotion';
 import { isImeComposingEvent } from '../utils/webA11y';
 import {
   disarmSoloBackGuard,
@@ -244,7 +246,7 @@ function PlaySessionResolver({
 
 export default function PlayScreen() {
   const { theme: THEME } = useTheme();
-  const styles = useThemedStyles(createStyles);
+  const styles = useThemedStyles(createTableArenaStyles);
   const { hydrated: settingsHydrated } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, createMatchId } = useActiveMatch();
   const params = useLocalSearchParams<{
@@ -312,6 +314,7 @@ function PlayTable({
 }) {
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const arenaStyles = useThemedStyles(createTableArenaStyles);
   const {
     settings,
     toggleTips,
@@ -334,23 +337,7 @@ function PlayTable({
   const isShort = height < 790;
   const isVeryShort = height < 680;
   const isLandscapeShort = height < 520;
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled?.()
-      .then((enabled) => {
-        if (active) setReduceMotion(Boolean(enabled));
-      })
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
-      setReduceMotion(Boolean(enabled));
-    });
-    return () => {
-      active = false;
-      sub?.remove?.();
-    };
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   const activePlayers = useMemo(() => {
     return disambiguatePlayers(settings.players);
@@ -419,10 +406,6 @@ function PlayTable({
   const [expandedBanterId, setExpandedBanterId] = useState<string | null>(null);
   const [opponentsRowLayout, setOpponentsRowLayout] = useState<RectLayout | null>(null);
   const [opponentSeatLayouts, setOpponentSeatLayouts] = useState<Record<number, RectLayout>>({});
-  const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
-  const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
-  const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
-  const [handSlotLayouts, setHandSlotLayouts] = useState<Partial<Record<CardId, RectLayout>>>({});
 
   const announcedHandRef = useRef<number>(
     initialSnapshot?.state.phase === 'hand-over' ? initialSnapshot.state.handNumber : 0,
@@ -1067,38 +1050,6 @@ function PlayTable({
     !lastTrickModalVisible &&
     !soloPickModalVisible &&
     !soloBuryModalVisible;
-
-  const handleHandFanLayout = useCallback(
-    (layout: { x: number; y: number; width: number; height: number }) =>
-      setHandFanLayout((prev) =>
-        prev &&
-        prev.x === layout.x &&
-        prev.y === layout.y &&
-        prev.width === layout.width &&
-        prev.height === layout.height
-          ? prev
-          : layout,
-      ),
-    [],
-  );
-
-  const handleCardSlotLayout = useCallback(
-    (cardId: CardId, layout: { x: number; y: number; width: number; height: number }) =>
-      setHandSlotLayouts((prev) => {
-        const cur = prev[cardId];
-        if (
-          cur &&
-          cur.x === layout.x &&
-          cur.y === layout.y &&
-          cur.width === layout.width &&
-          cur.height === layout.height
-        ) {
-          return prev;
-        }
-        return { ...prev, [cardId]: layout };
-      }),
-    [],
-  );
 
   const selectedHandCardIds = useMemo(
     () =>
@@ -2057,78 +2008,49 @@ function PlayTable({
       state.phase === 'playing' ||
       (state.phase === 'calling' && activePendingUnknownOption !== null));
 
-  const handleCardPointerEnter = useCallback((cardId: CardId) => {
-    setHoveredHandCardId(cardId);
-  }, []);
-
-  const handleCardPointerLeave = useCallback((cardId: CardId) => {
-    setHoveredHandCardId((cur) => (cur === cardId ? null : cur));
-  }, []);
-
-  const activeIllegalTooltip = useMemo(() => {
-    const isSelectingUnderCard =
-      isHumanTurn && state.phase === 'calling' && activePendingUnknownOption !== null;
-    if (
-      !hoveredHandCardId ||
-      !isHumanTurn ||
-      (state.phase !== 'playing' && !isSelectingUnderCard) ||
-      showMobileMenu ||
-      lastTrickModalVisible ||
-      soloBuryModalVisible ||
-      ruleReminderModalVisible ||
-      showLeaveModal
-    ) {
-      return null;
+  const isSelectingUnderCard =
+    isHumanTurn && state.phase === 'calling' && activePendingUnknownOption !== null;
+  const effectiveLegalPlayIds = useMemo(
+    () =>
+      isSelectingUnderCard
+        ? new Set(
+            (state.hands[viewerSeat] ?? [])
+              .filter((c) => !c.isTrump)
+              .map((c) => c.id),
+          )
+        : view.legalPlayIds,
+    [isSelectingUnderCard, state.hands, viewerSeat, view.legalPlayIds],
+  );
+  const effectiveIllegalPlayReasons = useMemo<Partial<Record<CardId, string>>>(() => {
+    if (!isSelectingUnderCard) return view.illegalPlayReasons;
+    const reasons: Partial<Record<CardId, string>> = {};
+    for (const c of state.hands[viewerSeat] ?? []) {
+      if (c.isTrump) {
+        reasons[c.id] = 'Only fail cards (non-trump) can be placed as Card Under.';
+      }
     }
-    const effectiveIllegalReasons =
-      state.phase === 'calling' && activePendingUnknownOption !== null
-        ? (() => {
-            const reasons: Partial<Record<CardId, string>> = {};
-            for (const c of state.hands[viewerSeat] ?? []) {
-              if (c.isTrump) {
-                reasons[c.id] = 'Only fail cards (non-trump) can be placed as Card Under.';
-              }
-            }
-            return reasons;
-          })()
-        : view.illegalPlayReasons;
-    const reason = (
-      state.phase === 'calling' && activePendingUnknownOption !== null
-        ? effectiveIllegalReasons
-        : view.illegalPlayReasons
-    )[hoveredHandCardId];
-    if (!reason) return null;
-    const slotLayout = handSlotLayouts[hoveredHandCardId];
-    if (!humanZoneLayout || !handFanLayout || !slotLayout) return null;
-    const arenaBottomPad = isShort ? 5 : 8;
-    const anchorCenterX =
-      humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2;
-    const anchorBottomOffset =
-      arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6;
-    return {
-      cardId: hoveredHandCardId,
-      reason,
-      anchorCenterX,
-      anchorBottomOffset,
-    };
-  }, [
-    hoveredHandCardId,
-    isHumanTurn,
-    state.phase,
-    showMobileMenu,
-    lastTrickModalVisible,
-    soloBuryModalVisible,
-    ruleReminderModalVisible,
-    showLeaveModal,
-    view.illegalPlayReasons,
-    state.hands,
-    viewerSeat,
-    activePendingUnknownOption,
-    handSlotLayouts,
-    humanZoneLayout,
-    handFanLayout,
+    return reasons;
+  }, [isSelectingUnderCard, state.hands, viewerSeat, view.illegalPlayReasons]);
+
+  const {
+    activeIllegalTooltip,
+    handleHumanZoneLayout,
+    handleHandFanLayout,
+    handleCardSlotLayout,
+    handleCardPointerEnter,
+    handleCardPointerLeave,
+  } = useIllegalPlayTooltip({
+    enabled:
+      isHumanTurn &&
+      (state.phase === 'playing' || isSelectingUnderCard) &&
+      !showMobileMenu &&
+      !lastTrickModalVisible &&
+      !soloBuryModalVisible &&
+      !ruleReminderModalVisible &&
+      !showLeaveModal,
+    reasons: effectiveIllegalPlayReasons,
     isShort,
-  ]);
+  });
 
   const banterHorizontalPad = isMobile || isLandscapeShort ? 6 : 10;
   const banterContainerWidth =
@@ -2234,7 +2156,7 @@ function PlayTable({
   return (
     <SafeAreaView
       style={[
-        styles.safe,
+        arenaStyles.safe,
         Platform.OS === 'web'
           ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
           : null,
@@ -2246,9 +2168,9 @@ function PlayTable({
         testID="play-arena"
         role="main"
         style={[
-          styles.arena,
-          isShort && styles.arenaShort,
-          isMobile && styles.arenaMobile,
+          arenaStyles.arena,
+          isShort && arenaStyles.arenaShort,
+          isMobile && arenaStyles.arenaMobile,
         ]}
       >
         <Heading level={1} visuallyHidden>Sheepshead Table</Heading>
@@ -2263,8 +2185,8 @@ function PlayTable({
             );
           }}
           style={[
-            styles.opponentsRow,
-            (isMobile || isLandscapeShort) && styles.opponentsRowMobile,
+            arenaStyles.opponentsRow,
+            (isMobile || isLandscapeShort) && arenaStyles.opponentsRowMobile,
           ]}
         >
           {opponents.map((opp) => {
@@ -2316,21 +2238,21 @@ function PlayTable({
         {/* Center Felt Surface (Blind or Current Trick) */}
         <View
           style={[
-            styles.feltCenter,
-            isShort && styles.feltCenterShort,
-            isMobile && styles.feltCenterMobile,
+            arenaStyles.feltCenter,
+            isShort && arenaStyles.feltCenterShort,
+            isMobile && arenaStyles.feltCenterMobile,
           ]}
         >
-          <View style={styles.feltCenterInner}>
+          <View style={arenaStyles.feltCenterInner}>
           <View
             testID="play-felt-oval"
             style={[
-              styles.feltOval,
-              isShort && styles.feltOvalShort,
-              isMobile && styles.feltOvalMobile,
-              isLandscapeShort && styles.feltOvalLandscape,
+              arenaStyles.feltOval,
+              isShort && arenaStyles.feltOvalShort,
+              isMobile && arenaStyles.feltOvalMobile,
+              isLandscapeShort && arenaStyles.feltOvalLandscape,
               isCompactNonTrickPhase &&
-                (isMobile ? styles.feltOvalCompactPromptMobile : styles.feltOvalCompactPrompt),
+                (isMobile ? arenaStyles.feltOvalCompactPromptMobile : arenaStyles.feltOvalCompactPrompt),
               isTrickPhase
                 ? { height: feltOvalFixedHeight }
                 : {
@@ -2338,7 +2260,7 @@ function PlayTable({
                       ? compactNonTrickFeltMinHeight
                       : nonTrickFeltMinHeight,
                   },
-              isTrickOver && styles.feltOvalTrickOver,
+              isTrickOver && arenaStyles.feltOvalTrickOver,
             ]}
           >
             {isTrickOver && trickPolicy.canSkipTrickWait && (
@@ -2352,8 +2274,8 @@ function PlayTable({
                 }`}
                 style={({ pressed }) => [
                   StyleSheet.absoluteFill,
-                  styles.feltTapOverlay,
-                  pressed && styles.feltTapOverlayPressed,
+                  arenaStyles.feltTapOverlay,
+                  pressed && arenaStyles.feltTapOverlayPressed,
                 ]}
               />
             )}
@@ -2372,7 +2294,7 @@ function PlayTable({
             />
 
             {/* Phase: Picking / Burying / Calling / Cracking */}
-            <View style={styles.feltBody} pointerEvents="box-none">
+            <View style={arenaStyles.feltBody} pointerEvents="box-none">
             <FeltPhasePrompt
               phase={state.phase}
               state={state}
@@ -2390,20 +2312,20 @@ function PlayTable({
 
             {/* Phase: Playing / Trick Over -> Show Trick Cards */}
             {(state.phase === 'playing' || state.phase === 'trick-over') && (
-              <View style={styles.trickBox} pointerEvents="box-none">
+              <View style={arenaStyles.trickBox} pointerEvents="box-none">
                 <View
                   style={[
-                    styles.trickHeader,
-                    isMobile && styles.trickHeaderMobile,
+                    arenaStyles.trickHeader,
+                    isMobile && arenaStyles.trickHeaderMobile,
                     { height: trickHeaderHeight },
                   ]}
                   pointerEvents="box-none"
                 >
-                  <Text style={styles.feltLabel} pointerEvents="none">
+                  <Text style={arenaStyles.feltLabel} pointerEvents="none">
                     TRICK {state.currentTrick.number}/{state.rules.playerCount === 5 ? 6 : 10}
                   </Text>
-                  <View style={styles.trickPtsPill} pointerEvents="none">
-                    <Text style={styles.trickPtsText}>
+                  <View style={arenaStyles.trickPtsPill} pointerEvents="none">
+                    <Text style={arenaStyles.trickPtsText}>
                       {isMobile
                         ? `${state.currentTrick.points} pts`
                         : `${state.currentTrick.points} pts in trick`}
@@ -2416,13 +2338,13 @@ function PlayTable({
                       accessibilityRole="button"
                       accessibilityLabel={`View previous trick (Trick ${lastCompletedTrick.number}, won by ${objectName(state.players[lastCompletedTrick.winnerSeat ?? 0]?.name, 'player')})`}
                       style={({ pressed }) => [
-                        styles.lastTrickPill,
-                        isMobile && styles.headerPillCompact,
-                        pressed && styles.tapAdvanceBtnPressed,
+                        arenaStyles.lastTrickPill,
+                        isMobile && arenaStyles.headerPillCompact,
+                        pressed && arenaStyles.tapAdvanceBtnPressed,
                       ]}
                     >
                       <SheepsheadIcon name="replay" size={11} color={THEME.goldLight} decorative />
-                      <Text style={styles.lastTrickPillText}>
+                      <Text style={arenaStyles.lastTrickPillText}>
                         {isMobile ? 'Last' : 'Last Trick'}
                       </Text>
                     </Pressable>
@@ -2443,7 +2365,7 @@ function PlayTable({
                         style={({ pressed }) => [
                           styles.autoAdvancePill,
                           settings.autoAdvanceTricks && styles.autoAdvancePillActive,
-                          pressed && styles.tapAdvanceBtnPressed,
+                          pressed && arenaStyles.tapAdvanceBtnPressed,
                         ]}
                       >
                         <Text
@@ -2471,7 +2393,7 @@ function PlayTable({
                           accessibilityLabel={`Table pace: ${formatAnimationSpeedLabel(settings.animationSpeed)} (${formatTrickPauseLabel(settings.animationSpeed)} trick pause). Tap to cycle Fast, Normal, Relaxed.`}
                           style={({ pressed }) => [
                             styles.pacePill,
-                            pressed && styles.tapAdvanceBtnPressed,
+                            pressed && arenaStyles.tapAdvanceBtnPressed,
                           ]}
                         >
                           <Text style={styles.pacePillText}>
@@ -2489,8 +2411,8 @@ function PlayTable({
                       accessibilityLabel="Manual trick advance active. Tap to switch back to Auto."
                       style={({ pressed }) => [
                         styles.autoAdvancePill,
-                        styles.headerPillCompact,
-                        pressed && styles.tapAdvanceBtnPressed,
+                        arenaStyles.headerPillCompact,
+                        pressed && arenaStyles.tapAdvanceBtnPressed,
                       ]}
                     >
                       <Text style={styles.autoAdvanceText}>Manual</Text>
@@ -2500,8 +2422,8 @@ function PlayTable({
 
                 <View
                   style={[
-                    styles.trickCardsArea,
-                    useTwoRowTrick && styles.trickCardsAreaTwoRow,
+                    arenaStyles.trickCardsArea,
+                    useTwoRowTrick && arenaStyles.trickCardsAreaTwoRow,
                     { height: trickCardsAreaHeight },
                   ]}
                   pointerEvents="box-none"
@@ -2537,17 +2459,17 @@ function PlayTable({
                 </View>
 
                 <View
-                  style={[styles.trickFooterSlot, { height: trickFooterHeight }]}
+                  style={[arenaStyles.trickFooterSlot, { height: trickFooterHeight }]}
                   pointerEvents="none"
                 >
                   {isTrickOver && (
                     <View
                       style={[
-                        styles.tapAdvanceBtn,
-                        isMobile && !isLandscapeShort && activeBanter && styles.tapAdvanceBtnHidden,
+                        arenaStyles.tapAdvanceBtn,
+                        isMobile && !isLandscapeShort && activeBanter && arenaStyles.tapAdvanceBtnHidden,
                       ]}
                     >
-                      <Text style={styles.tapAdvanceText} numberOfLines={1}>
+                      <Text style={arenaStyles.tapAdvanceText} numberOfLines={1}>
                         {formatSubjectVerb(state.players[state.currentTrick.winnerSeat ?? 0]?.name, 'win', 'wins')} ·{' '}
                         {!trickPolicy.canSkipTrickWait
                           ? 'Auto-continuing...'
@@ -2563,46 +2485,35 @@ function PlayTable({
             </View>
           </View>
 
-          {!isLandscapeShort && (
-            <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]} />
-          )}
-          {!isLandscapeShort &&
-          !(isMobile && activeBanter) &&
-          latestLog &&
-          !(isMobile && isTrickOver) ? (
-            <View style={styles.tickerAnchor} pointerEvents="none">
-              <View
-                testID="play-action-ticker"
-                style={[styles.ticker, isMobile && styles.tickerMobile]}
-              >
-                <SuitText
-                  text={latestLog.text}
-                  colorMode={settings.deckColorMode}
-                  style={[styles.tickerText, isMobile && styles.tickerTextMobile]}
-                />
-              </View>
-            </View>
-          ) : null}
-          {isMobile && !isLandscapeShort && activeBanter ? (
-            <View style={styles.mobileBanterAnchor} pointerEvents="box-none">
-              <Pressable
-                onPress={handleBanterBubblePress}
-                accessibilityRole="button"
-                accessibilityLabel={`${state.players[activeBanter.seat]?.name ?? 'Bot'} says: ${activeBanter.text}. Tap to dismiss.`}
-                style={({ pressed }) => [
-                  styles.mobileBanterPill,
-                  pressed && styles.mobileBanterPillPressed,
-                ]}
-              >
-                <Text style={[styles.mobileBanterText, isVeryShort && styles.mobileBanterTextShort]}>
-                  <Text style={styles.mobileBanterSpeaker}>
-                    {state.players[activeBanter.seat]?.name ?? 'Bot'}:{' '}
-                  </Text>
-                  “{activeBanter.text}”
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
+          <TableActionTicker
+            text={latestLog?.text ?? null}
+            colorMode={settings.deckColorMode}
+            isMobile={isMobile}
+            isLandscapeShort={isLandscapeShort}
+            hideTicker={Boolean(isMobile && (activeBanter || isTrickOver))}
+            mobileOverlay={
+              isMobile && !isLandscapeShort && activeBanter ? (
+                <View style={styles.mobileBanterAnchor} pointerEvents="box-none">
+                  <Pressable
+                    onPress={handleBanterBubblePress}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${state.players[activeBanter.seat]?.name ?? 'Bot'} says: ${activeBanter.text}. Tap to dismiss.`}
+                    style={({ pressed }) => [
+                      styles.mobileBanterPill,
+                      pressed && styles.mobileBanterPillPressed,
+                    ]}
+                  >
+                    <Text style={[styles.mobileBanterText, isVeryShort && styles.mobileBanterTextShort]}>
+                      <Text style={styles.mobileBanterSpeaker}>
+                        {state.players[activeBanter.seat]?.name ?? 'Bot'}:{' '}
+                      </Text>
+                      “{activeBanter.text}”
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null
+            }
+          />
           </View>
         </View>
 
@@ -2638,7 +2549,7 @@ function PlayTable({
               <View
                 testID="play-coach-slot"
                 style={[
-                  styles.coachSlot,
+                  arenaStyles.coachSlot,
                   isTrickPhase && { height: coachSlotHeight },
                 ]}
               >
@@ -2662,140 +2573,68 @@ function PlayTable({
             )}
 
             {/* Viewer Seat + Fanned Hand */}
-            <View
-              testID="play-human-zone"
-              onLayout={(e: LayoutChangeEvent) => {
-                const { x, y, width: w, height: h } = e.nativeEvent.layout;
-                setHumanZoneLayout((prev) =>
-                  prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
-                    ? prev
-                    : { x, y, width: w, height: h },
-                );
-              }}
-              style={[
-                styles.humanZone,
-                isShort && styles.humanZoneShort,
-                isMobile && styles.humanZoneMobile,
-                isLandscapeShort && styles.humanZoneLandscape,
-              ]}
-            >
-              {!isLandscapeShort ? (
-                <View
-                  style={[
-                    styles.humanHeaderRow,
-                    (isVeryShort || isMobile) && styles.humanHeaderRowTight,
-                  ]}
-                >
-                  <PlayerSeatBadge
-                    player={state.players[viewerSeat]}
-                    state={state}
-                    viewerSeat={viewerSeat}
-                    compact
-                    slim={isMobile || isVeryShort}
-                    showPillsInSlim={isMobile}
-                    width={isMobile ? Math.min(242, Math.max(196, width - 126)) : 176}
-                  />
-                  {isHumanTurn ? (
-                    <View style={[styles.yourTurnPill, isMobile && styles.yourTurnPillMobile]}>
-                      <Text style={styles.yourTurnText}>
-                        {isMobile
-                          ? state.phase === 'playing'
-                            ? 'YOUR TURN'
-                            : state.phase === 'burying'
-                              ? 'BURY 2'
-                              : 'YOUR TURN'
-                          : state.phase === 'playing'
-                            ? 'YOUR TURN · Play a card'
-                            : state.phase === 'burying'
-                              ? 'YOUR TURN · Bury 2 cards'
-                              : 'YOUR TURN'}
-                      </Text>
-                    </View>
-                  ) : (
-                    <Text style={styles.handHint} numberOfLines={1}>
-                      {state.phase === 'trick-over'
-                        ? !trickPolicy.canSkipTrickWait
-                          ? 'Auto-advancing...'
-                          : trickPolicy.shouldAutoAdvanceTrick
-                            ? isMobile
-                              ? 'Tap felt to skip'
-                              : 'Auto-advancing · Tap felt to skip'
-                            : isMobile
-                              ? 'Tap felt to continue'
-                              : 'Tap felt anywhere to continue'
-                        : isMobile
-                          ? 'Trumps ← Fail →'
-                          : 'Trumps left → Fail right'}
-                    </Text>
-                  )}
-                </View>
-              ) : (
-                <PlayerSeatBadge
-                  player={state.players[viewerSeat]}
-                  state={state}
-                  viewerSeat={viewerSeat}
-                  compact
-                  slim
-                  width={136}
-                />
-              )}
-
-              <PlayerHandFan
-                handSlots={handSlots}
-                state={state}
-                viewerSeat={viewerSeat}
-                deckStyle={settings.deckStyle}
-                colorMode={settings.deckColorMode}
-                showTrumpBadges={settings.showTrumpBadges}
-                showPointBadges={settings.showPointBadges}
-                useTwoRowHand={useTwoRowHand}
-                handCardWidth={handCardWidth}
-                handCardHeight={handCardHeight}
-                handOverlap={handOverlap}
-                useLeftAlignedHandIndices={useLeftAlignedHandIndices}
-                isShort={isShort}
-                isMobile={isMobile}
-                isLandscapeShort={isLandscapeShort}
-                canInteract={canInteractWithHand}
-                onCardPress={handleHandCardPress}
-                selectedCardIds={selectedHandCardIds}
-                legalPlayIds={
-                  isHumanTurn &&
-                  state.phase === 'calling' &&
-                  activePendingUnknownOption !== null
-                    ? new Set(
-                        (state.hands[viewerSeat] ?? [])
-                          .filter((c) => !c.isTrump)
-                          .map((c) => c.id),
-                      )
-                    : view.legalPlayIds
-                }
-                illegalPlayReasons={
-                  isHumanTurn &&
-                  state.phase === 'calling' &&
-                  activePendingUnknownOption !== null
-                    ? Object.fromEntries(
-                        (state.hands[viewerSeat] ?? [])
-                          .filter((c) => c.isTrump)
-                          .map((c) => [
-                            c.id,
-                            'Only fail cards (non-trump) can be placed as Card Under.',
-                          ]),
-                      )
-                    : view.illegalPlayReasons
-                }
-                isPlayDisabledActive={
-                  isHumanTurn &&
-                  (state.phase === 'playing' ||
-                    (state.phase === 'calling' && activePendingUnknownOption !== null))
-                }
-                suggestedCardIds={showCoachAdvice ? highlightedIds : undefined}
-                onHandFanLayout={handleHandFanLayout}
-                onCardSlotLayout={handleCardSlotLayout}
-                onCardPointerEnter={handleCardPointerEnter}
-                onCardPointerLeave={handleCardPointerLeave}
-              />
-            </View>
+            <TableHumanZone
+              width={width}
+              isVeryShort={isVeryShort}
+              isMyTurn={isHumanTurn}
+              turnLabel={
+                isMobile
+                  ? state.phase === 'playing'
+                    ? 'YOUR TURN'
+                    : state.phase === 'burying'
+                      ? 'BURY 2'
+                      : 'YOUR TURN'
+                  : state.phase === 'playing'
+                    ? 'YOUR TURN · Play a card'
+                    : state.phase === 'burying'
+                      ? 'YOUR TURN · Bury 2 cards'
+                      : 'YOUR TURN'
+              }
+              idleHint={
+                state.phase === 'trick-over'
+                  ? !trickPolicy.canSkipTrickWait
+                    ? 'Auto-advancing...'
+                    : trickPolicy.shouldAutoAdvanceTrick
+                      ? isMobile
+                        ? 'Tap felt to skip'
+                        : 'Auto-advancing · Tap felt to skip'
+                      : isMobile
+                        ? 'Tap felt to continue'
+                        : 'Tap felt anywhere to continue'
+                  : isMobile
+                    ? 'Trumps ← Fail →'
+                    : 'Trumps left → Fail right'
+              }
+              onHumanZoneLayout={handleHumanZoneLayout}
+              handSlots={handSlots}
+              state={state}
+              viewerSeat={viewerSeat}
+              deckStyle={settings.deckStyle}
+              colorMode={settings.deckColorMode}
+              showTrumpBadges={settings.showTrumpBadges}
+              showPointBadges={settings.showPointBadges}
+              useTwoRowHand={useTwoRowHand}
+              handCardWidth={handCardWidth}
+              handCardHeight={handCardHeight}
+              handOverlap={handOverlap}
+              useLeftAlignedHandIndices={useLeftAlignedHandIndices}
+              isShort={isShort}
+              isMobile={isMobile}
+              isLandscapeShort={isLandscapeShort}
+              canInteract={canInteractWithHand}
+              onCardPress={handleHandCardPress}
+              selectedCardIds={selectedHandCardIds}
+              legalPlayIds={effectiveLegalPlayIds}
+              illegalPlayReasons={effectiveIllegalPlayReasons}
+              isPlayDisabledActive={
+                isHumanTurn && (state.phase === 'playing' || isSelectingUnderCard)
+              }
+              suggestedCardIds={showCoachAdvice ? highlightedIds : undefined}
+              onHandFanLayout={handleHandFanLayout}
+              onCardSlotLayout={handleCardSlotLayout}
+              onCardPointerEnter={handleCardPointerEnter}
+              onCardPointerLeave={handleCardPointerLeave}
+            />
 
         {activeBanter && !isMobile && (
           <BotBanterBubble
@@ -2937,413 +2776,6 @@ function PlayTable({
 }
 
 const createStyles = (THEME: ThemePalette) => StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: THEME.bgDeep,
-  },
-  loadingWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    padding: 24,
-  },
-  loadingText: {
-    color: THEME.textSecondary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.borderSubtle,
-    backgroundColor: THEME.bgInset,
-    gap: 8,
-  },
-  topBarMobile: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    gap: 4,
-  },
-  topBarTight: {
-    paddingHorizontal: 6,
-    gap: 3,
-  },
-  topLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexShrink: 1,
-  },
-  topLeftTight: {
-    gap: 4,
-  },
-  topRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  topRightTight: {
-    gap: 3,
-  },
-  topBtn: {
-    flexDirection: 'row',
-    gap: 5,
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderStrong,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    minHeight: 32,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  topBtnCompact: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    minWidth: 32,
-  },
-  topBtnMobile: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    minWidth: 36,
-    minHeight: 34,
-    position: 'relative',
-  },
-  topMenuGlyph: {
-    fontSize: 18,
-    lineHeight: 18,
-    fontWeight: '900',
-  },
-  autoSimDot: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: THEME.gold,
-  },
-  topBtnTight: {
-    paddingHorizontal: 5,
-    minWidth: 28,
-  },
-  talkIconWrap: {
-    position: 'relative',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  talkIconOff: {
-    opacity: 0.48,
-  },
-  talkSlash: {
-    position: 'absolute',
-    width: 18,
-    height: 2,
-    backgroundColor: THEME.textMuted,
-    borderRadius: 1,
-    transform: [{ rotate: '-45deg' }],
-  },
-  talkTextOff: {
-    color: THEME.textMuted,
-  },
-  topBtnActive: {
-    backgroundColor: THEME.accentEmeraldSubtleStrong,
-    borderColor: THEME.accentEmerald,
-  },
-  topBtnAutoActive: {
-    backgroundColor: THEME.goldSubtleStrong,
-    borderColor: THEME.gold,
-  },
-  topBtnText: {
-    color: THEME.textPrimary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  topBtnTextActive: {
-    color: THEME.accentEmeraldText,
-  },
-  topBtnAutoText: {
-    color: THEME.goldLight,
-    fontWeight: '900',
-  },
-  handPill: {
-    backgroundColor: THEME.bgCard,
-    borderColor: THEME.borderStrong,
-    borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  handPillCompact: {
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-  },
-  handPillTight: {
-    paddingHorizontal: 6,
-  },
-  handPillText: {
-    color: THEME.goldLight,
-    fontSize: 13,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  contractPill: {
-    backgroundColor: THEME.bgCard,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-  },
-  mobileInlineContractPill: {
-    backgroundColor: THEME.bgCard,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-    flexShrink: 1,
-  },
-  mobileInlineContractText: {
-    fontSize: 12.5,
-  },
-  mobileContractStrip: {
-    backgroundColor: THEME.bgInset,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.borderSubtle,
-  },
-  contractText: {
-    color: THEME.goldLight,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  arena: {
-    flex: 1,
-    position: 'relative',
-    backgroundColor: THEME.bgFelt,
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 8,
-    overflow: 'hidden',
-    ...(Platform.OS === 'web'
-      ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
-      : {}),
-  },
-  arenaShort: {
-    paddingTop: 5,
-    paddingBottom: 5,
-  },
-  arenaMobile: {
-    paddingTop: 3,
-    paddingBottom: 3,
-  },
-  opponentsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    zIndex: 20,
-  },
-  opponentsRowMobile: {
-    flexWrap: 'nowrap',
-    gap: 4,
-    paddingHorizontal: 5,
-  },
-  feltCenter: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-  },
-  feltCenterShort: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  feltCenterMobile: {
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-  },
-  feltCenterInner: {
-    width: '100%',
-    alignItems: 'center',
-    position: 'relative',
-  },
-  feltOval: {
-    width: '100%',
-    maxWidth: 880,
-    backgroundColor: THEME.bgFeltLight,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: THEME.feltBorder,
-    paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 10,
-    justifyContent: 'flex-start',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  feltBody: {
-    flex: 1,
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  feltOvalShort: {
-    paddingHorizontal: 10,
-    paddingTop: 5,
-    paddingBottom: 8,
-    borderRadius: 16,
-  },
-  feltOvalMobile: {
-    paddingHorizontal: 6,
-    paddingTop: 4,
-    paddingBottom: 4,
-    borderRadius: 14,
-  },
-  feltOvalLandscape: {
-    paddingVertical: 6,
-  },
-  feltOvalCompactPrompt: {
-    paddingVertical: 10,
-  },
-  feltOvalCompactPromptMobile: {
-    paddingVertical: 8,
-  },
-  feltOvalTrickOver: {
-    borderColor: THEME.borderGold,
-  },
-  feltTapOverlay: {
-    borderRadius: 18,
-  },
-  feltTapOverlayPressed: {
-    backgroundColor: THEME.goldSubtle,
-  },
-  blindBox: {
-    alignItems: 'center',
-    gap: 8,
-  },
-  buryPreviewRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 6,
-  },
-  buryCardChip: {
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  buryCardChipText: {
-    color: THEME.goldLight,
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  buryTotalPillActive: {
-    borderWidth: 1,
-    borderColor: THEME.accentEmerald,
-  },
-  buryTotalText: {
-    color: THEME.textSecondary,
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  soloBuryWarnPill: {
-    backgroundColor: THEME.goldSubtle,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  soloBuryWarnText: {
-    color: THEME.goldLight,
-    fontSize: 11.5,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  cardUnderBadge: {
-    backgroundColor: THEME.goldSubtleStrong,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    borderRadius: 5,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-  },
-  cardUnderBadgeText: {
-    color: THEME.goldLight,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 0.4,
-  },
-  handUnderPill: {
-    position: 'absolute',
-    bottom: 2,
-    alignSelf: 'center',
-    backgroundColor: THEME.goldPillBg,
-    borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-  },
-  handUnderPillText: {
-    color: THEME.bgDeep,
-    fontSize: 8.5,
-    fontWeight: '900',
-    letterSpacing: 0.4,
-  },
-  blindCards: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  feltLabel: {
-    color: THEME.goldLight,
-    fontSize: 12.5,
-    fontWeight: '900',
-    letterSpacing: 1.0,
-  },
-  feltSub: {
-    color: THEME.textSecondary,
-    fontSize: 14,
-    textAlign: 'center',
-    maxWidth: 460,
-    lineHeight: 20,
-  },
-  trickBox: {
-    flex: 1,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 3,
-  },
-  trickHeader: {
-    height: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexWrap: 'nowrap',
-    gap: 8,
-  },
-  trickHeaderMobile: {
-    gap: 5,
-  },
-  headerPillCompact: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
   autoAdvancePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3354,35 +2786,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2.5,
     borderRadius: 999,
-  },
-  pacePill: {
-    backgroundColor: THEME.bgDeep,
-    borderWidth: 1,
-    borderColor: THEME.borderStrong,
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-  },
-  pacePillText: {
-    color: THEME.goldLight,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  lastTrickPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: THEME.bgDeep,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-  },
-  lastTrickPillText: {
-    color: THEME.goldLight,
-    fontSize: 12,
-    fontWeight: '800',
   },
   autoAdvancePillActive: {
     backgroundColor: THEME.accentEmeraldSubtleStrong,
@@ -3397,149 +2800,18 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.accentEmeraldText,
     fontWeight: '800',
   },
-  trickCardsArea: {
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingTop: 8,
-  },
-  trickCardsAreaTwoRow: {
-    paddingTop: 0,
-  },
-  trickTwoRowWrap: {
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  trickTwoRowLine: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-    gap: 8,
-    paddingTop: 8,
-  },
-  trickFooterSlot: {
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  trickRoleSlot: {
-    minHeight: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  trickRoleSlotCompact: {
-    minHeight: 19,
-  },
-  trickPtsPill: {
+  pacePill: {
     backgroundColor: THEME.bgDeep,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  trickPtsText: {
-    color: THEME.accentEmeraldText,
-    fontSize: 12.5,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  trickCardsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  trickCardsRowMobile: {
-    gap: 4,
-  },
-  trickCardsNoWrap: {
-    flexWrap: 'nowrap',
-  },
-  trickCardSlot: {
-    alignItems: 'center',
-    gap: 3,
-  },
-  trickCardSlotPressable: {
-    alignItems: 'center',
-    gap: 3,
-  },
-  trickCardSlotPressed: {
-    opacity: 0.82,
-  },
-  trickPlayerTag: {
-    color: THEME.textSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-    maxWidth: 78,
-  },
-  trickPlayerTagCompact: {
-    fontSize: 11,
-    maxWidth: 66,
-  },
-  trickWinnerTag: {
-    color: THEME.goldLight,
-    fontWeight: '900',
-  },
-  tapAdvanceBtn: {
-    backgroundColor: THEME.bgCard,
     borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 12,
-    paddingVertical: 4.5,
+    borderColor: THEME.borderStrong,
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
     borderRadius: 999,
   },
-  tapAdvanceBtnHidden: {
-    opacity: 0,
-  },
-  tapAdvanceBtnPressed: {
-    opacity: 0.78,
-  },
-  tapAdvanceText: {
+  pacePillText: {
     color: THEME.goldLight,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  tickerSlot: {
-    height: 28,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tickerSlotMobile: {
-    height: 26,
-  },
-  tickerAnchor: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    zIndex: 20,
-  },
-  ticker: {
-    backgroundColor: THEME.overlaySurface,
-    paddingHorizontal: 12,
-    paddingVertical: 3.5,
-    borderRadius: 13,
-    maxWidth: '96%',
-    alignSelf: 'center',
-  },
-  tickerMobile: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
-  tickerText: {
-    color: THEME.textSecondary,
-    fontSize: 13,
-    lineHeight: 17,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  tickerTextMobile: {
     fontSize: 12,
-    lineHeight: 16,
+    fontWeight: '700',
   },
   mobileBanterAnchor: {
     position: 'absolute',
@@ -3582,145 +2854,5 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   mobileBanterSpeaker: {
     color: THEME.actionPrimary,
     fontWeight: '900',
-  },
-  actionDock: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    marginBottom: 6,
-  },
-  actionDockShort: {
-    gap: 8,
-    marginBottom: 4,
-  },
-  callDock: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    marginBottom: 6,
-  },
-  humanZone: {
-    paddingHorizontal: 10,
-    paddingTop: 2,
-    alignItems: 'center',
-  },
-  humanZoneShort: {
-    paddingHorizontal: 8,
-    paddingTop: 0,
-  },
-  humanZoneMobile: {
-    paddingHorizontal: 6,
-    paddingTop: 0,
-    paddingBottom: 2,
-  },
-  humanZoneLandscape: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingBottom: 2,
-  },
-  coachSlot: {
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  humanHeaderRow: {
-    width: '100%',
-    maxWidth: 820,
-    height: 68,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 2,
-    paddingHorizontal: 4,
-    gap: 6,
-  },
-  humanHeaderRowTight: {
-    height: 48,
-    marginBottom: 0,
-  },
-  yourTurnPill: {
-    backgroundColor: THEME.turnActiveSubtle,
-    borderWidth: 1,
-    borderColor: THEME.turnActiveBorder,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  yourTurnPillMobile: {
-    paddingHorizontal: 9,
-    paddingVertical: 3.5,
-    flexShrink: 0,
-  },
-  yourTurnText: {
-    color: THEME.turnActiveText,
-    fontSize: 12.5,
-    fontWeight: '900',
-    letterSpacing: 0.4,
-  },
-  handHint: {
-    color: THEME.textSecondary,
-    fontSize: 12.5,
-    fontWeight: '600',
-    flexShrink: 1,
-    textAlign: 'right',
-  },
-  handFan: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-    paddingTop: 10,
-    paddingBottom: 8,
-  },
-  handSingleRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-  },
-  handGrid: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    paddingTop: 12,
-    paddingBottom: 8,
-  },
-  handGridRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-  },
-  handFanShort: {
-    paddingTop: 4,
-    paddingBottom: 4,
-  },
-  handFanMobile: {
-    paddingTop: 10,
-    paddingBottom: 4,
-  },
-  handFanLandscape: {
-    paddingTop: 4,
-    paddingBottom: 2,
-  },
-  emptyCardHalo: {
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: THEME.goldHaloBorder,
-    backgroundColor: THEME.feltInset,
-    padding: 4,
-  },
-  emptyCardHaloInner: {
-    flex: 1,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: THEME.neutralTintBg,
   },
 });

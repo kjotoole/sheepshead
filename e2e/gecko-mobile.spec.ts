@@ -767,7 +767,8 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
       await expect(page.getByTestId('learn-continue-cta')).toBeVisible();
       await attachBlankMonitor();
       await page.getByTestId('learn-continue-cta').click();
-      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+      await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+      await expect(page.getByTestId('play-table-info')).toBeVisible();
       await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
       await stopBlankMonitor('Home -> Learn -> Start Lesson');
       expect(seen.has('play')).toBe(true);
@@ -807,7 +808,8 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     // 5. Academy -> Lesson Guide modal opens cleanly
     {
       await page.goto('/play?mode=academy&lesson=basics-tricks-and-points', { waitUntil: 'load' });
-      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+      await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+      await expect(page.getByTestId('play-table-info')).toBeVisible();
       await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
       await page.getByRole('button', { name: /Open table menu/i }).click();
       await expect(page.getByText('TABLE OPTIONS')).toBeVisible();

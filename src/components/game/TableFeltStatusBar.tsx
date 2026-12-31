@@ -17,6 +17,14 @@ export interface TableFeltOnlineStatus {
   turnSecondsLeft: number | null;
 }
 
+export interface TableFeltAcademyLesson {
+  number: number;
+  totalLessons: number;
+  title: string;
+  shortTitle: string;
+  onOpenCurriculum: () => void;
+}
+
 export interface TableFeltStatusBarProps {
   state: GameState;
   viewerSeat: number;
@@ -26,13 +34,15 @@ export interface TableFeltStatusBarProps {
   isLandscapeShort?: boolean;
   maskPicking?: boolean;
   onlineStatus?: TableFeltOnlineStatus;
+  academyLesson?: TableFeltAcademyLesson;
   onOpenMenu: () => void;
 }
 
 /**
  * Prominent in-felt status bar replacing the top navigation bar on active game tables.
- * Displays the called suit/partner badge, hand count + times around the table,
- * optional online connection/timer indicators, and the overflow table menu trigger.
+ * Displays the called suit/partner badge, hand count + times around the table (or
+ * Academy lesson selector), optional online connection/timer indicators, and the
+ * overflow table menu trigger.
  */
 export const TableFeltStatusBar = React.memo(function TableFeltStatusBar({
   state,
@@ -43,6 +53,7 @@ export const TableFeltStatusBar = React.memo(function TableFeltStatusBar({
   isLandscapeShort = false,
   maskPicking = false,
   onlineStatus,
+  academyLesson,
   onOpenMenu,
 }: TableFeltStatusBarProps) {
   const { theme: THEME } = useTheme();
@@ -124,32 +135,71 @@ export const TableFeltStatusBar = React.memo(function TableFeltStatusBar({
         </View>
       </View>
 
-      {/* Right: Hand Count & Rounds + Optional Online Status + Table Menu */}
+      {/* Right: Academy Lesson Selector OR Hand Count & Rounds + Optional Online Status + Table Menu */}
       <View style={[styles.rightSlot, isMobile && styles.rightSlotMobile]} pointerEvents="box-none">
-        <View
-          testID="play-hand-round"
-          role="group"
-          accessibilityLabel={rounds.accessibilityLabel}
-          style={[
-            styles.roundPill,
-            isMobile && styles.roundPillMobile,
-            isLandscapeShort && styles.roundPillLandscape,
-          ]}
-          pointerEvents="none"
-        >
-          <Text
+        {academyLesson ? (
+          <View pointerEvents="auto">
+            <Pressable
+              testID="academy-lesson-selector"
+              onPress={academyLesson.onOpenCurriculum}
+              accessibilityRole="button"
+              accessibilityLabel={`Lesson ${academyLesson.number} of ${academyLesson.totalLessons}: ${academyLesson.title}. Tap to switch lessons`}
+              style={({ pressed }) => [
+                styles.lessonPill,
+                isMobile && styles.lessonPillMobile,
+                isLandscapeShort && styles.lessonPillLandscape,
+                { height: menuBtnSize },
+                pressed && styles.menuBtnPressed,
+              ]}
+            >
+              <View pointerEvents="none" style={styles.lessonPillInner}>
+                <SheepsheadIcon
+                  name="academy"
+                  size={isLandscapeShort ? 12 : 13}
+                  color={THEME.coachTealText}
+                  decorative
+                />
+                <Text
+                  style={[
+                    styles.lessonPillText,
+                    isMobile && styles.lessonPillTextMobile,
+                    isLandscapeShort && styles.lessonPillTextLandscape,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {isMobile || isLandscapeShort
+                    ? `${academyLesson.number}/${academyLesson.totalLessons} ▾`
+                    : `${academyLesson.number}/${academyLesson.totalLessons} · ${academyLesson.shortTitle} ▾`}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        ) : (
+          <View
+            testID="play-hand-round"
+            role="group"
+            accessibilityLabel={rounds.accessibilityLabel}
             style={[
-              styles.roundText,
-              isMobile && styles.roundTextMobile,
-              isLandscapeShort && styles.roundTextLandscape,
+              styles.roundPill,
+              isMobile && styles.roundPillMobile,
+              isLandscapeShort && styles.roundPillLandscape,
             ]}
-            numberOfLines={1}
+            pointerEvents="none"
           >
-            {roundLabel}
-          </Text>
-        </View>
+            <Text
+              style={[
+                styles.roundText,
+                isMobile && styles.roundTextMobile,
+                isLandscapeShort && styles.roundTextLandscape,
+              ]}
+              numberOfLines={1}
+            >
+              {roundLabel}
+            </Text>
+          </View>
+        )}
 
-        {onlineStatus && (
+        {onlineStatus && !academyLesson && (
           <View style={styles.onlineSlot} pointerEvents="none">
             <View
               style={[
@@ -310,6 +360,39 @@ const createStyles = (THEME: ThemePalette) =>
       fontSize: 11.5,
     },
     roundTextLandscape: {
+      fontSize: 11,
+    },
+    lessonPill: {
+      backgroundColor: THEME.coachSubtle,
+      borderWidth: 1,
+      borderColor: THEME.coachTeal,
+      borderRadius: 9,
+      paddingHorizontal: 9,
+      justifyContent: 'center',
+      alignItems: 'center',
+      flexShrink: 1,
+    },
+    lessonPillMobile: {
+      paddingHorizontal: 7,
+    },
+    lessonPillLandscape: {
+      borderRadius: 7,
+      paddingHorizontal: 6,
+    },
+    lessonPillInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    lessonPillText: {
+      color: THEME.coachTealText,
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    lessonPillTextMobile: {
+      fontSize: 11.5,
+    },
+    lessonPillTextLandscape: {
       fontSize: 11,
     },
     onlineSlot: {

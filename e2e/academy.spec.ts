@@ -58,6 +58,9 @@ test.describe('Coach Academy live-table tutorial', () => {
     await academyCard.click();
 
     await expect(page).toHaveURL(/\/play\?mode=academy/);
+    await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
+    await expect(page.getByTestId('play-contract-badge')).toBeVisible();
     await expect(page.getByTestId('play-arena')).toBeVisible();
     await expect(page.getByTestId('play-felt-oval')).toBeVisible();
     await expect(page.getByTestId('play-hand-fan')).toBeVisible();
@@ -199,10 +202,27 @@ test.describe('Coach Academy live-table tutorial', () => {
     await page.setViewportSize({ width: 384, height: 735 });
     await page.goto('/play?mode=academy');
 
+    await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
+    await expect(page.getByTestId('play-contract-badge')).toBeVisible();
     await expect(page.getByTestId('play-arena')).toBeVisible();
     await expect(page.getByTestId('academy-lesson-selector')).toContainText('1/15');
     await expectNoHorizontalOverflow(page, 'academy-mobile-lesson-1');
     await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-1');
+
+    // Verify overflow menu in Academy matches top-bar-free design
+    await page.getByRole('button', { name: /Open table menu/i }).click();
+    await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+    await expect(page.getByRole('button', { name: /All Academy Lessons/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Lesson Guide & Visual Aid/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Guided Mode/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Replay This Lesson/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Card Sound Effects:/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Back to Lobby/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Auto-Play:/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Quick Rules/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Full Settings/i })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close menu' }).click();
 
     // Verify hand is not clipped at bottom
     const handBox = await page.getByTestId('play-hand-fan').boundingBox();

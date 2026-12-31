@@ -511,8 +511,8 @@ test('computeTableLayout keeps intermediate tablet/window widths (600-819px) pro
   }
 });
 
-test('computeTableLayout switches chrome and tableInfoBarHeight cleanly for hasTopBar false vs true', () => {
-  const noBarMobile = computeTableLayout({
+test('computeTableLayout sizes in-felt tableInfoBarHeight and Academy coachSlotHeightOverride without a top bar', () => {
+  const mobile = computeTableLayout({
     width: 384,
     height: 735,
     insetTop: 0,
@@ -522,22 +522,27 @@ test('computeTableLayout switches chrome and tableInfoBarHeight cleanly for hasT
     opponentCount: 4,
     showCoachSlot: false,
   });
-  const withBarMobile = computeTableLayout({
-    width: 384,
-    height: 735,
-    insetTop: 0,
-    insetBottom: 0,
-    playerCount: 5,
-    handSlotCount: 6,
-    opponentCount: 4,
-    showCoachSlot: false,
-    hasTopBar: true,
-  });
-  assert.equal(noBarMobile.tableInfoBarHeight, 38);
-  assert.equal(withBarMobile.tableInfoBarHeight, 0);
-  assert.equal(noBarMobile.mobileAvailableForFelt, withBarMobile.mobileAvailableForFelt + 44);
+  assert.equal(mobile.tableInfoBarHeight, 38);
 
-  const noBarDesktop = computeTableLayout({
+  const academyMobile = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: true,
+    coachSlotHeightOverride: 112,
+  });
+  assert.equal(academyMobile.tableInfoBarHeight, 38);
+  assert.equal(academyMobile.coachSlotHeight, 112);
+  assert.equal(
+    academyMobile.mobileAvailableForFelt,
+    mobile.mobileAvailableForFelt - 112,
+  );
+
+  const desktop = computeTableLayout({
     width: 1280,
     height: 800,
     insetTop: 0,
@@ -547,9 +552,9 @@ test('computeTableLayout switches chrome and tableInfoBarHeight cleanly for hasT
     opponentCount: 4,
     showCoachSlot: true,
   });
-  assert.equal(noBarDesktop.tableInfoBarHeight, 42);
+  assert.equal(desktop.tableInfoBarHeight, 42);
 
-  const noBarLandscape = computeTableLayout({
+  const landscape = computeTableLayout({
     width: 800,
     height: 460,
     insetTop: 0,
@@ -559,7 +564,7 @@ test('computeTableLayout switches chrome and tableInfoBarHeight cleanly for hasT
     opponentCount: 4,
     showCoachSlot: false,
   });
-  assert.equal(noBarLandscape.tableInfoBarHeight, 30);
+  assert.equal(landscape.tableInfoBarHeight, 30);
 });
 
 test('formatHandAndTableRounds computes completed rounds, deal position, and accessible labels', () => {

@@ -1,10 +1,8 @@
 import { useIsFocused, usePreventRemove } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo,
   ActivityIndicator,
   AppState,
-  LayoutChangeEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -68,25 +66,27 @@ import {
   getReactionIconName,
 } from '../../utils/sheepsheadIcons';
 import { playSound } from '../../utils/sounds';
+import { useReduceMotion } from '../../utils/useReduceMotion';
 import { isImeComposingEvent } from '../../utils/webA11y';
 import { DECK_STYLES } from '../cards/deckStyles';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
 import { SheepsheadIcon } from '../ui/SheepsheadIcon';
-import { SuitText } from '../ui/SuitText';
-import type { RectLayout } from './BotBanterBubble';
 import { FloatingTableChat } from './FloatingTableChat';
 import { HandResultModal } from './HandResultModal';
 import { IllegalPlayTooltip } from './IllegalPlayTooltip';
 import { LastTrickModal } from './LastTrickModal';
 import { MobileTableMenuModal } from './MobileTableMenuModal';
-import { PlayerHandFan } from './PlayerHandFan';
 import { PlayerSeatBadge } from './PlayerSeatBadge';
 import { SoloPickConfirmModal } from './SoloPickConfirmModal';
+import { TableActionTicker } from './TableActionTicker';
+import { createTableArenaStyles } from './tableArenaStyles';
 import { TableFeltStatusBar } from './TableFeltStatusBar';
+import { TableHumanZone } from './TableHumanZone';
 import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
 import { TrickCardsGrid } from './TrickCardsGrid';
+import { useIllegalPlayTooltip } from './useIllegalPlayTooltip';
 
 interface OnlineTableViewProps {
   roomCode: string;
@@ -109,6 +109,7 @@ function isAppVisible(): boolean {
 export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps) {
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const arenaStyles = useThemedStyles(createTableArenaStyles);
   useWarmRoutes(['play'], ['settings', 'multiplayer', 'room']);
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
@@ -118,23 +119,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [reduceMotion, setReduceMotion] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled?.()
-      .then((enabled) => {
-        if (active) setReduceMotion(Boolean(enabled));
-      })
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
-      setReduceMotion(Boolean(enabled));
-    });
-    return () => {
-      active = false;
-      sub?.remove?.();
-    };
-  }, []);
+  const reduceMotion = useReduceMotion();
 
   const [room, setRoom] = useState<OnlineRoomView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -156,10 +141,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [hoveredHandCardId, setHoveredHandCardId] = useState<CardId | null>(null);
-  const [humanZoneLayout, setHumanZoneLayout] = useState<RectLayout | null>(null);
-  const [handFanLayout, setHandFanLayout] = useState<RectLayout | null>(null);
-  const [handSlotLayouts, setHandSlotLayouts] = useState<Partial<Record<CardId, RectLayout>>>({});
   const [reactOpen, setReactOpen] = useState(false);
   const [activeReaction, setActiveReaction] = useState<OnlineReactionEvent | null>(null);
   const [activeTableNotice, setActiveTableNotice] = useState<OnlineTableNotice | null>(null);
@@ -934,14 +915,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     setDeckStyle(order[nextIdx]);
   }, [settings.deckStyle, setDeckStyle]);
 
-  const handleCardPointerEnter = useCallback((cardId: CardId) => {
-    setHoveredHandCardId(cardId);
-  }, []);
-
-  const handleCardPointerLeave = useCallback((cardId: CardId) => {
-    setHoveredHandCardId((cur) => (cur === cardId ? null : cur));
-  }, []);
-
   const handleSendReaction = async (reactionId: OnlineReactionId) => {
     if (!room) return;
     triggerLightHaptic();
@@ -963,38 +936,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       }, 2000);
     }
   };
-
-  const handleHandFanLayout = useCallback(
-    (layout: { x: number; y: number; width: number; height: number }) =>
-      setHandFanLayout((prev) =>
-        prev &&
-        prev.x === layout.x &&
-        prev.y === layout.y &&
-        prev.width === layout.width &&
-        prev.height === layout.height
-          ? prev
-          : layout,
-      ),
-    [],
-  );
-
-  const handleCardSlotLayout = useCallback(
-    (cardId: CardId, layout: { x: number; y: number; width: number; height: number }) =>
-      setHandSlotLayouts((prev) => {
-        const cur = prev[cardId];
-        if (
-          cur &&
-          cur.x === layout.x &&
-          cur.y === layout.y &&
-          cur.width === layout.width &&
-          cur.height === layout.height
-        ) {
-          return prev;
-        }
-        return { ...prev, [cardId]: layout };
-      }),
-    [],
-  );
 
   const legalPlayIdsArray = room?.viewerPrivate?.legalPlayIds;
   const legalPlaySet = useMemo(
@@ -1270,6 +1211,60 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     return analyzePrePickGoAloneWarning(gs.hands[viewerSeat] ?? [], gs.rules);
   }, [gs, viewerSeat]);
 
+  const activeOptimistic =
+    !replayFrame &&
+    gs &&
+    optimisticPlay &&
+    optimisticPlay.trickNumber === gs.currentTrick.number &&
+    !gs.currentTrick.plays.some((p) => p.seat === optimisticPlay.seat && p.card.id === optimisticPlay.cardId)
+      ? optimisticPlay
+      : null;
+
+  const isMyTurn = Boolean(
+    gs &&
+      replayFrame === null &&
+      !activeOptimistic &&
+      gs.turnSeat === viewerSeat &&
+      gs.phase !== 'trick-over' &&
+      gs.phase !== 'hand-over',
+  );
+
+  const activePendingUnknown =
+    gs && gs.phase === 'calling' && isMyTurn && pendingUnknownOption?.type === 'call'
+      ? pendingUnknownOption
+      : null;
+
+  const illegalPlayReasons = useMemo<Partial<Record<CardId, string>>>(() => {
+    if (activePendingUnknown && gs) {
+      return Object.fromEntries(
+        (gs.hands[viewerSeat] ?? [])
+          .filter((c) => c.isTrump)
+          .map((c) => [c.id, 'Only fail cards (non-trump) can be placed as Card Under.']),
+      );
+    }
+    return room?.viewerPrivate?.illegalPlayReasons ?? {};
+  }, [activePendingUnknown, gs, viewerSeat, room?.viewerPrivate?.illegalPlayReasons]);
+
+  const {
+    activeIllegalTooltip,
+    handleHumanZoneLayout,
+    handleHandFanLayout,
+    handleCardSlotLayout,
+    handleCardPointerEnter,
+    handleCardPointerLeave,
+  } = useIllegalPlayTooltip({
+    enabled: Boolean(
+      gs &&
+        isMyTurn &&
+        (gs.phase === 'playing' || activePendingUnknown !== null) &&
+        !showMobileMenu &&
+        !lastTrickVisible &&
+        !leaveConfirmVisible,
+    ),
+    reasons: illegalPlayReasons,
+    isShort,
+  });
+
   const derivedFatal = !validCode
     ? 'Invalid room code.'
     : !isAuthenticated
@@ -1278,7 +1273,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   if (loading && !derivedFatal) {
     return (
-      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <SafeAreaView style={arenaStyles.safe} edges={['top', 'bottom']}>
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={THEME.gold} />
           <Text style={styles.centerText}>Connecting to online table…</Text>
@@ -1289,7 +1284,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   if (derivedFatal || !room || !gs) {
     return (
-      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <SafeAreaView style={arenaStyles.safe} edges={['top', 'bottom']}>
         <View style={styles.centerBox}>
           <Text style={styles.errorTitle}>Table Unavailable</Text>
           <Text style={styles.centerText}>{derivedFatal || 'Unable to load this table.'}</Text>
@@ -1307,20 +1302,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const isReplaying = replayFrame !== null;
   const displayPhase = replayFrame ? replayFrame.phase : gs.phase;
   const displayState = buildOnlineDisplayGameState(gs, replayFrame, viewerSeat);
-  const activeOptimistic =
-    !replayFrame &&
-    optimisticPlay &&
-    optimisticPlay.trickNumber === gs.currentTrick.number &&
-    !gs.currentTrick.plays.some((p) => p.seat === optimisticPlay.seat && p.card.id === optimisticPlay.cardId)
-      ? optimisticPlay
-      : null;
-
-  const isMyTurn =
-    !isReplaying &&
-    !activeOptimistic &&
-    gs.turnSeat === viewerSeat &&
-    gs.phase !== 'trick-over' &&
-    gs.phase !== 'hand-over';
   const callOptions = room.viewerPrivate?.callableOptions ?? [];
   const totalTricks = gs.rules.playerCount === 5 ? 6 : 10;
   const currentTrickNum = replayFrame
@@ -1378,10 +1359,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const isTrickPhase = displayPhase === 'playing' || displayPhase === 'trick-over';
   const isCompactNonTrickPhase =
     displayPhase === 'calling' || displayPhase === 'burying' || displayPhase === 'cracking';
-  const activePendingUnknown =
-    gs.phase === 'calling' && isMyTurn && pendingUnknownOption?.type === 'call'
-      ? pendingUnknownOption
-      : null;
   const activeSelectedUnderCardId =
     activePendingUnknown &&
     selectedUnderCardId &&
@@ -1394,13 +1371,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       seatReadyMap[s.seat] = true;
     }
   }
-  const underCardIllegalReasons: Partial<Record<CardId, string>> = activePendingUnknown
-    ? Object.fromEntries(
-        (gs.hands[viewerSeat] ?? [])
-          .filter((c) => c.isTrump)
-          .map((c) => [c.id, 'Only fail cards (non-trump) can be placed as Card Under.']),
-      )
-    : {};
   const underCardLegalSet = activePendingUnknown
     ? new Set(
         (gs.hands[viewerSeat] ?? [])
@@ -1408,41 +1378,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           .map((c) => c.id),
       )
     : null;
-  const illegalPlayReasons = activePendingUnknown
-    ? underCardIllegalReasons
-    : (room.viewerPrivate?.illegalPlayReasons ?? {});
-  const activeIllegalTooltip = (() => {
-    if (
-      !hoveredHandCardId ||
-      !isMyTurn ||
-      (gs.phase !== 'playing' && !activePendingUnknown) ||
-      showMobileMenu ||
-      lastTrickVisible ||
-      leaveConfirmVisible
-    ) {
-      return null;
-    }
-    const reason = illegalPlayReasons[hoveredHandCardId];
-    if (!reason) return null;
-    const slotLayout = handSlotLayouts[hoveredHandCardId];
-    if (!humanZoneLayout || !handFanLayout || !slotLayout) return null;
-    const arenaBottomPad = isShort ? 5 : 8;
-    const anchorCenterX =
-      humanZoneLayout.x + handFanLayout.x + slotLayout.x + slotLayout.width / 2;
-    const anchorBottomOffset =
-      arenaBottomPad + humanZoneLayout.height - handFanLayout.y - slotLayout.y + 6;
-    return {
-      cardId: hoveredHandCardId,
-      reason,
-      anchorCenterX,
-      anchorBottomOffset,
-    };
-  })();
 
   return (
     <SafeAreaView
       style={[
-        styles.safe,
+        arenaStyles.safe,
         Platform.OS === 'web'
           ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
           : null,
@@ -1502,14 +1442,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         testID="play-arena"
         role="main"
         style={[
-          styles.arena,
-          isShort && styles.arenaShort,
-          isMobile && styles.arenaMobile,
+          arenaStyles.arena,
+          isShort && arenaStyles.arenaShort,
+          isMobile && arenaStyles.arenaMobile,
         ]}
       >
         <Heading level={1} visuallyHidden>Online Sheepshead Table</Heading>
         {/* Opponents Row */}
-        <View style={[styles.opponentsRow, isMobile && styles.opponentsRowMobile]}>
+        <View style={[arenaStyles.opponentsRow, isMobile && arenaStyles.opponentsRowMobile]}>
           {opponentSeats.map((seat) => {
             const p = gs.players[seat];
             if (!p) return null;
@@ -1551,21 +1491,21 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         {/* Center Felt Oval */}
         <View
           style={[
-            styles.feltCenter,
-            isShort && styles.feltCenterShort,
-            isMobile && styles.feltCenterMobile,
+            arenaStyles.feltCenter,
+            isShort && arenaStyles.feltCenterShort,
+            isMobile && arenaStyles.feltCenterMobile,
           ]}
         >
-          <View style={styles.feltCenterInner}>
+          <View style={arenaStyles.feltCenterInner}>
             <View
               testID="play-felt-oval"
               style={[
-                styles.feltOval,
-                isShort && styles.feltOvalShort,
-                isMobile && styles.feltOvalMobile,
-                isLandscapeShort && styles.feltOvalLandscape,
+                arenaStyles.feltOval,
+                isShort && arenaStyles.feltOvalShort,
+                isMobile && arenaStyles.feltOvalMobile,
+                isLandscapeShort && arenaStyles.feltOvalLandscape,
                 isCompactNonTrickPhase &&
-                  (isMobile ? styles.feltOvalCompactPromptMobile : styles.feltOvalCompactPrompt),
+                  (isMobile ? arenaStyles.feltOvalCompactPromptMobile : arenaStyles.feltOvalCompactPrompt),
                 isTrickPhase
                   ? { height: feltOvalFixedHeight }
                   : {
@@ -1573,7 +1513,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                         ? compactNonTrickFeltMinHeight
                         : nonTrickFeltMinHeight,
                     },
-                displayPhase === 'trick-over' && styles.feltOvalTrickOver,
+                displayPhase === 'trick-over' && arenaStyles.feltOvalTrickOver,
               ]}
             >
               {/* Prominent In-Felt Status Bar (Called Suit, Hand/Round, Online Status, Menu) */}
@@ -1592,7 +1532,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 }}
               />
 
-              <View style={styles.feltBody} pointerEvents="box-none">
+              <View style={arenaStyles.feltBody} pointerEvents="box-none">
               {activeReaction && reactionDef && (
                 <View style={styles.reactionToast}>
                   <SheepsheadIcon
@@ -1626,19 +1566,19 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
               {/* Phase: Playing / Trick Over / Hand Over -> Exact Trick Arena */}
               {(isTrickPhase || displayPhase === 'hand-over') && (
-                <View style={styles.trickBox}>
+                <View style={arenaStyles.trickBox}>
                   <View
                     style={[
-                      styles.trickHeader,
-                      isMobile && styles.trickHeaderMobile,
+                      arenaStyles.trickHeader,
+                      isMobile && arenaStyles.trickHeaderMobile,
                       { height: trickHeaderHeight },
                     ]}
                   >
-                    <Text style={styles.feltLabel}>
+                    <Text style={arenaStyles.feltLabel}>
                       TRICK {currentTrickNum}/{totalTricks}
                     </Text>
-                    <View style={[styles.trickPtsPill, isMobile && styles.headerPillCompact]}>
-                      <Text style={styles.trickPtsText}>
+                    <View style={[arenaStyles.trickPtsPill, isMobile && arenaStyles.headerPillCompact]}>
+                      <Text style={arenaStyles.trickPtsText}>
                         {displayTrickPoints} pts
                       </Text>
                     </View>
@@ -1648,20 +1588,20 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                     {lastTrick && (
                       <Pressable
                         onPress={() => setLastTrickVisible(true)}
-                        style={[styles.lastTrickPill, isMobile && styles.headerPillCompact]}
+                        style={[arenaStyles.lastTrickPill, isMobile && arenaStyles.headerPillCompact]}
                         accessibilityRole="button"
                         accessibilityLabel="Inspect previous trick"
                       >
                         <SheepsheadIcon name="replay" size={11} color={THEME.goldLight} decorative />
-                        <Text style={styles.lastTrickPillText}>Last</Text>
+                        <Text style={arenaStyles.lastTrickPillText}>Last</Text>
                       </Pressable>
                     )}
                   </View>
 
                   <View
                     style={[
-                      styles.trickCardsArea,
-                      useTwoRowTrick && styles.trickCardsAreaTwoRow,
+                      arenaStyles.trickCardsArea,
+                      useTwoRowTrick && arenaStyles.trickCardsAreaTwoRow,
                       { height: trickCardsAreaHeight },
                     ]}
                   >
@@ -1710,10 +1650,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                     />
                   </View>
 
-                  <View style={[styles.trickFooterSlot, { height: trickFooterHeight }]}>
+                  <View style={[arenaStyles.trickFooterSlot, { height: trickFooterHeight }]}>
                     {displayPhase === 'trick-over' && currentWinningPlay ? (
-                      <View style={styles.tapAdvanceBtn}>
-                        <Text style={styles.tapAdvanceText}>
+                      <View style={arenaStyles.tapAdvanceBtn}>
+                        <Text style={arenaStyles.tapAdvanceText}>
                           {currentWinningPlay.seat === viewerSeat
                             ? 'You won'
                             : `${gs.players[currentWinningPlay.seat]?.name} won`}{' '}
@@ -1740,28 +1680,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             </View>
 
             {/* Live Action Log Ticker (matches Play vs. Bots) */}
-            {!isLandscapeShort && (
-              <View style={[styles.tickerSlot, isMobile && styles.tickerSlotMobile]} />
-            )}
-            {!isLandscapeShort && lastLog && !(isMobile && displayPhase === 'trick-over') ? (
-              <View style={styles.tickerAnchor} pointerEvents="none">
-                <View
-                  testID="play-action-ticker"
-                  style={[styles.tickerBar, isMobile && styles.tickerBarMobile]}
-                >
-                  <SuitText
-                    text={lastLog.text}
-                    colorMode={settings.deckColorMode}
-                    style={[
-                      styles.tickerText,
-                      isMobile && styles.tickerTextMobile,
-                      lastLog.emphasis === 'highlight' && styles.tickerHighlight,
-                      lastLog.emphasis === 'warn' && styles.tickerWarn,
-                    ]}
-                  />
-                </View>
-              </View>
-            ) : null}
+            <TableActionTicker
+              text={lastLog?.text ?? null}
+              emphasis={lastLog?.emphasis}
+              colorMode={settings.deckColorMode}
+              isMobile={isMobile}
+              isLandscapeShort={isLandscapeShort}
+              hideTicker={isMobile && displayPhase === 'trick-over'}
+            />
           </View>
         </View>
 
@@ -1821,103 +1747,72 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         />
 
         {/* Viewer Seat Header Row + Hand Fan (shared with Play vs. Bots) */}
-        <View
-          testID="play-human-zone"
-          onLayout={(e: LayoutChangeEvent) => {
-            const { x, y, width: w, height: h } = e.nativeEvent.layout;
-            setHumanZoneLayout((prev) =>
-              prev && prev.x === x && prev.y === y && prev.width === w && prev.height === h
-                ? prev
-                : { x, y, width: w, height: h },
-            );
-          }}
-          style={[
-            styles.humanZone,
-            isShort && styles.humanZoneShort,
-            isMobile && styles.humanZoneMobile,
-            isLandscapeShort && styles.humanZoneLandscape,
-          ]}
-        >
-          <View style={[styles.humanHeaderRow, (isVeryShort || isMobile) && styles.humanHeaderRowTight]}>
-            <PlayerSeatBadge
-              player={gs.players[viewerSeat]}
-              state={displayState}
-              viewerSeat={viewerSeat}
-              compact
-              slim={isMobile || isVeryShort}
-              showPillsInSlim={isMobile}
-              width={isMobile ? Math.min(242, Math.max(196, width - 126)) : 176}
-              cardsLeftOverride={
-                activeOptimistic && activeOptimistic.seat === viewerSeat
-                  ? Math.max(0, (displayState.handCounts[viewerSeat] ?? 0) - 1)
-                  : displayState.handCounts[viewerSeat]
-              }
-            />
-            {isMyTurn ? (
-              <View style={[styles.yourTurnPill, isMobile && styles.yourTurnPillMobile]}>
-                <Text style={styles.yourTurnText}>
-                  {isMobile
-                    ? gs.phase === 'burying'
-                      ? 'BURY 2'
-                      : gs.phase === 'calling'
-                        ? 'CALL'
-                        : 'YOUR TURN'
-                    : gs.phase === 'playing'
-                      ? 'YOUR TURN · Play a card'
-                      : gs.phase === 'burying'
-                        ? 'YOUR TURN · Bury 2 cards'
-                        : gs.phase === 'calling'
-                          ? 'YOUR TURN · Call partner'
-                          : 'YOUR TURN'}
-                </Text>
-              </View>
-            ) : (
-              <Text style={styles.handHint} numberOfLines={1}>
-                {displayPhase === 'trick-over'
-                  ? 'Auto-advancing…'
-                  : isMobile
-                    ? 'Trumps ← Fail →'
-                    : 'Trumps left → Fail right'}
-              </Text>
-            )}
-          </View>
-
-          <PlayerHandFan
-            handSlots={handSlots}
-            state={displayState}
-            viewerSeat={viewerSeat}
-            deckStyle={settings.deckStyle}
-            colorMode={settings.deckColorMode}
-            showTrumpBadges={settings.showTrumpBadges}
-            showPointBadges={settings.showPointBadges}
-            useTwoRowHand={useTwoRowHand}
-            handCardWidth={handCardWidth}
-            handCardHeight={handCardHeight}
-            handOverlap={handOverlap}
-            useLeftAlignedHandIndices={useLeftAlignedHandIndices}
-            isShort={isShort}
-            isMobile={isMobile}
-            isLandscapeShort={isLandscapeShort}
-            canInteract={Boolean(
-              isMyTurn &&
-                (gs.phase === 'burying' ||
-                  gs.phase === 'playing' ||
-                  (gs.phase === 'calling' && activePendingUnknown !== null)),
-            )}
-            onCardPress={handleCardPress}
-            selectedCardIds={selectedOnlineCardIds}
-            legalPlayIds={underCardLegalSet ?? legalPlaySet}
-            illegalPlayReasons={illegalPlayReasons}
-            isPlayDisabledActive={
-              Boolean(isMyTurn && (gs.phase === 'playing' || activePendingUnknown !== null))
-            }
-            optimisticallyPlayedCardId={activeOptimistic?.cardId ?? null}
-            onHandFanLayout={handleHandFanLayout}
-            onCardSlotLayout={handleCardSlotLayout}
-            onCardPointerEnter={handleCardPointerEnter}
-            onCardPointerLeave={handleCardPointerLeave}
-          />
-        </View>
+        <TableHumanZone
+          width={width}
+          isVeryShort={isVeryShort}
+          isMyTurn={isMyTurn}
+          turnLabel={
+            isMobile
+              ? gs.phase === 'burying'
+                ? 'BURY 2'
+                : gs.phase === 'calling'
+                  ? 'CALL'
+                  : 'YOUR TURN'
+              : gs.phase === 'playing'
+                ? 'YOUR TURN · Play a card'
+                : gs.phase === 'burying'
+                  ? 'YOUR TURN · Bury 2 cards'
+                  : gs.phase === 'calling'
+                    ? 'YOUR TURN · Call partner'
+                    : 'YOUR TURN'
+          }
+          idleHint={
+            displayPhase === 'trick-over'
+              ? 'Auto-advancing…'
+              : isMobile
+                ? 'Trumps ← Fail →'
+                : 'Trumps left → Fail right'
+          }
+          cardsLeftOverride={
+            activeOptimistic && activeOptimistic.seat === viewerSeat
+              ? Math.max(0, (displayState.handCounts[viewerSeat] ?? 0) - 1)
+              : displayState.handCounts[viewerSeat]
+          }
+          onHumanZoneLayout={handleHumanZoneLayout}
+          handSlots={handSlots}
+          state={displayState}
+          viewerSeat={viewerSeat}
+          deckStyle={settings.deckStyle}
+          colorMode={settings.deckColorMode}
+          showTrumpBadges={settings.showTrumpBadges}
+          showPointBadges={settings.showPointBadges}
+          useTwoRowHand={useTwoRowHand}
+          handCardWidth={handCardWidth}
+          handCardHeight={handCardHeight}
+          handOverlap={handOverlap}
+          useLeftAlignedHandIndices={useLeftAlignedHandIndices}
+          isShort={isShort}
+          isMobile={isMobile}
+          isLandscapeShort={isLandscapeShort}
+          canInteract={Boolean(
+            isMyTurn &&
+              (gs.phase === 'burying' ||
+                gs.phase === 'playing' ||
+                (gs.phase === 'calling' && activePendingUnknown !== null)),
+          )}
+          onCardPress={handleCardPress}
+          selectedCardIds={selectedOnlineCardIds}
+          legalPlayIds={underCardLegalSet ?? legalPlaySet}
+          illegalPlayReasons={illegalPlayReasons}
+          isPlayDisabledActive={Boolean(
+            isMyTurn && (gs.phase === 'playing' || activePendingUnknown !== null),
+          )}
+          optimisticallyPlayedCardId={activeOptimistic?.cardId ?? null}
+          onHandFanLayout={handleHandFanLayout}
+          onCardSlotLayout={handleCardSlotLayout}
+          onCardPointerEnter={handleCardPointerEnter}
+          onCardPointerLeave={handleCardPointerLeave}
+        />
 
         {activeIllegalTooltip && (
           <IllegalPlayTooltip
@@ -2097,7 +1992,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 }
 
 const createStyles = (THEME: ThemePalette) => StyleSheet.create({
-  safe: { flex: 1, backgroundColor: THEME.bgDeep },
   centerBox: {
     flex: 1,
     alignItems: 'center',
@@ -2108,102 +2002,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   centerText: { color: THEME.textSecondary, fontSize: 14, textAlign: 'center' },
   errorTitle: { color: THEME.textPrimary, fontSize: 20, fontWeight: '900' },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    backgroundColor: THEME.bgInset,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.borderSubtle,
-    gap: 6,
-  },
-  topBarMobile: { paddingHorizontal: 6, paddingVertical: 5 },
-  topLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 },
-  topLeftMobile: { gap: 4 },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  topRightMobile: { gap: 3 },
-  topBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderStrong,
-    borderRadius: 8,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  topBtnMobile: { paddingHorizontal: 7, paddingVertical: 4 },
-  topBtnActive: {
-    backgroundColor: THEME.accentEmeraldSubtleStrong,
-    borderColor: THEME.accentEmerald,
-  },
-  topBtnText: { color: THEME.textPrimary, fontSize: 13, fontWeight: '700' },
-  handPill: {
-    backgroundColor: THEME.bgCard,
-    borderColor: THEME.borderStrong,
-    borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  handPillCompact: { paddingHorizontal: 7, paddingVertical: 4 },
-  handPillText: {
-    color: THEME.goldLight,
-    fontSize: 13,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  contractPill: {
-    backgroundColor: THEME.bgCard,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-  },
-  mobileInlineContractPill: {
-    backgroundColor: THEME.bgCard,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: THEME.borderSubtle,
-    flexShrink: 1,
-  },
-  mobileInlineContractText: { fontSize: 12.5 },
-  mobileContractStrip: {
-    backgroundColor: THEME.bgInset,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.borderSubtle,
-  },
-  contractText: { color: THEME.goldLight, fontSize: 13, fontWeight: '700' },
-  connDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.accentEmerald },
-  connDotWarn: { backgroundColor: THEME.gold },
-  timerPill: {
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderStrong,
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  timerPillUrgent: {
-    borderColor: THEME.dangerAction,
-    backgroundColor: THEME.dangerSubtleStrong,
-  },
-  timerText: {
-    color: THEME.textPrimary,
-    fontSize: 12,
-    fontWeight: '900',
-    fontVariant: ['tabular-nums'],
-  },
   reconnBanner: {
     backgroundColor: THEME.warningSubtle,
     borderBottomWidth: 1,
@@ -2212,167 +2010,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 10,
   },
   reconnText: { color: THEME.goldLight, fontSize: 12, fontWeight: '800', textAlign: 'center' },
-  reactBar: {
-    backgroundColor: THEME.bgCard,
-    borderBottomWidth: 1,
-    borderBottomColor: THEME.borderSubtle,
-    paddingVertical: 6,
-  },
-  reactScroll: { paddingHorizontal: 10, gap: 6 },
-  reactChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1,
-    borderColor: THEME.borderStrong,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  reactLabel: { color: THEME.textPrimary, fontSize: 12.5, fontWeight: '700' },
-  arena: {
-    flex: 1,
-    position: 'relative',
-    backgroundColor: THEME.bgFelt,
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 8,
-    overflow: 'hidden',
-    ...(Platform.OS === 'web'
-      ? ({ touchAction: 'none', overscrollBehavior: 'none' } as any)
-      : {}),
-  },
-  arenaShort: { paddingTop: 5, paddingBottom: 5 },
-  arenaMobile: { paddingTop: 3, paddingBottom: 3 },
-  opponentsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    zIndex: 20,
-  },
-  opponentsRowMobile: { flexWrap: 'nowrap', gap: 4, paddingHorizontal: 5 },
-  feltCenter: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-  },
-  feltCenterShort: { paddingHorizontal: 8, paddingVertical: 3 },
-  feltCenterMobile: { paddingHorizontal: 4, paddingVertical: 2 },
-  feltCenterInner: { width: '100%', alignItems: 'center', position: 'relative' },
-  feltOval: {
-    width: '100%',
-    maxWidth: 880,
-    backgroundColor: THEME.bgFeltLight,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: THEME.feltBorder,
-    paddingHorizontal: 14,
-    paddingTop: 6,
-    paddingBottom: 10,
-    justifyContent: 'flex-start',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  feltBody: {
-    flex: 1,
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  feltOvalShort: { paddingHorizontal: 10, paddingTop: 5, paddingBottom: 8, borderRadius: 16 },
-  feltOvalMobile: { paddingHorizontal: 6, paddingTop: 4, paddingBottom: 4, borderRadius: 14 },
-  feltOvalLandscape: { paddingVertical: 6 },
-  feltOvalCompactPrompt: { paddingVertical: 10 },
-  feltOvalCompactPromptMobile: { paddingVertical: 8 },
-  feltOvalTrickOver: { borderColor: THEME.borderGold },
-  blindBox: { alignItems: 'center', gap: 8 },
-  blindCards: { flexDirection: 'row', gap: 12 },
-  buryPreviewRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 6,
-  },
-  buryCardChip: {
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  buryCardChipText: { color: THEME.goldLight, fontSize: 11, fontWeight: '800' },
-  buryTotalPillActive: { borderWidth: 1, borderColor: THEME.accentEmerald },
-  buryTotalText: { color: THEME.textSecondary, fontSize: 11, fontWeight: '800' },
-  soloBuryWarnPill: {
-    backgroundColor: THEME.goldSubtle,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  soloBuryWarnText: { color: THEME.goldLight, fontSize: 11.5, fontWeight: '800', textAlign: 'center' },
-  feltLabel: { color: THEME.goldLight, fontSize: 12.5, fontWeight: '900', letterSpacing: 1.0 },
-  feltSub: {
-    color: THEME.textSecondary,
-    fontSize: 14,
-    textAlign: 'center',
-    maxWidth: 460,
-    lineHeight: 20,
-  },
-  trickBox: {
-    flex: 1,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 3,
-  },
-  trickHeader: {
-    height: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  trickHeaderMobile: { gap: 5 },
-  headerPillCompact: { paddingHorizontal: 6, paddingVertical: 2 },
-  trickPtsPill: {
-    backgroundColor: THEME.bgDeep,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  trickPtsText: {
-    color: THEME.accentEmeraldText,
-    fontSize: 12.5,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
   roomCodeChip: {
     color: THEME.textSecondary,
     fontSize: 11.5,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
-  lastTrickPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: THEME.bgDeep,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-  },
-  lastTrickPillText: { color: THEME.goldLight, fontSize: 12, fontWeight: '800' },
   reactionToast: {
     position: 'absolute',
     top: 32,
@@ -2389,66 +2032,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingVertical: 4,
   },
   reactionToastText: { color: THEME.goldLight, fontSize: 12, fontWeight: '800' },
-  trickCardsArea: { width: '100%', justifyContent: 'center', alignItems: 'center', paddingTop: 8 },
-  trickCardsAreaTwoRow: { paddingTop: 0 },
-  trickTwoRowWrap: { width: '100%', alignItems: 'center', justifyContent: 'center' },
-  trickTwoRowLine: { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end', gap: 8, paddingTop: 6 },
-  trickCardsRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 10 },
-  trickCardsRowMobile: { gap: 4 },
-  trickCardsNoWrap: { flexWrap: 'nowrap' },
-  trickCardSlot: { alignItems: 'center', gap: 3 },
-  trickPlayerTag: { color: THEME.textSecondary, fontSize: 11, fontWeight: '700', maxWidth: 78 },
-  trickPlayerTagCompact: { fontSize: 11, maxWidth: 66 },
-  trickWinnerTag: { color: THEME.goldLight, fontWeight: '900' },
-  trickRoleSlot: { minHeight: 20, justifyContent: 'center', alignItems: 'center' },
-  trickRoleSlotCompact: { minHeight: 19 },
-  cardUnderBadge: {
-    backgroundColor: THEME.goldSubtleStrong,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    borderRadius: 5,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-  },
-  cardUnderBadgeText: { color: THEME.goldLight, fontSize: 9, fontWeight: '900', letterSpacing: 0.4 },
-  trickFooterSlot: { width: '100%', justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
-  tapAdvanceBtn: {
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  tapAdvanceText: { color: THEME.goldLight, fontSize: 13, fontWeight: '800' },
   turnStatusText: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '800' },
   turnStatusActive: { color: THEME.turnActiveText },
-  tickerSlot: { height: 28, width: '100%', maxWidth: 740, justifyContent: 'center', alignItems: 'center', marginTop: 4 },
-  tickerSlotMobile: { height: 26 },
-  tickerAnchor: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    zIndex: 20,
-  },
-  tickerBar: {
-    backgroundColor: THEME.overlaySurfaceSoft,
-    borderRadius: 13,
-    paddingHorizontal: 12,
-    paddingVertical: 3.5,
-    maxWidth: '96%',
-    alignSelf: 'center',
-  },
-  tickerBarMobile: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
-  tickerText: { color: THEME.textSecondary, fontSize: 12.5, lineHeight: 17, fontWeight: '700', textAlign: 'center' },
-  tickerTextMobile: { fontSize: 12, lineHeight: 16 },
-  tickerHighlight: { color: THEME.goldLight },
-  tickerWarn: { color: THEME.dangerText },
   errorToast: {
     marginHorizontal: 12,
     marginVertical: 4,
@@ -2471,90 +2056,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingVertical: 4,
   },
   infoToastText: { color: THEME.textSecondary, fontSize: 11.5, fontWeight: '700', textAlign: 'center' },
-  actionDock: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  actionDockShort: { paddingVertical: 4 },
-  callDock: {
-    flexGrow: 1,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  humanZone: { alignItems: 'center', gap: 4, paddingHorizontal: 6 },
-  humanZoneShort: { paddingHorizontal: 8, paddingTop: 0 },
-  humanZoneMobile: { gap: 2, paddingHorizontal: 4 },
-  humanZoneLandscape: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingBottom: 2,
-  },
-  humanHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    width: '100%',
-    maxWidth: 740,
-  },
-  humanHeaderRowTight: { gap: 6 },
-  yourTurnPill: {
-    backgroundColor: THEME.turnActiveSubtle,
-    borderWidth: 1,
-    borderColor: THEME.turnActiveBorder,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  yourTurnPillMobile: { paddingHorizontal: 8, paddingVertical: 4 },
-  yourTurnText: { color: THEME.turnActiveText, fontSize: 12.5, fontWeight: '900', letterSpacing: 0.4 },
-  handHint: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '700' },
-  handArea: { paddingHorizontal: 6, alignItems: 'center', justifyContent: 'flex-end' },
-  handRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' },
-  playedHalo: {
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: THEME.neutralTintBorder,
-    borderRadius: 8,
-    backgroundColor: THEME.neutralTintBg,
-  },
-  handUnderPill: {
-    position: 'absolute',
-    bottom: 2,
-    alignSelf: 'center',
-    backgroundColor: THEME.goldPillBg,
-    borderRadius: 4,
-    paddingHorizontal: 4,
-    paddingVertical: 1,
-  },
-  handUnderPillText: { color: THEME.bgDeep, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.4 },
   modalBackdrop: {
     flex: 1,
     backgroundColor: THEME.backdropSoft,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
-  },
-  resultSheet: {
-    width: '100%',
-    maxWidth: 460,
-    backgroundColor: THEME.bgCard,
-    borderWidth: 1.5,
-    borderColor: THEME.borderStrong,
-    borderRadius: 16,
-    padding: 18,
-    gap: 10,
   },
   confirmSheet: {
     width: '100%',
@@ -2568,29 +2075,5 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   confirmBody: { color: THEME.textSecondary, fontSize: 13.5, lineHeight: 20 },
   confirmRow: { flexDirection: 'row', gap: 10 },
-  resultKicker: { color: THEME.gold, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.9 },
   resultTitle: { color: THEME.textPrimary, fontSize: 20, fontWeight: '900' },
-  scoreSummaryBox: { backgroundColor: THEME.bgInset, borderRadius: 10, padding: 10, gap: 4 },
-  scoreSummaryLine: { color: THEME.textPrimary, fontSize: 13.5, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  scoreReasonText: { color: THEME.textSecondary, fontSize: 12 },
-  buriedRevealRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  buriedRevealLabel: { color: THEME.textMuted, fontSize: 12, fontWeight: '800' },
-  deltasList: { gap: 6 },
-  deltaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: THEME.bgInset,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  deltaName: { color: THEME.textPrimary, fontSize: 13, fontWeight: '700' },
-  deltaValue: { color: THEME.textSecondary, fontSize: 12.5, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  pos: { color: THEME.accentEmeraldText },
-  neg: { color: THEME.dangerText },
-  resultActions: { gap: 8, marginTop: 4 },
-  hostDealBtn: { alignSelf: 'center', paddingVertical: 5, paddingHorizontal: 10 },
-  hostDealText: { color: THEME.goldLight, fontSize: 12.5, fontWeight: '800' },
-  leaveLinkText: { color: THEME.textMuted, fontSize: 12.5, fontWeight: '700' },
 });
