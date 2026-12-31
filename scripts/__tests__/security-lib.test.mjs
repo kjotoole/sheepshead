@@ -702,7 +702,7 @@ test('buildCloudRunOriginConfig excludes *.run.app when customDomainUrl is set u
 
 test('deploy/start.sh configures canonical www and non-candidate *.run.app redirects with /health passthrough', () => {
   const startSh = fs.readFileSync(path.join(process.cwd(), 'deploy', 'start.sh'), 'utf8');
-  assert.ok(startSh.includes('canonical-redirect.conf'));
+  assert.ok(startSh.includes('z-canonical-redirect.conf'));
   assert.ok(startSh.includes('server_name www.${CANONICAL_HOST};'));
   assert.ok(startSh.includes('server_name "~^(?!candidate---).+\\.run\\.app\\$";'));
   assert.ok(startSh.includes('location ~ ^/healthz?\\$'));

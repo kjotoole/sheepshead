@@ -8,12 +8,12 @@ render_nginx_config() {
   # Render optional canonical www -> apex and non-candidate *.run.app -> apex 301 redirects
   # when CANONICAL_HOST is set at runtime. Uses a strict hostname allowlist (and excludes
   # *.run.app to prevent self-redirect loops) so no arbitrary nginx directives can be injected.
-  rm -f /etc/nginx/conf.d/www-redirect.conf /etc/nginx/conf.d/canonical-redirect.conf
+  rm -f /etc/nginx/conf.d/www-redirect.conf /etc/nginx/conf.d/canonical-redirect.conf /etc/nginx/conf.d/z-canonical-redirect.conf
   if [ -n "${CANONICAL_HOST:-}" ] \
     && printf '%s' "$CANONICAL_HOST" | grep -Eq '^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$' \
     && ! printf '%s' "$CANONICAL_HOST" | grep -Eq '^www\.' \
     && ! printf '%s' "$CANONICAL_HOST" | grep -Eq '(^|\.)run\.app$'; then
-    cat > /etc/nginx/conf.d/canonical-redirect.conf <<EOF
+    cat > /etc/nginx/conf.d/z-canonical-redirect.conf <<EOF
 server {
   listen ${PORT};
   server_name www.${CANONICAL_HOST};
