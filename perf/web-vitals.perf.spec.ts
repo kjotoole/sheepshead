@@ -1,4 +1,99 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { createDefaultPlayers } from '../src/engine/ai';
+import { createSeededRng } from '../src/engine/cards';
+import {
+  ACTIVE_MATCH_SCHEMA_VERSION,
+  isValidActiveMatchSnapshot,
+  type ActiveMatchSnapshot,
+} from '../src/engine/matchSession';
+import {
+  applyBury,
+  applyCallDecision,
+  applyCrackDecision,
+  applyPickDecision,
+  applyPlayCard,
+  DEFAULT_HOUSE_RULES,
+  getCallableOptions,
+  getLegalPlays,
+  startNewHand,
+} from '../src/engine/rules';
+
+async function seedTrickOneAndResume(page: Page) {
+  const players = createDefaultPlayers(5);
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount: 5 as const,
+    allowCracking: false,
+    allowUnknown: false,
+  };
+  let state = startNewHand({
+    handNumber: 6,
+    dealerSeat: 4,
+    players,
+    rules,
+    rng: createSeededRng(20261231),
+  });
+  if (state.phase === 'picking') {
+    state = applyPickDecision(state, state.turnSeat, false);
+  }
+  if (state.phase === 'picking') {
+    state = applyPickDecision(state, state.turnSeat, true);
+  }
+  if (state.phase === 'burying' && state.pickerSeat !== null) {
+    const hand = state.hands[state.pickerSeat];
+    state = applyBury(state, state.pickerSeat, [hand[hand.length - 1].id, hand[hand.length - 2].id]);
+  }
+  if (state.phase === 'calling' && state.pickerSeat !== null) {
+    const opts = getCallableOptions(state.hands[state.pickerSeat], state.rules, state.buried);
+    state = applyCallDecision(state, state.pickerSeat, opts[0]);
+  }
+  while (state.phase === 'cracking') {
+    state = applyCrackDecision(state, state.turnSeat, false);
+  }
+  if (state.phase === 'playing' && state.turnSeat === 0) {
+    const legal = getLegalPlays(state, 0);
+    if (legal[0]) state = applyPlayCard(state, 0, legal[0].id);
+  }
+
+  const snapshot: ActiveMatchSnapshot = {
+    version: ACTIVE_MATCH_SCHEMA_VERSION,
+    matchId: 'perf_trick1_5p_h6',
+    mode: 'solo-bots',
+    localSeats: [0],
+    viewerSeat: 0,
+    state,
+    handReviewEntries: [],
+    lastMoveReview: null,
+    suspectsState: { handNumber: 6, byViewer: {} },
+    ratingChange: null,
+    savedAt: Date.now(),
+  };
+  if (!isValidActiveMatchSnapshot(snapshot)) {
+    throw new Error('Failed to build valid ActiveMatchSnapshot for perf test');
+  }
+
+  await page.evaluate(
+    ({ matchKey, matchValue, settingsValue }) => {
+      localStorage.setItem(matchKey, matchValue);
+      localStorage.setItem('sheepshead_club_settings_v1', settingsValue);
+    },
+    {
+      matchKey: 'sheepshead_club_active_match_v1',
+      matchValue: JSON.stringify(snapshot),
+      settingsValue: JSON.stringify({
+        settingsVersion: 2,
+        rules,
+        players,
+        autoAdvanceTricks: true,
+        animationSpeed: 'fast',
+        disabledRuleReminders: ['leaster', 'doubler', 'crack', 'recrack', 'going-alone', 'call-ten', 'unknown'],
+        showLeasterRules: false,
+        showBotBanter: false,
+      }),
+    },
+  );
+  await page.goto('/play?mode=solo-bots&resume=1', { waitUntil: 'load' });
+}
 
 interface PerfShiftEntry {
   startTime: number;
@@ -219,7 +314,7 @@ async function measureRafFps(page: Page, durationMs: number): Promise<RafFpsSumm
 }
 
 test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () => {
-  test('desktop 1280x800: cold load CWV, play launch, and Auto-Sim trick-play FPS', async ({
+  test('desktop 1280x800: cold load CWV, play launch, and trick-play FPS', async ({
     page,
     context,
   }, testInfo) => {
@@ -245,8 +340,8 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
     await expect(page.getByTestId('play-hand-fan')).toBeVisible();
     const playLaunchMs = Date.now() - tLaunch;
 
-    // Trigger Auto-Sim and wait until trick play starts before measuring trick-play CLS & FPS
-    await page.getByRole('button', { name: 'Toggle auto-play' }).click();
+    // Seed active trick play and wait until Trick 1 renders before measuring trick-play CLS & FPS
+    await seedTrickOneAndResume(page);
     const felt = page.getByTestId('play-felt-oval');
     await expect
       .poll(async () => ((await felt.textContent()) || '').toUpperCase(), {
@@ -294,7 +389,7 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
     await cdp.detach();
   });
 
-  test('mobile 384x735 (4x CPU throttle): cold load CWV, menu latency, and Auto-Sim FPS', async ({
+  test('mobile 384x735 (4x CPU throttle): cold load CWV, menu latency, and trick-play FPS', async ({
     page,
     context,
   }, testInfo) => {
@@ -325,7 +420,10 @@ test.describe.serial('Web Core Web Vitals, Interaction Latency, FPS & Heap', () 
       await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
       const menuOpenMs = Date.now() - tMenu;
 
-      await page.getByRole('button', { name: /^Auto-Play:/i }).click();
+      await page.getByRole('button', { name: 'Close menu' }).click();
+      await expect(page.getByText('TABLE OPTIONS')).toHaveCount(0);
+
+      await seedTrickOneAndResume(page);
       const felt = page.getByTestId('play-felt-oval');
       await expect
         .poll(async () => ((await felt.textContent()) || '').toUpperCase(), {
