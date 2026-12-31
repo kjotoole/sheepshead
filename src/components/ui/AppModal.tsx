@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Platform, type ModalProps } from 'react-native';
 import { isImeComposingEvent } from '../../utils/webA11y';
 
@@ -15,6 +15,14 @@ const FOCUSABLE_SELECTOR =
 function getActiveDialogs(): HTMLElement[] {
   if (typeof document === 'undefined') return [];
   return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+}
+
+function resolveFocusableTrigger(el: Element | null): HTMLElement | null {
+  if (!el || el.closest('[role="dialog"]')) return null;
+  if (el instanceof HTMLElement) return el;
+  return el.closest<HTMLElement>(
+    'button, [role="button"], [tabindex], a[href], input, select, textarea',
+  );
 }
 
 /**
@@ -36,11 +44,26 @@ export function AppModal({
   ...rest
 }: AppModalProps) {
   const onRequestCloseRef = useRef(onRequestClose);
+  const [initialFocused] = useState<HTMLElement | null>(() => {
+    if (Platform.OS !== 'web' || !visible || typeof document === 'undefined') {
+      return null;
+    }
+    return resolveFocusableTrigger(document.activeElement);
+  });
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     onRequestCloseRef.current = onRequestClose;
   }, [onRequestClose]);
 
   const effectiveLabel = accessibilityLabel ?? title;
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || !visible || typeof document === 'undefined') {
+      return;
+    }
+    previouslyFocusedRef.current =
+      initialFocused ?? resolveFocusableTrigger(document.activeElement);
+  }, [visible, initialFocused]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || !visible || typeof document === 'undefined') {
@@ -48,7 +71,10 @@ export function AppModal({
     }
 
     const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      previouslyFocusedRef.current ??
+      initialFocused ??
+      resolveFocusableTrigger(document.activeElement);
+    previouslyFocusedRef.current = previouslyFocused;
 
     openModalCount += 1;
     const root = document.getElementById('root');
@@ -144,15 +170,24 @@ export function AppModal({
         }
       }
 
-      if (previouslyFocused && previouslyFocused.isConnected) {
+      const targetToRestore = previouslyFocusedRef.current ?? previouslyFocused;
+      previouslyFocusedRef.current = null;
+      if (targetToRestore && targetToRestore.isConnected) {
+        if (openModalCount === 0) {
+          targetToRestore.focus({ preventScroll: true });
+        }
         requestAnimationFrame(() => {
-          if (previouslyFocused.isConnected && openModalCount === 0) {
-            previouslyFocused.focus({ preventScroll: true });
+          if (
+            targetToRestore.isConnected &&
+            openModalCount === 0 &&
+            document.activeElement !== targetToRestore
+          ) {
+            targetToRestore.focus({ preventScroll: true });
           }
         });
       }
     };
-  }, [visible, effectiveLabel]);
+  }, [visible, effectiveLabel, initialFocused]);
 
   return (
     <Modal

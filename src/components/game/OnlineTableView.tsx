@@ -7,7 +7,6 @@ import {
   LayoutChangeEvent,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -25,7 +24,6 @@ import {
   getReactionById,
   isValidRoomCode,
   normalizeRoomCode,
-  ONLINE_REACTIONS,
   OnlineReactionEvent,
   OnlineReactionId,
   OnlineReplayFrame,
@@ -41,7 +39,6 @@ import {
 } from '../../engine/rules';
 import {
   computeTableLayout,
-  formatCompactContractStatus,
   formatContractStatus,
   shouldYieldTrailingReplayFrame,
 } from '../../engine/tableLayout';
@@ -55,7 +52,7 @@ import { useAuth } from '../../state/AuthContext';
 import { useGameSettings } from '../../state/GameSettingsContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
-import { dismissToRoute, pushRoute, useWarmRoutes } from '../../utils/appNavigation';
+import { dismissToRoute, useWarmRoutes } from '../../utils/appNavigation';
 import { triggerLightHaptic, triggerMediumHaptic, triggerSuccessHaptic } from '../../utils/haptics';
 import {
   fetchOnlineRoomState,
@@ -69,8 +66,6 @@ import {
 import { copyTextToClipboard } from '../../utils/shareInvite';
 import {
   getReactionIconName,
-  getReactionIconTone,
-  getSoundIconName,
 } from '../../utils/sheepsheadIcons';
 import { playSound } from '../../utils/sounds';
 import { isImeComposingEvent } from '../../utils/webA11y';
@@ -81,14 +76,15 @@ import { Heading } from '../ui/Heading';
 import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 import type { RectLayout } from './BotBanterBubble';
+import { FloatingTableChat } from './FloatingTableChat';
 import { HandResultModal } from './HandResultModal';
 import { IllegalPlayTooltip } from './IllegalPlayTooltip';
 import { LastTrickModal } from './LastTrickModal';
 import { MobileTableMenuModal } from './MobileTableMenuModal';
 import { PlayerHandFan } from './PlayerHandFan';
 import { PlayerSeatBadge } from './PlayerSeatBadge';
-import { QuickRulesModal } from './QuickRulesModal';
 import { SoloPickConfirmModal } from './SoloPickConfirmModal';
+import { TableFeltStatusBar } from './TableFeltStatusBar';
 import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
 import { TrickCardsGrid } from './TrickCardsGrid';
 
@@ -156,7 +152,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const [selectedUnderCardId, setSelectedUnderCardId] = useState<CardId | null>(null);
   const [suspectSeats, setSuspectSeats] = useState<number[]>([]);
   const [lastTrickVisible, setLastTrickVisible] = useState(false);
-  const [rulesVisible, setRulesVisible] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [leaveConfirmVisible, setLeaveConfirmVisible] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
@@ -1019,7 +1014,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const handleOpenLeaveModal = useCallback(() => {
     triggerLightHaptic();
-    setRulesVisible(false);
+    setReactOpen(false);
     setLastTrickVisible(false);
     setShowMobileMenu(false);
     setLeaveConfirmVisible(true);
@@ -1027,12 +1022,12 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const handlePreventRemove = useCallback(() => {
     if (isExitingRef.current || leaveConfirmVisible) return;
-    if (showMobileMenu) {
-      setShowMobileMenu(false);
+    if (reactOpen) {
+      setReactOpen(false);
       return;
     }
-    if (rulesVisible) {
-      setRulesVisible(false);
+    if (showMobileMenu) {
+      setShowMobileMenu(false);
       return;
     }
     if (lastTrickVisible) {
@@ -1041,7 +1036,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     }
     triggerLightHaptic();
     setLeaveConfirmVisible(true);
-  }, [leaveConfirmVisible, showMobileMenu, rulesVisible, lastTrickVisible]);
+  }, [leaveConfirmVisible, reactOpen, showMobileMenu, lastTrickVisible]);
 
   // Intercept native Android/iOS hardware back & swipe-back gestures.
   const disablePrevention = usePreventRemove(
@@ -1053,19 +1048,19 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   }, [disablePrevention]);
 
   const modalStateRef = useRef({
+    reactOpen,
     showMobileMenu,
-    rulesVisible,
     lastTrickVisible,
     leaveConfirmVisible,
   });
   useEffect(() => {
     modalStateRef.current = {
+      reactOpen,
       showMobileMenu,
-      rulesVisible,
       lastTrickVisible,
       leaveConfirmVisible,
     };
-  }, [showMobileMenu, rulesVisible, lastTrickVisible, leaveConfirmVisible]);
+  }, [reactOpen, showMobileMenu, lastTrickVisible, leaveConfirmVisible]);
 
   // Web back button (popstate) and Escape key trigger the same leave dialog.
   useEffect(() => {
@@ -1119,10 +1114,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       if (!isAtOnlineTableUrl()) return;
       window.history.pushState({ ...st, [guardKey]: true }, '', window.location.href);
       const modals = modalStateRef.current;
-      if (modals.showMobileMenu) {
+      if (modals.reactOpen) {
+        setReactOpen(false);
+      } else if (modals.showMobileMenu) {
         setShowMobileMenu(false);
-      } else if (modals.rulesVisible) {
-        setRulesVisible(false);
       } else if (modals.lastTrickVisible) {
         setLastTrickVisible(false);
       } else if (modals.leaveConfirmVisible) {
@@ -1141,10 +1136,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         return;
       }
       const modals = modalStateRef.current;
-      if (modals.showMobileMenu) {
+      if (modals.reactOpen) {
+        setReactOpen(false);
+      } else if (modals.showMobileMenu) {
         setShowMobileMenu(false);
-      } else if (modals.rulesVisible) {
-        setRulesVisible(false);
       } else if (modals.lastTrickVisible) {
         setLastTrickVisible(false);
       } else if (modals.leaveConfirmVisible) {
@@ -1209,7 +1204,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     ),
   );
   const extraChromeHeight =
-    (reactOpen ? 38 : 0) +
     (connStatus === 'reconnecting' ? 36 : 0) +
     (hasReclaimBanner ? 36 : 0) +
     (hasDcBanner ? 36 : 0);
@@ -1248,6 +1242,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     handCardHeight,
     handOverlap,
     useLeftAlignedHandIndices,
+    tableInfoBarHeight,
     useTwoRowTrick,
     trickCardWidth,
     trickRowHeight,
@@ -1366,10 +1361,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
     maskPicking: displayPhase === 'picking',
     viewerSeat,
   });
-  const compactContractStatus = formatCompactContractStatus(displayState, {
-    maskPicking: displayPhase === 'picking',
-    viewerSeat,
-  });
 
   const lastLog = replayFrame
     ? replayFrame.logText
@@ -1425,7 +1416,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       !hoveredHandCardId ||
       !isMyTurn ||
       (gs.phase !== 'playing' && !activePendingUnknown) ||
-      rulesVisible ||
       showMobileMenu ||
       lastTrickVisible ||
       leaveConfirmVisible
@@ -1459,145 +1449,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
       ]}
       edges={['top', 'bottom']}
     >
-      {/* Top Bar — mirrors Play vs. Bots */}
-      <View testID="play-top-bar" role="banner" style={[styles.topBar, isMobile && styles.topBarMobile]}>
-        <View style={[styles.topLeft, isMobile && styles.topLeftMobile]}>
-          <Pressable
-            onPress={handleOpenLeaveModal}
-            style={[styles.topBtn, isMobile && styles.topBtnMobile]}
-            accessibilityRole="button"
-            accessibilityLabel="Leave table"
-          >
-            <Text style={styles.topBtnText}>{isMobile ? '←' : '← Leave'}</Text>
-          </Pressable>
-          <View style={[styles.handPill, isMobile && styles.handPillCompact]}>
-            <Text style={styles.handPillText}>#{gs.handNumber}</Text>
-          </View>
-          {isWide ? (
-            <View style={styles.contractPill}>
-              <SuitText
-                text={contractStatus}
-                colorMode={settings.deckColorMode}
-                style={styles.contractText}
-                numberOfLines={1}
-              />
-            </View>
-          ) : isMobile ? (
-            <View style={styles.mobileInlineContractPill}>
-              <SuitText
-                text={compactContractStatus}
-                colorMode={settings.deckColorMode}
-                style={[styles.contractText, styles.mobileInlineContractText]}
-                numberOfLines={1}
-              />
-            </View>
-          ) : null}
-          <View style={[styles.connDot, connStatus === 'reconnecting' && styles.connDotWarn]} />
-          {turnSecondsLeft !== null && (
-            <View style={[styles.timerPill, turnSecondsLeft <= 10 && styles.timerPillUrgent]}>
-              <Text style={styles.timerText}>{turnSecondsLeft}s</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={[styles.topRight, isMobile && styles.topRightMobile]}>
-          {isHost && room.inviteToken && !isMobile && (
-            <Pressable
-              onPress={handleCopyInvite}
-              style={styles.topBtn}
-              accessibilityRole="button"
-              accessibilityLabel="Copy invite link"
-            >
-              <SheepsheadIcon
-                name={copiedFlash ? 'verified' : 'invite-link'}
-                size={14}
-                color={copiedFlash ? THEME.accentEmeraldText : THEME.textPrimary}
-                decorative
-              />
-              <Text style={styles.topBtnText}>{copiedFlash ? 'Copied!' : 'Invite'}</Text>
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => setReactOpen((v) => !v)}
-            style={[styles.topBtn, reactOpen && styles.topBtnActive, isMobile && styles.topBtnMobile]}
-            accessibilityRole="button"
-            accessibilityLabel="Table reactions"
-          >
-            <SheepsheadIcon
-              name="table-talk"
-              size={isMobile ? 16 : 14}
-              color={reactOpen ? THEME.accentEmeraldText : THEME.textPrimary}
-              decorative
-            />
-            {!isMobile && <Text style={styles.topBtnText}>React</Text>}
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              triggerLightHaptic();
-              toggleSound();
-            }}
-            style={[styles.topBtn, settings.soundEnabled && styles.topBtnActive, isMobile && styles.topBtnMobile]}
-            accessibilityRole="switch"
-            accessibilityLabel="Card sound effects"
-            accessibilityState={{ checked: settings.soundEnabled }}
-            aria-checked={settings.soundEnabled}
-          >
-            <SheepsheadIcon
-              name={getSoundIconName(settings.soundEnabled)}
-              size={isMobile ? 16 : 15}
-              color={settings.soundEnabled ? THEME.accentEmeraldText : THEME.textSecondary}
-              decorative
-            />
-          </Pressable>
-          {!isMobile && (
-            <>
-              <Pressable
-                onPress={handleCycleDeck}
-                style={styles.topBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Cycle card deck style"
-              >
-                <SheepsheadIcon name="deck" size={14} color={THEME.textPrimary} decorative />
-                <Text style={styles.topBtnText}>Deck</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setRulesVisible(true)}
-                style={styles.topBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Quick rules reference"
-              >
-                <SheepsheadIcon name="rules" size={14} color={THEME.textPrimary} decorative />
-                <Text style={styles.topBtnText}>Rules</Text>
-              </Pressable>
-            </>
-          )}
-          {isMobile && (
-            <Pressable
-              onPress={() => {
-                triggerLightHaptic();
-                setShowMobileMenu(true);
-              }}
-              style={[styles.topBtn, styles.topBtnMobile]}
-              accessibilityRole="button"
-              accessibilityLabel="Open table menu for deck, rules, and settings"
-            >
-              <SheepsheadIcon name="more-menu" size={17} color={THEME.textPrimary} decorative />
-            </Pressable>
-          )}
-        </View>
-      </View>
-
-      {!isWide && !isMobile && (
-        <View style={styles.mobileContractStrip}>
-          <SuitText
-            text={contractStatus}
-            colorMode={settings.deckColorMode}
-            style={styles.contractText}
-            numberOfLines={1}
-          />
-        </View>
-      )}
-
       {connStatus === 'reconnecting' && (
         <Pressable
           onPress={() => {
@@ -1645,41 +1496,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           </View>
         );
       })()}
-
-      {reactOpen && (
-        <View style={styles.reactBar}>
-          <ScrollView
-            horizontal
-            bounces={false}
-            overScrollMode="never"
-            showsHorizontalScrollIndicator={false}
-            style={
-              Platform.OS === 'web'
-                ? ({ touchAction: 'pan-x', overscrollBehavior: 'none' } as any)
-                : undefined
-            }
-            contentContainerStyle={styles.reactScroll}
-          >
-            {ONLINE_REACTIONS.map((rx) => (
-              <Pressable
-                key={rx.id}
-                onPress={() => handleSendReaction(rx.id)}
-                style={styles.reactChip}
-                accessibilityRole="button"
-                accessibilityLabel={`Send reaction ${rx.label}`}
-              >
-                <SheepsheadIcon
-                  name={getReactionIconName(rx.id)}
-                  size={16}
-                  tone={getReactionIconTone(rx.id)}
-                  decorative
-                />
-                <Text style={styles.reactLabel}>{rx.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      )}
 
       {/* Full Tournament Felt Arena — matches Play vs. Bots */}
       <View
@@ -1760,6 +1576,23 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 displayPhase === 'trick-over' && styles.feltOvalTrickOver,
               ]}
             >
+              {/* Prominent In-Felt Status Bar (Called Suit, Hand/Round, Online Status, Menu) */}
+              <TableFeltStatusBar
+                state={displayState}
+                viewerSeat={viewerSeat}
+                colorMode={settings.deckColorMode}
+                height={tableInfoBarHeight}
+                isMobile={isMobile}
+                isLandscapeShort={isLandscapeShort}
+                maskPicking={displayPhase === 'picking'}
+                onlineStatus={{ connStatus, turnSecondsLeft }}
+                onOpenMenu={() => {
+                  triggerLightHaptic();
+                  setShowMobileMenu(true);
+                }}
+              />
+
+              <View style={styles.feltBody} pointerEvents="box-none">
               {activeReaction && reactionDef && (
                 <View style={styles.reactionToast}>
                   <SheepsheadIcon
@@ -1903,6 +1736,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                   </View>
                 </View>
               )}
+              </View>
             </View>
 
             {/* Live Action Log Ticker (matches Play vs. Bots) */}
@@ -2096,6 +1930,17 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             isWide={isWide}
           />
         )}
+
+        <FloatingTableChat
+          open={reactOpen}
+          isMobile={isMobile}
+          onToggle={() => {
+            triggerLightHaptic();
+            setReactOpen((v) => !v);
+          }}
+          onClose={() => setReactOpen(false)}
+          onSelectReaction={handleSendReaction}
+        />
       </View>
 
       {/* Hand-Over Result Modal (shared with Play vs. Bots; waits for final trick replay!) */}
@@ -2135,18 +1980,17 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         onRequestLeave={handleOpenLeaveModal}
       />
 
-      {/* Mobile Overflow Table Options Sheet (shared with Play vs. Bots) */}
+      {/* Table Options Overflow Menu (shared with Play vs. Bots) */}
       <MobileTableMenuModal
         visible={showMobileMenu}
         handNumber={gs.handNumber}
+        playerCount={gs.rules.playerCount}
         contractStatus={contractStatus}
         colorMode={settings.deckColorMode}
         deckStyle={settings.deckStyle}
         soundEnabled={settings.soundEnabled}
         showBotBanter={false}
         supportsBotBanter={false}
-        supportsAutoSim={false}
-        autoPlay={false}
         supportsCoachLive={false}
         coachMode="challenge"
         canCustomizeProgression={false}
@@ -2155,13 +1999,14 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         onClose={() => setShowMobileMenu(false)}
         onToggleSound={toggleSound}
         onToggleBotBanter={() => {}}
-        onToggleAutoPlay={() => {}}
         onCycleCoachMode={() => {}}
         onToggleAutoAdvance={() => {}}
         onCycleAnimationSpeed={() => {}}
         onCycleDeckStyle={handleCycleDeck}
-        onOpenRules={() => setRulesVisible(true)}
-        onOpenSettings={() => pushRoute('/settings?from=play')}
+        onCopyInvite={isHost && room.inviteToken ? handleCopyInvite : undefined}
+        inviteCopied={copiedFlash}
+        onRequestLeave={handleOpenLeaveModal}
+        leaveLabel="Leave Table"
       />
 
       {/* Leave Confirmation Modal */}
@@ -2246,13 +2091,6 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           setPendingPickConfirm(false);
           sendAction({ type: 'pick', pick: true });
         }}
-      />
-
-      <QuickRulesModal
-        visible={rulesVisible}
-        deckStyle={settings.deckStyle}
-        colorMode={settings.deckColorMode}
-        onClose={() => setRulesVisible(false)}
       />
     </SafeAreaView>
   );
@@ -2434,13 +2272,20 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderWidth: 2,
     borderColor: THEME.feltBorder,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    justifyContent: 'center',
+    paddingTop: 6,
+    paddingBottom: 10,
+    justifyContent: 'flex-start',
     alignItems: 'center',
     overflow: 'hidden',
   },
-  feltOvalShort: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 16 },
-  feltOvalMobile: { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 14 },
+  feltBody: {
+    flex: 1,
+    width: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  feltOvalShort: { paddingHorizontal: 10, paddingTop: 5, paddingBottom: 8, borderRadius: 16 },
+  feltOvalMobile: { paddingHorizontal: 6, paddingTop: 4, paddingBottom: 4, borderRadius: 14 },
   feltOvalLandscape: { paddingVertical: 6 },
   feltOvalCompactPrompt: { paddingVertical: 10 },
   feltOvalCompactPromptMobile: { paddingVertical: 8 },

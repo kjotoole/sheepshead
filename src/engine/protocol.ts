@@ -178,7 +178,6 @@ export function getPlayerHandSlots(state: GameState, viewerSeat: number): HandSl
 
 export interface MatchCapabilities {
   supportsCoachLive: boolean;
-  supportsAutoSim: boolean;
   supportsBotBanter: boolean;
   supportsManualTrickAdvance: boolean;
   isAuthoritativeRemote: boolean;

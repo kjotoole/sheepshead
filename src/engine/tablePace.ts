@@ -44,7 +44,6 @@ export interface TrickProgressionInput {
   capabilities: MatchCapabilities;
   autoAdvanceTricks: boolean;
   animationSpeed: AnimationSpeed;
-  autoPlay: boolean;
 }
 
 export interface TrickProgressionPolicy {
@@ -79,10 +78,9 @@ export function resolveTrickProgressionPolicy(
     };
   }
 
-  const allowSim = input.capabilities.supportsAutoSim && input.autoPlay;
   return {
     canCustomizeProgression: true,
-    shouldAutoAdvanceTrick: allowSim || input.autoAdvanceTricks,
+    shouldAutoAdvanceTrick: input.autoAdvanceTricks,
     canSkipTrickWait: true,
     trickDelayMs: TABLE_PACE_MS[input.animationSpeed].trick,
   };

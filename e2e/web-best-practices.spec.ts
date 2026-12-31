@@ -33,7 +33,7 @@ async function auditCurrentRoute(
   expectedColorScheme: 'light' | 'dark' = 'dark',
 ) {
   await page.goto(route.path, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('header, [role="banner"]', { timeout: 15_000 });
+  await page.waitForSelector('header, [role="banner"], main, [role="main"]', { timeout: 15_000 });
   await page.waitForTimeout(300);
 
   const report = await page.evaluate(
@@ -264,7 +264,9 @@ async function auditCurrentRoute(
   expect(report.meta.xUaCompatibleCount, `${route.path} X-UA-Compatible count`).toBe(0);
   expect(report.meta.faviconIcoCount, `${route.path} favicon.ico count`).toBe(1);
   expect(report.meta.cspMeta, `${route.path} meta CSP base-uri`).toContain("base-uri 'none'");
-  expect(report.hasBanner, `${route.path} banner landmark`).toBe(true);
+  if (!route.path.startsWith('/play')) {
+    expect(report.hasBanner, `${route.path} banner landmark`).toBe(true);
+  }
   expect(report.hasMain, `${route.path} main landmark`).toBe(true);
   expect(report.h1Count, `${route.path} h1 count`).toBeGreaterThanOrEqual(1);
   expect(report.skippedHeadings, `${route.path} skipped headings`).toEqual([]);
@@ -310,10 +312,10 @@ test.describe('Web Best Practices', () => {
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/play', { waitUntil: 'domcontentloaded' });
-    const rulesBtn = page.getByRole('button', { name: /rules/i }).first();
-    await expect(rulesBtn).toBeVisible({ timeout: 15_000 });
-    await rulesBtn.focus();
-    await rulesBtn.click();
+    const menuBtn = page.getByTestId('play-menu-btn');
+    await expect(menuBtn).toBeVisible({ timeout: 15_000 });
+    await menuBtn.focus();
+    await menuBtn.click();
 
     const dialog = page.locator('[role="dialog"]').last();
     await expect(dialog).toBeVisible({ timeout: 2_000 });
@@ -336,15 +338,22 @@ test.describe('Web Best Practices', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden({ timeout: 2_000 });
 
-    const closedState = await page.evaluate(() => {
-      const root = document.getElementById('root') as (HTMLElement & { inert?: boolean }) | null;
-      return {
-        rootInert: Boolean(root?.inert),
-        activeLabel: document.activeElement?.getAttribute('aria-label') || '',
-      };
-    });
-    expect(closedState.rootInert).toBe(false);
-    expect(closedState.activeLabel.toLowerCase()).toContain('rules');
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const root = document.getElementById('root') as (HTMLElement & { inert?: boolean }) | null;
+            return {
+              rootInert: Boolean(root?.inert),
+              activeLabel: (document.activeElement?.getAttribute('aria-label') || '').toLowerCase(),
+            };
+          }),
+        { timeout: 2_000 },
+      )
+      .toEqual({
+        rootInert: false,
+        activeLabel: expect.stringContaining('table menu'),
+      });
   });
 
   test('PWA manifest and HTTP security headers meet best practices @smoke', async ({ request }) => {

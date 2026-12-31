@@ -52,7 +52,7 @@ All mutations go through `dispatchGameAction(state, action, opts?)` handling the
   - `isViewerTurn` is `false` during `'trick-over'` and `'hand-over'`.
 - **`LocalMatchTransport` (`src/engine/matchController.ts`)**:
   - Exposes `capabilities: MatchCapabilities`:
-    - `solo-bots`: `supportsCoachLive: true`, `supportsAutoSim: true`, `supportsBotBanter: true`, `supportsManualTrickAdvance: true`, `isAuthoritativeRemote: false`
+    - `solo-bots`: `supportsCoachLive: true`, `supportsBotBanter: true`, `supportsManualTrickAdvance: true`, `isAuthoritativeRemote: false`
     - `online-multiplayer` / authoritative remote transports set `supportsManualTrickAdvance: false` and `isAuthoritativeRemote: true`.
   - **Snapshot Restore & Partner Crack Skip**: `LocalMatchTransport` accepts an optional `LocalMatchRestoreState` constructor argument to restore a saved solo `ActiveMatchSnapshot` mid-hand, and automatically skips the human viewer's cracking turn when the viewer is the secret partner (on both `dispatch` and snapshot restore) since they cannot crack and bots do not read timing tells.
 
@@ -75,11 +75,10 @@ All mutations go through `dispatchGameAction(state, action, opts?)` handling the
 - **Reduced Motion & Double-Tap Guards (`src/app/play.tsx`)**: `AnimatedTrickCard` honors `AccessibilityInfo.isReduceMotionEnabled()` / `reduceMotionChanged`, and human action handlers verify live `transport.getState()` phase/turn/legality before dispatching.
 - **`TABLE_PACE_MS` & `resolveTrickProgressionPolicy` (`src/engine/tablePace.ts`)**: Maps `settings.animationSpeed` (`fast` / `normal` / `relaxed`) to `{ cpu, trick }` delays (`320/800`, `640/1600`, `1000/2600` ms).
 - **Important Timer Invariant (`useEffect` in `PlayTable`)**:
-  - `allowSim = transport.capabilities.supportsAutoSim && autoPlay`
   - `trickPolicy = resolveTrickProgressionPolicy(...)`
   - **Offline/local games (`solo-bots`)**: default to `autoAdvanceTricks: true` so completed tricks pause for `trickPolicy.trickDelayMs` before advancing automatically; players can toggle `Auto ✓` / `Manual` (wait until clicking) and cycle `Fast` / `Normal` / `Relaxed` either in the trick header or in Settings.
   - **Online multiplayer (`mode === 'online-multiplayer'`, `isAuthoritativeRemote: true`, or `supportsManualTrickAdvance: false`)**: always auto-advances at the shared `TABLE_PACE_MS.normal.trick` delay, hides the manual/pace toggles, and disables felt-tap / keyboard skip (`canSkipTrickWait: false`).
-  - **`hand-over` only auto-advances when `allowSim` is true** (so `HandResultModal` stays open for score and Coach review).
+  - **`hand-over` waits for the player** (so `HandResultModal` stays open for score and Coach review).
   - Opening `LastTrickModal` (`lastTrickModalVisible`) pauses CPU turns, Auto-Advance, and Auto-Sim timers until dismissed.
   - When `trickPolicy.shouldAutoAdvanceTrick` is false, `trick-over` waits indefinitely for an explicit tap (`handleAdvanceTrick`).
 - **Full-Area Trick Continuation & Fixed Sizing (`feltOval` in `src/app/play.tsx`)**:

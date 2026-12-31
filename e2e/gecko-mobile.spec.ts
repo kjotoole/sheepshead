@@ -345,10 +345,11 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
       // Verify vertical drag never scrolls or shifts felt within the same game/UI state.
       // Exclude mobile bot banter buttons (absolutely positioned, 0px layout impact) so an
       // auto-dismissing quote does not trigger unnecessary retries.
+      // Read stable table header state inside play-table-info.
       const readUiStateKey = () =>
         page.evaluate(() => {
-          const topBar = (
-            document.querySelector('[data-testid="play-top-bar"]')?.textContent || ''
+          const tableInfo = (
+            document.querySelector('[data-testid="play-table-info"]')?.textContent || ''
           ).trim();
           const coachEl = document.querySelector('[data-testid="play-coach-slot"]');
           const coachText = (coachEl?.textContent || '').trim();
@@ -357,10 +358,13 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
             document.querySelector('[data-testid="play-human-zone"]')?.textContent || ''
           ).trim();
           const buttons = Array.from(document.querySelectorAll('[data-testid="play-arena"] button'))
-            .filter((btn) => !(btn.getAttribute('aria-label') || '').includes('says:'))
+            .filter((btn) => {
+              const label = btn.getAttribute('aria-label') || '';
+              return !label.includes('says:') && !label.includes('partner suspect');
+            })
             .map((btn) => (btn.textContent || '').trim())
             .join('|');
-          return `${topBar}::${buttons}::${coachHeight}::${coachText}::${human}`;
+          return `${tableInfo}::${buttons}::${coachHeight}::${coachText}::${human}`;
         });
 
       let verifiedDrag = false;
@@ -430,7 +434,7 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     await page.goBack();
 
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
     await expect(page.getByText('Leave the Table?')).toBeVisible();
 
     // Confirming Save & Go to Lobby unwinds the guard cleanly back to /.
@@ -784,47 +788,31 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
       expect(seen.has('academyBundle')).toBe(true);
     }
 
-    // 4. Solo Play -> Mobile Menu -> Full Settings
+    // 4. Solo Play -> Table Menu -> Open & Dismiss cleanly (no removed circled links)
     {
-      const seen = new Set<string>();
-      await installChunkDelay(seen);
       await page.goto('/play?mode=solo-bots&fresh=1', { waitUntil: 'load' });
-      await expect(page.getByTestId('play-top-bar')).toBeVisible();
-      await attachBlankMonitor();
+      await expect(page.getByTestId('play-table-info')).toBeVisible();
       await page.getByRole('button', { name: /Open table menu/i }).click();
-      await page.getByRole('button', { name: /Full Settings/i }).click();
-      await expect(page.getByText('Your Player Profile')).toBeVisible();
-      await stopBlankMonitor('Solo Play -> Mobile Menu -> Full Settings');
-      expect(seen.has('settings')).toBe(true);
+      await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Coach Assist:/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Card Sound Effects:/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Auto-Play:/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Quick Rules/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Coach Academy/i })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Full Settings/i })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Close menu' }).click();
+      await expect(page.getByText('TABLE OPTIONS')).toHaveCount(0);
     }
 
-    // 5. Academy -> Mobile Menu -> Full Settings
+    // 5. Academy -> Lesson Guide modal opens cleanly
     {
-      const seen = new Set<string>();
-      await installChunkDelay(seen);
       await page.goto('/play?mode=academy&lesson=basics-tricks-and-points', { waitUntil: 'load' });
       await expect(page.getByTestId('play-top-bar')).toBeVisible();
       await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
-      await attachBlankMonitor();
       await page.getByRole('button', { name: /Open table menu/i }).click();
-      await page.getByRole('button', { name: /Full Settings/i }).click();
-      await expect(page.getByText('Your Player Profile')).toBeVisible();
-      await stopBlankMonitor('Academy -> Mobile Menu -> Full Settings');
-      expect(seen.has('settings')).toBe(true);
-    }
-
-    // 6. Solo Play -> Mobile Menu -> Coach Academy (verifies academyBundle preloads before swap)
-    {
-      const seen = new Set<string>();
-      await installChunkDelay(seen);
-      await page.goto('/play?mode=solo-bots&fresh=1', { waitUntil: 'load' });
-      await expect(page.getByTestId('play-top-bar')).toBeVisible();
-      await attachBlankMonitor();
-      await page.getByRole('button', { name: /Open table menu/i }).click();
-      await page.getByRole('button', { name: /Coach Academy/i }).click();
-      await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
-      await stopBlankMonitor('Solo Play -> Mobile Menu -> Coach Academy');
-      expect(seen.has('academyBundle')).toBe(true);
+      await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+      await expect(page.getByRole('button', { name: /All Academy Lessons/i })).toBeVisible();
+      await page.getByRole('button', { name: 'Close menu' }).click();
     }
 
     // 7. Home -> New Game -> Play vs. Bots (clear saved match from scenario 6 first)

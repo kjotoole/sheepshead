@@ -56,7 +56,6 @@ test('resolveTrickProgressionPolicy supports auto and manual wait in solo CPU ga
     capabilities: transport.capabilities,
     autoAdvanceTricks: true,
     animationSpeed: 'fast',
-    autoPlay: false,
   });
   assert.deepEqual(autoFast, {
     canCustomizeProgression: true,
@@ -70,7 +69,6 @@ test('resolveTrickProgressionPolicy supports auto and manual wait in solo CPU ga
     capabilities: transport.capabilities,
     autoAdvanceTricks: false,
     animationSpeed: 'relaxed',
-    autoPlay: false,
   });
   assert.deepEqual(manual, {
     canCustomizeProgression: true,
@@ -78,16 +76,6 @@ test('resolveTrickProgressionPolicy supports auto and manual wait in solo CPU ga
     canSkipTrickWait: true,
     trickDelayMs: TABLE_PACE_MS.relaxed.trick,
   });
-
-  const autoSimOverridesManual = resolveTrickProgressionPolicy({
-    mode: 'solo-bots',
-    capabilities: transport.capabilities,
-    autoAdvanceTricks: false,
-    animationSpeed: 'normal',
-    autoPlay: true,
-  });
-  assert.equal(autoSimOverridesManual.shouldAutoAdvanceTrick, true);
-  assert.equal(autoSimOverridesManual.trickDelayMs, TABLE_PACE_MS.normal.trick);
 });
 
 test('resolveTrickProgressionPolicy allows local solo-bots manual advance', () => {
@@ -101,14 +89,12 @@ test('resolveTrickProgressionPolicy allows local solo-bots manual advance', () =
     0,
   );
   assert.equal(transport.capabilities.supportsManualTrickAdvance, true);
-  assert.equal(transport.capabilities.supportsAutoSim, true);
 
   const policy = resolveTrickProgressionPolicy({
     mode: 'solo-bots',
     capabilities: transport.capabilities,
     autoAdvanceTricks: false,
     animationSpeed: 'relaxed',
-    autoPlay: false,
   });
   assert.deepEqual(policy, {
     canCustomizeProgression: true,
@@ -121,7 +107,6 @@ test('resolveTrickProgressionPolicy allows local solo-bots manual advance', () =
 test('resolveTrickProgressionPolicy always enforces auto-advance for online multiplayer', () => {
   const remoteCaps: MatchCapabilities = {
     supportsCoachLive: false,
-    supportsAutoSim: false,
     supportsBotBanter: true,
     supportsManualTrickAdvance: false,
     isAuthoritativeRemote: true,
@@ -133,7 +118,6 @@ test('resolveTrickProgressionPolicy always enforces auto-advance for online mult
       capabilities: { ...remoteCaps, supportsManualTrickAdvance: true, isAuthoritativeRemote: false },
       autoAdvanceTricks: false,
       animationSpeed: speed,
-      autoPlay: false,
     });
     assert.deepEqual(byMode, {
       canCustomizeProgression: false,
@@ -147,7 +131,6 @@ test('resolveTrickProgressionPolicy always enforces auto-advance for online mult
       capabilities: remoteCaps,
       autoAdvanceTricks: false,
       animationSpeed: speed,
-      autoPlay: false,
     });
     assert.deepEqual(byCaps, {
       canCustomizeProgression: false,

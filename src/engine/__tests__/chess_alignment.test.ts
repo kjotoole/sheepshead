@@ -271,7 +271,6 @@ test('LocalMatchTransport runs solo-bots with full zero-sum dispatchGameAction',
   );
 
   assert.equal(transport.capabilities.supportsCoachLive, true);
-  assert.equal(transport.capabilities.supportsAutoSim, true);
   assert.equal(transport.getViewerSeat(), 0);
 
   // Seat 0 passes -> turn passes to Seat 1 (bot)

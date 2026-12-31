@@ -3,7 +3,6 @@ import { StyleSheet, Text, View } from 'react-native';
 import { formatCardShort, SUIT_NAMES } from '../../engine/cards';
 import {
   formatSubjectVerb,
-  isSecondPerson,
   objectName,
   pluralize,
 } from '../../engine/grammar';
@@ -30,7 +29,6 @@ export interface FeltPhasePromptProps {
   colorMode: DeckColorMode;
   trickCardWidth: number;
   isMyTurn: boolean;
-  autoPlay?: boolean;
   selectedBuryCards: Card[];
   selectedBuryCount: number;
   selectedBuryPoints: number;
@@ -50,7 +48,6 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
   colorMode,
   trickCardWidth,
   isMyTurn,
-  autoPlay = false,
   selectedBuryCards,
   selectedBuryCount,
   selectedBuryPoints,
@@ -72,13 +69,9 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
           <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
         </View>
         <Text style={styles.feltSub} numberOfLines={2}>
-          {autoPlay
-            ? isSecondPerson(state.players[activeSeat]?.name)
-              ? 'Auto-Play: Checking your hand...'
-              : `Auto-Play: ${state.players[activeSeat]?.name} is deciding...`
-            : isMyTurn
-              ? 'Your turn: Pick up the blind or Pass?'
-              : `Waiting on ${objectName(state.players[activeSeat]?.name)}...`}
+          {isMyTurn
+            ? 'Your turn: Pick up the blind or Pass?'
+            : `Waiting on ${objectName(state.players[activeSeat]?.name)}...`}
         </Text>
       </View>
     );
@@ -97,7 +90,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
             ? 'PARTNER CALL'
             : 'CRACKING STAKES'}
       </Text>
-      {phase === 'burying' && isMyTurn && !autoPlay && (
+      {phase === 'burying' && isMyTurn && (
         <View style={styles.buryPreviewRow}>
           {selectedBuryCards.map((c) => (
             <View key={c.id} style={styles.buryCardChip}>
@@ -127,7 +120,6 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
       )}
       {phase === 'burying' &&
         isMyTurn &&
-        !autoPlay &&
         selectedBuryWarning?.forcesGoAlone && (
           <View style={styles.soloBuryWarnPill}>
             <SheepsheadIcon name="warning" size={14} color={THEME.goldLight} decorative />
@@ -146,7 +138,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
         )}
       <SuitText
         text={
-          isMyTurn && !autoPlay
+          isMyTurn
             ? phase === 'burying'
               ? `Tap 2 cards in your hand to bury (${selectedBuryCount}/2 selected). Buried points count for you!`
               : phase === 'calling'

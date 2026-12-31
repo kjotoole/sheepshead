@@ -6,6 +6,7 @@ import {
   computeTableLayout,
   formatCompactContractStatus,
   formatContractStatus,
+  formatHandAndTableRounds,
   shouldYieldTrailingReplayFrame,
 } from '../tableLayout';
 import type { GameState, PlayerConfig } from '../types';
@@ -361,8 +362,8 @@ test('computeTableLayout keeps intermediate tablet/window widths (600-819px) pro
             `Too small at ${width}x${height} ${playerCount}P coach=${showCoachSlot}`,
           );
 
-          const topBarH = 52;
-          const contractStripH = 30;
+          const topBarH = 0;
+          const contractStripH = 0;
           const arenaPadV = layout.isShort ? 10 : 16;
           const opponentsRowH = 68;
           const feltCenterPadV = layout.isShort ? 6 : 8;
@@ -508,4 +509,121 @@ test('computeTableLayout keeps intermediate tablet/window widths (600-819px) pro
       );
     }
   }
+});
+
+test('computeTableLayout switches chrome and tableInfoBarHeight cleanly for hasTopBar false vs true', () => {
+  const noBarMobile = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+  });
+  const withBarMobile = computeTableLayout({
+    width: 384,
+    height: 735,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+    hasTopBar: true,
+  });
+  assert.equal(noBarMobile.tableInfoBarHeight, 38);
+  assert.equal(withBarMobile.tableInfoBarHeight, 0);
+  assert.equal(noBarMobile.mobileAvailableForFelt, withBarMobile.mobileAvailableForFelt + 44);
+
+  const noBarDesktop = computeTableLayout({
+    width: 1280,
+    height: 800,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: true,
+  });
+  assert.equal(noBarDesktop.tableInfoBarHeight, 42);
+
+  const noBarLandscape = computeTableLayout({
+    width: 800,
+    height: 460,
+    insetTop: 0,
+    insetBottom: 0,
+    playerCount: 5,
+    handSlotCount: 6,
+    opponentCount: 4,
+    showCoachSlot: false,
+  });
+  assert.equal(noBarLandscape.tableInfoBarHeight, 30);
+});
+
+test('formatHandAndTableRounds computes completed rounds, deal position, and accessible labels', () => {
+  // 5-player table
+  const h1 = formatHandAndTableRounds(1, 5);
+  assert.equal(h1.handNumber, 1);
+  assert.equal(h1.playerCount, 5);
+  assert.equal(h1.completedRounds, 0);
+  assert.equal(h1.currentRound, 1);
+  assert.equal(h1.dealInRound, 1);
+  assert.equal(h1.compactLabel, 'Hand 1 · 0× Around');
+  assert.equal(h1.fullLabel, 'Hand #1 · 0× Around (1/5)');
+  assert.equal(h1.menuKicker, 'HAND #1 · 0× AROUND');
+  assert.equal(h1.accessibilityLabel, 'Hand 1, 0 times around the table, deal 1 of 5');
+
+  const h5 = formatHandAndTableRounds(5, 5);
+  assert.equal(h5.completedRounds, 0);
+  assert.equal(h5.dealInRound, 5);
+
+  const h6 = formatHandAndTableRounds(6, 5);
+  assert.equal(h6.completedRounds, 1);
+  assert.equal(h6.currentRound, 2);
+  assert.equal(h6.dealInRound, 1);
+  assert.equal(h6.compactLabel, 'Hand 6 · 1× Around');
+  assert.equal(h6.accessibilityLabel, 'Hand 6, 1 time around the table, deal 1 of 5');
+
+  const h10 = formatHandAndTableRounds(10, 5);
+  assert.equal(h10.completedRounds, 1);
+  assert.equal(h10.dealInRound, 5);
+
+  const h11 = formatHandAndTableRounds(11, 5);
+  assert.equal(h11.completedRounds, 2);
+  assert.equal(h11.dealInRound, 1);
+  assert.equal(h11.fullLabel, 'Hand #11 · 2× Around (1/5)');
+
+  // 3-player table
+  const p3h1 = formatHandAndTableRounds(1, 3);
+  assert.equal(p3h1.completedRounds, 0);
+  assert.equal(p3h1.dealInRound, 1);
+
+  const p3h3 = formatHandAndTableRounds(3, 3);
+  assert.equal(p3h3.completedRounds, 0);
+  assert.equal(p3h3.dealInRound, 3);
+
+  const p3h4 = formatHandAndTableRounds(4, 3);
+  assert.equal(p3h4.completedRounds, 1);
+  assert.equal(p3h4.dealInRound, 1);
+  assert.equal(p3h4.accessibilityLabel, 'Hand 4, 1 time around the table, deal 1 of 3');
+
+  const p3h7 = formatHandAndTableRounds(7, 3);
+  assert.equal(p3h7.completedRounds, 2);
+  assert.equal(p3h7.dealInRound, 1);
+
+  // Edge cases: 0 / negative / non-finite clamp safely
+  const zero = formatHandAndTableRounds(0, 0);
+  assert.equal(zero.handNumber, 1);
+  assert.equal(zero.playerCount, 1);
+  assert.equal(zero.completedRounds, 0);
+
+  const neg = formatHandAndTableRounds(-5, -3);
+  assert.equal(neg.handNumber, 1);
+  assert.equal(neg.playerCount, 1);
+
+  const nan = formatHandAndTableRounds(Number.NaN, Number.POSITIVE_INFINITY);
+  assert.equal(nan.handNumber, 1);
+  assert.equal(nan.playerCount, 5);
 });

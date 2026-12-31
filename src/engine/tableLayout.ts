@@ -15,6 +15,7 @@ export interface TableLayoutInput {
   showCoachSlot: boolean;
   coachSlotHeightOverride?: number;
   extraChromeHeight?: number;
+  hasTopBar?: boolean;
 }
 
 export interface TableLayoutMetrics {
@@ -30,6 +31,7 @@ export interface TableLayoutMetrics {
   handOverlap: number;
   useLeftAlignedHandIndices: boolean;
   coachSlotHeight: number;
+  tableInfoBarHeight: number;
   mobileAvailableForFelt: number;
   useTwoRowTrick: boolean;
   trickCardWidth: number;
@@ -62,6 +64,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     showCoachSlot,
     coachSlotHeightOverride,
     extraChromeHeight = 0,
+    hasTopBar = false,
   } = input;
 
   const isMobile = width < 600;
@@ -71,6 +74,15 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const isVeryShort = height < 680;
   const isLandscapeShort = height < 520;
 
+  const tableInfoBarHeight = hasTopBar
+    ? 0
+    : isLandscapeShort
+      ? 30
+      : isMobile
+        ? 38
+        : 42;
+  const mobileTopBarH = hasTopBar ? 44 : 0;
+
   const handSlotCount = Math.max(1, rawHandSlotCount);
   const coachSlotHeight = coachSlotHeightOverride ?? (isVeryShort ? 62 : isMobile ? 74 : 84);
   let useTwoRowHand = isMobile && !isLandscapeShort && !isVeryShort && handSlotCount > 7;
@@ -79,9 +91,9 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     const available = width - 16 - (cols - 1) * 4;
     const candidateW = Math.max(56, Math.min(78, Math.floor(available / cols)));
     const candidateH = Math.round(candidateW * 1.4);
-    const minFeltNeeded = 28 + (48 * 1.4 + 46) + 32 + 18; // ~192px minimum 1-row trick felt height
+    const minFeltNeeded = tableInfoBarHeight + 28 + (48 * 1.4 + 46) + 32 + 18; // minimum 1-row trick felt height
     const chromeWithoutHand =
-      insetTop + insetBottom + 44 + 6 + 76 + 4 + 26 + (showCoachSlot ? coachSlotHeight : 0) + 48 + extraChromeHeight;
+      insetTop + insetBottom + mobileTopBarH + 6 + 76 + 4 + 26 + (showCoachSlot ? coachSlotHeight : 0) + 48 + extraChromeHeight;
     if (height - chromeWithoutHand - (candidateH * 2 + 26) < Math.ceil(minFeltNeeded)) {
       useTwoRowHand = false;
     }
@@ -93,8 +105,8 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   let tabletFeltOverheadH = 0;
   let tabletAvailableForCards = 0;
   if (isTabletBand) {
-    const topBarH = 52;
-    const contractStripH = 30;
+    const topBarH = hasTopBar ? 52 : 0;
+    const contractStripH = hasTopBar ? 30 : 0;
     const arenaPadV = isShort ? 10 : 16;
     const opponentsRowH = 68;
     const feltCenterPadV = isShort ? 6 : 8;
@@ -118,7 +130,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
       handFanChromeH +
       extraChromeHeight;
     tabletFeltOverheadH =
-      28 + 34 + (isShort ? 26 : 34) + (isVeryShort ? 44 : 50);
+      tableInfoBarHeight + 28 + 34 + (isShort ? 26 : 34) + (isVeryShort ? 44 : 50);
     tabletAvailableForCards = Math.max(
       0,
       height - (tabletChromeWithoutCards + tabletFeltOverheadH),
@@ -230,7 +242,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const mobileHandFanChromeH = useTwoRowHand ? 26 : 18;
   let mobileAvailableForFelt = 0;
   if (isMobile && !isLandscapeShort) {
-    const topBarH = 44;
+    const topBarH = mobileTopBarH;
     const arenaPadV = 6;
     const opponentsRowH = 76;
     const feltCenterPadV = 4;
@@ -256,7 +268,10 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   }
 
   const useTwoRowTrick =
-    isMobile && !isLandscapeShort && playerCount === 5 && mobileAvailableForFelt >= 332;
+    isMobile &&
+    !isLandscapeShort &&
+    playerCount === 5 &&
+    mobileAvailableForFelt - tableInfoBarHeight >= 332;
 
   let trickCardWidth: number;
   if (isLandscapeShort) {
@@ -273,7 +288,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     if (useTwoRowTrick) {
       const gap = 8;
       const maxPerCol = Math.floor((width - 20 - gap * 2) / 3);
-      const feltOverhead = 28 + 32 + 18 + 4 + 46 * 2;
+      const feltOverhead = tableInfoBarHeight + 28 + 32 + 18 + 4 + 46 * 2;
       const maxCardH = Math.floor((mobileAvailableForFelt - feltOverhead) / 2);
       const maxByHeight = Math.floor(maxCardH / 1.4);
       const targetCap = Math.min(104, handCardWidth + 4);
@@ -282,7 +297,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
       const gap = playerCount === 3 ? 6 : 4;
       const maxRowWidth = width - 20;
       const maxPerSlot = Math.floor((maxRowWidth - (playerCount - 1) * gap) / playerCount);
-      const feltOverhead = 28 + 32 + 18 + 46;
+      const feltOverhead = tableInfoBarHeight + 28 + 32 + 18 + 46;
       const maxByHeight =
         mobileAvailableForFelt > feltOverhead
           ? Math.floor((mobileAvailableForFelt - feltOverhead) / 1.4)
@@ -326,7 +341,8 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
   const trickFooterHeight = isLandscapeShort ? 26 : isMobile ? 32 : 34;
   const trickHeaderHeight = isLandscapeShort ? 24 : 28;
   const chromeH = isLandscapeShort ? 14 : isMobile ? 18 : isShort ? 26 : 34;
-  let feltOvalFixedHeight = trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
+  let feltOvalFixedHeight =
+    tableInfoBarHeight + trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
 
   if (isMobile && !isLandscapeShort && mobileAvailableForFelt > 0) {
     while (trickCardWidth > 48 && feltOvalFixedHeight > mobileAvailableForFelt) {
@@ -337,7 +353,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
         ? trickRowHeight * 2 + trickRowGap
         : trickRowHeight;
       feltOvalFixedHeight =
-        trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
+        tableInfoBarHeight + trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
     }
   }
 
@@ -349,45 +365,33 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
       trickRowHeight = trickCardHeight + rowLabelH;
       trickCardsAreaHeight = trickRowHeight;
       feltOvalFixedHeight =
-        trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
+        tableInfoBarHeight + trickHeaderHeight + trickCardsAreaHeight + trickFooterHeight + chromeH;
     }
   }
 
-  const baseNonTrickFeltMinHeight = isLandscapeShort
-    ? 104
-    : isVeryShort
-      ? 128
-      : isMobile
-        ? 210
-        : isShort
-          ? 148
-          : 184;
+  const baseNonTrickFeltMinHeight =
+    tableInfoBarHeight +
+    (isLandscapeShort ? 104 : isVeryShort ? 128 : isMobile ? 210 : isShort ? 148 : 184);
   const nonTrickFeltMinHeight =
     isMobile && !isLandscapeShort && mobileAvailableForFelt > 0
-      ? Math.min(baseNonTrickFeltMinHeight, Math.max(96, mobileAvailableForFelt - 52))
+      ? Math.min(baseNonTrickFeltMinHeight, Math.max(96 + tableInfoBarHeight, mobileAvailableForFelt - 52))
       : isTabletBand && tabletAvailableForFelt > 0
-        ? Math.min(baseNonTrickFeltMinHeight, Math.max(96, tabletAvailableForFelt - 52))
+        ? Math.min(baseNonTrickFeltMinHeight, Math.max(96 + tableInfoBarHeight, tabletAvailableForFelt - 52))
         : baseNonTrickFeltMinHeight;
 
-  const baseCompactNonTrickFeltMinHeight = isLandscapeShort
-    ? 64
-    : isVeryShort
-      ? 72
-      : isMobile
-        ? 84
-        : isShort
-          ? 88
-          : 104;
+  const baseCompactNonTrickFeltMinHeight =
+    tableInfoBarHeight +
+    (isLandscapeShort ? 64 : isVeryShort ? 72 : isMobile ? 84 : isShort ? 88 : 104);
   const compactNonTrickFeltMinHeight =
     isMobile && !isLandscapeShort && mobileAvailableForFelt > 0
       ? Math.min(
           baseCompactNonTrickFeltMinHeight,
-          Math.max(64, mobileAvailableForFelt - 120),
+          Math.max(64 + tableInfoBarHeight, mobileAvailableForFelt - 120),
         )
       : isTabletBand && tabletAvailableForFelt > 0
         ? Math.min(
             baseCompactNonTrickFeltMinHeight,
-            Math.max(64, tabletAvailableForFelt - 120),
+            Math.max(64 + tableInfoBarHeight, tabletAvailableForFelt - 120),
           )
         : baseCompactNonTrickFeltMinHeight;
 
@@ -404,6 +408,7 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
     handOverlap,
     useLeftAlignedHandIndices,
     coachSlotHeight,
+    tableInfoBarHeight,
     mobileAvailableForFelt,
     useTwoRowTrick,
     trickCardWidth,
@@ -422,11 +427,45 @@ export function computeTableLayout(input: TableLayoutInput): TableLayoutMetrics 
 
 export interface ContractStatusOptions {
   modeTag?: string;
-  autoPlay?: boolean;
   /** When replaying an online picking sequence, mask the picker/contract until picking finishes. */
   maskPicking?: boolean;
   /** Viewer seat for hiding secret J♦ solo status from non-pickers until revealed. */
   viewerSeat?: number;
+}
+
+export interface HandAndTableRounds {
+  handNumber: number;
+  playerCount: number;
+  completedRounds: number;
+  currentRound: number;
+  dealInRound: number;
+  compactLabel: string;
+  fullLabel: string;
+  menuKicker: string;
+  accessibilityLabel: string;
+}
+
+export function formatHandAndTableRounds(
+  rawHandNumber: number,
+  rawPlayerCount: number,
+): HandAndTableRounds {
+  const handNumber = Math.max(1, Math.floor(Number.isFinite(rawHandNumber) ? rawHandNumber : 1));
+  const playerCount = Math.max(1, Math.floor(Number.isFinite(rawPlayerCount) ? rawPlayerCount : 5));
+  const completedRounds = Math.floor((handNumber - 1) / playerCount);
+  const currentRound = completedRounds + 1;
+  const dealInRound = ((handNumber - 1) % playerCount) + 1;
+  const roundWord = completedRounds === 1 ? 'time' : 'times';
+  return {
+    handNumber,
+    playerCount,
+    completedRounds,
+    currentRound,
+    dealInRound,
+    compactLabel: `Hand ${handNumber} · ${completedRounds}× Around`,
+    fullLabel: `Hand #${handNumber} · ${completedRounds}× Around (${dealInRound}/${playerCount})`,
+    menuKicker: `HAND #${handNumber} · ${completedRounds}× AROUND`,
+    accessibilityLabel: `Hand ${handNumber}, ${completedRounds} ${roundWord} around the table, deal ${dealInRound} of ${playerCount}`,
+  };
 }
 
 export function formatContractStatus(
@@ -447,8 +486,8 @@ export function formatContractStatus(
   >,
   options: ContractStatusOptions = {},
 ): string {
-  const { modeTag = '', autoPlay = false, maskPicking = false, viewerSeat } = options;
-  const prefix = autoPlay ? 'AUTO-PLAY · ' : modeTag;
+  const { modeTag = '', maskPicking = false, viewerSeat } = options;
+  const prefix = modeTag;
   const showGoingAlone =
     typeof viewerSeat === 'number'
       ? canSeatSeeGoingAlone(state, viewerSeat)
@@ -518,14 +557,13 @@ export function formatCompactContractStatus(
     | 'crackedBySeat'
     | 'recracked'
   >,
-  options: { autoPlay?: boolean; maskPicking?: boolean; viewerSeat?: number } = {},
+  options: { maskPicking?: boolean; viewerSeat?: number } = {},
 ): string {
-  const { autoPlay = false, maskPicking = false, viewerSeat } = options;
+  const { maskPicking = false, viewerSeat } = options;
   const showGoingAlone =
     typeof viewerSeat === 'number'
       ? canSeatSeeGoingAlone(state, viewerSeat)
       : isGoingAlonePublic(state);
-  if (autoPlay) return 'AUTO-PLAY';
   if (maskPicking) {
     if (state.doublerMultiplier > 1) return `${state.doublerMultiplier}x Pick`;
     return 'Picking';

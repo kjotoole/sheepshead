@@ -108,7 +108,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
       { path: '/play?mode=solo-bots', label: 'mobile-play' },
     ]) {
       await page.goto(r.path, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('header, [role="banner"]', { timeout: 15_000 });
+      await page.waitForSelector('header, [role="banner"], main, [role="main"]', { timeout: 15_000 });
       await page.waitForTimeout(300);
       await assertNoAxeViolations(page, r.label, testInfo);
     }
@@ -122,19 +122,18 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
     });
   });
 
-  test('QuickRulesModal and LeaveMatchModal pass WCAG 2.2 AA', async ({ page }, testInfo) => {
+  test('Table Options and LeaveMatchModal pass WCAG 2.2 AA', async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/play?mode=solo-bots', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('button', { name: /rules/i }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('play-menu-btn')).toBeVisible({ timeout: 15_000 });
 
-    // QuickRulesModal
-    await page.getByRole('button', { name: /rules/i }).first().click();
-    await expect(page.locator('[role="dialog"]').last()).toBeVisible();
-    await assertNoAxeViolations(page, 'modal-quick-rules', testInfo, {
+    // Table Options menu
+    await page.getByTestId('play-menu-btn').click();
+    await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+    await assertNoAxeViolations(page, 'modal-table-options', testInfo, {
       includeSelector: '[role="dialog"]',
     });
-    await page.keyboard.press('Escape');
 
     // LeaveMatchModal (normal)
     await page.getByRole('button', { name: 'Leave or pause match' }).click();
@@ -180,7 +179,7 @@ test.describe('WCAG 2.2 AA Automated Audit (axe-core)', () => {
       { path: '/play?mode=solo-bots', label: 'light-mobile-play' },
     ]) {
       await page.goto(r.path, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('header, [role="banner"]', { timeout: 15_000 });
+      await page.waitForSelector('header, [role="banner"], main, [role="main"]', { timeout: 15_000 });
       await page.waitForTimeout(300);
       await assertNoAxeViolations(page, r.label, testInfo);
     }

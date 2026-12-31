@@ -15,6 +15,7 @@ import {
   applyPlayCard,
   DEFAULT_HOUSE_RULES,
   getCallableOptions,
+  getLegalPlays,
   startNewHand,
 } from '../src/engine/rules';
 import { expect, test } from './fixtures';
@@ -61,20 +62,113 @@ async function assertHandNotBottomClipped(page: Page) {
   ).toBeLessThanOrEqual(innerHeight + 2);
 }
 
-async function startAutoSimDesktop(page: Page) {
-  const autoSimBtn = page.getByRole('button', { name: 'Toggle auto-play' });
-  await expect(autoSimBtn).toBeVisible();
-  await autoSimBtn.click();
-}
+async function seedActiveTrickOneMatch(
+  page: Page,
+  options: {
+    handNumber?: number;
+    playerCount?: 3 | 5;
+    coachMode?: 'coach' | 'hints' | 'challenge';
+    pauseOnHumanTurn?: boolean;
+  } = {},
+) {
+  const playerCount = options.playerCount ?? 5;
+  const handNumber = options.handNumber ?? 6;
+  const coachMode = options.coachMode ?? 'coach';
+  const basePlayers = createDefaultPlayers(playerCount);
+  const rules = {
+    ...DEFAULT_HOUSE_RULES,
+    playerCount,
+    allowCracking: false,
+    allowUnknown: false,
+  };
+  let state = startNewHand({
+    handNumber,
+    dealerSeat: playerCount - 1,
+    players: basePlayers,
+    rules,
+    rng: createSeededRng(20261230 + handNumber),
+  });
+  // Let seat 1 pick (or pass around to Leaster if needed) cleanly into trick 1
+  if (state.phase === 'picking') {
+    state = applyPickDecision(state, state.turnSeat, false);
+  }
+  if (state.phase === 'picking') {
+    state = applyPickDecision(state, state.turnSeat, true);
+  }
+  if (state.phase === 'burying' && state.pickerSeat !== null) {
+    const hand = state.hands[state.pickerSeat];
+    state = applyBury(state, state.pickerSeat, [hand[hand.length - 1].id, hand[hand.length - 2].id]);
+  }
+  if (state.phase === 'calling' && state.pickerSeat !== null) {
+    const opts = getCallableOptions(state.hands[state.pickerSeat], state.rules, state.buried);
+    state = applyCallDecision(state, state.pickerSeat, opts[0]);
+  }
+  if (state.phase === 'cracking') {
+    while (state.phase === 'cracking') {
+      state = applyCrackDecision(state, state.turnSeat, false);
+    }
+  }
+  // If pauseOnHumanTurn is requested, advance bot plays in trick 1 until it is seat 0's turn so timers pause.
+  if (options.pauseOnHumanTurn) {
+    let guard = 0;
+    while (state.phase === 'playing' && state.turnSeat !== 0 && guard < playerCount) {
+      const legal = getLegalPlays(state, state.turnSeat);
+      if (!legal[0]) break;
+      state = applyPlayCard(state, state.turnSeat, legal[0].id);
+      guard += 1;
+    }
+  } else if (state.phase === 'playing' && state.turnSeat === 0) {
+    // Otherwise play seat 0's first legal card so bots play through trick-over automatically.
+    const firstCard = state.hands[0][0];
+    if (firstCard) {
+      state = applyPlayCard(state, 0, firstCard.id);
+    }
+  }
 
-async function startAutoSimMobile(page: Page) {
-  const menuBtn = page.getByRole('button', { name: /Open table menu/i });
-  await expect(menuBtn).toBeVisible();
-  await menuBtn.click();
-  await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
-  const autoSimRow = page.getByRole('button', { name: /^Auto-Play:/i });
-  await expect(autoSimRow).toBeVisible();
-  await autoSimRow.click();
+  const snapshot: ActiveMatchSnapshot = {
+    version: ACTIVE_MATCH_SCHEMA_VERSION,
+    matchId: `e2e_trick1_${playerCount}p_h${handNumber}_${coachMode}`,
+    mode: 'solo-bots',
+    localSeats: [0],
+    viewerSeat: 0,
+    state,
+    handReviewEntries: [],
+    lastMoveReview: null,
+    suspectsState: { handNumber, byViewer: {} },
+    ratingChange: null,
+    savedAt: Date.now(),
+  };
+  expect(isValidActiveMatchSnapshot(snapshot)).toBe(true);
+
+  const settingsSeed = {
+    settingsVersion: 2,
+    rules,
+    players: basePlayers,
+    coachMode,
+    showTips: coachMode === 'coach',
+    autoAdvanceTricks: true,
+    animationSpeed: 'fast',
+    disabledRuleReminders: ['leaster', 'doubler', 'crack', 'recrack', 'going-alone', 'call-ten', 'unknown'],
+    showLeasterRules: false,
+    showBotBanter: false,
+  };
+
+  if (!page.url().startsWith('http')) {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+  }
+  await page.evaluate(
+    ({ matchKey, matchValue, settingsValue }) => {
+      localStorage.setItem(matchKey, matchValue);
+      localStorage.setItem('sheepshead_club_settings_v1', settingsValue);
+    },
+    {
+      matchKey: 'sheepshead_club_active_match_v1',
+      matchValue: JSON.stringify(snapshot),
+      settingsValue: JSON.stringify(settingsSeed),
+    },
+  );
+  await page.goto('/play?mode=solo-bots&resume=1');
+  await expect(page.getByTestId('play-felt-oval')).toBeVisible();
 }
 
 async function assertFeltOvalZeroShiftDuringTrickPlay(page: Page) {
@@ -86,7 +180,7 @@ async function assertFeltOvalZeroShiftDuringTrickPlay(page: Page) {
     .poll(async () => ((await felt.textContent()) || '').toUpperCase(), {
       timeout: 20_000,
       intervals: [100],
-      message: 'Expected Auto-Sim to enter trick play (TRICK 1/)',
+      message: 'Expected active hand to enter trick play (TRICK 1/)',
     })
     .toMatch(/TRICK\s+1\//);
 
@@ -151,39 +245,55 @@ async function setQuickModeBeforePlay(
 }
 
 test.describe('Visual & layout verification matrix', () => {
-  test('desktop 1280x800: top bar, classic default, no overflow, zero feltOval shift @smoke', async ({
+  test('desktop 1280x800: in-felt status bar, no top bar, classic default, no overflow, zero feltOval shift @smoke', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
     await expect(page.getByRole('button', { name: /Card deck style:/i })).toContainText('Classic');
 
-    await page.goto('/play?mode=solo-bots');
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Toggle auto-play' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Cycle card deck style' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Open quick rules reference' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Open settings' })).toBeVisible();
+    await seedActiveTrickOneMatch(page, { handNumber: 6, playerCount: 5, coachMode: 'coach' });
+    await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
+    await expect(page.getByTestId('play-contract-badge')).toBeVisible();
+    await expect(page.getByTestId('play-hand-round')).toContainText('Hand #6');
+    await expect(page.getByTestId('play-hand-round')).toContainText('1× Around');
+    await expect(page.getByTestId('play-menu-btn')).toBeVisible();
+
+    await page.getByTestId('play-menu-btn').click();
+    await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Coach Assist:/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Card Sound Effects:/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Auto-Play:/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Quick Rules/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Coach Academy/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Full Settings/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Leave or pause match' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close menu' }).click();
 
     await assertNoHorizontalOverflow(page);
     await assertHandNotBottomClipped(page);
-
-    await startAutoSimDesktop(page);
     await assertFeltOvalZeroShiftDuringTrickPlay(page);
   });
 
-  test('phone 384x735 (Coach ON): mobile menu, no overflow, no hand clip, zero feltOval shift', async ({
+  test('phone 384x735 (Coach ON): mobile menu, no top bar, no overflow, no hand clip, zero feltOval shift', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 384, height: 735 });
-    await setQuickModeBeforePlay(page, { coachMode: 'coach' });
-
-    await page.goto('/play?mode=solo-bots');
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await seedActiveTrickOneMatch(page, { handNumber: 6, playerCount: 5, coachMode: 'coach' });
+    await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
+    await expect(page.getByTestId('play-hand-round')).toContainText('1× Around');
     await assertNoHorizontalOverflow(page);
     await assertHandNotBottomClipped(page);
 
-    await startAutoSimMobile(page);
+    await page.getByRole('button', { name: /Open table menu/i }).click();
+    await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Coach Assist:/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Card Sound Effects:/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Auto-Play:/i })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close menu' }).click();
+
     await assertFeltOvalZeroShiftDuringTrickPlay(page);
   });
 
@@ -239,26 +349,10 @@ test.describe('Visual & layout verification matrix', () => {
       { width: 360, height: 640 },
     ]) {
       await page.setViewportSize(vp);
-      await setQuickModeBeforePlay(page, { playerCount: 5, coachMode: 'challenge' });
-      await page.goto(`/play?mode=solo-bots&fresh=1&nonce=modal-${vp.width}x${vp.height}`);
-      await expect(page.getByTestId('play-top-bar')).toBeVisible();
-
-      const menuBtn = page.getByRole('button', { name: /Open table menu/i });
-      await expect(menuBtn).toBeVisible();
-      await menuBtn.click();
-      await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
-
-      const fastBtn = page.getByRole('button', { name: /Fast/i });
-      if (await fastBtn.isVisible().catch(() => false)) {
-        await fastBtn.click();
-      }
-
-      const autoSimRow = page.getByRole('button', { name: /^Auto-Play:/i });
-      await expect(autoSimRow).toBeVisible();
-      await autoSimRow.click();
+      await seedHandResultModal(page, 'worst-case');
 
       const modal = page.getByTestId('hand-result-modal');
-      await expect(modal).toBeVisible({ timeout: 40_000 });
+      await expect(modal).toBeVisible({ timeout: 15_000 });
 
       const modalBox = await modal.boundingBox();
       expect(modalBox, 'hand-result-modal boundingBox should exist').not.toBeNull();
@@ -337,23 +431,74 @@ test.describe('Visual & layout verification matrix', () => {
         `${label}: doc scrollHeight=${metrics.docScrollHeight} > innerHeight=${metrics.innerHeight}`,
       ).toBeLessThanOrEqual(metrics.innerHeight + 1);
 
-      const feltBefore = await felt.boundingBox();
-      const handBefore = await hand.boundingBox();
-      expect(feltBefore && handBefore).toBeTruthy();
+      const readUiStateKey = () =>
+        page.evaluate(() => {
+          const contractText = (
+            document.querySelector('[data-testid="play-contract-badge"]')?.textContent || ''
+          ).trim();
+          const coachEl = document.querySelector('[data-testid="play-coach-slot"]');
+          const coachHeight = coachEl ? Math.round(coachEl.getBoundingClientRect().height) : 0;
+          const buttons = Array.from(document.querySelectorAll('[data-testid="play-arena"] button'))
+            .filter((btn) => {
+              const label = btn.getAttribute('aria-label') || '';
+              return !label.includes('says:') && !label.includes('partner suspect');
+            })
+            .map((btn) => (btn.textContent || '').trim())
+            .join('|');
+          return `${contractText}::${buttons}::${coachHeight}`;
+        });
 
-      const cx = feltBefore!.x + feltBefore!.width / 2;
-      const cy = feltBefore!.y + feltBefore!.height / 2;
-      await page.mouse.move(cx, cy);
-      await page.mouse.down();
-      await page.mouse.move(cx, cy - 80, { steps: 6 });
-      await page.mouse.move(cx, cy + 80, { steps: 8 });
-      await page.mouse.up();
-      await page.waitForTimeout(80);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const human =
+                document.querySelector('[data-testid="play-human-zone"]')?.textContent || '';
+              return /YOUR TURN|BURY 2/i.test(human);
+            }),
+          {
+            timeout: 20_000,
+            intervals: [100],
+            message: `${label}: expected human turn to pause bot timers`,
+          },
+        )
+        .toBe(true);
 
-      const feltAfter = await felt.boundingBox();
-      const handAfter = await hand.boundingBox();
-      expect(Math.abs(feltAfter!.y - feltBefore!.y), `${label}: felt shifted on drag`).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(handAfter!.y - handBefore!.y), `${label}: hand shifted on drag`).toBeLessThanOrEqual(0.5);
+      let verifiedDrag = false;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const stateKeyBefore = await readUiStateKey();
+        const feltBefore = await felt.boundingBox();
+        const handBefore = await hand.boundingBox();
+        expect(feltBefore && handBefore).toBeTruthy();
+
+        const cx = feltBefore!.x + feltBefore!.width / 2;
+        const cy = feltBefore!.y + feltBefore!.height / 2;
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx, cy - 80, { steps: 6 });
+        await page.mouse.move(cx, cy + 80, { steps: 8 });
+        await page.mouse.up();
+        await page.waitForTimeout(80);
+
+        const feltAfter = await felt.boundingBox();
+        const handAfter = await hand.boundingBox();
+        const stateKeyAfter = await readUiStateKey();
+        const scrollAfter = await page.evaluate(() => ({
+          arenaScrollTop: document.querySelector('[data-testid="play-arena"]')?.scrollTop ?? 0,
+          windowScrollY: window.scrollY,
+        }));
+        expect(scrollAfter.arenaScrollTop, `${label}: arena scrollTop after drag`).toBe(0);
+        expect(scrollAfter.windowScrollY, `${label}: window.scrollY after drag`).toBe(0);
+
+        if (stateKeyAfter !== stateKeyBefore) {
+          continue;
+        }
+        expect(Math.abs(feltAfter!.y - feltBefore!.y), `${label}: felt shifted on drag`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(handAfter!.y - handBefore!.y), `${label}: hand shifted on drag`).toBeLessThanOrEqual(0.5);
+        verifiedDrag = true;
+        break;
+      }
+      expect(verifiedDrag, `${label}: completed drag check in a stable UI state`).toBe(true);
 
       await assertHandNotBottomClipped(page);
     };
@@ -384,11 +529,12 @@ test.describe('Visual & layout verification matrix', () => {
         `${cfg.playerCount}P ${cfg.coachMode} ${cfg.width}x${cfg.height} (initial)`,
       );
 
-      if (cfg.width < 600) {
-        await startAutoSimMobile(page);
-      } else {
-        await startAutoSimDesktop(page);
-      }
+      await seedActiveTrickOneMatch(page, {
+        handNumber: 1,
+        playerCount: cfg.playerCount,
+        coachMode: cfg.coachMode,
+        pauseOnHumanTurn: true,
+      });
       await expect
         .poll(
           async () => ((await page.getByTestId('play-felt-oval').textContent()) || '').toUpperCase(),
@@ -576,9 +722,9 @@ test.describe('Visual & layout verification matrix', () => {
 
   test('partner call displays all 4 options simultaneously with condensed felt area', async ({ page }) => {
     const viewports = [
-      { width: 384, height: 735, maxFeltHeight: 150 },
-      { width: 360, height: 640, maxFeltHeight: 165 },
-      { width: 1280, height: 800, maxFeltHeight: 190 },
+      { width: 384, height: 735, maxFeltHeight: 190 },
+      { width: 360, height: 640, maxFeltHeight: 205 },
+      { width: 1280, height: 800, maxFeltHeight: 235 },
     ];
 
     for (const vp of viewports) {
@@ -671,20 +817,32 @@ test.describe('Visual & layout verification matrix', () => {
       }
 
       if (vp.checkZeroShift) {
-        await startAutoSimDesktop(page);
-        await assertFeltOvalZeroShiftDuringTrickPlay(page);
+        await seedActiveTrickOneMatch(page, {
+          handNumber: 1,
+          playerCount: 5,
+          coachMode: vp.coachMode,
+        });
 
         if (vp.minCardW) {
-          const trickSvgWidth = await page
-            .getByTestId('play-felt-oval')
-            .locator('svg')
-            .first()
-            .evaluate((el) => el.getBoundingClientRect().width);
-          expect(
-            trickSvgWidth,
-            `Trick card too small at ${vp.width}x${vp.height}: ${trickSvgWidth}px < ${vp.minCardW}px`,
-          ).toBeGreaterThanOrEqual(vp.minCardW);
+          await expect
+            .poll(
+              () =>
+                page.getByTestId('play-felt-oval').evaluate((felt) => {
+                  const svgs = Array.from(felt.querySelectorAll('svg')).filter(
+                    (el) => !el.closest('[data-testid="play-table-info"]'),
+                  );
+                  return svgs.reduce((max, el) => Math.max(max, el.getBoundingClientRect().width), 0);
+                }),
+              {
+                timeout: 10_000,
+                intervals: [100],
+                message: `Trick card too small at ${vp.width}x${vp.height} (expected >= ${vp.minCardW}px)`,
+              },
+            )
+            .toBeGreaterThanOrEqual(vp.minCardW);
         }
+
+        await assertFeltOvalZeroShiftDuringTrickPlay(page);
       }
     }
   });

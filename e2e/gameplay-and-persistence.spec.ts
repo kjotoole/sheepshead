@@ -19,11 +19,13 @@ test.describe('Gameplay & match persistence', () => {
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
 
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
+    await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
     await expect(page.getByTestId('play-felt-oval')).toBeVisible();
     await expect(page.getByTestId('play-hand-fan')).toBeVisible();
 
-    // Open LeaveMatchModal and save & return to lobby
+    // Open LeaveMatchModal via ⋯ menu and save & return to lobby
+    await page.getByTestId('play-menu-btn').click();
     await page.getByRole('button', { name: 'Leave or pause match' }).click();
     await expect(page.getByText('Leave the Table?')).toBeVisible();
     await page.getByRole('button', { name: /Save & Go to Lobby|Save/i }).first().click();
@@ -42,6 +44,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByTestId('play-felt-oval')).toBeVisible();
 
     // Return to lobby and abandon via AbandonMatchModal
+    await page.getByTestId('play-menu-btn').click();
     await page.getByRole('button', { name: 'Leave or pause match' }).click();
     await page.getByRole('button', { name: /Save & Go to Lobby|Save/i }).first().click();
     await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
@@ -61,13 +64,13 @@ test.describe('Gameplay & match persistence', () => {
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
 
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
     await expect(page.getByTestId('play-felt-oval')).toBeVisible();
 
     // Mark the mounted table DOM node so we can assert it never unmounts/remounts on Back.
     await page.evaluate(() => {
-      const topBar = document.querySelector('[data-testid="play-top-bar"]');
-      if (topBar instanceof HTMLElement) topBar.dataset.e2eTableInstance = 'original';
+      const tableInfo = document.querySelector('[data-testid="play-table-info"]');
+      if (tableInfo instanceof HTMLElement) tableInfo.dataset.e2eTableInstance = 'original';
     });
 
     await page.waitForFunction(() => {
@@ -79,7 +82,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByText('Leave the Table?')).toBeVisible();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(
-      page.locator('[data-testid="play-top-bar"][data-e2e-table-instance="original"]'),
+      page.locator('[data-testid="play-table-info"][data-e2e-table-instance="original"]'),
     ).toBeVisible();
 
     // Dismissing keeps the player at the table; pressing Back again re-opens the modal.
@@ -95,7 +98,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page.getByText(/MATCH IN PROGRESS/i).last()).toBeVisible();
   });
 
-  test('returning from settings to bot game does not open leave modal, and subsequent back does', async ({
+  test('opening and dismissing table options menu on back does not show leave modal, and subsequent back does', async ({
     page,
   }) => {
     await page.goto('/');
@@ -103,23 +106,24 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
 
     await page.waitForFunction(() => {
       const st = window.history.state;
       return Boolean(st && typeof st === 'object' && st['sheepshead-solo-guard']);
     });
 
-    await page.getByRole('button', { name: /Settings/i }).click();
-    await expect(page).toHaveURL(/\/settings/);
+    await page.getByTestId('play-menu-btn').click();
+    await expect(page.getByText('TABLE OPTIONS')).toBeVisible();
 
-    // Returning via browser Back from Settings should land cleanly on the table without opening LeaveMatchModal.
+    // Pressing browser Back dismisses the Table Options modal without opening LeaveMatchModal.
     await page.goBack();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByText('TABLE OPTIONS')).toHaveCount(0);
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
     await expect(page.getByText('Leave the Table?')).toHaveCount(0);
 
-    // Pressing browser Back afterward must still open LeaveMatchModal.
+    // Pressing browser Back afterward must open LeaveMatchModal.
     await page.goBack();
     await expect(page.getByText('Leave the Table?')).toBeVisible();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
@@ -131,7 +135,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
 
     await page.waitForFunction(() => {
       const st = window.history.state;
@@ -146,7 +150,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect
       .poll(async () => {
         const path = new URL(page.url()).pathname;
-        const onTable = (await page.getByTestId('play-top-bar').count()) > 0;
+        const onTable = (await page.getByTestId('play-table-info').count()) > 0;
         const leaveVisible = (await page.getByText('Leave the Table?').count()) > 0;
         if (path === '/play' && onTable && leaveVisible) return 'guarded-table';
         return `desync:${path}:table=${onTable}:leave=${leaveVisible}`;
@@ -205,7 +209,7 @@ test.describe('Gameplay & match persistence', () => {
     });
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
     await expect(page.getByText('Leave the Table?')).toBeVisible();
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
   });
 
   test('solo match stays resumable by default even after direct navigation back to lobby', async ({
@@ -216,7 +220,7 @@ test.describe('Gameplay & match persistence', () => {
     await expect(page).toHaveURL(/\/new-game/);
     await page.getByRole('button', { name: /Play vs\. Bots/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=solo-bots/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
 
     // Immediately force navigation to / without going through LeaveMatchModal.
     await page.goto('/');

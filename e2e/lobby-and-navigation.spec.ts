@@ -513,12 +513,29 @@ test.describe('Lobby, navigation & API health', () => {
 
     await page.getByRole('button', { name: /Start Game/i }).click();
     await expect(page).toHaveURL(/\/play\?mode=online-multiplayer&code=ABCDEFGHJK/);
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
+    await expect(page.getByTestId('play-top-bar')).toHaveCount(0);
+
+    // Floating chat opens popover with 0px resize/shift on feltOval and hand fan
+    const chatToggle = page.getByTestId('floating-chat-toggle');
+    await expect(chatToggle).toBeVisible();
+    const feltBeforeChat = await page.getByTestId('play-felt-oval').boundingBox();
+    const handBeforeChat = await page.getByTestId('play-hand-fan').boundingBox();
+    await chatToggle.click();
+    await expect(page.getByTestId('floating-chat-popover')).toBeVisible();
+    const feltDuringChat = await page.getByTestId('play-felt-oval').boundingBox();
+    const handDuringChat = await page.getByTestId('play-hand-fan').boundingBox();
+    expect(Math.abs(feltDuringChat!.y - feltBeforeChat!.y)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(feltDuringChat!.height - feltBeforeChat!.height)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(handDuringChat!.y - handBeforeChat!.y)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(handDuringChat!.height - handBeforeChat!.height)).toBeLessThanOrEqual(0.5);
+    await page.getByRole('button', { name: 'Close reactions menu' }).click();
+    await expect(page.getByTestId('floating-chat-popover')).toHaveCount(0);
 
     // Mark the mounted table DOM node so we can assert it never unmounts/remounts on Back.
     await page.evaluate(() => {
-      const topBar = document.querySelector('[data-testid="play-top-bar"]');
-      if (topBar instanceof HTMLElement) topBar.dataset.e2eTableInstance = 'original';
+      const tableInfo = document.querySelector('[data-testid="play-table-info"]');
+      if (tableInfo instanceof HTMLElement) tableInfo.dataset.e2eTableInstance = 'original';
     });
     const fetchesBeforeBack = initialStateFetches;
 
@@ -531,7 +548,7 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByTestId('leave-online-modal')).toBeVisible();
     await expect(page).toHaveURL(/\/play\?mode=online-multiplayer&code=ABCDEFGHJK/);
     await expect(
-      page.locator('[data-testid="play-top-bar"][data-e2e-table-instance="original"]'),
+      page.locator('[data-testid="play-table-info"][data-e2e-table-instance="original"]'),
     ).toBeVisible();
     expect(initialStateFetches).toBe(fetchesBeforeBack);
 
@@ -701,7 +718,7 @@ test.describe('Lobby, navigation & API health', () => {
     for (const fb of FALLBACK_BOT_ALTERNATE_NAMES) allowedBotNames.add(fb);
 
     await page.goto('/play?mode=solo-bots');
-    await expect(page.getByTestId('play-top-bar')).toBeVisible();
+    await expect(page.getByTestId('play-table-info')).toBeVisible();
     await expect(page.getByText('Mauerer', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Balanced', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Aggressive', { exact: true })).toHaveCount(0);

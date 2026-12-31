@@ -22,7 +22,6 @@ export class LocalMatchTransport implements MatchTransport {
   readonly mode: GameModeId = 'solo-bots';
   readonly capabilities: MatchCapabilities = {
     supportsCoachLive: true,
-    supportsAutoSim: true,
     supportsBotBanter: true,
     supportsManualTrickAdvance: true,
     isAuthoritativeRemote: false,

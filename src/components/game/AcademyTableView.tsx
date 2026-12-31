@@ -623,6 +623,7 @@ function AcademyTableInner({
         opponentCount: opponents.length,
         showCoachSlot: !isLandscapeShort,
         coachSlotHeightOverride,
+        hasTopBar: true,
       }),
     [
       width,
@@ -1478,14 +1479,13 @@ function AcademyTableInner({
       <MobileTableMenuModal
         visible={showMobileMenu}
         handNumber={state.handNumber}
+        playerCount={state.rules.playerCount}
         contractStatus={contractStatus}
         colorMode={settings.deckColorMode}
         deckStyle={settings.deckStyle}
         soundEnabled={settings.soundEnabled}
         showBotBanter={false}
         supportsBotBanter={false}
-        supportsAutoSim={false}
-        autoPlay={false}
         supportsCoachLive={false}
         coachMode="coach"
         canCustomizeProgression={false}
@@ -1502,13 +1502,10 @@ function AcademyTableInner({
         onClose={() => setShowMobileMenu(false)}
         onToggleSound={toggleSound}
         onToggleBotBanter={() => {}}
-        onToggleAutoPlay={() => {}}
         onCycleCoachMode={() => {}}
         onToggleAutoAdvance={() => {}}
         onCycleAnimationSpeed={handleCycleSpeed}
         onCycleDeckStyle={handleCycleDeck}
-        onOpenRules={() => setShowRulesModal(true)}
-        onOpenSettings={() => pushRoute('/settings')}
       />
     </SafeAreaView>
   );

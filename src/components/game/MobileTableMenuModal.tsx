@@ -7,6 +7,7 @@ import {
   View,
 } from 'react-native';
 import { AnimationSpeed } from '../../engine/settingsValidation';
+import { formatHandAndTableRounds } from '../../engine/tableLayout';
 import { formatAnimationSpeedLabel, formatTrickPauseLabel } from '../../engine/tablePace';
 import { CoachAssistMode, DeckColorMode, DeckStyleId, ResolvedTheme, ThemeMode } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
@@ -28,14 +29,13 @@ import { SuitText } from '../ui/SuitText';
 interface MobileTableMenuModalProps {
   visible: boolean;
   handNumber: number;
+  playerCount?: number;
   contractStatus: string;
   colorMode: DeckColorMode;
   deckStyle: DeckStyleId;
   soundEnabled: boolean;
   showBotBanter: boolean;
   supportsBotBanter: boolean;
-  supportsAutoSim: boolean;
-  autoPlay: boolean;
   supportsCoachLive: boolean;
   coachMode: CoachAssistMode;
   canCustomizeProgression: boolean;
@@ -44,14 +44,14 @@ interface MobileTableMenuModalProps {
   onClose: () => void;
   onToggleSound: () => void;
   onToggleBotBanter: () => void;
-  onToggleAutoPlay: () => void;
   onCycleCoachMode: () => void;
   onToggleAutoAdvance: () => void;
   onCycleAnimationSpeed: () => void;
   onCycleDeckStyle: () => void;
-  onOpenRules: () => void;
-  onOpenSettings: () => void;
-  onOpenAcademy?: () => void;
+  onCopyInvite?: () => void;
+  inviteCopied?: boolean;
+  onRequestLeave?: () => void;
+  leaveLabel?: string;
   academyMenu?: {
     lessonLabel: string;
     guidedMode: boolean;
@@ -135,14 +135,13 @@ function MenuRow({
 export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
   visible,
   handNumber,
+  playerCount = 5,
   contractStatus,
   colorMode,
   deckStyle,
   soundEnabled,
   showBotBanter,
   supportsBotBanter,
-  supportsAutoSim,
-  autoPlay,
   supportsCoachLive,
   coachMode,
   canCustomizeProgression,
@@ -151,14 +150,14 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
   onClose,
   onToggleSound,
   onToggleBotBanter,
-  onToggleAutoPlay,
   onCycleCoachMode,
   onToggleAutoAdvance,
   onCycleAnimationSpeed,
   onCycleDeckStyle,
-  onOpenRules,
-  onOpenSettings,
-  onOpenAcademy,
+  onCopyInvite,
+  inviteCopied = false,
+  onRequestLeave,
+  leaveLabel = 'Leave / Pause Match',
   academyMenu,
 }: MobileTableMenuModalProps) {
   const styles = useThemedStyles(createStyles);
@@ -169,6 +168,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
   const coachLabel =
     coachMode === 'coach' ? 'Coach ON' : coachMode === 'hints' ? 'Hints Only' : 'Solo';
   const themeLabel = formatThemeMenuLabel(themeMode, resolvedTheme);
+  const rounds = formatHandAndTableRounds(handNumber, playerCount);
 
   return (
     <AppModal
@@ -189,7 +189,9 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
         <View style={styles.sheet}>
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Heading level={1} style={styles.kicker}>HAND #{handNumber} · TABLE OPTIONS</Heading>
+              <Heading level={1} style={styles.kicker}>
+                {rounds.menuKicker} · TABLE OPTIONS
+              </Heading>
               <SuitText
                 text={contractStatus}
                 colorMode={colorMode}
@@ -248,7 +250,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
               </>
             )}
 
-            {canCustomizeProgression && !autoPlay && (
+            {canCustomizeProgression && (
               <>
                 <MenuRow
                   icon="auto-advance"
@@ -266,19 +268,6 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
                   />
                 )}
               </>
-            )}
-
-            {supportsAutoSim && (
-              <MenuRow
-                icon={autoPlay ? 'pause-auto' : 'play-auto'}
-                label="Auto-Play"
-                value={autoPlay ? 'Running' : 'Off'}
-                highlightGold={autoPlay}
-                onPress={() => {
-                  onToggleAutoPlay();
-                  onClose();
-                }}
-              />
             )}
 
             {supportsCoachLive && (
@@ -325,36 +314,32 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
               accessibilityLabel={`Theme: ${themeLabel}. Tap to switch theme`}
             />
 
-            <View style={styles.divider} />
-
-            <MenuRow
-              icon="rules"
-              label="Quick Rules & Trump Order"
-              onPress={() => {
-                onClose();
-                onOpenRules();
-              }}
-            />
-
-            {onOpenAcademy && !academyMenu && (
+            {onCopyInvite && (
               <MenuRow
-                icon="academy"
-                label="Coach Academy (Tutorial)"
-                onPress={() => {
-                  onClose();
-                  onOpenAcademy();
-                }}
+                icon={inviteCopied ? 'verified' : 'invite-link'}
+                label={inviteCopied ? 'Invite Link Copied!' : 'Copy Invite Link'}
+                active={inviteCopied}
+                onPress={onCopyInvite}
               />
             )}
 
-            <MenuRow
-              icon="settings"
-              label="Full Settings"
-              onPress={() => {
-                onClose();
-                onOpenSettings();
-              }}
-            />
+            {onRequestLeave && (
+              <>
+                <View style={styles.divider} />
+                <MenuRow
+                  icon="chevron-left"
+                  label={leaveLabel}
+                  highlightGold
+                  accessibilityLabel={
+                    leaveLabel === 'Leave Table' ? 'Leave table' : 'Leave or pause match'
+                  }
+                  onPress={() => {
+                    onClose();
+                    onRequestLeave();
+                  }}
+                />
+              </>
+            )}
           </ScrollView>
         </View>
       </View>
