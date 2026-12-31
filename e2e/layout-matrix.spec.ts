@@ -450,12 +450,17 @@ test.describe('Visual & layout verification matrix', () => {
 
       await expect
         .poll(
-          () =>
-            page.evaluate(() => {
+          async () => {
+            const reminderBtn = page.getByRole('button', { name: /Got It — Play Hand/i });
+            if (await reminderBtn.isVisible().catch(() => false)) {
+              await reminderBtn.click();
+            }
+            return page.evaluate(() => {
               const human =
                 document.querySelector('[data-testid="play-human-zone"]')?.textContent || '';
               return /YOUR TURN|BURY 2/i.test(human);
-            }),
+            });
+          },
           {
             timeout: 20_000,
             intervals: [100],
