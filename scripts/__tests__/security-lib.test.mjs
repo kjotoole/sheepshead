@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   buildCloudRunOriginConfig,
@@ -619,48 +621,64 @@ test('normalizeZapSarifForGitHub rewrites HTTP URIs to repo-relative paths and p
   assert.ok(normalized.runs[0].results[0].message.text.includes('http://127.0.0.1:8080/'));
 });
 
-test('buildCloudRunOriginConfig deduplicates, orders custom domain first, extracts canonicalHost, and validates https origins', () => {
-  const combined = buildCloudRunOriginConfig({
+test('buildCloudRunOriginConfig excludes *.run.app when customDomainUrl is set unless opted in', () => {
+  const customOnly = buildCloudRunOriginConfig({
     cloudRunUrl: 'https://service.example.run.app/',
     customDomainUrl: 'https://app.example.com/',
     additionalOrigins: [
       'https://app.example.com',
-      'https://service.example.run.app',
       'https://preview.example.com/',
     ],
   });
-  assert.deepEqual(combined.origins, [
+  assert.equal(customOnly.primaryOrigin, 'https://app.example.com');
+  assert.deepEqual(customOnly.origins, [
     'https://app.example.com',
-    'https://service.example.run.app',
     'https://preview.example.com',
   ]);
-  assert.equal(combined.canonicalHost, 'app.example.com');
+  assert.equal(customOnly.canonicalHost, 'app.example.com');
   assert.equal(
-    combined.allowedOrigins,
-    'https://app.example.com,https://service.example.run.app,https://preview.example.com',
+    customOnly.allowedOrigins,
+    'https://app.example.com,https://preview.example.com',
   );
   assert.equal(
-    combined.allowedRedirectUris,
+    customOnly.allowedRedirectUris,
     [
       'https://app.example.com/api/auth/callback/google',
       'https://app.example.com/api/auth/callback/apple',
-      'https://service.example.run.app/api/auth/callback/google',
-      'https://service.example.run.app/api/auth/callback/apple',
       'https://preview.example.com/api/auth/callback/google',
       'https://preview.example.com/api/auth/callback/apple',
       'sheepshead://auth/callback',
     ].join(','),
   );
 
+  const combined = buildCloudRunOriginConfig({
+    cloudRunUrl: 'https://service.example.run.app/',
+    customDomainUrl: 'https://app.example.com/',
+    includeCloudRunOrigin: true,
+    additionalOrigins: [
+      'https://app.example.com',
+      'https://service.example.run.app',
+      'https://preview.example.com/',
+    ],
+  });
+  assert.equal(combined.primaryOrigin, 'https://app.example.com');
+  assert.deepEqual(combined.origins, [
+    'https://app.example.com',
+    'https://service.example.run.app',
+    'https://preview.example.com',
+  ]);
+
   const wwwStripped = buildCloudRunOriginConfig({
     cloudRunUrl: 'https://service.example.run.app',
     customDomainUrl: 'https://www.example.com',
   });
+  assert.equal(wwwStripped.primaryOrigin, 'https://www.example.com');
   assert.equal(wwwStripped.canonicalHost, 'example.com');
 
   const fallback = buildCloudRunOriginConfig({
     cloudRunUrl: 'https://service.example.run.app',
   });
+  assert.equal(fallback.primaryOrigin, 'https://service.example.run.app');
   assert.deepEqual(fallback.origins, ['https://service.example.run.app']);
   assert.equal(fallback.canonicalHost, '');
 
@@ -678,5 +696,15 @@ test('buildCloudRunOriginConfig deduplicates, orders custom domain first, extrac
 
   assert.throws(() => buildCloudRunOriginConfig({ cloudRunUrl: '', customDomainUrl: '' }));
   assert.throws(() => buildCloudRunOriginConfig({ customDomainUrl: 'http://app.example.com' }));
+  assert.throws(() => buildCloudRunOriginConfig({ cloudRunUrl: 'http://service.example.run.app' }));
   assert.throws(() => buildCloudRunOriginConfig({ customDomainUrl: 'not-a-url' }));
+});
+
+test('deploy/start.sh configures canonical www and non-candidate *.run.app redirects with /health passthrough', () => {
+  const startSh = fs.readFileSync(path.join(process.cwd(), 'deploy', 'start.sh'), 'utf8');
+  assert.ok(startSh.includes('canonical-redirect.conf'));
+  assert.ok(startSh.includes('server_name www.${CANONICAL_HOST};'));
+  assert.ok(startSh.includes('server_name "~*^(?!candidate---).+\\.run\\.app\\$";'));
+  assert.ok(startSh.includes('location ~ ^/healthz?\\$'));
+  assert.ok(startSh.includes("grep -Eq '(^|\\.)run\\.app$'"));
 });

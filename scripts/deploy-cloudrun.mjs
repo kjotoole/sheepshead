@@ -52,7 +52,10 @@ const ORIGIN_CONFIG = buildCloudRunOriginConfig({
   cloudRunUrl: PUBLIC_AUTH_API_URL,
   customDomainUrl: CUSTOM_DOMAIN_URL,
 });
-const EXTRA_ORIGINS = ORIGIN_CONFIG.origins.filter((o) => o !== PUBLIC_AUTH_API_URL);
+const PRIMARY_PUBLIC_URL = ORIGIN_CONFIG.primaryOrigin;
+const EXTRA_ORIGINS = ORIGIN_CONFIG.origins.filter((o) => o !== PRIMARY_PUBLIC_URL);
+const DISALLOWED_CLOUD_RUN_ORIGIN =
+  CUSTOM_DOMAIN_URL && PUBLIC_AUTH_API_URL !== PRIMARY_PUBLIC_URL ? PUBLIC_AUTH_API_URL : '';
 const ANDROID_ASSETLINKS_SHA256 = (process.env.ANDROID_ASSETLINKS_SHA256 || '').trim();
 const SESSION_SECRET_NAME = requireEnv('GCP_SESSION_SECRET_NAME');
 const GOOGLE_CLIENT_SECRET_NAME = requireEnv('GCP_GOOGLE_CLIENT_SECRET_NAME');
@@ -246,7 +249,7 @@ const prevServiceJson = dryRun ? null : describeServiceJson(gcloud);
 const prevRevision = dryRun ? '' : selectActiveLiveRevision(prevServiceJson);
 const substitutions = [
   `_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${PUBLIC_GOOGLE_CLIENT_ID}`,
-  `_EXPO_PUBLIC_AUTH_API_URL=${PUBLIC_AUTH_API_URL}`,
+  `_EXPO_PUBLIC_AUTH_API_URL=${PRIMARY_PUBLIC_URL}`,
   ...(ANDROID_ASSETLINKS_SHA256 ? [`_ANDROID_ASSETLINKS_SHA256=${ANDROID_ASSETLINKS_SHA256}`] : []),
   ...(appBuild ? [`_APP_BUILD=${appBuild}`] : []),
   `_IMAGE=${image}`,
@@ -348,8 +351,9 @@ if (prevRevision) {
     '--wait-ready',
     ...(appBuild ? [`--expect-build=${appBuild}`] : []),
     '--expect-storage=firestore',
-    `--expected-origin=${PUBLIC_AUTH_API_URL}`,
+    `--expected-origin=${PRIMARY_PUBLIC_URL}`,
     ...EXTRA_ORIGINS.map((origin) => `--extra-origin=${origin}`),
+    ...(DISALLOWED_CLOUD_RUN_ORIGIN ? [`--disallowed-origin=${DISALLOWED_CLOUD_RUN_ORIGIN}`] : []),
   ];
   console.log(`\n[deploy-cloudrun] 3/5 Pre-traffic readiness & live validation (${candidateUrl})`);
   console.log(`  > ${process.execPath} ${candidateVerifyArgs.join(' ')}`);
@@ -390,11 +394,14 @@ if (prevRevision) {
 if (!skipVerify) {
   const postVerifyArgs = [
     'scripts/verify-live.mjs',
-    PUBLIC_AUTH_API_URL,
+    PRIMARY_PUBLIC_URL,
     '--wait-ready',
     ...(appBuild ? [`--expect-build=${appBuild}`] : []),
     '--expect-storage=firestore',
     ...EXTRA_ORIGINS.map((origin) => `--extra-origin=${origin}`),
+    ...(DISALLOWED_CLOUD_RUN_ORIGIN
+      ? [`--redirect-from=${DISALLOWED_CLOUD_RUN_ORIGIN}`, `--disallowed-origin=${DISALLOWED_CLOUD_RUN_ORIGIN}`]
+      : []),
     '--smoke',
   ];
   console.log('\n[deploy-cloudrun] 5/5 Post-promotion live HTTP + Playwright @smoke validation');

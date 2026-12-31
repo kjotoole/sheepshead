@@ -32,23 +32,34 @@ const getArgValue = (prefix) => {
 const expectBuild = getArgValue('--expect-build=');
 const expectStorage = getArgValue('--expect-storage=');
 const expectedOriginArg = getArgValue('--expected-origin=').replace(/\/+$/, '');
-const extraOrigins = [...new Set(
+const parseMultiArg = (prefix) => [...new Set(
   rawArgs
-    .filter((a) => a.startsWith('--extra-origin='))
-    .flatMap((a) => a.slice('--extra-origin='.length).split(','))
+    .filter((a) => a.startsWith(prefix))
+    .flatMap((a) => a.slice(prefix.length).split(','))
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
 )];
+const extraOrigins = parseMultiArg('--extra-origin=');
+const disallowedOrigins = parseMultiArg('--disallowed-origin=');
+const redirectFromOrigins = parseMultiArg('--redirect-from=');
 const positionalUrl = rawArgs.find((a) => !a.startsWith('--'));
 
+const envCustomDomainUrl = (process.env.CUSTOM_DOMAIN_URL || '').trim().replace(/\/+$/, '');
+const envCloudRunUrl = (process.env.CLOUD_RUN_URL || '').trim().replace(/\/+$/, '');
 const baseUrl = (
   positionalUrl ||
   process.env.LIVE_BASE_URL ||
-  process.env.CLOUD_RUN_URL ||
+  envCustomDomainUrl ||
+  envCloudRunUrl ||
   ''
 ).replace(/\/+$/, '');
 const expectedOrigin = expectedOriginArg || baseUrl;
 const isHttpsTarget = baseUrl.startsWith('https://');
+
+if (!positionalUrl && !process.env.LIVE_BASE_URL && envCustomDomainUrl && envCloudRunUrl && envCustomDomainUrl !== envCloudRunUrl) {
+  if (!redirectFromOrigins.includes(envCloudRunUrl)) redirectFromOrigins.push(envCloudRunUrl);
+  if (!disallowedOrigins.includes(envCloudRunUrl)) disallowedOrigins.push(envCloudRunUrl);
+}
 
 if (!baseUrl) {
   console.error('[verify-live] Missing target URL. Pass a URL argument, set LIVE_BASE_URL/CLOUD_RUN_URL, or create .env.deploy.local.');
@@ -375,6 +386,59 @@ async function run() {
       extraCors.status === 204 && extraCors.headers.get('access-control-allow-origin') === extraOrigin,
       `status=${extraCors.status} acao=${extraCors.headers.get('access-control-allow-origin')}`,
     );
+  }
+
+  for (const disallowedOrigin of disallowedOrigins) {
+    const blockedCors = await fetch(`${baseUrl}/api/auth/session`, {
+      method: 'OPTIONS',
+      headers: { Origin: disallowedOrigin },
+    });
+    assertCheck(
+      `OPTIONS /api/auth/session (disallowed Origin ${disallowedOrigin}) -> 403`,
+      blockedCors.status === 403 && !blockedCors.headers.get('access-control-allow-origin'),
+      `status=${blockedCors.status} acao=${blockedCors.headers.get('access-control-allow-origin')}`,
+    );
+  }
+
+  for (const redirectOrigin of redirectFromOrigins) {
+    const redirectHttps = redirectOrigin.startsWith('https://');
+    for (const checkPath of ['/', '/play?ref=redirect-check']) {
+      const resp = await fetch(`${redirectOrigin}${checkPath}`, { redirect: 'manual' });
+      const loc = resp.headers.get('location') || '';
+      const expectedLoc = `${baseUrl}${checkPath}`;
+      assertCheck(
+        `GET ${redirectOrigin}${checkPath} -> 301 ${expectedLoc}`,
+        resp.status === 301 && loc === expectedLoc,
+        `status=${resp.status} location=${loc}`,
+      );
+      if (redirectHttps) {
+        assertCheck(
+          `GET ${redirectOrigin}${checkPath} includes HSTS`,
+          Boolean(resp.headers.get('strict-transport-security')),
+        );
+      }
+    }
+    const rHealth = await fetch(`${redirectOrigin}/health`, { redirect: 'manual' });
+    const rHealthText = (await rHealth.text()).trim();
+    let rHealthOk = rHealthText === 'ok';
+    if (!rHealthOk) {
+      try {
+        rHealthOk = JSON.parse(rHealthText)?.ok === true;
+      } catch {
+        rHealthOk = false;
+      }
+    }
+    assertCheck(
+      `GET ${redirectOrigin}/health -> 200 ok (no redirect)`,
+      rHealth.status === 200 && rHealthOk,
+      `status=${rHealth.status} body="${rHealthText}"`,
+    );
+    if (redirectHttps) {
+      assertCheck(
+        `GET ${redirectOrigin}/health includes HSTS`,
+        Boolean(rHealth.headers.get('strict-transport-security')),
+      );
+    }
   }
 
   // 7. Profile, History & Rooms CSRF + Auth guards (every protected API rejects unauthenticated access)

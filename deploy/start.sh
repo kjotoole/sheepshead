@@ -54,10 +54,15 @@ fi
 # Render nginx template using PORT only (preserve nginx $uri, $host, etc.)
 envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
 
-# Render optional canonical www -> apex 301 redirect when CANONICAL_HOST is set at runtime.
-# Uses a strict hostname allowlist so no arbitrary nginx directives can be injected.
-if [ -n "${CANONICAL_HOST:-}" ] && printf '%s' "$CANONICAL_HOST" | grep -Eq '^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$' && ! printf '%s' "$CANONICAL_HOST" | grep -Eq '^www\.'; then
-  cat > /etc/nginx/conf.d/www-redirect.conf <<EOF
+# Render optional canonical www -> apex and non-candidate *.run.app -> apex 301 redirects
+# when CANONICAL_HOST is set at runtime. Uses a strict hostname allowlist (and excludes
+# *.run.app to prevent self-redirect loops) so no arbitrary nginx directives can be injected.
+rm -f /etc/nginx/conf.d/www-redirect.conf /etc/nginx/conf.d/canonical-redirect.conf
+if [ -n "${CANONICAL_HOST:-}" ] \
+  && printf '%s' "$CANONICAL_HOST" | grep -Eq '^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$' \
+  && ! printf '%s' "$CANONICAL_HOST" | grep -Eq '^www\.' \
+  && ! printf '%s' "$CANONICAL_HOST" | grep -Eq '(^|\.)run\.app$'; then
+  cat > /etc/nginx/conf.d/canonical-redirect.conf <<EOF
 server {
   listen ${PORT};
   server_name www.${CANONICAL_HOST};
@@ -65,9 +70,30 @@ server {
   add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
   return 301 https://${CANONICAL_HOST}\$request_uri;
 }
+
+server {
+  listen ${PORT};
+  server_name "~*^(?!candidate---).+\.run\.app\$";
+  server_tokens off;
+  access_log /dev/stdout cloud_json;
+
+  location ~ ^/healthz?\$ {
+    access_log off;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    rewrite ^ /api/health break;
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 2s;
+    proxy_send_timeout 2s;
+  }
+
+  location / {
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    return 301 https://${CANONICAL_HOST}\$request_uri;
+  }
+}
 EOF
-else
-  rm -f /etc/nginx/conf.d/www-redirect.conf
 fi
 
 nginx -g 'daemon off;' &

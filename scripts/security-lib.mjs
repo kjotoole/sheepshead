@@ -588,21 +588,25 @@ function normalizeHttpsOrigin(label, raw) {
 
 /**
  * Build deduplicated ALLOWED_ORIGINS, ALLOWED_REDIRECT_URIS, and optional canonicalHost
- * values for Cloud Run supporting both an optional custom domain and the direct *.run.app URL.
- * @param {{ cloudRunUrl?: string, customDomainUrl?: string, additionalOrigins?: string[] }} options
- * @returns {{ origins: string[], allowedOrigins: string, allowedRedirectUris: string, canonicalHost: string }}
+ * values for Cloud Run. When customDomainUrl is set, *.run.app is excluded by default so
+ * OAuth/CORS/rooms are bound exclusively to the custom domain unless includeCloudRunOrigin
+ * is explicitly set to true.
+ * @param {{ cloudRunUrl?: string, customDomainUrl?: string, additionalOrigins?: string[], includeCloudRunOrigin?: boolean }} options
+ * @returns {{ primaryOrigin: string, origins: string[], allowedOrigins: string, allowedRedirectUris: string, canonicalHost: string }}
  */
 export function buildCloudRunOriginConfig({
   cloudRunUrl = '',
   customDomainUrl = '',
   additionalOrigins = [],
+  includeCloudRunOrigin = false,
 } = {}) {
   const origins = [];
   const seen = new Set();
   const normalizedCustomOrigin = normalizeHttpsOrigin('customDomainUrl', customDomainUrl);
+  const normalizedCloudRunOrigin = normalizeHttpsOrigin('cloudRunUrl', cloudRunUrl);
   const candidates = [
     ['customDomainUrl', normalizedCustomOrigin],
-    ['cloudRunUrl', cloudRunUrl],
+    ...(!normalizedCustomOrigin || includeCloudRunOrigin ? [['cloudRunUrl', normalizedCloudRunOrigin]] : []),
     ...(Array.isArray(additionalOrigins)
       ? additionalOrigins.map((value, idx) => [`additionalOrigins[${idx}]`, value])
       : []),
@@ -632,7 +636,7 @@ export function buildCloudRunOriginConfig({
     'sheepshead://auth/callback',
   ].join(',');
 
-  return { origins, allowedOrigins, allowedRedirectUris, canonicalHost };
+  return { primaryOrigin: origins[0], origins, allowedOrigins, allowedRedirectUris, canonicalHost };
 }
 
 /**

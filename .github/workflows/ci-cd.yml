@@ -290,6 +290,8 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::8}"
           IMAGE_TAG="v${APP_VERSION}-${SHORT_SHA}"
           IMAGE="${ARTIFACT_REPO}:${IMAGE_TAG}"
+          PRIMARY_PUBLIC_URL="${CUSTOM_DOMAIN_URL:-$CLOUD_RUN_URL}"
+          PRIMARY_PUBLIC_URL="${PRIMARY_PUBLIC_URL%/}"
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
           gcloud builds submit . \
@@ -298,7 +300,7 @@ jobs:
             --config=deploy/cloudbuild.yaml \
             --gcs-source-staging-dir="gs://${GCP_PROJECT_ID}_cloudbuild/source" \
             --suppress-logs \
-            --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${CLOUD_RUN_URL},_ANDROID_ASSETLINKS_SHA256=${ANDROID_ASSETLINKS_SHA256},_APP_BUILD=${SHORT_SHA},_IMAGE=${IMAGE}" \
+            --substitutions="_EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID},_EXPO_PUBLIC_AUTH_API_URL=${PRIMARY_PUBLIC_URL},_ANDROID_ASSETLINKS_SHA256=${ANDROID_ASSETLINKS_SHA256},_APP_BUILD=${SHORT_SHA},_IMAGE=${IMAGE}" \
             --quiet
       - name: Deploy candidate Cloud Run revision at 0% traffic from deploy/service.yaml
         if: steps.check-creds.outputs.configured == 'true'
@@ -378,15 +380,18 @@ jobs:
           CANDIDATE_URL: ${{ steps.deploy_candidate.outputs.url }}
           SHORT_SHA: ${{ steps.build.outputs.short_sha }}
         run: |
+          PRIMARY_PUBLIC_URL="${CUSTOM_DOMAIN_URL:-$CLOUD_RUN_URL}"
+          PRIMARY_PUBLIC_URL="${PRIMARY_PUBLIC_URL%/}"
+          CLOUD_RUN_ORIGIN="${CLOUD_RUN_URL%/}"
           EXTRA_ARGS=()
-          if [ -n "$CUSTOM_DOMAIN_URL" ]; then
-            EXTRA_ARGS+=(--extra-origin="$CUSTOM_DOMAIN_URL")
+          if [ -n "$CUSTOM_DOMAIN_URL" ] && [ "$CLOUD_RUN_ORIGIN" != "$PRIMARY_PUBLIC_URL" ]; then
+            EXTRA_ARGS+=(--disallowed-origin="$CLOUD_RUN_ORIGIN")
           fi
           node scripts/verify-live.mjs "$CANDIDATE_URL" \
             --wait-ready \
             --expect-build="$SHORT_SHA" \
             --expect-storage=firestore \
-            --expected-origin="$CLOUD_RUN_URL" \
+            --expected-origin="$PRIMARY_PUBLIC_URL" \
             "${EXTRA_ARGS[@]}"
       - name: Promote validated candidate revision to 100% live traffic
         if: steps.check-creds.outputs.configured == 'true' && steps.deploy_candidate.outputs.revision != ''
@@ -407,11 +412,14 @@ jobs:
         env:
           SHORT_SHA: ${{ steps.build.outputs.short_sha }}
         run: |
+          LIVE_URL="${CUSTOM_DOMAIN_URL:-$CLOUD_RUN_URL}"
+          LIVE_URL="${LIVE_URL%/}"
+          CLOUD_RUN_ORIGIN="${CLOUD_RUN_URL%/}"
           EXTRA_ARGS=()
-          if [ -n "$CUSTOM_DOMAIN_URL" ]; then
-            EXTRA_ARGS+=(--extra-origin="$CUSTOM_DOMAIN_URL")
+          if [ -n "$CUSTOM_DOMAIN_URL" ] && [ "$CLOUD_RUN_ORIGIN" != "$LIVE_URL" ]; then
+            EXTRA_ARGS+=(--redirect-from="$CLOUD_RUN_ORIGIN" --disallowed-origin="$CLOUD_RUN_ORIGIN")
           fi
-          node scripts/verify-live.mjs "$CLOUD_RUN_URL" \
+          node scripts/verify-live.mjs "$LIVE_URL" \
             --wait-ready \
             --expect-build="$SHORT_SHA" \
             --expect-storage=firestore \
@@ -486,7 +494,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID }}
           EXPO_OWNER: ${{ secrets.EXPO_OWNER }}
-          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CLOUD_RUN_URL }}
+          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CUSTOM_DOMAIN_URL || secrets.CLOUD_RUN_URL }}
           EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
           EAS_NO_VCS: '1'
           EXISTING_BUILD_ID: ${{ inputs.eas_build_id }}
@@ -534,7 +542,7 @@ jobs:
           echo "675786493983787ffa11550bdb7c0715679a44e1643f3ff980a529e9c822595c  /tmp/bundletool.jar" | sha256sum -c -
       - name: Validate AAB structure, signature, secrets & merged manifest
         env:
-          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CLOUD_RUN_URL }}
+          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CUSTOM_DOMAIN_URL || secrets.CLOUD_RUN_URL }}
         run: node scripts/validate-aab.mjs /tmp/release.aab --bundletool /tmp/bundletool.jar --require-bundletool
       - name: Extract signed universal APK from exact production AAB (for emulator test only)
         run: |
@@ -618,7 +626,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID }}
           EXPO_OWNER: ${{ secrets.EXPO_OWNER }}
-          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CLOUD_RUN_URL }}
+          EXPO_PUBLIC_AUTH_API_URL: ${{ secrets.CUSTOM_DOMAIN_URL || secrets.CLOUD_RUN_URL }}
           EXPO_PUBLIC_GOOGLE_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_CLIENT_ID }}
           EAS_NO_VCS: '1'
           EAS_BUILD_ID: ${{ needs.build-and-validate-android.outputs.build_id }}
