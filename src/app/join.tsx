@@ -128,7 +128,7 @@ export default function JoinRoomScreen() {
     const returnTo = validToken
       ? `/join?code=${roomCode}&t=${inviteToken}`
       : `/join?code=${roomCode}`;
-    openAuthSheet(returnTo);
+    openAuthSheet(returnTo, { allowGuest: false });
   };
 
   const ruleLine = preview

@@ -25,6 +25,7 @@ export function AuthSheetModal() {
   const {
     authSheetVisible,
     authSheetReturnTo,
+    authSheetAllowGuest,
     closeAuthSheet,
     signInWithProvider,
     availableProviders,
@@ -181,24 +182,28 @@ export function AuthSheetModal() {
             ) : null}
           </View>
 
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerLabel}>OR</Text>
-            <View style={styles.dividerLine} />
-          </View>
+          {authSheetAllowGuest ? (
+            <>
+              <View style={styles.dividerRow}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerLabel}>OR</Text>
+                <View style={styles.dividerLine} />
+              </View>
 
-          <Pressable
-            testID="auth-continue-guest"
-            onPress={() => {
-              triggerLightHaptic();
-              closeAuthSheet();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Continue as Guest"
-            style={({ pressed }) => [styles.guestBtn, pressed && styles.pressed]}
-          >
-            <Text style={styles.guestBtnText}>Continue as Guest</Text>
-          </Pressable>
+              <Pressable
+                testID="auth-continue-guest"
+                onPress={() => {
+                  triggerLightHaptic();
+                  closeAuthSheet();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Continue as Guest"
+                style={({ pressed }) => [styles.guestBtn, pressed && styles.pressed]}
+              >
+                <Text style={styles.guestBtnText}>Continue as Guest</Text>
+              </Pressable>
+            </>
+          ) : null}
         </View>
       </View>
     </AppModal>

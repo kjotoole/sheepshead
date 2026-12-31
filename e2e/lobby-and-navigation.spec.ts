@@ -1063,4 +1063,38 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByRole('button', { name: /Full Replay/i })).toHaveCount(0);
     await expect(page.getByText(/Hand Accuracy/i)).toHaveCount(0);
   });
+
+  test('auth sheet shows Continue as Guest on lobby but hides it for online play and invite sign-in', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByTestId('lobby-login-btn').click();
+    const sheet = page.getByTestId('auth-sheet-modal');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-google')).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-apple')).toBeVisible();
+    await expect(sheet.getByTestId('auth-continue-guest')).toBeVisible();
+    await sheet.getByTestId('auth-continue-guest').click();
+    await expect(sheet).toHaveCount(0);
+
+    await page.goto('/multiplayer');
+    await page.getByRole('button', { name: /Sign in to Play Online/i }).click();
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-google')).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-apple')).toBeVisible();
+    await expect(sheet.getByTestId('auth-continue-guest')).toHaveCount(0);
+    await expect(sheet.getByText('OR', { exact: true })).toHaveCount(0);
+    await sheet.getByTestId('auth-sheet-close').click();
+    await expect(sheet).toHaveCount(0);
+
+    await page.goto('/join?code=ABCDEFGHJK');
+    await page.getByRole('button', { name: /Sign in to Join/i }).click();
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-google')).toBeVisible();
+    await expect(sheet.getByTestId('auth-provider-apple')).toBeVisible();
+    await expect(sheet.getByTestId('auth-continue-guest')).toHaveCount(0);
+    await expect(sheet.getByText('OR', { exact: true })).toHaveCount(0);
+    await sheet.getByTestId('auth-sheet-close').click();
+    await expect(sheet).toHaveCount(0);
+  });
 });

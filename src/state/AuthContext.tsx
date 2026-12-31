@@ -47,6 +47,10 @@ import {
 } from '../engine/settingsValidation';
 import { AuthRuntimeConfig, getAuthRuntimeConfig } from '../utils/authConfig';
 import {
+  type OpenAuthSheetOptions,
+  shouldShowAuthSheetGuestOption,
+} from '../utils/authSheet';
+import {
   clearLocalHandHistoryForProfile,
   copyGuestHandHistoryToProfile,
 } from '../utils/handHistoryStore';
@@ -119,7 +123,8 @@ interface AuthContextValue {
   availableProviders: AuthProvidersAvailability;
   authSheetVisible: boolean;
   authSheetReturnTo: string;
-  openAuthSheet: (returnTo?: string) => void;
+  authSheetAllowGuest: boolean;
+  openAuthSheet: (returnTo?: string, options?: OpenAuthSheetOptions) => void;
   closeAuthSheet: () => void;
   authBusy: boolean;
   authError: string | null;
@@ -266,6 +271,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   });
   const [authSheetVisible, setAuthSheetVisible] = useState(false);
   const [authSheetReturnTo, setAuthSheetReturnTo] = useState('/profile');
+  const [authSheetAllowGuest, setAuthSheetAllowGuest] = useState(true);
   const authConfig = useMemo(() => getAuthRuntimeConfig(), []);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(() =>
     authConfig.isBackendConfigured ? 'idle' : 'local-only',
@@ -400,9 +406,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
-  const openAuthSheet = useCallback((returnTo?: string) => {
+  const openAuthSheet = useCallback((returnTo?: string, options?: OpenAuthSheetOptions) => {
+    const nextReturnTo = returnTo ?? '/profile';
     setAuthError(null);
-    setAuthSheetReturnTo(returnTo ?? '/profile');
+    setAuthSheetReturnTo(nextReturnTo);
+    setAuthSheetAllowGuest(shouldShowAuthSheetGuestOption(nextReturnTo, options));
     setAuthSheetVisible(true);
   }, []);
   const closeAuthSheet = useCallback(() => {
@@ -1549,6 +1557,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       availableProviders,
       authSheetVisible,
       authSheetReturnTo,
+      authSheetAllowGuest,
       openAuthSheet,
       closeAuthSheet,
       authBusy,
@@ -1591,6 +1600,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       availableProviders,
       authSheetVisible,
       authSheetReturnTo,
+      authSheetAllowGuest,
       openAuthSheet,
       closeAuthSheet,
       authBusy,

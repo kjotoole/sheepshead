@@ -287,7 +287,7 @@ export default function MultiplayerScreen() {
                 disabled={authBusy}
                 onPress={() => {
                   triggerLightHaptic();
-                  openAuthSheet('/multiplayer');
+                  openAuthSheet('/multiplayer', { allowGuest: false });
                 }}
                 style={{ marginTop: 12 }}
               />

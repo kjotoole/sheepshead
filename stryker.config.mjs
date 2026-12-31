@@ -36,6 +36,7 @@ export default {
     'src/utils/newGamePreset.ts',
     'src/utils/routePreload.ts',
     'src/utils/primaryRoutePreload.ts',
+    'src/utils/authSheet.ts',
   ],
   reporters: ['clear-text', 'progress', 'json'],
   jsonReporter: {
