@@ -704,7 +704,7 @@ test('deploy/start.sh configures canonical www and non-candidate *.run.app redir
   const startSh = fs.readFileSync(path.join(process.cwd(), 'deploy', 'start.sh'), 'utf8');
   assert.ok(startSh.includes('canonical-redirect.conf'));
   assert.ok(startSh.includes('server_name www.${CANONICAL_HOST};'));
-  assert.ok(startSh.includes('server_name "~*^(?!candidate---).+\\.run\\.app\\$";'));
+  assert.ok(startSh.includes('server_name "~^(?!candidate---).+\\.run\\.app\\$";'));
   assert.ok(startSh.includes('location ~ ^/healthz?\\$'));
   assert.ok(startSh.includes("grep -Eq '(^|\\.)run\\.app$'"));
 });
