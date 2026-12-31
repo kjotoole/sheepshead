@@ -29,6 +29,8 @@
     "src/utils/__tests__/primaryNav.test.ts",
     "src/utils/primaryRoutePreload.ts",
     "src/utils/__tests__/primaryRoutePreload.test.ts",
+    "src/utils/routePreload.ts",
+    "src/utils/__tests__/routePreload.test.ts",
     "src/utils/authConfigCore.ts",
     "src/utils/__tests__/authConfigCore.test.ts"
   ]

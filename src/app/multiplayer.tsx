@@ -27,6 +27,12 @@ import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import {
+  getPrefetchPressProps,
+  pushRoute,
+  replaceRoute,
+  useWarmRoutes,
+} from '../utils/appNavigation';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import { createOnlineRoom, fetchMyOnlineRooms } from '../utils/onlineApi';
@@ -39,6 +45,7 @@ export default function MultiplayerScreen() {
   usePageTitle('Play Online | The Sheepshead Fold');
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['multiplayer'], ['room', 'join', 'play', 'home']);
   const { settings, setPlayerCount } = useGameSettings();
   const { activeMatch } = useActiveMatch();
   const { isAuthenticated, authBusy, openAuthSheet } = useAuth();
@@ -79,7 +86,7 @@ export default function MultiplayerScreen() {
       setOnlineError(res.error);
       return;
     }
-    router.push(`/room?code=${encodeURIComponent(res.data.roomCode)}`);
+    pushRoute(`/room?code=${encodeURIComponent(res.data.roomCode)}`);
   };
 
   const handleJoinFromInput = () => {
@@ -93,7 +100,7 @@ export default function MultiplayerScreen() {
     const qs = parsed.inviteToken
       ? `/join?code=${encodeURIComponent(parsed.code)}&t=${encodeURIComponent(parsed.inviteToken)}`
       : `/join?code=${encodeURIComponent(parsed.code)}`;
-    router.push(qs);
+    pushRoute(qs);
   };
 
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
@@ -102,7 +109,7 @@ export default function MultiplayerScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View role="banner" style={styles.header}>
         <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          onPress={() => (router.canGoBack() ? router.back() : replaceRoute('/'))}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Lobby"
@@ -136,12 +143,17 @@ export default function MultiplayerScreen() {
                 title="Resume →"
                 size="sm"
                 variant="secondary"
+                {...getPrefetchPressProps(`/play?mode=${activeMatch.mode}&resume=1`)}
                 onPress={() => {
                   triggerLightHaptic();
                   preloadCardSounds();
                   const target = `/play?mode=${activeMatch.mode}&resume=1`;
-                  router.push(target);
-                  if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
+                  pushRoute(target, {
+                    onAfterNavigate:
+                      activeMatch.mode === 'solo-bots'
+                        ? () => armSoloBackGuard(target)
+                        : undefined,
+                  });
                 }}
               />
             </View>
@@ -234,9 +246,9 @@ export default function MultiplayerScreen() {
                           triggerLightHaptic();
                           if (r.status === 'playing') {
                             preloadCardSounds();
-                            router.push(`/play?mode=online-multiplayer&code=${encodeURIComponent(r.roomCode)}`);
+                            pushRoute(`/play?mode=online-multiplayer&code=${encodeURIComponent(r.roomCode)}`);
                           } else {
-                            router.push(`/room?code=${encodeURIComponent(r.roomCode)}`);
+                            pushRoute(`/room?code=${encodeURIComponent(r.roomCode)}`);
                           }
                         }}
                         style={styles.myRoomRow}
@@ -321,9 +333,10 @@ export default function MultiplayerScreen() {
               variant="secondary"
               size="md"
               icon="history"
+              {...getPrefetchPressProps('/history?mode=online')}
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/history?mode=online');
+                pushRoute('/history?mode=online');
               }}
               style={{ marginTop: 12 }}
             />

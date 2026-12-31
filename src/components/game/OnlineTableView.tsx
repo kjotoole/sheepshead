@@ -1,4 +1,4 @@
-import { router, useIsFocused, usePreventRemove } from 'expo-router';
+import { useIsFocused, usePreventRemove } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -55,6 +55,7 @@ import { useAuth } from '../../state/AuthContext';
 import { useGameSettings } from '../../state/GameSettingsContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { dismissToRoute, pushRoute, useWarmRoutes } from '../../utils/appNavigation';
 import { triggerLightHaptic, triggerMediumHaptic, triggerSuccessHaptic } from '../../utils/haptics';
 import {
   fetchOnlineRoomState,
@@ -112,6 +113,7 @@ function isAppVisible(): boolean {
 export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps) {
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['play'], ['settings', 'multiplayer', 'room']);
   const roomCode = normalizeRoomCode(rawRoomCode);
   const validCode = isValidRoomCode(roomCode);
 
@@ -202,7 +204,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
             exitPopCleanupRef.current();
             exitPopCleanupRef.current = null;
           }
-          router.dismissTo(target);
+          dismissToRoute(target);
         };
         const onPop = () => finish();
         exitPopCleanupRef.current?.();
@@ -212,7 +214,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         exitNavTimerRef.current = setTimeout(finish, 250);
         return;
       }
-      router.dismissTo(target);
+      dismissToRoute(target);
     },
     [roomCode],
   );
@@ -2159,7 +2161,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
         onCycleAnimationSpeed={() => {}}
         onCycleDeckStyle={handleCycleDeck}
         onOpenRules={() => setRulesVisible(true)}
-        onOpenSettings={() => router.push('/settings?from=play')}
+        onOpenSettings={() => pushRoute('/settings?from=play')}
       />
 
       {/* Leave Confirmation Modal */}

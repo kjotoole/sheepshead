@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import React, { useState } from 'react';
 import {
   Linking,
@@ -36,6 +36,11 @@ import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import {
+  getPrefetchPressProps,
+  pushRoute,
+  useWarmRoutes,
+} from '../utils/appNavigation';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { triggerLightHaptic } from '../utils/haptics';
 import {
@@ -59,6 +64,7 @@ export default function HomeScreen() {
   usePageTitle('The Sheepshead Fold');
   const { theme: THEME, themeMode, resolvedTheme, cycleThemeMode } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['home'], ['new-game', 'profile']);
   const {
     settings,
     setPlayerCount,
@@ -175,9 +181,10 @@ export default function HomeScreen() {
               </Pressable>
             ) : (
               <Pressable
+                {...getPrefetchPressProps('/profile')}
                 onPress={() => {
                   triggerLightHaptic();
-                  router.push('/profile');
+                  pushRoute('/profile');
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={`Account: ${activeProfile.displayName}. Tap to manage profile`}
@@ -264,12 +271,17 @@ export default function HomeScreen() {
                     title="Resume Match"
                     variant="primary"
                     size="md"
+                    {...getPrefetchPressProps(`/play?mode=${activeMatch.mode}&resume=1`)}
                     onPress={() => {
                       triggerLightHaptic();
                       preloadCardSounds();
                       const target = `/play?mode=${activeMatch.mode}&resume=1`;
-                      router.push(target);
-                      if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
+                      pushRoute(target, {
+                        onAfterNavigate:
+                          activeMatch.mode === 'solo-bots'
+                            ? () => armSoloBackGuard(target)
+                            : undefined,
+                      });
                     }}
                   />
                   <Pressable
@@ -523,9 +535,10 @@ export default function HomeScreen() {
           {/* Mode & Feature Cards */}
           <View style={[styles.grid, isWide && styles.gridWide]}>
             <Pressable
+              {...getPrefetchPressProps('/play?mode=academy')}
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/play?mode=academy');
+                pushRoute('/play?mode=academy');
               }}
               accessibilityRole="button"
               accessibilityLabel={`Coach Academy: ${completedCount} of ${totalLessons} lessons completed`}
@@ -551,9 +564,10 @@ export default function HomeScreen() {
             </Pressable>
 
             <Pressable
+              {...getPrefetchPressProps('/history')}
               onPress={() => {
                 triggerLightHaptic();
-                router.push('/history');
+                pushRoute('/history');
               }}
               accessibilityRole="button"
               accessibilityLabel={`Game History and Review: ${historyMeta.count} archived hands`}
@@ -600,9 +614,10 @@ export default function HomeScreen() {
             variant="primary"
             size="lg"
             accessibilityLabel="Play — open New Game menu"
+            {...getPrefetchPressProps('/new-game')}
             onPress={() => {
               triggerLightHaptic();
-              router.push('/new-game');
+              pushRoute('/new-game');
             }}
             style={[styles.playDockBtn, isWide && styles.playDockBtnWide]}
           />
@@ -620,8 +635,12 @@ export default function HomeScreen() {
           setAbandonIntent(null);
           preloadCardSounds();
           const target = `/play?mode=${activeMatch.mode}&resume=1`;
-          router.push(target);
-          if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
+          pushRoute(target, {
+            onAfterNavigate:
+              activeMatch.mode === 'solo-bots'
+                ? () => armSoloBackGuard(target)
+                : undefined,
+          });
         }}
         onConfirmAbandon={() => {
           const intent = abandonIntent;
@@ -630,8 +649,9 @@ export default function HomeScreen() {
           if (intent === 'start-new') {
             preloadCardSounds();
             const target = `/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`;
-            router.push(target);
-            armSoloBackGuard(target);
+            pushRoute(target, {
+              onAfterNavigate: () => armSoloBackGuard(target),
+            });
           }
         }}
       />

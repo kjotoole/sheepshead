@@ -1,15 +1,22 @@
-import { router } from 'expo-router';
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import {
+  type AppRouteChunkKey,
+  cancelPendingNavigation,
+  dismissToRoute,
+  prefetchRoute,
+  pushRoute,
+  replaceRoute,
+  useWarmRoutes,
+} from '../../utils/appNavigation';
 import { triggerLightHaptic } from '../../utils/haptics';
 import {
   PRIMARY_NAV_TABS,
   type PrimaryNavTab,
   resolvePrimaryNavTransition,
 } from '../../utils/primaryNav';
-import { createPrimaryRoutePreloader } from '../../utils/primaryRoutePreload';
 import { SheepsheadIcon } from './SheepsheadIcon';
 
 export interface PrimaryBottomNavProps {
@@ -19,27 +26,12 @@ export interface PrimaryBottomNavProps {
   testID?: string;
 }
 
-const primaryRoutePreloader = createPrimaryRoutePreloader({
-  home: () => import('../../app/index'),
-  learn: () => import('../../app/training'),
-  history: () => import('../../app/history'),
-  settings: () => import('../../app/settings'),
-});
-
-let latestNavToken = 0;
-
-function scheduleIdleStep(run: () => void): () => void {
-  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-    const id = window.requestIdleCallback(() => run(), { timeout: 1500 });
-    return () => {
-      if (typeof window.cancelIdleCallback === 'function') {
-        window.cancelIdleCallback(id);
-      }
-    };
-  }
-  const timer = setTimeout(run, 600);
-  return () => clearTimeout(timer);
-}
+const PRIMARY_TAB_TO_CHUNK: Record<PrimaryNavTab, AppRouteChunkKey> = {
+  home: 'home',
+  learn: 'training',
+  history: 'history',
+  settings: 'settings',
+};
 
 export const PrimaryBottomNav = React.memo(function PrimaryBottomNav({
   activeTab,
@@ -50,12 +42,11 @@ export const PrimaryBottomNav = React.memo(function PrimaryBottomNav({
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
 
-  useEffect(() => {
-    if (Platform.OS !== 'web') {
-      return undefined;
-    }
-    return primaryRoutePreloader.warmSiblingTabs(activeTab, scheduleIdleStep);
-  }, [activeTab]);
+  const activeChunk = PRIMARY_TAB_TO_CHUNK[activeTab];
+  const siblingChunks = PRIMARY_NAV_TABS.filter((entry) => entry.id !== activeTab).map(
+    (entry) => PRIMARY_TAB_TO_CHUNK[entry.id],
+  );
+  useWarmRoutes([activeChunk], siblingChunks);
 
   return (
     <View style={styles.bottomDock}>
@@ -72,7 +63,7 @@ export const PrimaryBottomNav = React.memo(function PrimaryBottomNav({
             const isActive = tab.id === activeTab;
             const preloadTarget = () => {
               if (Platform.OS === 'web' && !isActive) {
-                void primaryRoutePreloader.preloadTab(tab.id);
+                prefetchRoute(tab.route);
               }
             };
             return (
@@ -85,30 +76,17 @@ export const PrimaryBottomNav = React.memo(function PrimaryBottomNav({
                   triggerLightHaptic();
                   const transition = resolvePrimaryNavTransition(activeTab, tab.id);
                   if (transition.action === 'stay') {
-                    latestNavToken += 1;
+                    cancelPendingNavigation();
                     onActiveTabPress?.();
                     return;
                   }
-                  const performTransition = () => {
-                    if (transition.action === 'push') {
-                      router.push(transition.href, { inTransition: true });
-                    } else if (transition.action === 'dismissTo') {
-                      router.dismissTo(transition.href, { inTransition: true });
-                    } else {
-                      router.replace(transition.href, { inTransition: true });
-                    }
-                  };
-                  latestNavToken += 1;
-                  const token = latestNavToken;
-                  if (Platform.OS === 'web' && !primaryRoutePreloader.isTabLoaded(tab.id)) {
-                    void primaryRoutePreloader.preloadTab(tab.id).then(() => {
-                      if (token === latestNavToken) {
-                        performTransition();
-                      }
-                    });
-                    return;
+                  if (transition.action === 'push') {
+                    pushRoute(transition.href);
+                  } else if (transition.action === 'dismissTo') {
+                    dismissToRoute(transition.href);
+                  } else {
+                    replaceRoute(transition.href);
                   }
-                  performTransition();
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isActive }}

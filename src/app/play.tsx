@@ -1,7 +1,8 @@
-import { router, useIsFocused, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { useIsFocused, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   LayoutChangeEvent,
   Platform,
   Pressable,
@@ -152,6 +153,12 @@ import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import {
+  dismissToRoute,
+  getPrefetchPressProps,
+  pushRoute,
+  useWarmRoutes,
+} from '../utils/appNavigation';
+import {
   triggerLightHaptic,
   triggerMediumHaptic,
   triggerSuccessHaptic,
@@ -256,6 +263,7 @@ function PlaySessionResolver({
 }
 
 export default function PlayScreen() {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { hydrated: settingsHydrated } = useGameSettings();
   const { activeMatch, hydrated: matchHydrated, createMatchId } = useActiveMatch();
@@ -269,9 +277,20 @@ export default function PlayScreen() {
   }>();
   const isAcademy = params.mode === 'academy';
   usePageTitle(isAcademy ? 'Academy | The Sheepshead Fold' : 'Play | The Sheepshead Fold');
+  useWarmRoutes(
+    isAcademy ? ['play'] : ['play'],
+    isAcademy ? ['settings', 'home', 'academy-bundle'] : ['settings', 'home', 'academy-bundle'],
+  );
 
   if (!settingsHydrated || !matchHydrated) {
-    return <SafeAreaView style={styles.safe} edges={['top', 'bottom']} />;
+    return (
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+        <View role="main" style={styles.loadingWrap}>
+          <ActivityIndicator size="large" color={THEME.accentEmeraldText} />
+          <Text style={styles.loadingText}>Preparing table…</Text>
+        </View>
+      </SafeAreaView>
+    );
   }
 
   if (isAcademy) {
@@ -1914,7 +1933,7 @@ function PlayTable({
           exitPopCleanupRef.current();
           exitPopCleanupRef.current = null;
         }
-        router.dismissTo('/');
+        dismissToRoute('/');
       };
       const onPop = () => finish();
       exitPopCleanupRef.current?.();
@@ -1924,7 +1943,7 @@ function PlayTable({
       exitNavTimerRef.current = setTimeout(finish, 250);
       return;
     }
-    router.dismissTo('/');
+    dismissToRoute('/');
   }, []);
 
   const handleSaveAndLobby = useCallback(() => {
@@ -1934,11 +1953,14 @@ function PlayTable({
 
   const handleOpenAcademyFromTable = useCallback(() => {
     saveActiveMatch(buildSnapshot(), { immediate: true });
-    isExitingRef.current = true;
-    setIsExiting(true);
-    disarmSoloBackGuard();
-    disablePreventionRef.current();
-    router.push('/play?mode=academy');
+    pushRoute('/play?mode=academy', {
+      onBeforeNavigate: () => {
+        isExitingRef.current = true;
+        setIsExiting(true);
+        disarmSoloBackGuard();
+        disablePreventionRef.current();
+      },
+    });
   }, [saveActiveMatch, buildSnapshot]);
 
   const handleAbandonMatch = useCallback(() => {
@@ -2583,9 +2605,11 @@ function PlayTable({
                 <Text style={styles.topBtnText}>Rules</Text>
               </Pressable>
               <Pressable
+                {...getPrefetchPressProps('/settings?from=play')}
                 onPress={() => {
-                  suspendSoloBackGuard();
-                  router.push('/settings?from=play');
+                  pushRoute('/settings?from=play', {
+                    onBeforeNavigate: suspendSoloBackGuard,
+                  });
                 }}
                 style={styles.topBtn}
                 accessibilityRole="button"
@@ -3327,8 +3351,9 @@ function PlayTable({
         onOpenRules={() => setShowRulesModal(true)}
         onOpenAcademy={handleOpenAcademyFromTable}
         onOpenSettings={() => {
-          suspendSoloBackGuard();
-          router.push('/settings?from=play');
+          pushRoute('/settings?from=play', {
+            onBeforeNavigate: suspendSoloBackGuard,
+          });
         }}
       />
     </SafeAreaView>
@@ -3339,6 +3364,18 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: THEME.bgDeep,
+  },
+  loadingWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    padding: 24,
+  },
+  loadingText: {
+    color: THEME.textSecondary,
+    fontSize: 14,
+    fontWeight: '700',
   },
   topBar: {
     flexDirection: 'row',

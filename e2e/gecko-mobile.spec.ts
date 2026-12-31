@@ -635,4 +635,277 @@ test.describe('Gecko / Firefox mobile regression suite (DPR 2.8125)', () => {
     expect(Array.from(delayedChunks).sort()).toEqual(['history', 'settings', 'training']);
     expect(blankFrames).toEqual([]);
   });
+
+  test('non-tab transitions to settings, lessons, and routes show zero blank dark frames with delayed chunks', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const delayPattern =
+      /\/_expo\/static\/js\/web\/(training|history|settings|new-game|play|academyBundle|profile|multiplayer|room|join)-.*\.js/;
+
+    const attachBlankMonitor = async () => {
+      await page.evaluate(() => {
+        const blankFrames: {
+          at: number;
+          path: string;
+          visibleTextLen: number;
+          visibleSvgs: number;
+        }[] = [];
+
+        const isVisible = (el: Element): boolean => {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return false;
+          let node: Element | null = el;
+          while (node) {
+            const cs = getComputedStyle(node);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) {
+              return false;
+            }
+            node = node.parentElement;
+          }
+          return true;
+        };
+
+        const sample = () => {
+          const root = document.getElementById('root');
+          const visibleTextLen = root ? (root.innerText || '').trim().length : 0;
+          const visibleSvgs = Array.from(document.querySelectorAll('svg')).filter(isVisible).length;
+          if (visibleTextLen === 0 && visibleSvgs === 0) {
+            blankFrames.push({
+              at: Math.round(performance.now()),
+              path: `${window.location.pathname}${window.location.search}`,
+              visibleTextLen,
+              visibleSvgs,
+            });
+          }
+        };
+
+        let running = true;
+        const observer = new MutationObserver(() => sample());
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class'],
+        });
+
+        const tick = () => {
+          if (!running) return;
+          sample();
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+
+        (window as unknown as {
+          __stopFullBlankMonitor?: () => typeof blankFrames;
+        }).__stopFullBlankMonitor = () => {
+          running = false;
+          observer.disconnect();
+          sample();
+          return blankFrames;
+        };
+      });
+    };
+
+    const stopBlankMonitor = async (label: string) => {
+      const blanks = await page.evaluate(() => {
+        const stop = (
+          window as unknown as {
+            __stopFullBlankMonitor?: () => {
+              at: number;
+              path: string;
+              visibleTextLen: number;
+              visibleSvgs: number;
+            }[];
+          }
+        ).__stopFullBlankMonitor;
+        return stop ? stop() : [];
+      });
+      expect(blanks, `${label}: expected zero blank dark frames`).toEqual([]);
+    };
+
+    const installChunkDelay = async (seen: Set<string>) => {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await page.route(delayPattern, async (route) => {
+        const url = route.request().url();
+        const match = /\/([a-zA-Z0-9_-]+)-[a-f0-9]+\.js/.exec(url);
+        const name = match ? match[1] : url;
+        if (!seen.has(name)) {
+          seen.add(name);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        await route.continue();
+      });
+    };
+
+    await page.setViewportSize({ width: 384, height: 735 });
+
+    // 1. Home -> VersionFooter -> Settings
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/', { waitUntil: 'load' });
+      await expect(page.getByTestId('home-play-cta')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByTestId('lobby-version-footer').click();
+      await expect(page.getByText('Coach Assist Mode')).toBeVisible();
+      await stopBlankMonitor('Home -> VersionFooter -> Settings');
+      expect(seen.has('settings')).toBe(true);
+    }
+
+    // 2. Home -> Learn -> Start Lesson (Continue CTA)
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/', { waitUntil: 'load' });
+      await expect(page.getByTestId('home-play-cta')).toBeVisible();
+      await page.getByTestId('home-bottom-nav').getByTestId('bottom-nav-tab-learn').click();
+      await expect(page.getByTestId('learn-continue-cta')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByTestId('learn-continue-cta').click();
+      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+      await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
+      await stopBlankMonitor('Home -> Learn -> Start Lesson');
+      expect(seen.has('play')).toBe(true);
+      expect(seen.has('academyBundle')).toBe(true);
+    }
+
+    // 3. Home -> Coach Academy card
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/', { waitUntil: 'load' });
+      await expect(page.getByTestId('home-play-cta')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByRole('button', { name: /Coach Academy/i }).click();
+      await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
+      await stopBlankMonitor('Home -> Coach Academy card');
+      expect(seen.has('play')).toBe(true);
+      expect(seen.has('academyBundle')).toBe(true);
+    }
+
+    // 4. Solo Play -> Mobile Menu -> Full Settings
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/play?mode=solo-bots&fresh=1', { waitUntil: 'load' });
+      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByRole('button', { name: /Open table menu/i }).click();
+      await page.getByRole('button', { name: /Full Settings/i }).click();
+      await expect(page.getByText('Your Player Profile')).toBeVisible();
+      await stopBlankMonitor('Solo Play -> Mobile Menu -> Full Settings');
+      expect(seen.has('settings')).toBe(true);
+    }
+
+    // 5. Academy -> Mobile Menu -> Full Settings
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/play?mode=academy&lesson=basics-tricks-and-points', { waitUntil: 'load' });
+      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+      await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByRole('button', { name: /Open table menu/i }).click();
+      await page.getByRole('button', { name: /Full Settings/i }).click();
+      await expect(page.getByText('Your Player Profile')).toBeVisible();
+      await stopBlankMonitor('Academy -> Mobile Menu -> Full Settings');
+      expect(seen.has('settings')).toBe(true);
+    }
+
+    // 6. Solo Play -> Mobile Menu -> Coach Academy (verifies academyBundle preloads before swap)
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/play?mode=solo-bots&fresh=1', { waitUntil: 'load' });
+      await expect(page.getByTestId('play-top-bar')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByRole('button', { name: /Open table menu/i }).click();
+      await page.getByRole('button', { name: /Coach Academy/i }).click();
+      await expect(page.getByTestId('academy-lesson-selector')).toBeVisible();
+      await stopBlankMonitor('Solo Play -> Mobile Menu -> Coach Academy');
+      expect(seen.has('academyBundle')).toBe(true);
+    }
+
+    // 7. Home -> New Game -> Play vs. Bots (clear saved match from scenario 6 first)
+    {
+      await page.evaluate(() => window.localStorage.clear());
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/', { waitUntil: 'load' });
+      await expect(page.getByTestId('home-play-cta')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByTestId('home-play-cta').click();
+      await expect(page.getByTestId('new-game-start-btn')).toBeVisible();
+      await page.getByTestId('new-game-start-btn').click();
+      await expect(page.getByTestId('play-arena')).toBeVisible();
+      await stopBlankMonitor('Home -> New Game -> Play vs. Bots');
+      expect(seen.has('new-game')).toBe(true);
+      expect(seen.has('play')).toBe(true);
+    }
+
+    // 8. New Game -> House Rules & Setup (/settings)
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/new-game', { waitUntil: 'load' });
+      await expect(page.getByTestId('new-game-rules-btn')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByTestId('new-game-rules-btn').click();
+      await expect(page.getByText('Coach Assist Mode')).toBeVisible();
+      await stopBlankMonitor('New Game -> House Rules & Setup');
+      expect(seen.has('settings')).toBe(true);
+    }
+
+    // 9. New Game -> Play Online (/multiplayer)
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/new-game', { waitUntil: 'load' });
+      await expect(page.getByTestId('new-game-online-btn')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByTestId('new-game-online-btn').click();
+      await expect(page.getByText('Private Online Table')).toBeVisible();
+      await stopBlankMonitor('New Game -> Play Online');
+      expect(seen.has('multiplayer')).toBe(true);
+    }
+
+    // 10. Settings -> Manage Account (/profile)
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/settings', { waitUntil: 'load' });
+      await expect(page.getByText('Your Player Profile')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByRole('button', { name: /Manage Google account/i }).click();
+      await expect(page).toHaveURL(/\/profile$/);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await stopBlankMonitor('Settings -> Manage Account');
+      expect(seen.has('profile')).toBe(true);
+    }
+
+    // 11. Home -> Game History card (/history)
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/', { waitUntil: 'load' });
+      await expect(page.getByTestId('home-play-cta')).toBeVisible();
+      await attachBlankMonitor();
+      await page.getByRole('button', { name: /Game History and Review/i }).click();
+      await expect(page.getByRole('heading', { name: /History/i })).toBeVisible();
+      await stopBlankMonitor('Home -> Game History card');
+      expect(seen.has('history')).toBe(true);
+    }
+
+    // 12. Direct /training?lesson=... deep-link redirect shows loading state instead of blank screen
+    {
+      const seen = new Set<string>();
+      await installChunkDelay(seen);
+      await page.goto('/training?lesson=basics-tricks-and-points', { waitUntil: 'commit' });
+      await expect(page.getByTestId('academy-lesson-selector')).toBeVisible({ timeout: 15_000 });
+      await expect(page).toHaveURL(/\/play\?mode=academy&lesson=basics-tricks-and-points/);
+      expect(seen.has('play')).toBe(true);
+      expect(seen.has('academyBundle')).toBe(true);
+    }
+  });
 });

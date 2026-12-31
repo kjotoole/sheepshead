@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatVersionLabel } from '../../engine/apiVersion';
@@ -6,6 +5,7 @@ import { useAppCompatibility } from '../../state/AppCompatibilityContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import { FONT_FAMILY } from '../../theme/typography';
+import { getPrefetchPressProps, pushRoute } from '../../utils/appNavigation';
 import { triggerLightHaptic } from '../../utils/haptics';
 
 function formatShortServerLabel(
@@ -159,9 +159,10 @@ export function VersionFooter() {
 
   return (
     <Pressable
+      {...getPrefetchPressProps('/settings?tab=rules')}
       onPress={() => {
         triggerLightHaptic();
-        router.push('/settings?tab=rules');
+        pushRoute('/settings?tab=rules');
       }}
       testID="lobby-version-footer"
       accessibilityRole="button"

@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -24,6 +24,7 @@ import {
 import { useAuth } from '../state/AuthContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { dismissToRoute, replaceRoute, useWarmRoutes } from '../utils/appNavigation';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/haptics';
 import {
@@ -43,6 +44,7 @@ export default function OnlineRoomLobbyScreen() {
   usePageTitle('Online Room | The Sheepshead Fold');
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['room'], ['play', 'multiplayer']);
   const params = useLocalSearchParams<{ code?: string }>();
   const roomCode = normalizeRoomCode(typeof params.code === 'string' ? params.code : '');
   const validCode = isValidRoomCode(roomCode);
@@ -96,7 +98,7 @@ export default function OnlineRoomLobbyScreen() {
       if (next.status === 'playing' && !navigatedRef.current) {
         navigatedRef.current = true;
         preloadCardSounds();
-        router.replace(`/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`);
+        replaceRoute(`/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`);
       }
     },
     [roomCode],
@@ -274,7 +276,7 @@ export default function OnlineRoomLobbyScreen() {
     setBusy(true);
     await leaveOnlineRoom(roomCode);
     setBusy(false);
-    router.dismissTo('/multiplayer');
+    dismissToRoute('/multiplayer');
   };
 
   const derivedError = !authHydrated
@@ -289,7 +291,7 @@ export default function OnlineRoomLobbyScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View role="banner" style={styles.header}>
         <Pressable
-          onPress={() => router.dismissTo('/multiplayer')}
+          onPress={() => dismissToRoute('/multiplayer')}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Tables"
@@ -322,7 +324,7 @@ export default function OnlineRoomLobbyScreen() {
                 title="Back to Play Online"
                 variant="primary"
                 size="md"
-                onPress={() => router.dismissTo('/multiplayer')}
+                onPress={() => dismissToRoute('/multiplayer')}
               />
             </View>
           ) : (

@@ -34,6 +34,8 @@ export default {
     'src/utils/webA11y.ts',
     'src/utils/sheepsheadIcons.ts',
     'src/utils/newGamePreset.ts',
+    'src/utils/routePreload.ts',
+    'src/utils/primaryRoutePreload.ts',
   ],
   reporters: ['clear-text', 'progress', 'json'],
   jsonReporter: {

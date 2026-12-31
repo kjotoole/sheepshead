@@ -23,6 +23,12 @@ import { useActiveMatch } from '../state/ActiveMatchContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import {
+  getPrefetchPressProps,
+  pushRoute,
+  replaceRoute,
+  useWarmRoutes,
+} from '../utils/appNavigation';
 import { triggerLightHaptic } from '../utils/haptics';
 import {
   formatPresetDetail,
@@ -43,6 +49,7 @@ interface ModeRowProps {
   title: string;
   subtitle: string;
   accessibilityLabel: string;
+  prefetchHref?: string;
   onPress: () => void;
 }
 
@@ -55,6 +62,7 @@ function ModeRow({
   title,
   subtitle,
   accessibilityLabel,
+  prefetchHref,
   onPress,
 }: ModeRowProps) {
   const { theme: THEME } = useTheme();
@@ -62,6 +70,7 @@ function ModeRow({
   return (
     <Pressable
       testID={testID}
+      {...(prefetchHref ? getPrefetchPressProps(prefetchHref) : {})}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
@@ -97,6 +106,7 @@ export default function NewGameScreen() {
   usePageTitle('New Game | The Sheepshead Fold');
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['new-game'], ['play', 'multiplayer', 'settings', 'academy-bundle']);
   const {
     settings,
     setPlayerCount,
@@ -121,8 +131,9 @@ export default function NewGameScreen() {
       return;
     }
     preloadCardSounds();
-    router.push('/play?mode=solo-bots');
-    armSoloBackGuard('/play?mode=solo-bots');
+    pushRoute('/play?mode=solo-bots', {
+      onAfterNavigate: () => armSoloBackGuard('/play?mode=solo-bots'),
+    });
   };
 
   return (
@@ -130,7 +141,7 @@ export default function NewGameScreen() {
       {/* Header */}
       <View role="banner" style={styles.header}>
         <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          onPress={() => (router.canGoBack() ? router.back() : replaceRoute('/'))}
           style={({ pressed }) => [styles.backBtn, pressed && styles.btnPressed]}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -180,12 +191,17 @@ export default function NewGameScreen() {
                   title="Resume Match"
                   variant="secondary"
                   size="md"
+                  {...getPrefetchPressProps(`/play?mode=${activeMatch.mode}&resume=1`)}
                   onPress={() => {
                     triggerLightHaptic();
                     preloadCardSounds();
                     const target = `/play?mode=${activeMatch.mode}&resume=1`;
-                    router.push(target);
-                    if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
+                    pushRoute(target, {
+                      onAfterNavigate:
+                        activeMatch.mode === 'solo-bots'
+                          ? () => armSoloBackGuard(target)
+                          : undefined,
+                    });
                   }}
                 />
               </View>
@@ -395,6 +411,7 @@ export default function NewGameScreen() {
               title="Start Game"
               variant="primary"
               size="lg"
+              {...getPrefetchPressProps('/play?mode=solo-bots')}
               onPress={handleStartSolo}
               style={styles.startGameBtn}
             />
@@ -410,9 +427,10 @@ export default function NewGameScreen() {
                 title="Play Online"
                 subtitle="Private invite-link tables with friends & bots"
                 accessibilityLabel="Play Online: Private invite-link tables with friends and bots"
+                prefetchHref="/multiplayer"
                 onPress={() => {
                   triggerLightHaptic();
-                  router.push('/multiplayer');
+                  pushRoute('/multiplayer');
                 }}
               />
 
@@ -425,6 +443,7 @@ export default function NewGameScreen() {
                 title="Play vs. Bots"
                 subtitle="Solo table with top-level play-style bots"
                 accessibilityLabel="Play vs. Bots: Solo table with top-level play-style bots"
+                prefetchHref="/play?mode=solo-bots"
                 onPress={handleStartSolo}
               />
 
@@ -437,9 +456,10 @@ export default function NewGameScreen() {
                 title="Coach Academy"
                 subtitle={`${completedCount}/${totalLessons} Lessons · Live-table coaching`}
                 accessibilityLabel={`Coach Academy: ${completedCount} of ${totalLessons} lessons completed`}
+                prefetchHref="/play?mode=academy"
                 onPress={() => {
                   triggerLightHaptic();
-                  router.push('/play?mode=academy');
+                  pushRoute('/play?mode=academy');
                 }}
               />
 
@@ -452,9 +472,10 @@ export default function NewGameScreen() {
                 title="House Rules & Setup"
                 subtitle="Customize rules, decks, sound & table pace"
                 accessibilityLabel="House Rules and Setup: Customize rules, decks, sound and table pace"
+                prefetchHref="/settings?tab=rules"
                 onPress={() => {
                   triggerLightHaptic();
-                  router.push('/settings?tab=rules');
+                  pushRoute('/settings?tab=rules');
                 }}
               />
             </View>
@@ -473,8 +494,12 @@ export default function NewGameScreen() {
           setAbandonIntent(null);
           preloadCardSounds();
           const target = `/play?mode=${activeMatch.mode}&resume=1`;
-          router.push(target);
-          if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
+          pushRoute(target, {
+            onAfterNavigate:
+              activeMatch.mode === 'solo-bots'
+                ? () => armSoloBackGuard(target)
+                : undefined,
+          });
         }}
         onConfirmAbandon={() => {
           const intent = abandonIntent;
@@ -483,8 +508,9 @@ export default function NewGameScreen() {
           if (intent === 'start-new') {
             preloadCardSounds();
             const target = `/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`;
-            router.push(target);
-            armSoloBackGuard(target);
+            pushRoute(target, {
+              onAfterNavigate: () => armSoloBackGuard(target),
+            });
           }
         }}
       />

@@ -1,7 +1,8 @@
-import { router, useIsFocused } from 'expo-router';
+import { useIsFocused } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   LayoutChangeEvent,
   Platform,
   Pressable,
@@ -12,7 +13,11 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AcademyLesson } from '../../engine/academy';
-import type * as AcademyBundleModule from './academyBundle';
+import {
+  type AcademyBundle,
+  getCachedAcademyBundle,
+  loadAcademyBundle,
+} from './academyBundleCache';
 import { getStrategicAdvice } from '../../engine/advisor';
 import {
   chooseBotBury,
@@ -45,6 +50,7 @@ import type { CallOption, CardId, GameState, MoveReviewEntry } from '../../engin
 import { useGameSettings } from '../../state/GameSettingsContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { pushRoute, replaceRoute, useWarmRoutes } from '../../utils/appNavigation';
 import {
   triggerLightHaptic,
   triggerMediumHaptic,
@@ -69,10 +75,6 @@ import { QuickRulesModal } from './QuickRulesModal';
 import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
 import { TrickCardsGrid } from './TrickCardsGrid';
 
-type AcademyBundle = typeof AcademyBundleModule;
-
-let cachedAcademyBundle: AcademyBundle | null = null;
-
 interface AcademyTableViewProps {
   initialLessonId?: string;
 }
@@ -80,23 +82,32 @@ interface AcademyTableViewProps {
 const VIEWER_SEAT = 0;
 
 export function AcademyTableView({ initialLessonId }: AcademyTableViewProps) {
+  const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const [bundle, setBundle] = useState<AcademyBundle | null>(() => cachedAcademyBundle);
+  const [bundle, setBundle] = useState<AcademyBundle | null>(() => getCachedAcademyBundle());
 
   useEffect(() => {
     if (bundle) return;
     let active = true;
-    import('./academyBundle').then((mod) => {
-      cachedAcademyBundle = mod;
-      if (active) setBundle(mod);
-    });
+    loadAcademyBundle()
+      .then((mod) => {
+        if (active) setBundle(mod);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, [bundle]);
 
   if (!bundle) {
-    return <SafeAreaView style={styles.safe} edges={['top', 'bottom']} />;
+    return (
+      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+        <View role="main" style={styles.loadingWrap}>
+          <ActivityIndicator size="large" color={THEME.accentEmeraldText} />
+          <Text style={styles.loadingText}>Loading lesson…</Text>
+        </View>
+      </SafeAreaView>
+    );
   }
 
   return <AcademyTableInner bundle={bundle} initialLessonId={initialLessonId} />;
@@ -126,6 +137,7 @@ function AcademyTableInner({
   } = bundle;
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['play', 'academy-bundle'], ['settings', 'home']);
   const {
     settings,
     toggleSound,
@@ -687,8 +699,7 @@ function AcademyTableInner({
 
   const handleBackToLobby = useCallback(() => {
     triggerLightHaptic();
-    if (router.canGoBack()) router.back();
-    else router.replace('/');
+    replaceRoute('/');
   }, []);
 
   // Desktop web keyboard shortcuts
@@ -1404,7 +1415,7 @@ function AcademyTableInner({
           if (nextLesson) {
             loadLesson(nextLesson);
           } else {
-            router.push('/play?mode=solo-bots');
+            pushRoute('/play?mode=solo-bots');
           }
         }}
         secondaryFooterAction={{
@@ -1497,7 +1508,7 @@ function AcademyTableInner({
         onCycleAnimationSpeed={handleCycleSpeed}
         onCycleDeckStyle={handleCycleDeck}
         onOpenRules={() => setShowRulesModal(true)}
-        onOpenSettings={() => router.push('/settings')}
+        onOpenSettings={() => pushRoute('/settings')}
       />
     </SafeAreaView>
   );
@@ -1508,6 +1519,18 @@ const createStyles = (THEME: ThemePalette) =>
     safe: {
       flex: 1,
       backgroundColor: THEME.bgDeep,
+    },
+    loadingWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+      padding: 24,
+    },
+    loadingText: {
+      color: THEME.textSecondary,
+      fontSize: 14,
+      fontWeight: '700',
     },
     topBar: {
       flexDirection: 'row',

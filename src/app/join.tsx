@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,6 +22,7 @@ import {
 import { useAuth } from '../state/AuthContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { dismissToRoute, replaceRoute, useWarmRoutes } from '../utils/appNavigation';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
 import { joinOnlineRoom, previewOnlineRoom } from '../utils/onlineApi';
@@ -32,6 +33,7 @@ export default function JoinRoomScreen() {
   usePageTitle('Join Table | The Sheepshead Fold');
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['join'], ['play', 'room', 'multiplayer']);
   const params = useLocalSearchParams<{ code?: string; t?: string }>();
   const roomCode = normalizeRoomCode(typeof params.code === 'string' ? params.code : '');
   const inviteToken = typeof params.t === 'string' ? params.t.trim() : '';
@@ -83,9 +85,9 @@ export default function JoinRoomScreen() {
     if (res.data.isMember) {
       if (res.data.status === 'playing') {
         preloadCardSounds();
-        router.replace(`/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`);
+        replaceRoute(`/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`);
       } else if (res.data.status === 'waiting') {
-        router.replace(`/room?code=${encodeURIComponent(roomCode)}`);
+        replaceRoute(`/room?code=${encodeURIComponent(roomCode)}`);
       }
     }
   }, [roomCode, inviteToken, validCode, validToken, isAuthenticated]);
@@ -115,9 +117,9 @@ export default function JoinRoomScreen() {
     }
     if (res.data.status === 'playing') {
       preloadCardSounds();
-      router.replace(`/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`);
+      replaceRoute(`/play?mode=online-multiplayer&code=${encodeURIComponent(roomCode)}`);
     } else {
-      router.replace(`/room?code=${encodeURIComponent(roomCode)}`);
+      replaceRoute(`/room?code=${encodeURIComponent(roomCode)}`);
     }
   };
 
@@ -149,7 +151,7 @@ export default function JoinRoomScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View role="banner" style={styles.header}>
         <Pressable
-          onPress={() => router.dismissTo('/multiplayer')}
+          onPress={() => dismissToRoute('/multiplayer')}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="Back to Play Online"
@@ -209,13 +211,13 @@ export default function JoinRoomScreen() {
                   title="Go to Lobby"
                   variant="primary"
                   size="md"
-                  onPress={() => router.dismissTo('/multiplayer')}
+                  onPress={() => dismissToRoute('/multiplayer')}
                 />
                 <ChessButton
                   title="Play vs. Bots"
                   variant="secondary"
                   size="md"
-                  onPress={() => router.dismissTo('/')}
+                  onPress={() => dismissToRoute('/')}
                 />
               </View>
             </View>

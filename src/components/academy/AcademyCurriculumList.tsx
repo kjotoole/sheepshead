@@ -14,6 +14,7 @@ import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 export interface AcademyCurriculumListProps {
   completedLessonIds: readonly string[];
   onSelectLesson: (lessonId: string) => void;
+  onPrefetchLesson?: (lessonId: string) => void;
   currentLessonId?: string;
   nextLessonId?: string;
 }
@@ -21,6 +22,7 @@ export interface AcademyCurriculumListProps {
 export const AcademyCurriculumList = React.memo(function AcademyCurriculumList({
   completedLessonIds,
   onSelectLesson,
+  onPrefetchLesson,
   currentLessonId,
   nextLessonId,
 }: AcademyCurriculumListProps) {
@@ -52,6 +54,12 @@ export const AcademyCurriculumList = React.memo(function AcademyCurriculumList({
                   <Pressable
                     key={lesson.id}
                     testID={`academy-lesson-row-${lesson.id}`}
+                    onPressIn={
+                      onPrefetchLesson ? () => onPrefetchLesson(lesson.id) : undefined
+                    }
+                    onHoverIn={
+                      onPrefetchLesson ? () => onPrefetchLesson(lesson.id) : undefined
+                    }
                     onPress={() => {
                       triggerLightHaptic();
                       onSelectLesson(lesson.id);

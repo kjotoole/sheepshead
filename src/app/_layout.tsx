@@ -1,4 +1,4 @@
-import { type ErrorBoundaryProps, router, Stack } from 'expo-router';
+import { type ErrorBoundaryProps, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import { Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
@@ -13,6 +13,7 @@ import { AuthProvider } from '../state/AuthContext';
 import { GameSettingsProvider } from '../state/GameSettingsContext';
 import { getThemePalette, type ThemePalette } from '../theme/colors';
 import { ThemeProvider, useTheme } from '../theme/ThemeContext';
+import { replaceRoute } from '../utils/appNavigation';
 import {
   attemptStaleBundleReload,
   installGlobalErrorHandlers,
@@ -81,7 +82,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
               variant="secondary"
               size="md"
               onPress={() => {
-                router.replace('/');
+                replaceRoute('/');
                 retry();
               }}
             />

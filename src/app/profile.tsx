@@ -33,6 +33,12 @@ import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import {
+  getPrefetchPressProps,
+  pushRoute,
+  replaceRoute,
+  useWarmRoutes,
+} from '../utils/appNavigation';
 import { armSoloBackGuard } from '../utils/soloBackGuard';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
@@ -56,6 +62,7 @@ export default function ProfileScreen() {
   usePageTitle('Profile | The Sheepshead Fold');
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['profile'], ['home', 'settings', 'history', 'training']);
   const { width } = useWindowDimensions();
   const isWide = width >= 760;
   const isMobile = width < 520;
@@ -247,7 +254,7 @@ export default function ProfileScreen() {
             if (router.canGoBack()) {
               router.back();
             } else {
-              router.replace('/');
+              replaceRoute('/');
             }
           }}
           style={styles.backBtn}
@@ -263,16 +270,24 @@ export default function ProfileScreen() {
           title={activeMatch ? 'Resume →' : 'Play Bots →'}
           variant="primary"
           size="sm"
+          {...getPrefetchPressProps(
+            activeMatch ? `/play?mode=${activeMatch.mode}&resume=1` : '/play?mode=solo-bots',
+          )}
           onPress={() => {
             triggerLightHaptic();
             preloadCardSounds();
             if (activeMatch) {
               const target = `/play?mode=${activeMatch.mode}&resume=1`;
-              router.push(target);
-              if (activeMatch.mode === 'solo-bots') armSoloBackGuard(target);
+              pushRoute(target, {
+                onAfterNavigate:
+                  activeMatch.mode === 'solo-bots'
+                    ? () => armSoloBackGuard(target)
+                    : undefined,
+              });
             } else {
-              router.push('/play?mode=solo-bots');
-              armSoloBackGuard('/play?mode=solo-bots');
+              pushRoute('/play?mode=solo-bots', {
+                onAfterNavigate: () => armSoloBackGuard('/play?mode=solo-bots'),
+              });
             }
           }}
         />
@@ -445,12 +460,17 @@ export default function ProfileScreen() {
                   </Text>
                 </View>
                 <Pressable
+                  {...getPrefetchPressProps(`/play?mode=${activeMatch!.mode}&resume=1`)}
                   onPress={() => {
                     triggerLightHaptic();
                     preloadCardSounds();
                     const target = `/play?mode=${activeMatch!.mode}&resume=1`;
-                    router.push(target);
-                    if (activeMatch!.mode === 'solo-bots') armSoloBackGuard(target);
+                    pushRoute(target, {
+                      onAfterNavigate:
+                        activeMatch!.mode === 'solo-bots'
+                          ? () => armSoloBackGuard(target)
+                          : undefined,
+                    });
                   }}
                   style={styles.inlineResumeBtn}
                 >
@@ -543,11 +563,13 @@ export default function ProfileScreen() {
                       subtitle="No login required · Saved on this device"
                       variant="primary"
                       size="md"
+                      {...getPrefetchPressProps('/play?mode=solo-bots')}
                       onPress={() => {
                         triggerLightHaptic();
                         preloadCardSounds();
-                        router.push('/play?mode=solo-bots');
-                        armSoloBackGuard('/play?mode=solo-bots');
+                        pushRoute('/play?mode=solo-bots', {
+                          onAfterNavigate: () => armSoloBackGuard('/play?mode=solo-bots'),
+                        });
                       }}
                     />
                   </View>
@@ -898,9 +920,10 @@ export default function ProfileScreen() {
                   variant="secondary"
                   size="sm"
                   icon="history"
+                  {...getPrefetchPressProps('/history')}
                   onPress={() => {
                     triggerLightHaptic();
-                    router.push('/history');
+                    pushRoute('/history');
                   }}
                   style={{ alignSelf: 'flex-start', marginBottom: 12 }}
                 />
@@ -953,14 +976,16 @@ export default function ProfileScreen() {
                     title="Bots & Rules"
                     variant="secondary"
                     size="sm"
-                    onPress={() => router.push('/settings?tab=cpu')}
+                    {...getPrefetchPressProps('/settings?tab=rules')}
+                    onPress={() => pushRoute('/settings?tab=rules')}
                     style={{ flex: 1 }}
                   />
                   <ChessButton
                     title="Coach Academy"
                     variant="secondary"
                     size="sm"
-                    onPress={() => router.push('/training')}
+                    {...getPrefetchPressProps('/training')}
+                    onPress={() => pushRoute('/training')}
                     style={{ flex: 1 }}
                   />
                 </View>

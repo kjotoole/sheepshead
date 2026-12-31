@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import {
   Platform,
@@ -37,6 +37,7 @@ import { useAuth } from '../state/AuthContext';
 import { AnimationSpeed, useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import { getPrefetchPressProps, pushRoute, useWarmRoutes } from '../utils/appNavigation';
 import { getCoachModeIconName, type SheepsheadIconName } from '../utils/sheepsheadIcons';
 import { triggerLightHaptic } from '../utils/haptics';
 import { playShuffleAndDeal, playSound } from '../utils/sounds';
@@ -57,6 +58,7 @@ export default function SettingsScreen() {
   usePageTitle('Settings | The Sheepshead Fold');
   const { theme: THEME, systemTheme, resolvedTheme, setThemeMode } = useTheme();
   const styles = useThemedStyles(createStyles);
+  useWarmRoutes(['settings'], ['profile', 'home']);
   const params = useLocalSearchParams<{ tab?: string }>();
   const { width } = useWindowDimensions();
   const isMobile = width < 520;
@@ -234,9 +236,10 @@ export default function SettingsScreen() {
                 </View>
 
                 <Pressable
+                  {...getPrefetchPressProps('/profile')}
                   onPress={() => {
                     triggerLightHaptic();
-                    router.push('/profile');
+                    pushRoute('/profile');
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Manage Google account and Google Play linking"

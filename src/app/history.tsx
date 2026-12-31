@@ -1,4 +1,4 @@
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -39,6 +39,11 @@ import { useAuth } from '../state/AuthContext';
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import {
+  getPrefetchPressProps,
+  pushRoute,
+  replaceRoute,
+} from '../utils/appNavigation';
 import { FONT_FAMILY } from '../theme/typography';
 import { triggerLightHaptic } from '../utils/haptics';
 import {
@@ -272,12 +277,12 @@ export default function HistoryScreen() {
 
   const handleBackToArchive = useCallback(() => {
     triggerLightHaptic();
-    router.replace('/history');
+    replaceRoute('/history');
   }, []);
 
   const handleOpenHand = useCallback((handId: string) => {
     triggerLightHaptic();
-    router.push(`/history?hand=${encodeURIComponent(handId)}`);
+    pushRoute(`/history?hand=${encodeURIComponent(handId)}`);
   }, []);
 
   const handleDeleteCurrentHand = useCallback(async () => {
@@ -289,7 +294,7 @@ export default function HistoryScreen() {
     });
     setSummaries((prev) => prev.filter((item) => item.id !== targetId));
     setConfirmDeleteId(null);
-    router.replace('/history');
+    replaceRoute('/history');
   }, [activeProfile.id, detailRecord, isAuthenticated]);
 
   // Desktop web keyboard navigation inside Hand Review
@@ -1078,7 +1083,7 @@ export default function HistoryScreen() {
         </View>
         <PrimaryBottomNav
           activeTab="history"
-          onActiveTabPress={() => router.replace('/history')}
+          onActiveTabPress={() => replaceRoute('/history')}
         />
       </SafeAreaView>
     );
@@ -1363,15 +1368,17 @@ export default function HistoryScreen() {
                         title="Play Online"
                         variant="primary"
                         size="md"
-                        onPress={() => router.push('/multiplayer')}
+                        {...getPrefetchPressProps('/multiplayer')}
+                        onPress={() => pushRoute('/multiplayer')}
                       />
                       <ChessButton
                         title="Play vs. Bots"
                         variant="secondary"
                         size="md"
+                        {...getPrefetchPressProps('/play?mode=solo-bots')}
                         onPress={() => {
                           preloadCardSounds();
-                          router.push('/play?mode=solo-bots');
+                          pushRoute('/play?mode=solo-bots');
                         }}
                       />
                     </>

@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../../state/AuthContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { replaceRoute } from '../../utils/appNavigation';
 import { usePageTitle } from '../../utils/usePageTitle';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -60,7 +61,7 @@ export default function OAuthCallbackScreen() {
       .then((res) => {
         if (!active) return;
         if (res.ok) {
-          router.replace(getSafeReturnRoute(res.returnTo, '/profile') as never);
+          replaceRoute(getSafeReturnRoute(res.returnTo, '/profile'));
           return;
         }
         setErrorMessage(res.error);
@@ -99,13 +100,13 @@ export default function OAuthCallbackScreen() {
                 title="Back to Account"
                 variant="primary"
                 size="md"
-                onPress={() => router.replace('/profile')}
+                onPress={() => replaceRoute('/profile')}
               />
               <ChessButton
                 title="Play Bots as Guest"
                 variant="secondary"
                 size="md"
-                onPress={() => router.replace('/play?mode=solo-bots')}
+                onPress={() => replaceRoute('/play?mode=solo-bots')}
               />
             </View>
           </>

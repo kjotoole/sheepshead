@@ -1,6 +1,6 @@
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import React, { useRef } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useRef } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AcademyCurriculumList } from '../components/academy/AcademyCurriculumList';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
@@ -16,6 +16,13 @@ import {
 import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
+import {
+  getPrefetchPressProps,
+  prefetchRoute,
+  pushRoute,
+  replaceRoute,
+  useWarmRoutes,
+} from '../utils/appNavigation';
 import { triggerLightHaptic } from '../utils/haptics';
 import { usePageTitle } from '../utils/usePageTitle';
 
@@ -28,10 +35,28 @@ export default function TrainingScreen() {
   const safeLesson = SAFE_LESSON_ID_RE.test(rawLesson) ? rawLesson : '';
 
   if (safeLesson) {
-    return <Redirect href={`/play?mode=academy&lesson=${encodeURIComponent(safeLesson)}`} />;
+    return <LessonRedirectScreen lessonId={safeLesson} />;
   }
 
   return <LearnCurriculumScreen />;
+}
+
+function LessonRedirectScreen({ lessonId }: { lessonId: string }) {
+  const { theme: THEME } = useTheme();
+  const styles = useThemedStyles(createStyles);
+
+  useEffect(() => {
+    replaceRoute(`/play?mode=academy&lesson=${encodeURIComponent(lessonId)}`);
+  }, [lessonId]);
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <View role="main" style={styles.redirectWrap}>
+        <ActivityIndicator size="large" color={THEME.accentEmeraldText} />
+        <Text style={styles.redirectText}>Opening lesson…</Text>
+      </View>
+    </SafeAreaView>
+  );
 }
 
 function LearnCurriculumScreen() {
@@ -39,6 +64,8 @@ function LearnCurriculumScreen() {
   const styles = useThemedStyles(createStyles);
   const { settings } = useGameSettings();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+
+  useWarmRoutes(['training'], ['play', 'academy-bundle']);
 
   const normalizedCompleted = normalizeCompletedLessonIds(settings.completedLessons);
   const doneCount = normalizedCompleted.length;
@@ -48,8 +75,10 @@ function LearnCurriculumScreen() {
   const nextLesson = getFirstUncompletedLessonSummary(normalizedCompleted);
 
   const openLesson = (lessonId: string) => {
-    router.push(`/play?mode=academy&lesson=${encodeURIComponent(lessonId)}`);
+    pushRoute(`/play?mode=academy&lesson=${encodeURIComponent(lessonId)}`);
   };
+
+  const nextLessonHref = `/play?mode=academy&lesson=${encodeURIComponent(nextLesson.id)}`;
 
   const ctaTitle =
     doneCount === 0
@@ -111,6 +140,7 @@ function LearnCurriculumScreen() {
                 icon="academy"
                 variant="primary"
                 size="md"
+                {...getPrefetchPressProps(nextLessonHref)}
                 onPress={() => {
                   triggerLightHaptic();
                   openLesson(nextLesson.id);
@@ -123,6 +153,9 @@ function LearnCurriculumScreen() {
                 completedLessonIds={settings.completedLessons}
                 nextLessonId={allComplete ? undefined : nextLesson.id}
                 onSelectLesson={openLesson}
+                onPrefetchLesson={(id) =>
+                  prefetchRoute(`/play?mode=academy&lesson=${encodeURIComponent(id)}`)
+                }
               />
             </View>
           </View>
@@ -142,6 +175,18 @@ const createStyles = (THEME: ThemePalette) =>
     safe: {
       flex: 1,
       backgroundColor: THEME.bgDeep,
+    },
+    redirectWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+      padding: 24,
+    },
+    redirectText: {
+      color: THEME.textSecondary,
+      fontSize: 14,
+      fontWeight: '700',
     },
     header: {
       flexDirection: 'row',

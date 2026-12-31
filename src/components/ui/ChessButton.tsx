@@ -19,6 +19,8 @@ interface ChessButtonProps {
   subtitle?: string;
   icon?: SheepsheadIconName;
   onPress: () => void;
+  onPressIn?: () => void;
+  onHoverIn?: () => void;
   variant?: ChessButtonVariant;
   size?: ChessButtonSize;
   disabled?: boolean;
@@ -81,6 +83,8 @@ export const ChessButton = React.memo(function ChessButton({
   subtitle,
   icon,
   onPress,
+  onPressIn,
+  onHoverIn,
   variant = 'primary',
   size = 'md',
   disabled = false,
@@ -109,6 +113,8 @@ export const ChessButton = React.memo(function ChessButton({
     <Pressable
       testID={testID}
       onPress={disabled ? undefined : onPress}
+      onPressIn={disabled ? undefined : onPressIn}
+      onHoverIn={disabled ? undefined : onHoverIn}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={computedA11yLabel}
