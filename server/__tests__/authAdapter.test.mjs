@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Timestamp } from 'firebase-admin/firestore';
 import {
   createAuthJsFirestoreAdapter,
   createAuthJsStoreAdapter,
+  sha256Hex,
 } from '../authAdapter.mjs';
 import { createFileStore, createMemoryStore } from '../firestoreStore.mjs';
 
@@ -222,4 +224,203 @@ test('createAuthJsFirestoreAdapter wraps official baseAdapter and supports compa
   assert.equal(await adapter.deleteSessionsForUser(''), 0);
   assert.equal(await adapter.deleteOtherSessionsForUser('', 'tok'), 0);
   assert.equal(await adapter.deleteAccountsForUser(''), 0);
+});
+
+test('createAuthJsFirestoreAdapter strips OAuth provider tokens and hashes session & verification tokens with TTL expireAt', async () => {
+  const collections = new Map();
+  const getColMap = (name) => {
+    if (!collections.has(name)) collections.set(name, new Map());
+    return collections.get(name);
+  };
+
+  let autoSeq = 0;
+  const fakeDb = {
+    collection(name) {
+      const colMap = getColMap(name);
+      const makeDocRef = (id) => ({
+        id,
+        col: name,
+        async get() {
+          const exists = colMap.has(id);
+          const stored = colMap.get(id);
+          return {
+            id,
+            exists,
+            ref: makeDocRef(id),
+            data: () => (exists ? { ...stored } : undefined),
+          };
+        },
+        async set(payload, opts) {
+          if (opts?.merge && colMap.has(id)) {
+            colMap.set(id, { ...colMap.get(id), ...payload });
+          } else {
+            colMap.set(id, { ...payload });
+          }
+        },
+        async delete() {
+          colMap.delete(id);
+        },
+      });
+
+      return {
+        doc(id = `doc-${++autoSeq}`) {
+          return makeDocRef(id);
+        },
+        async add(payload) {
+          const id = `auto-${++autoSeq}`;
+          colMap.set(id, { ...payload });
+          return makeDocRef(id);
+        },
+        where(field, _op, value) {
+          return {
+            async get() {
+              const docs = [];
+              for (const [id, data] of colMap.entries()) {
+                if (data?.[field] === value) {
+                  docs.push({
+                    id,
+                    exists: true,
+                    ref: makeDocRef(id),
+                    data: () => ({ ...data }),
+                  });
+                }
+              }
+              return { empty: docs.length === 0, docs };
+            },
+          };
+        },
+      };
+    },
+    batch() {
+      const ops = [];
+      return {
+        delete(ref) {
+          ops.push(() => getColMap(ref.col).delete(ref.id));
+        },
+        async commit() {
+          for (const op of ops) op();
+        },
+      };
+    },
+  };
+
+  const linkedPayloads = [];
+  const users = new Map([
+    [
+      'user-42',
+      {
+        id: 'user-42',
+        name: 'Greta',
+        email: 'greta@example.com',
+        emailVerified: new Date('2026-02-01T00:00:00Z'),
+        image: null,
+      },
+    ],
+  ]);
+
+  const baseAdapter = {
+    async getUser(id) {
+      return users.get(id) ?? null;
+    },
+    async linkAccount(acct) {
+      linkedPayloads.push(acct);
+      await fakeDb.collection('accounts').add(acct);
+      return acct;
+    },
+  };
+
+  const adapter = createAuthJsFirestoreAdapter(fakeDb, { baseAdapter });
+
+  // 1. Third-party OAuth tokens (access_token, refresh_token, id_token, session_state) are stripped
+  const linked = await adapter.linkAccount({
+    userId: 'user-42',
+    type: 'oidc',
+    provider: 'google',
+    providerAccountId: 'google-sub-42',
+    scope: 'openid email profile',
+    token_type: 'Bearer',
+    expires_at: 1893456000,
+    access_token: 'ya29.SUPER_SECRET_ACCESS_TOKEN',
+    refresh_token: '1//SUPER_SECRET_REFRESH_TOKEN',
+    id_token: 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.SECRET.SIG',
+    session_state: 'secret-session-state',
+  });
+  assert.equal(linkedPayloads.length, 1);
+  assert.equal('access_token' in linkedPayloads[0], false);
+  assert.equal('refresh_token' in linkedPayloads[0], false);
+  assert.equal('id_token' in linkedPayloads[0], false);
+  assert.equal('session_state' in linkedPayloads[0], false);
+  assert.equal(linked.provider, 'google');
+  assert.equal(linked.scope, 'openid email profile');
+
+  // 2. Sessions are keyed & stored strictly as SHA-256 hashes with Firestore TTL expireAt Timestamp
+  const rawToken1 = 'plaintext-session-secret-alpha-0123456789';
+  const rawToken2 = 'plaintext-session-secret-beta-9876543210';
+  const expires = new Date('2026-06-01T12:00:00Z');
+  const createdSess = await adapter.createSession({
+    sessionToken: rawToken1,
+    userId: 'user-42',
+    expires,
+  });
+  await adapter.createSession({
+    sessionToken: rawToken2,
+    userId: 'user-42',
+    expires,
+  });
+  assert.equal(createdSess.sessionToken, rawToken1);
+
+  const sessionsMap = getColMap('sessions');
+  const hash1 = sha256Hex(rawToken1);
+  const hash2 = sha256Hex(rawToken2);
+  assert.equal(sessionsMap.has(rawToken1), false);
+  assert.equal(sessionsMap.has(hash1), true);
+  const storedSess1 = sessionsMap.get(hash1);
+  assert.equal('sessionToken' in storedSess1, false);
+  assert.equal(storedSess1.sessionTokenHash, hash1);
+  assert.ok(storedSess1.expires instanceof Timestamp);
+  assert.ok(storedSess1.expireAt instanceof Timestamp);
+  assert.equal(storedSess1.expireAt.toDate().getTime(), expires.getTime());
+
+  // Lookup, update, and logout-others work seamlessly with raw caller token
+  const fetched = await adapter.getSessionAndUser(rawToken1);
+  assert.equal(fetched?.user.id, 'user-42');
+  assert.equal(fetched?.session.sessionToken, rawToken1);
+  assert.equal(fetched?.session.expires.getTime(), expires.getTime());
+
+  const extended = new Date('2026-07-01T12:00:00Z');
+  const updated = await adapter.updateSession({ sessionToken: rawToken1, expires: extended });
+  assert.equal(updated?.expires.getTime(), extended.getTime());
+  assert.equal(sessionsMap.get(hash1).expireAt.toDate().getTime(), extended.getTime());
+
+  const revoked = await adapter.deleteOtherSessionsForUser('user-42', rawToken1);
+  assert.equal(revoked, 1);
+  assert.equal(sessionsMap.has(hash1), true);
+  assert.equal(sessionsMap.has(hash2), false);
+
+  await adapter.deleteSession(rawToken1);
+  assert.equal(await adapter.getSessionAndUser(rawToken1), null);
+
+  // 3. Verification tokens are SHA-256 hashed at rest with expireAt Timestamp and single-use deletion
+  const rawVt = 'magic-verification-secret-token-xyz';
+  await adapter.createVerificationToken({
+    identifier: 'greta@example.com',
+    token: rawVt,
+    expires,
+  });
+  const vtMap = getColMap('verificationTokens');
+  assert.equal(vtMap.size, 1);
+  const [vtStored] = vtMap.values();
+  assert.equal('token' in vtStored, false);
+  assert.equal(vtStored.tokenHash, sha256Hex(rawVt));
+  assert.ok(vtStored.expireAt instanceof Timestamp);
+
+  const used = await adapter.useVerificationToken({
+    identifier: 'greta@example.com',
+    token: rawVt,
+  });
+  assert.equal(used?.token, rawVt);
+  assert.equal(
+    await adapter.useVerificationToken({ identifier: 'greta@example.com', token: rawVt }),
+    null,
+  );
 });

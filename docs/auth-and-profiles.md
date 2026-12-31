@@ -20,13 +20,13 @@ The client UI displays the **unaltered official Google and Apple brand logos** i
    - Hardened cookies: `__Secure-authjs.session-token` (`HttpOnly; Secure; SameSite=Lax`) and `__Host-authjs.csrf-token` on HTTPS.
    - Fetch Metadata isolation (`Sec-Fetch-Site`) allows cross-site top-level `POST` navigation strictly on `/api/auth/callback/apple` from `https://appleid.apple.com` (required by Apple's `form_post` mode) while blocking cross-site API mutations everywhere else.
    - On Web, sign-in fetches `GET /api/auth/csrf`, then POSTs to `/api/auth/signin/:provider` with `X-Auth-Return-Redirect: 1` and navigates via `window.location.assign(url)` to stay compatible with strict `form-action 'self'` CSP.
-   - On Native (iOS / Android), `expo-web-browser` opens `/api/auth/native-start?provider=...&returnTo=...`, which completes through Auth.js and `/api/auth/native-complete`, issuing a 60-second single-use CSPRNG handoff ticket redeemed via `POST /api/auth/native-exchange` for an Auth.js database session token stored in `expo-secure-store`.
+   - On Native (iOS / Android), `expo-web-browser` opens `/api/auth/native-start?provider=...&returnTo=...&code_challenge=...&code_challenge_method=S256` (setting a single-use `HttpOnly` `__Host-sheepshead_native_handoff` cookie), completes through Auth.js and `/api/auth/native-complete`, and issues a 60-second single-use CSPRNG handoff ticket bound to the S256 PKCE challenge—redeemed via `POST /api/auth/native-exchange` (`{ ticket, codeVerifier }`) for an isolated Auth.js database session token stored in `expo-secure-store`.
 2. **Auth.js Database Adapter (`server/authAdapter.mjs`)**:
-   - **Production (Firestore Native Mode)**: Uses the official **`FirestoreAdapter(firestoreDb)`** from **`@auth/firebase-adapter`** with `firebase-admin` ADC (`applicationDefault()` — zero JSON private keys). Standard Auth.js collections:
+   - **Production (Firestore Native Mode)**: Wraps **`FirestoreAdapter(firestoreDb)`** from **`@auth/firebase-adapter`** with `firebase-admin` ADC (`applicationDefault()` — zero JSON private keys), stripping third-party OAuth tokens (`access_token`, `refresh_token`, `id_token`) on `linkAccount` and hashing session & verification tokens with SHA-256 (`sessionTokenHash`, `tokenHash`) plus native Firestore TTL `expireAt` timestamps. Standard Auth.js collections:
      - `users`
-     - `accounts`
-     - `sessions`
-     - `verification_tokens`
+     - `accounts` (OAuth provider tokens stripped at rest)
+     - `sessions` (SHA-256 hashed document IDs + `expireAt` TTL `Timestamp`)
+     - `verificationTokens` (SHA-256 hashed tokens + `expireAt` TTL `Timestamp`)
    - **Local Dev / Unit Tests / E2E**: Uses `createAuthJsStoreAdapter(store)` implementing the complete `@auth/core/adapters` interface inside `createMemoryStore()` and `createFileStore()`.
    - Game-domain collections (`profiles`, `rooms`, `playerBehaviors`, `handHistory`, `playIdIndex`) continue using `server/firestoreStore.mjs`, synced automatically on Auth.js `events.signIn`.
 3. **One-Time Initial Fresh-Start Reset (`server/firestoreReset.mjs`, `scripts/clear-firestore.mjs`)**:
@@ -81,7 +81,8 @@ The client UI displays the **unaltered official Google and Apple brand logos** i
 - [x] Strict internal redirect allowlist (`resolveSafeAuthRedirect`) blocking open redirects.
 - [x] Fetch Metadata resource isolation with surgical `POST /api/auth/callback/apple` `form_post` allowlist for `https://appleid.apple.com`.
 - [x] Cross-profile scope guard (`X-Sheepshead-Profile-Id`) and prototype-pollution rejection on all JSON endpoints.
-- [x] Native mobile OAuth uses 60-second single-use CSPRNG tickets exchanged server-side into `expo-secure-store`.
+- [x] Native mobile OAuth enforces S256 PKCE (`code_challenge` / `codeVerifier`), a single-use `HttpOnly` handoff cookie (`__Host-sheepshead_native_handoff`), and isolated 60-second single-use CSPRNG tickets exchanged server-side into `expo-secure-store`.
+- [x] Production Firestore Auth.js adapter hashes session & verification tokens with SHA-256 (`expireAt` TTL) and strips third-party OAuth provider tokens at rest.
 - [x] Keycloak E2E provider strictly disabled in production unless `ALLOW_KEYCLOAK_TEST_PROVIDER=1`.
-- [x] `Clear-Site-Data: "cookies", "cache"` on logout and account deletion (omits `"storage"` to preserve Guest data).
+- [x] `Clear-Site-Data: "cookies", "cache"` on logout and account deletion (omits `"storage"` to preserve Guest data), while client `signOut` purges the signed-out registered profile's cached PII, match state, and hand history from local device storage.
 - [x] Unaltered official Google and Apple brand logos following brand guidelines.

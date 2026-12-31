@@ -230,27 +230,46 @@ async function run() {
   );
 
   // 5. Digital Asset Links & Manifest
+  const PLACEHOLDER_ASSETLINKS_FP =
+    '00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00';
+  const requireRealAssetLinks =
+    process.argv.includes('--require-real-assetlinks') ||
+    process.env.EXPECT_REAL_ASSETLINKS === '1';
   const assetLinks = await fetch(`${baseUrl}/.well-known/assetlinks.json`);
   const assetText = await assetLinks.text();
   let assetValid = false;
+  let assetUsesPlaceholder = false;
   try {
     const parsedAssets = JSON.parse(assetText);
     assetValid =
       Array.isArray(parsedAssets) &&
-      parsedAssets.some(
-        (entry) =>
-          entry?.target?.package_name === 'dev.otoole.sheepshead' &&
-          Array.isArray(entry?.target?.sha256_cert_fingerprints) &&
-          entry.target.sha256_cert_fingerprints.some((fp) => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(String(fp))),
-      );
+      parsedAssets.some((entry) => {
+        if (
+          entry?.target?.package_name !== 'dev.otoole.sheepshead' ||
+          !Array.isArray(entry?.target?.sha256_cert_fingerprints)
+        ) {
+          return false;
+        }
+        const fps = entry.target.sha256_cert_fingerprints.map((fp) => String(fp).trim());
+        const syntaxOk = fps.some((fp) => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(fp));
+        if (fps.every((fp) => fp.toUpperCase() === PLACEHOLDER_ASSETLINKS_FP)) {
+          assetUsesPlaceholder = true;
+        }
+        return syntaxOk && (!requireRealAssetLinks || !assetUsesPlaceholder);
+      });
   } catch {
     assetValid = false;
   }
   assertCheck(
-    'GET /.well-known/assetlinks.json -> 200 valid dev.otoole.sheepshead JSON',
+    `GET /.well-known/assetlinks.json -> 200 valid dev.otoole.sheepshead JSON${requireRealAssetLinks ? ' (non-placeholder SHA-256)' : ''}`,
     assetLinks.status === 200 && assetValid,
-    `status=${assetLinks.status}`,
+    `status=${assetLinks.status}${assetUsesPlaceholder ? ' fingerprint=placeholder-all-zeros' : ''}`,
   );
+  if (isHttpsTarget && assetUsesPlaceholder && !requireRealAssetLinks) {
+    console.warn(
+      '  [WARN] /.well-known/assetlinks.json contains the all-zeros placeholder SHA-256 fingerprint; set ANDROID_ASSETLINKS_SHA256 at build time for Android App Links autoVerify.',
+    );
+  }
 
   const manifest = await fetch(`${baseUrl}/manifest.json`);
   const manifestText = await manifest.text();

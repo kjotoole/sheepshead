@@ -4,10 +4,11 @@ log_format cloud_json escape=json
   '"httpRequest":{"requestMethod":"$request_method","requestUrl":"$uri","status":$status,'
   '"responseSize":"$bytes_sent","userAgent":"$http_user_agent","latency":"${request_time}s"}}';
 
-# Preserve upstream TLS scheme from Cloud Run GFE (never downgrade https -> http)
+# Preserve upstream TLS scheme from Cloud Run GFE (never downgrade https -> http or pass invalid schemes)
 map $http_x_forwarded_proto $client_forwarded_proto {
-  default $http_x_forwarded_proto;
-  ''      $scheme;
+  https   https;
+  http    http;
+  default $scheme;
 }
 
 server {

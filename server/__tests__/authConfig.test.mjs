@@ -101,6 +101,23 @@ test('resolveSafeAuthRedirect blocks open redirects and validates invite params'
   assert.equal(resolveSafeAuthRedirect('/join?code=K7P4M9TX2R&t=short', base), `${base}/profile`);
   assert.equal(resolveSafeAuthRedirect('/join?code=BAD', base), `${base}/profile`);
   assert.equal(resolveSafeAuthRedirect('/api/auth/native-complete?returnTo=/multiplayer&provider=google', base), `${base}/api/auth/native-complete?returnTo=%2Fmultiplayer&provider=google`);
+  const validHandoff = 'h'.repeat(32);
+  assert.equal(
+    resolveSafeAuthRedirect(`/api/auth/native-complete?returnTo=/play&provider=google&handoff=${validHandoff}`, base),
+    `${base}/api/auth/native-complete?returnTo=%2Fplay&provider=google&handoff=${validHandoff}`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/api/auth/native-complete?returnTo=/play&provider=google&handoff=too-short', base),
+    `${base}/api/auth/native-complete?returnTo=%2Fplay&provider=google`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect(`/api/auth/native-complete?returnTo=/play&provider=google&handoff=${'h'.repeat(129)}`, base),
+    `${base}/api/auth/native-complete?returnTo=%2Fplay&provider=google`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect(`/api/auth/native-complete?returnTo=/play&provider=google&handoff=${'h'.repeat(31)}!`, base),
+    `${base}/api/auth/native-complete?returnTo=%2Fplay&provider=google`,
+  );
 
   assert.equal(SAFE_AUTH_USER_ID_RE.test('abc12345'), true);
   assert.equal(SAFE_AUTH_USER_ID_RE.test('-bc12345'), false);

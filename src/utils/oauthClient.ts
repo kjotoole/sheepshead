@@ -2,6 +2,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 import {
+  generateOAuthRequestParams,
   getSafeReturnRoute,
   mapAuthJsErrorCodeToMessage,
   OAuthIntent,
@@ -19,8 +20,10 @@ import {
 } from './clientVersion';
 import {
   clearNativeSessionToken,
+  consumeOAuthPendingRaw,
   loadNativeSessionToken,
   saveNativeSessionToken,
+  saveOAuthPendingRaw,
 } from './secureStorage';
 
 export const CSRF_HEADER_NAME = 'X-Requested-With';
@@ -250,16 +253,28 @@ export async function startAuthJsSignIn(options: {
     }
   }
 
-  // Native iOS/Android OS browser session via Auth.js bridge
+  // Native iOS/Android OS browser session via Auth.js bridge (S256 PKCE + single-use handoff cookie)
   try {
+    const pkce = await generateOAuthRequestParams();
+    await saveOAuthPendingRaw(
+      JSON.stringify({
+        codeVerifier: pkce.codeVerifier,
+        returnTo,
+        createdAt: pkce.createdAt,
+      }),
+    );
     const startUrl = `${config.authApiUrl}/api/auth/native-start?provider=${encodeURIComponent(
       options.provider,
-    )}&returnTo=${encodeURIComponent(returnTo)}`;
+    )}&returnTo=${encodeURIComponent(returnTo)}&code_challenge=${encodeURIComponent(
+      pkce.codeChallenge,
+    )}&code_challenge_method=S256`;
     const result = await WebBrowser.openAuthSessionAsync(startUrl, getNativeReturnUrl());
     if (result.type === 'cancel' || result.type === 'dismiss') {
+      await consumeOAuthPendingRaw().catch(() => null);
       return { ok: false, code: 'cancelled', error: 'Sign-in was cancelled.' };
     }
     if (result.type !== 'success' || !result.url) {
+      await consumeOAuthPendingRaw().catch(() => null);
       return { ok: false, code: 'server', error: 'Sign-in did not complete.' };
     }
     const parsed = Linking.parse(result.url);
@@ -267,21 +282,31 @@ export async function startAuthJsSignIn(options: {
     const oauthError = typeof parsed.queryParams?.error === 'string' ? parsed.queryParams.error : undefined;
     const callbackReturnTo =
       typeof parsed.queryParams?.returnTo === 'string' ? parsed.queryParams.returnTo : returnTo;
-    return exchangeNativeAuthTicket({ ticket, error: oauthError, returnTo: callbackReturnTo });
+    return exchangeNativeAuthTicket({
+      ticket,
+      codeVerifier: pkce.codeVerifier,
+      error: oauthError,
+      returnTo: callbackReturnTo,
+    });
   } catch {
+    await consumeOAuthPendingRaw().catch(() => null);
     return { ok: false, code: 'network', error: 'Could not open sign-in. Please try again.' };
   }
 }
 
+const NATIVE_PKCE_PENDING_TTL_MS = 10 * 60_000;
+
 /**
- * Exchanges a one-time Auth.js native sign-in handoff ticket for a Keychain/Keystore
- * backed Bearer session token and hydrated game profile.
+ * Exchanges a one-time Auth.js native sign-in handoff ticket + S256 PKCE verifier for an
+ * isolated Keychain/Keystore backed Bearer session token and hydrated game profile.
  */
 export async function exchangeNativeAuthTicket(params: {
   ticket?: string;
+  codeVerifier?: string;
   error?: string;
   returnTo?: string;
 }): Promise<OAuthCallbackResult> {
+  const pendingRaw = await consumeOAuthPendingRaw().catch(() => null);
   if (params.error) {
     return {
       ok: false,
@@ -294,6 +319,33 @@ export async function exchangeNativeAuthTicket(params: {
       ok: false,
       code: 'expired',
       error: 'Your sign-in link expired or was invalid. Please start again.',
+    };
+  }
+
+  let codeVerifier = typeof params.codeVerifier === 'string' ? params.codeVerifier.trim() : '';
+  if (!codeVerifier && pendingRaw) {
+    try {
+      const parsedPending = JSON.parse(pendingRaw) as {
+        codeVerifier?: unknown;
+        createdAt?: unknown;
+      };
+      if (
+        typeof parsedPending.codeVerifier === 'string' &&
+        typeof parsedPending.createdAt === 'number' &&
+        Number.isFinite(parsedPending.createdAt) &&
+        Date.now() - parsedPending.createdAt <= NATIVE_PKCE_PENDING_TTL_MS
+      ) {
+        codeVerifier = parsedPending.codeVerifier.trim();
+      }
+    } catch {
+      codeVerifier = '';
+    }
+  }
+  if (codeVerifier.length < 43 || codeVerifier.length > 128) {
+    return {
+      ok: false,
+      code: 'csrf',
+      error: 'Could not verify your sign-in session. Please start again.',
     };
   }
 
@@ -313,7 +365,7 @@ export async function exchangeNativeAuthTicket(params: {
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
       headers,
-      body: JSON.stringify({ ticket: params.ticket }),
+      body: JSON.stringify({ ticket: params.ticket, codeVerifier }),
     });
     const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
     if (!resp.ok || !data) {

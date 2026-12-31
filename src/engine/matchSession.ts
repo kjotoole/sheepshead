@@ -6,15 +6,32 @@ import {
 import { disambiguatePlayers } from './playerNames';
 import { FORBIDDEN_KEYS, isPlainObject, sanitizePlayerName } from './settingsValidation';
 import {
+  ActionLogEntry,
+  AIPersonality,
+  AIPersonalityPreset,
+  AvatarId,
+  CalledCardInfo,
+  Card,
   CardId,
+  ConnectionStatus,
+  Difficulty,
+  EffectiveSuit,
+  FailSuit,
   GamePhase,
   GameState,
+  HandScoreBreakdown,
   HouseRules,
   MoveReviewEntry,
+  MoveReviewMcStats,
+  MoveReviewPlayContext,
+  PlayedCard,
   PlayerConfig,
+  SeatType,
+  Trick,
 } from './types';
 
 export const ACTIVE_MATCH_SCHEMA_VERSION = 1 as const;
+export const MAX_ACTIVE_MATCH_JSON_BYTES = 64 * 1024;
 
 export type ActiveMatchMode = 'solo-bots';
 
@@ -466,6 +483,496 @@ export function normalizeActiveMatchSnapshot(snapshot: ActiveMatchSnapshot): Act
         name: sanitizePlayerName(p.name, 'Player'),
       })),
     },
+  };
+}
+
+const VALID_PERSONALITY_PRESETS = new Set<AIPersonalityPreset>([
+  'balanced',
+  'aggressive',
+  'mauerer',
+  'trump-enforcer',
+  'schmear-artist',
+  'partner-first',
+  'sharp-cracker',
+  'maverick',
+  'bold',
+  'cautious',
+  'rock',
+  'custom',
+]);
+const VALID_DIFFICULTIES = new Set<Difficulty>(['easy', 'medium', 'hard']);
+const VALID_SEAT_TYPES = new Set<SeatType>(['local-human', 'remote-human', 'bot']);
+const VALID_CONNECTION_STATUSES = new Set<ConnectionStatus>([
+  'connected',
+  'reconnecting',
+  'disconnected',
+  'ready',
+]);
+
+function hasForbiddenKeysDeepBounded(value: unknown, depth = 0): boolean {
+  if (depth > 14) return true;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenKeysDeepBounded(item, depth + 1));
+  }
+  if (isPlainObject(value)) {
+    for (const key of Object.keys(value)) {
+      if (FORBIDDEN_KEYS.has(key)) return true;
+      if (hasForbiddenKeysDeepBounded(value[key], depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+function clampFiniteNumber(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+function sanitizeCardClone(raw: Card): Card {
+  const canonical = getCard(raw.id);
+  return { ...canonical };
+}
+
+function sanitizePlayedCardClone(raw: PlayedCard): PlayedCard {
+  return {
+    seat: raw.seat,
+    card: sanitizeCardClone(raw.card),
+    ...(typeof raw.isCardUnder === 'boolean' ? { isCardUnder: raw.isCardUnder } : {}),
+  };
+}
+
+function sanitizeTrickClone(raw: Trick, playerCount: number): Trick | null {
+  if (!isPlainObject(raw)) return null;
+  if (typeof raw.number !== 'number' || !Number.isInteger(raw.number) || raw.number < 1) {
+    return null;
+  }
+  if (!isValidSeatIndex(raw.leadSeat, playerCount)) return null;
+  const effSuit = raw.leadEffectiveSuit;
+  if (
+    effSuit !== null &&
+    effSuit !== 'trump' &&
+    (typeof effSuit !== 'string' || !VALID_FAIL_SUITS.has(effSuit))
+  ) {
+    return null;
+  }
+  if (raw.winnerSeat !== null && !isValidSeatIndex(raw.winnerSeat, playerCount)) {
+    return null;
+  }
+  if (typeof raw.points !== 'number' || !Number.isInteger(raw.points) || raw.points < 0 || raw.points > 120) {
+    return null;
+  }
+  return {
+    number: raw.number,
+    leadSeat: raw.leadSeat,
+    leadEffectiveSuit: effSuit as EffectiveSuit | null,
+    plays: raw.plays.map(sanitizePlayedCardClone),
+    winnerSeat: raw.winnerSeat,
+    points: raw.points,
+  };
+}
+
+function sanitizePersonalityClone(raw: unknown): AIPersonality {
+  const rec = isPlainObject(raw) ? raw : {};
+  const preset =
+    typeof rec.preset === 'string' && VALID_PERSONALITY_PRESETS.has(rec.preset as AIPersonalityPreset)
+      ? (rec.preset as AIPersonalityPreset)
+      : 'balanced';
+  const difficulty =
+    typeof rec.difficulty === 'string' && VALID_DIFFICULTIES.has(rec.difficulty as Difficulty)
+      ? (rec.difficulty as Difficulty)
+      : 'medium';
+  return {
+    preset,
+    difficulty,
+    riskAppetite: clampFiniteNumber(rec.riskAppetite, 0, 100, 50),
+    goAloneTendency: clampFiniteNumber(rec.goAloneTendency, 0, 100, 30),
+    schmearAggression: clampFiniteNumber(rec.schmearAggression, 0, 100, 50),
+    trumpAggression: clampFiniteNumber(rec.trumpAggression, 0, 100, 50),
+    ...(typeof rec.earlyPassTightness === 'number' && Number.isFinite(rec.earlyPassTightness)
+      ? { earlyPassTightness: clampFiniteNumber(rec.earlyPassTightness, 0, 100, 0) }
+      : {}),
+  };
+}
+
+function sanitizePlayerConfigClone(raw: PlayerConfig, seatIdx: number): PlayerConfig {
+  const rec = raw as unknown as Record<string, unknown>;
+  return {
+    seat: isValidSeatIndex(rec.seat, 5) ? rec.seat : seatIdx,
+    name: sanitizePlayerName(raw.name, 'Player'),
+    isHuman: raw.isHuman === true,
+    avatar: typeof rec.avatar === 'string' ? rec.avatar.slice(0, 32) : '',
+    personality: sanitizePersonalityClone(raw.personality),
+    ...(typeof rec.id === 'string' && rec.id ? { id: rec.id.slice(0, 80) } : {}),
+    ...(typeof rec.seatType === 'string' && VALID_SEAT_TYPES.has(rec.seatType as SeatType)
+      ? { seatType: rec.seatType as SeatType }
+      : {}),
+    ...(typeof rec.botId === 'string' && rec.botId ? { botId: rec.botId.slice(0, 64) } : {}),
+    ...(typeof rec.avatarId === 'string' && rec.avatarId
+      ? { avatarId: rec.avatarId.slice(0, 48) as AvatarId }
+      : {}),
+    ...(typeof rec.rating === 'number' && Number.isFinite(rec.rating)
+      ? { rating: clampFiniteNumber(rec.rating, 0, 5000, 1200) }
+      : {}),
+    ...(typeof rec.playStyleLabel === 'string' && rec.playStyleLabel
+      ? { playStyleLabel: rec.playStyleLabel.slice(0, 80) }
+      : {}),
+    ...(typeof rec.region === 'string' && rec.region ? { region: rec.region.slice(0, 80) } : {}),
+    ...(typeof rec.bio === 'string' && rec.bio ? { bio: rec.bio.slice(0, 240) } : {}),
+    ...(typeof rec.connectionStatus === 'string' &&
+    VALID_CONNECTION_STATUSES.has(rec.connectionStatus as ConnectionStatus)
+      ? { connectionStatus: rec.connectionStatus as ConnectionStatus }
+      : {}),
+  };
+}
+
+function sanitizeHandResultClone(raw: HandScoreBreakdown, playerCount: number): HandScoreBreakdown | null {
+  const rec = raw as unknown as Record<string, unknown>;
+  if (
+    typeof rec.isLeaster !== 'boolean' ||
+    typeof rec.isDoublerRedeal !== 'boolean' ||
+    typeof rec.pickerWon !== 'boolean' ||
+    typeof rec.pickerPoints !== 'number' ||
+    !Number.isFinite(rec.pickerPoints) ||
+    typeof rec.defenderPoints !== 'number' ||
+    !Number.isFinite(rec.defenderPoints) ||
+    typeof rec.buryPoints !== 'number' ||
+    !Number.isFinite(rec.buryPoints) ||
+    typeof rec.pickerTricks !== 'number' ||
+    !Number.isFinite(rec.pickerTricks) ||
+    typeof rec.defenderTricks !== 'number' ||
+    !Number.isFinite(rec.defenderTricks) ||
+    typeof rec.multiplier !== 'number' ||
+    !Number.isFinite(rec.multiplier) ||
+    !Array.isArray(rec.leasterWinnerSeats) ||
+    rec.leasterWinnerSeats.length > playerCount ||
+    !rec.leasterWinnerSeats.every((s) => isValidSeatIndex(s, playerCount)) ||
+    !Array.isArray(rec.leasterSeatPoints) ||
+    rec.leasterSeatPoints.length > playerCount ||
+    !rec.leasterSeatPoints.every((n) => typeof n === 'number' && Number.isFinite(n)) ||
+    !Array.isArray(rec.leasterSeatTricks) ||
+    rec.leasterSeatTricks.length > playerCount ||
+    !rec.leasterSeatTricks.every((n) => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    return null;
+  }
+  return {
+    isLeaster: rec.isLeaster,
+    isDoublerRedeal: rec.isDoublerRedeal,
+    pickerWon: rec.pickerWon,
+    pickerPoints: rec.pickerPoints,
+    defenderPoints: rec.defenderPoints,
+    buryPoints: rec.buryPoints,
+    pickerTricks: rec.pickerTricks,
+    defenderTricks: rec.defenderTricks,
+    multiplier: rec.multiplier,
+    reasons: raw.reasons.map((r) => String(r).slice(0, 400)),
+    seatDeltas: [...raw.seatDeltas],
+    leasterWinnerSeats: [...(rec.leasterWinnerSeats as number[])],
+    leasterSeatPoints: [...(rec.leasterSeatPoints as number[])],
+    leasterSeatTricks: [...(rec.leasterSeatTricks as number[])],
+  };
+}
+
+function sanitizeReviewPlayContext(
+  raw: unknown,
+  playerCount: number,
+): MoveReviewPlayContext | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  if (typeof raw.playedCardId !== 'string' || !VALID_CARD_IDS.has(raw.playedCardId)) {
+    return undefined;
+  }
+  if (
+    raw.bestCardId !== null &&
+    (typeof raw.bestCardId !== 'string' || !VALID_CARD_IDS.has(raw.bestCardId))
+  ) {
+    return undefined;
+  }
+  if (!isValidSeatIndex(raw.leadSeat, playerCount)) return undefined;
+  const eff = raw.leadEffectiveSuit;
+  if (eff !== null && eff !== 'trump' && (typeof eff !== 'string' || !VALID_FAIL_SUITS.has(eff))) {
+    return undefined;
+  }
+  if (!Array.isArray(raw.playsBefore) || raw.playsBefore.length > playerCount) return undefined;
+  const playsBefore: { seat: number; cardId: CardId }[] = [];
+  for (const p of raw.playsBefore) {
+    if (
+      !isPlainObject(p) ||
+      !isValidSeatIndex(p.seat, playerCount) ||
+      typeof p.cardId !== 'string' ||
+      !VALID_CARD_IDS.has(p.cardId)
+    ) {
+      return undefined;
+    }
+    playsBefore.push({ seat: p.seat, cardId: p.cardId as CardId });
+  }
+  let winningPlayBefore: { seat: number; cardId: CardId } | null = null;
+  if (raw.winningPlayBefore !== null) {
+    if (
+      !isPlainObject(raw.winningPlayBefore) ||
+      !isValidSeatIndex(raw.winningPlayBefore.seat, playerCount) ||
+      typeof raw.winningPlayBefore.cardId !== 'string' ||
+      !VALID_CARD_IDS.has(raw.winningPlayBefore.cardId)
+    ) {
+      return undefined;
+    }
+    winningPlayBefore = {
+      seat: raw.winningPlayBefore.seat,
+      cardId: raw.winningPlayBefore.cardId as CardId,
+    };
+  }
+  if (
+    typeof raw.trickPointsBefore !== 'number' ||
+    !Number.isFinite(raw.trickPointsBefore) ||
+    !Array.isArray(raw.handBeforeIds) ||
+    raw.handBeforeIds.length > 12 ||
+    !raw.handBeforeIds.every((id) => typeof id === 'string' && VALID_CARD_IDS.has(id)) ||
+    !Array.isArray(raw.legalPlayIds) ||
+    raw.legalPlayIds.length > 12 ||
+    !raw.legalPlayIds.every((id) => typeof id === 'string' && VALID_CARD_IDS.has(id)) ||
+    typeof raw.partnerRevealedBefore !== 'boolean' ||
+    (raw.pickerSeat !== null && !isValidSeatIndex(raw.pickerSeat, playerCount)) ||
+    (raw.partnerSeat !== null && !isValidSeatIndex(raw.partnerSeat, playerCount)) ||
+    typeof raw.goingAlone !== 'boolean' ||
+    typeof raw.isLeaster !== 'boolean'
+  ) {
+    return undefined;
+  }
+  const eqBest =
+    Array.isArray(raw.equivalentBestCardIds) &&
+    raw.equivalentBestCardIds.length <= 12 &&
+    raw.equivalentBestCardIds.every((id) => typeof id === 'string' && VALID_CARD_IDS.has(id))
+      ? (raw.equivalentBestCardIds as CardId[])
+      : undefined;
+  return {
+    playedCardId: raw.playedCardId as CardId,
+    bestCardId: (raw.bestCardId as CardId | null) ?? null,
+    ...(eqBest ? { equivalentBestCardIds: [...eqBest] } : {}),
+    leadSeat: raw.leadSeat,
+    leadEffectiveSuit: eff as EffectiveSuit | null,
+    playsBefore,
+    winningPlayBefore,
+    trickPointsBefore: raw.trickPointsBefore,
+    handBeforeIds: [...(raw.handBeforeIds as CardId[])],
+    legalPlayIds: [...(raw.legalPlayIds as CardId[])],
+    partnerRevealedBefore: raw.partnerRevealedBefore,
+    pickerSeat: raw.pickerSeat,
+    partnerSeat: raw.partnerSeat,
+    goingAlone: raw.goingAlone,
+    isLeaster: raw.isLeaster,
+    ...(typeof raw.tacticTag === 'string' && raw.tacticTag
+      ? { tacticTag: raw.tacticTag.slice(0, 64) }
+      : {}),
+  };
+}
+
+function sanitizeReviewMcStats(raw: unknown): MoveReviewMcStats | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  if (
+    typeof raw.rollouts !== 'number' ||
+    !Number.isFinite(raw.rollouts) ||
+    typeof raw.playedWinPct !== 'number' ||
+    !Number.isFinite(raw.playedWinPct) ||
+    typeof raw.bestWinPct !== 'number' ||
+    !Number.isFinite(raw.bestWinPct) ||
+    typeof raw.playedAvgDelta !== 'number' ||
+    !Number.isFinite(raw.playedAvgDelta) ||
+    typeof raw.bestAvgDelta !== 'number' ||
+    !Number.isFinite(raw.bestAvgDelta) ||
+    typeof raw.evDiff !== 'number' ||
+    !Number.isFinite(raw.evDiff)
+  ) {
+    return undefined;
+  }
+  return {
+    rollouts: clampFiniteNumber(raw.rollouts, 0, 100_000, 0),
+    playedWinPct: clampFiniteNumber(raw.playedWinPct, 0, 100, 0),
+    bestWinPct: clampFiniteNumber(raw.bestWinPct, 0, 100, 0),
+    playedAvgDelta: clampFiniteNumber(raw.playedAvgDelta, -1000, 1000, 0),
+    bestAvgDelta: clampFiniteNumber(raw.bestAvgDelta, -1000, 1000, 0),
+    evDiff: clampFiniteNumber(raw.evDiff, -1000, 1000, 0),
+    ...(typeof raw.upgraded === 'boolean' ? { upgraded: raw.upgraded } : {}),
+  };
+}
+
+function sanitizeReviewEntryClone(raw: MoveReviewEntry, playerCount: number): MoveReviewEntry {
+  const rec = raw as unknown as Record<string, unknown>;
+  const playContext = sanitizeReviewPlayContext(rec.playContext, playerCount);
+  const mcStats = sanitizeReviewMcStats(rec.mcStats);
+  return {
+    id: raw.id.slice(0, 80),
+    seat: isValidSeatIndex(rec.seat, playerCount) ? rec.seat : 0,
+    phase:
+      typeof rec.phase === 'string' && VALID_GAME_PHASES.has(rec.phase as GamePhase)
+        ? (rec.phase as GamePhase)
+        : 'playing',
+    trickNumber:
+      typeof rec.trickNumber === 'number' && Number.isInteger(rec.trickNumber)
+        ? Math.max(0, Math.min(10, rec.trickNumber))
+        : 1,
+    playerActionLabel: raw.playerActionLabel.slice(0, 200),
+    bestActionLabel: raw.bestActionLabel.slice(0, 200),
+    classification: raw.classification,
+    accuracyScore: clampFiniteNumber(rec.accuracyScore, 0, 100, 0),
+    coachComment: raw.coachComment.slice(0, 600),
+    ...(playContext ? { playContext } : {}),
+    ...(mcStats ? { mcStats } : {}),
+  };
+}
+
+function sanitizeActionLogEntry(raw: ActionLogEntry, playerCount: number): ActionLogEntry {
+  const rec = raw as unknown as Record<string, unknown>;
+  const emphasis =
+    rec.emphasis === 'normal' || rec.emphasis === 'highlight' || rec.emphasis === 'warn'
+      ? rec.emphasis
+      : undefined;
+  return {
+    id: raw.id.slice(0, 80),
+    text: raw.text.slice(0, 400),
+    ...(isValidSeatIndex(rec.seat, playerCount) ? { seat: rec.seat } : {}),
+    ...(emphasis ? { emphasis } : {}),
+  };
+}
+
+/**
+ * Validates and reconstructs an ActiveMatchSnapshot using a strict schema allowlist
+ * (stripping all unknown/smuggled properties and enforcing `MAX_ACTIVE_MATCH_JSON_BYTES`).
+ * Returns `null` if validation fails or serialized size exceeds bounds.
+ */
+export function sanitizeActiveMatchSnapshot(raw: unknown): ActiveMatchSnapshot | null {
+  if (!isPlainObject(raw) || hasForbiddenKeysDeepBounded(raw)) return null;
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(raw);
+  } catch {
+    return null;
+  }
+  const byteLen =
+    typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(serialized).byteLength
+      : serialized.length;
+  if (byteLen > MAX_ACTIVE_MATCH_JSON_BYTES) return null;
+
+  let candidate: unknown;
+  try {
+    candidate = JSON.parse(serialized);
+  } catch {
+    return null;
+  }
+  if (!isValidActiveMatchSnapshot(candidate)) return null;
+
+  const st = candidate.state;
+  const playerCount = st.rules.playerCount;
+
+  const currentTrick = sanitizeTrickClone(st.currentTrick, playerCount);
+  if (!currentTrick) return null;
+
+  const completedTricks: Trick[] = [];
+  for (const t of st.completedTricks) {
+    const cleanTrick = sanitizeTrickClone(t, playerCount);
+    if (!cleanTrick) return null;
+    completedTricks.push(cleanTrick);
+  }
+
+  let lastHandResult: HandScoreBreakdown | null = null;
+  if (st.lastHandResult !== null) {
+    lastHandResult = sanitizeHandResultClone(st.lastHandResult, playerCount);
+    if (!lastHandResult) return null;
+  }
+
+  const calledCard: CalledCardInfo | null = st.calledCard
+    ? {
+        suit: st.calledCard.suit as FailSuit,
+        rank: st.calledCard.rank,
+        cardId: st.calledCard.cardId,
+        ...(st.calledCard.isUnknown === true ? { isUnknown: true } : {}),
+        ...(st.calledCard.underCardId ? { underCardId: st.calledCard.underCardId } : {}),
+      }
+    : null;
+
+  const cleanRules: HouseRules = {
+    playerCount: st.rules.playerCount,
+    partnerRule: st.rules.partnerRule,
+    allPassRule: st.rules.allPassRule,
+    allowCracking: st.rules.allowCracking,
+    allowCallTen: st.rules.allowCallTen,
+    allowUnknown: st.rules.allowUnknown === true,
+    schneiderBonus: st.rules.schneiderBonus,
+    noTrickerBonus: st.rules.noTrickerBonus,
+    doubleOnTheBump: st.rules.doubleOnTheBump === true,
+  };
+
+  const cleanState: GameState = {
+    handNumber: st.handNumber,
+    dealerSeat: st.dealerSeat,
+    doublerMultiplier: st.doublerMultiplier,
+    rules: cleanRules,
+    players: st.players.map((p, idx) => sanitizePlayerConfigClone(p, idx)),
+    hands: st.hands.map((h) => h.map(sanitizeCardClone)),
+    blind: st.blind.map(sanitizeCardClone),
+    buried: st.buried.map(sanitizeCardClone),
+    phase: st.phase,
+    turnSeat: st.turnSeat,
+    passedSeats: [...st.passedSeats],
+    pickerSeat: st.pickerSeat,
+    partnerSeat: st.partnerSeat,
+    partnerRevealed: st.partnerRevealed,
+    goingAlone: st.goingAlone,
+    isLeaster: st.isLeaster,
+    calledCard,
+    calledPartnerCardId: st.calledPartnerCardId,
+    calledSuitLed: st.calledSuitLed,
+    crackingQueue: [...st.crackingQueue],
+    crackedBySeat: st.crackedBySeat,
+    recracked: st.recracked,
+    currentTrick,
+    completedTricks,
+    trickPoints: [...st.trickPoints],
+    trickCounts: [...st.trickCounts],
+    scores: [...st.scores],
+    lastHandResult,
+    actionLog: st.actionLog.map((e) => sanitizeActionLogEntry(e, playerCount)),
+  };
+
+  const cleanSuspectsByViewer: Record<number, number[]> = {};
+  for (const key of Object.keys(candidate.suspectsState.byViewer)) {
+    const seatKey = Number(key);
+    cleanSuspectsByViewer[seatKey] = [...candidate.suspectsState.byViewer[seatKey]];
+  }
+
+  const cleanTape =
+    candidate.handTape === undefined
+      ? undefined
+      : candidate.handTape === null
+        ? null
+        : validateInProgressHandTape(candidate.handTape, playerCount);
+
+  return {
+    version: ACTIVE_MATCH_SCHEMA_VERSION,
+    matchId: candidate.matchId,
+    mode: 'solo-bots',
+    localSeats: [...candidate.localSeats],
+    viewerSeat: candidate.viewerSeat,
+    ...(candidate.confirmedSeat !== undefined ? { confirmedSeat: candidate.confirmedSeat } : {}),
+    state: cleanState,
+    handReviewEntries: candidate.handReviewEntries.map((e) =>
+      sanitizeReviewEntryClone(e, playerCount),
+    ),
+    lastMoveReview: candidate.lastMoveReview
+      ? sanitizeReviewEntryClone(candidate.lastMoveReview, playerCount)
+      : null,
+    suspectsState: {
+      handNumber: Math.floor(candidate.suspectsState.handNumber),
+      byViewer: cleanSuspectsByViewer,
+    },
+    ratingChange: candidate.ratingChange
+      ? {
+          before: candidate.ratingChange.before,
+          after: candidate.ratingChange.after,
+          delta: candidate.ratingChange.delta,
+        }
+      : null,
+    ...(cleanTape !== undefined ? { handTape: cleanTape } : {}),
+    savedAt: candidate.savedAt,
   };
 }
 

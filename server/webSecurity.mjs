@@ -4,6 +4,8 @@ export const AUTHJS_SESSION_COOKIE_NAME = 'authjs.session-token';
 export const AUTHJS_SECURE_SESSION_COOKIE_NAME = '__Secure-authjs.session-token';
 export const AUTHJS_CSRF_COOKIE_NAME = 'authjs.csrf-token';
 export const AUTHJS_HOST_CSRF_COOKIE_NAME = '__Host-authjs.csrf-token';
+export const NATIVE_HANDOFF_COOKIE_NAME = 'sheepshead_native_handoff';
+export const HOST_NATIVE_HANDOFF_COOKIE_NAME = '__Host-sheepshead_native_handoff';
 export const CLEAR_SITE_DATA_HEADER_VALUE = '"cookies", "cache"';
 
 export const FETCH_METADATA_PUBLIC_NAV_PATHS = new Set([
@@ -16,7 +18,6 @@ export const FETCH_METADATA_PUBLIC_NAV_PATHS = new Set([
   '/api/auth/signin',
   '/api/auth/error',
   '/api/auth/native-start',
-  '/api/auth/native-complete',
   '/api/auth/native-callback',
 ]);
 
@@ -94,6 +95,60 @@ export function resolveAuthJsSessionToken(cookies) {
 }
 
 /**
+ * Formats a short-lived HttpOnly single-use cookie binding `/api/auth/native-start`
+ * to `/api/auth/native-complete` within the same OS authentication browser session.
+ */
+export function buildNativeHandoffCookie(
+  token,
+  maxAgeSec,
+  secureCookie,
+  cookieName = secureCookie ? HOST_NATIVE_HANDOFF_COOKIE_NAME : NATIVE_HANDOFF_COOKIE_NAME,
+) {
+  return buildSessionCookie(token, maxAgeSec, secureCookie, cookieName);
+}
+
+/**
+ * Builds cookie-clearing header values for the native OAuth handoff cookie.
+ */
+export function buildClearNativeHandoffCookies(secureCookie) {
+  if (secureCookie) {
+    return [
+      buildNativeHandoffCookie('', 0, true, HOST_NATIVE_HANDOFF_COOKIE_NAME),
+      buildNativeHandoffCookie('', 0, true, NATIVE_HANDOFF_COOKIE_NAME),
+    ];
+  }
+  return [buildNativeHandoffCookie('', 0, false, NATIVE_HANDOFF_COOKIE_NAME)];
+}
+
+/**
+ * Reads the single-use native OAuth handoff token from a parsed cookie Map.
+ */
+export function resolveNativeHandoffCookieToken(cookies) {
+  return (
+    cookies.get(HOST_NATIVE_HANDOFF_COOKIE_NAME) ||
+    cookies.get(NATIVE_HANDOFF_COOKIE_NAME) ||
+    null
+  );
+}
+
+function hasNativeHandoffCookieHeader(cookieHeader) {
+  if (typeof cookieHeader !== 'string' || !cookieHeader) return false;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (
+      (name === HOST_NATIVE_HANDOFF_COOKIE_NAME || name === NATIVE_HANDOFF_COOKIE_NAME) &&
+      val.length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Enforces W3C Fetch Metadata resource isolation before auth or mutation handling.
  */
 export function isFetchMetadataAllowed(headers, pathname, method, allowedOrigins) {
@@ -117,6 +172,18 @@ export function isFetchMetadataAllowed(headers, pathname, method, allowedOrigins
     (!origin || origin === APPLE_ORIGIN)
   ) {
     return true;
+  }
+
+  // Native Auth.js completion is only reachable during an active native-start handoff
+  // (browsers preserve Sec-Fetch-Site: cross-site across the IdP -> callback -> native-complete 302 chain).
+  if (pathname === '/api/auth/native-complete') {
+    return (
+      method === 'GET' &&
+      mode === 'navigate' &&
+      dest !== 'object' &&
+      dest !== 'embed' &&
+      hasNativeHandoffCookieHeader(headers.cookie)
+    );
   }
 
   const isNavAllowedPath =

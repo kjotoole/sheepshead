@@ -108,7 +108,7 @@ paths:
           $ref: '#/components/responses/OkJson'
   /api/v1/auth/native-exchange:
     post:
-      summary: Exchange one-time native mobile Auth.js sign-in ticket
+      summary: Exchange one-time native mobile Auth.js sign-in ticket + S256 PKCE code verifier
       parameters:
         - $ref: '#/components/parameters/CsrfHeader'
       requestBody:
@@ -121,6 +121,9 @@ paths:
                 ticket:
                   type: string
                   example: invalid_dast_ticket_0123456789abcdef
+                codeVerifier:
+                  type: string
+                  example: dast_pkce_verifier_placeholder_0123456789abcdef0123456789
       responses:
         '400':
           $ref: '#/components/responses/OkJson'

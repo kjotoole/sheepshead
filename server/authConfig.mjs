@@ -224,6 +224,7 @@ export function resolveSafeAuthRedirect(url, baseUrl) {
   if (pathname === '/api/auth/native-complete') {
     const returnTo = parsed.searchParams.get('returnTo') || '/profile';
     const provider = parsed.searchParams.get('provider') || '';
+    const handoff = (parsed.searchParams.get('handoff') || '').trim();
     const safeReturn = resolveSafeAuthRedirect(returnTo, base.origin);
     const relReturn = safeReturn.startsWith(base.origin)
       ? safeReturn.slice(base.origin.length)
@@ -231,6 +232,9 @@ export function resolveSafeAuthRedirect(url, baseUrl) {
     const out = new URLSearchParams({ returnTo: relReturn });
     if (ALLOWED_AUTH_PROVIDERS.has(provider)) {
       out.set('provider', provider);
+    }
+    if (/^[A-Za-z0-9_-]{32,128}$/.test(handoff)) {
+      out.set('handoff', handoff);
     }
     return `${base.origin}${pathname}?${out.toString()}`;
   }

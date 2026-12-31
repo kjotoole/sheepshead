@@ -23,6 +23,7 @@ export function loadEngine() {
     cards: require(path.join(distRoot, 'cards.js')),
     handHistory: require(path.join(distRoot, 'handHistory.js')),
     handHistoryMeta: require(path.join(distRoot, 'handHistoryMeta.js')),
+    matchSession: require(path.join(distRoot, 'matchSession.js')),
     online: require(path.join(distRoot, 'online.js')),
     playerMemory: require(path.join(distRoot, 'playerMemory.js')),
     protocol: require(path.join(distRoot, 'protocol.js')),

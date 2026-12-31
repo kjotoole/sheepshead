@@ -89,21 +89,50 @@ export function extractCloudTrace(req, projectId) {
 }
 
 const VALID_CLIENT_SEVERITIES = new Set(['DEBUG', 'INFO', 'WARNING', 'ERROR']);
-const RESERVED_SERVER_EVENTS = new Set([
+export const RESERVED_SERVER_EVENTS = new Set([
   'http_request',
   'server_started',
+  'server_shutdown',
   'missing_session_secret',
+  'missing_auth_secret',
   'degraded_auth_mode',
   'uncaught_exception',
   'unhandled_rejection',
   'request_error',
   'csrf_rejected',
+  'cors_rejected',
+  'fetch_metadata_rejected',
+  'host_rejected',
+  'profile_scope_mismatch',
+  'readiness_check_failed',
+  'auth_session_active',
   'oauth_exchange_failed',
   'id_token_verify_failed',
   'profile_synced',
   'profile_sync_unauthorized',
   'stats_regression_blocked',
+  'db_fresh_start_completed',
+  'db_fresh_start_failed',
+  'firestore_project_unresolved',
 ]);
+
+const RESERVED_SERVER_EVENT_PREFIXES = [
+  'authjs_',
+  'db_fresh_start_',
+  'room_',
+  'firestore_',
+  'server_',
+];
+
+export function isReservedServerEvent(event) {
+  if (typeof event !== 'string' || !event) return false;
+  const normalized = event.trim().toLowerCase();
+  return (
+    RESERVED_SERVER_EVENTS.has(event) ||
+    RESERVED_SERVER_EVENTS.has(normalized) ||
+    RESERVED_SERVER_EVENT_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+  );
+}
 
 export function validateClientLogEntry(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -116,7 +145,7 @@ export function validateClientLogEntry(raw) {
       : null;
   if (!severity) return null;
   const event = typeof raw.event === 'string' ? raw.event.trim() : '';
-  if (!SAFE_EVENT_RE.test(event) || RESERVED_SERVER_EVENTS.has(event)) return null;
+  if (!SAFE_EVENT_RE.test(event) || isReservedServerEvent(event)) return null;
   const message = sanitizeLogText(raw.message, 500);
   if (!message) return null;
 

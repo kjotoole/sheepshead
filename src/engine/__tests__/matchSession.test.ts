@@ -16,7 +16,9 @@ import {
   describeActiveMatch,
   hasMatchProgress,
   isValidActiveMatchSnapshot,
+  MAX_ACTIVE_MATCH_JSON_BYTES,
   mergeLiveSettingsIntoMatch,
+  sanitizeActiveMatchSnapshot,
 } from '../matchSession';
 import { DEFAULT_HOUSE_RULES, getCallableOptions, startNewHand } from '../rules';
 import { CardId, GameState } from '../types';
@@ -801,4 +803,66 @@ test('mergeLiveSettingsIntoMatch preserves randomized bot seats and disambiguate
   // Colliding bot name "Karl" switched to an unused alternate without duplicating any seat name
   const lowerNames = merged.players.map((p) => p.name.toLowerCase());
   assert.equal(new Set(lowerNames).size, 5);
+});
+
+test('sanitizeActiveMatchSnapshot strips smuggled properties, preserves valid fields, and rejects oversized blobs', () => {
+  const base = makeSnapshot({
+    ratingChange: { before: 1200, after: 1212, delta: 12 },
+    suspectsState: { handNumber: 1, byViewer: { 0: [1, 3] } },
+    handReviewEntries: [
+      {
+        id: 'rev-1',
+        seat: 0,
+        phase: 'picking',
+        trickNumber: 1,
+        playerActionLabel: 'Pick',
+        bestActionLabel: 'Pick',
+        classification: 'best',
+        accuracyScore: 100,
+        coachComment: 'Strong trump hand.',
+      },
+    ],
+  });
+
+  const polluted = {
+    ...base,
+    extraRoot: { attacker: 'payload' },
+    ratingChange: { ...base.ratingChange!, extraRc: 99 },
+    state: {
+      ...base.state,
+      extraState: 'smuggled',
+      rules: { ...base.state.rules, extraRule: true },
+      players: base.state.players.map((p) => ({
+        ...p,
+        extraPlayerKey: 'secret',
+        personality: { ...p.personality, extraPersonalityKey: 123 },
+      })),
+      currentTrick: { ...base.state.currentTrick, extraTrickKey: 'nope' },
+    },
+    handReviewEntries: base.handReviewEntries.map((e) => ({ ...e, extraReviewKey: 'drop-me' })),
+  };
+
+  const cleaned = sanitizeActiveMatchSnapshot(polluted);
+  assert.ok(cleaned);
+  assert.equal('extraRoot' in (cleaned as unknown as Record<string, unknown>), false);
+  assert.equal('extraState' in (cleaned.state as unknown as Record<string, unknown>), false);
+  assert.equal('extraRule' in (cleaned.state.rules as unknown as Record<string, unknown>), false);
+  assert.equal('extraPlayerKey' in (cleaned.state.players[0] as unknown as Record<string, unknown>), false);
+  assert.equal(
+    'extraPersonalityKey' in (cleaned.state.players[0].personality as unknown as Record<string, unknown>),
+    false,
+  );
+  assert.equal('extraTrickKey' in (cleaned.state.currentTrick as unknown as Record<string, unknown>), false);
+  assert.equal('extraReviewKey' in (cleaned.handReviewEntries[0] as unknown as Record<string, unknown>), false);
+  assert.equal('extraRc' in (cleaned.ratingChange as unknown as Record<string, unknown>), false);
+  assert.deepEqual(cleaned.suspectsState.byViewer[0], [1, 3]);
+
+  // Oversized JSON payload (> MAX_ACTIVE_MATCH_JSON_BYTES) rejected
+  const oversized = {
+    ...base,
+    bloatedField: 'x'.repeat(MAX_ACTIVE_MATCH_JSON_BYTES + 1024),
+  };
+  assert.equal(sanitizeActiveMatchSnapshot(oversized), null);
+  assert.equal(sanitizeActiveMatchSnapshot(null), null);
+  assert.equal(sanitizeActiveMatchSnapshot({ arbitrary: true }), null);
 });

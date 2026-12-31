@@ -5,14 +5,19 @@ import {
   AUTHJS_SECURE_SESSION_COOKIE_NAME,
   AUTHJS_SESSION_COOKIE_NAME,
   buildBaseSecurityHeaders,
+  buildClearNativeHandoffCookies,
   buildClearSessionCookies,
   buildCorsHeaders,
+  buildNativeHandoffCookie,
   buildSessionCookie,
   CLEAR_SITE_DATA_HEADER_VALUE,
   FETCH_METADATA_PUBLIC_NAV_PATHS,
+  HOST_NATIVE_HANDOFF_COOKIE_NAME,
   HOST_SESSION_COOKIE_NAME,
   isFetchMetadataAllowed,
+  NATIVE_HANDOFF_COOKIE_NAME,
   resolveAuthJsSessionToken,
+  resolveNativeHandoffCookieToken,
   resolveSessionCookieToken,
   SESSION_COOKIE_NAME,
 } from '../webSecurity.mjs';
@@ -33,7 +38,7 @@ test('constants expose safe cookie names, clear-site-data without storage, and p
   assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/providers'));
   assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/error'));
   assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-start'));
-  assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-complete'));
+  assert.equal(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-complete'), false);
   assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/api/auth/native-callback'));
 });
 
@@ -390,6 +395,201 @@ test('isFetchMetadataAllowed allows Apple form_post callback navigation only fro
     isFetchMetadataAllowed(
       { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
       '/foo/api/auth/callback/',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+});
+
+test('native handoff cookies and Fetch Metadata gate /api/auth/native-complete against cross-site drive-by hijacking', () => {
+  const allowed = new Set(['https://app.example.com']);
+
+  assert.equal(
+    buildNativeHandoffCookie('h123', 300, true),
+    '__Host-sheepshead_native_handoff=h123; Max-Age=300; Path=/; HttpOnly; SameSite=Lax; Secure',
+  );
+  assert.equal(
+    buildNativeHandoffCookie('h456', 300, false),
+    'sheepshead_native_handoff=h456; Max-Age=300; Path=/; HttpOnly; SameSite=Lax',
+  );
+  assert.deepEqual(buildClearNativeHandoffCookies(true), [
+    '__Host-sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    'sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+  ]);
+  assert.deepEqual(buildClearNativeHandoffCookies(false), [
+    'sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax',
+  ]);
+  assert.equal(
+    resolveNativeHandoffCookieToken(
+      new Map([
+        [NATIVE_HANDOFF_COOKIE_NAME, 'plain-tok'],
+        [HOST_NATIVE_HANDOFF_COOKIE_NAME, 'host-tok'],
+      ]),
+    ),
+    'host-tok',
+  );
+  assert.equal(
+    resolveNativeHandoffCookieToken(new Map([[NATIVE_HANDOFF_COOKIE_NAME, 'plain-tok']])),
+    'plain-tok',
+  );
+  assert.equal(resolveNativeHandoffCookieToken(new Map()), null);
+
+  // Cross-site drive-by GET /api/auth/native-complete without cookie, empty string, non-string, malformed, or session-only cookie -> BLOCKED
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: '',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: 12345,
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: '=leading-eq; baretoken; __Secure-authjs.session-token=victim-live-session',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+
+  // Empty or whitespace-only handoff cookie value -> BLOCKED
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: '__Host-sheepshead_native_handoff=   ; __Secure-authjs.session-token=victim',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+
+  // Legitimate IdP -> callback -> native-complete 302 redirect carrying either __Host- or plain handoff cookie (with surrounding spaces) -> ALLOWED
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: ' __Host-sheepshead_native_handoff = active-handoff ; __Secure-authjs.session-token=s1',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    true,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: 'foo=1;  sheepshead_native_handoff = plain-handoff ',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    true,
+  );
+
+  // POST, subresource, object, or embed with handoff cookie -> BLOCKED
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: 'sheepshead_native_handoff=active-handoff',
+      },
+      '/api/auth/native-complete',
+      'POST',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'no-cors',
+        'sec-fetch-dest': 'document',
+        cookie: 'sheepshead_native_handoff=active-handoff',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'object',
+        cookie: 'sheepshead_native_handoff=active-handoff',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'embed',
+        cookie: 'sheepshead_native_handoff=active-handoff',
+      },
+      '/api/auth/native-complete',
       'GET',
       allowed,
     ),

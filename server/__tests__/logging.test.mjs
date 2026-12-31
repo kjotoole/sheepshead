@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAuthServer, CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from '../authServer.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
-import { createStructuredLogger, sanitizePathForLog, validateClientLogBatch } from '../logger.mjs';
+import {
+  createStructuredLogger,
+  isReservedServerEvent,
+  sanitizePathForLog,
+  validateClientLogBatch,
+} from '../logger.mjs';
 
 test('structured logger emits single-line Cloud Logging JSON with redaction and trace', () => {
   const lines = [];
@@ -33,6 +38,27 @@ test('structured logger emits single-line Cloud Logging JSON with redaction and 
   assert.equal(parsed.context.status, 401);
   assert.equal(sanitizePathForLog('/auth/callback?code=abc&state=123'), '/auth/callback');
   assert.equal(validateClientLogBatch({ entries: 'bad' }), null);
+
+  for (const reserved of [
+    'authjs_signin_denied',
+    'authjs_error',
+    'profile_scope_mismatch',
+    'fetch_metadata_rejected',
+    'host_rejected',
+    'missing_auth_secret',
+    'db_fresh_start_failed',
+    'room_created',
+    'firestore_project_unresolved',
+    'server_shutdown',
+  ]) {
+    assert.equal(isReservedServerEvent(reserved), true, `Expected ${reserved} to be reserved`);
+    assert.equal(
+      validateClientLogBatch({
+        entries: [{ severity: 'WARNING', event: reserved, message: 'spoofed audit event' }],
+      }),
+      null,
+    );
+  }
 });
 
 test('POST /api/logs accepts validated client logs, enforces CSRF, rejects bad payloads, and rate-limits', async () => {

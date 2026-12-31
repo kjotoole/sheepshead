@@ -1,10 +1,50 @@
 import crypto from 'node:crypto';
 import { FirestoreAdapter } from '@auth/firebase-adapter';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { SCHEMA_DOC_ID, SYSTEM_META_COLLECTION } from './firestoreReset.mjs';
 
 const FIRESTORE_BATCH_LIMIT = 400;
+
+export function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
+}
+
+export function sanitizeAccountForStorage(accountInit) {
+  return {
+    userId: String(accountInit.userId),
+    type: String(accountInit.type || 'oidc'),
+    provider: String(accountInit.provider),
+    providerAccountId: String(accountInit.providerAccountId),
+    ...(accountInit.scope ? { scope: String(accountInit.scope) } : {}),
+    ...(accountInit.token_type ? { token_type: String(accountInit.token_type) } : {}),
+    ...(accountInit.expires_at !== undefined ? { expires_at: accountInit.expires_at } : {}),
+  };
+}
+
+function fromFirestoreDate(val) {
+  if (!val) return null;
+  if (val instanceof Timestamp) return val.toDate();
+  if (typeof val.toDate === 'function') return toDateOrNull(val.toDate());
+  if (typeof val === 'object') {
+    const sec =
+      typeof val.seconds === 'number'
+        ? val.seconds
+        : typeof val._seconds === 'number'
+          ? val._seconds
+          : null;
+    if (sec !== null && Number.isFinite(sec)) {
+      const nanos =
+        typeof val.nanoseconds === 'number'
+          ? val.nanoseconds
+          : typeof val._nanoseconds === 'number'
+            ? val._nanoseconds
+            : 0;
+      return toDateOrNull(new Date(sec * 1000 + Math.floor(nanos / 1e6)));
+    }
+  }
+  return toDateOrNull(val);
+}
 
 /**
  * Initializes Firebase Admin Firestore using Cloud Run Application Default Credentials
@@ -63,11 +103,137 @@ export function createAuthJsFirestoreAdapter(firestoreDb, options = {}) {
 
   const accountsCol = firestoreDb.collection('accounts');
   const sessionsCol = firestoreDb.collection('sessions');
+  const verificationTokensCol = firestoreDb.collection('verificationTokens');
   const metaDocRef = firestoreDb.collection(SYSTEM_META_COLLECTION).doc(SCHEMA_DOC_ID);
 
   return {
     ...baseAdapter,
     backend: 'firestore',
+
+    async linkAccount(accountInit) {
+      const sanitized = sanitizeAccountForStorage(accountInit);
+      if (typeof baseAdapter.linkAccount === 'function') {
+        return baseAdapter.linkAccount(sanitized);
+      }
+      await accountsCol.add(sanitized);
+      return structuredClone(sanitized);
+    },
+
+    async createSession(sessionInit) {
+      const rawToken = String(sessionInit.sessionToken);
+      const tokenHash = sha256Hex(rawToken);
+      const userId = String(sessionInit.userId);
+      const expiresDate =
+        toDateOrNull(sessionInit.expires) ?? new Date(Date.now() + 30 * 86400_000);
+      const expiresTs = Timestamp.fromDate(expiresDate);
+      await sessionsCol.doc(tokenHash).set({
+        sessionTokenHash: tokenHash,
+        userId,
+        expires: expiresTs,
+        expireAt: expiresTs,
+      });
+      return {
+        sessionToken: rawToken,
+        userId,
+        expires: expiresDate,
+      };
+    },
+
+    async getSessionAndUser(sessionToken) {
+      if (typeof sessionToken !== 'string' || !sessionToken) return null;
+      const tokenHash = sha256Hex(sessionToken);
+      const snap = await sessionsCol.doc(tokenHash).get();
+      if (!snap?.exists) return null;
+      const data = snap.data() || {};
+      if (!data.userId) return null;
+      const expiresDate = fromFirestoreDate(data.expires) ?? new Date(0);
+      const user = await baseAdapter.getUser(String(data.userId));
+      if (!user) return null;
+      return {
+        session: {
+          sessionToken,
+          userId: String(data.userId),
+          expires: expiresDate,
+        },
+        user,
+      };
+    },
+
+    async updateSession(partialSession) {
+      if (!partialSession?.sessionToken) return null;
+      const rawToken = String(partialSession.sessionToken);
+      const tokenHash = sha256Hex(rawToken);
+      const docRef = sessionsCol.doc(tokenHash);
+      const snap = await docRef.get();
+      if (!snap?.exists) return null;
+      const existing = snap.data() || {};
+      const nextUserId =
+        partialSession.userId !== undefined
+          ? String(partialSession.userId)
+          : String(existing.userId);
+      const nextExpires =
+        partialSession.expires !== undefined
+          ? (toDateOrNull(partialSession.expires) ?? new Date(0))
+          : (fromFirestoreDate(existing.expires) ?? new Date(0));
+      const expiresTs = Timestamp.fromDate(nextExpires);
+      await docRef.set(
+        {
+          sessionTokenHash: tokenHash,
+          userId: nextUserId,
+          expires: expiresTs,
+          expireAt: expiresTs,
+        },
+        { merge: true },
+      );
+      return {
+        sessionToken: rawToken,
+        userId: nextUserId,
+        expires: nextExpires,
+      };
+    },
+
+    async deleteSession(sessionToken) {
+      if (typeof sessionToken !== 'string' || !sessionToken) return;
+      const tokenHash = sha256Hex(sessionToken);
+      await sessionsCol.doc(tokenHash).delete();
+    },
+
+    async createVerificationToken(verificationToken) {
+      const identifier = String(verificationToken.identifier);
+      const rawToken = String(verificationToken.token);
+      const tokenHash = sha256Hex(rawToken);
+      const docId = sha256Hex(`${identifier}|${rawToken}`);
+      const expiresDate = toDateOrNull(verificationToken.expires) ?? new Date(0);
+      const expiresTs = Timestamp.fromDate(expiresDate);
+      await verificationTokensCol.doc(docId).set({
+        identifier,
+        tokenHash,
+        expires: expiresTs,
+        expireAt: expiresTs,
+      });
+      return {
+        identifier,
+        token: rawToken,
+        expires: expiresDate,
+      };
+    },
+
+    async useVerificationToken({ identifier, token }) {
+      if (typeof identifier !== 'string' || !identifier || typeof token !== 'string' || !token) {
+        return null;
+      }
+      const docId = sha256Hex(`${identifier}|${token}`);
+      const docRef = verificationTokensCol.doc(docId);
+      const snap = await docRef.get();
+      if (!snap?.exists) return null;
+      const data = snap.data() || {};
+      await docRef.delete();
+      return {
+        identifier: String(data.identifier || identifier),
+        token: String(token),
+        expires: fromFirestoreDate(data.expires) ?? new Date(0),
+      };
+    },
 
     async listAccountsForUser(userId) {
       if (typeof userId !== 'string' || !userId) return [];
@@ -93,9 +259,19 @@ export function createAuthJsFirestoreAdapter(firestoreDb, options = {}) {
       if (typeof userId !== 'string' || !userId) return 0;
       const snap = await sessionsCol.where('userId', '==', userId).get();
       if (snap.empty) return 0;
+      const keepHash = keepSessionToken ? sha256Hex(keepSessionToken) : '';
       const toDelete = snap.docs.filter((docSnap) => {
+        if (!keepHash) return true;
         const data = docSnap.data() || {};
-        return !keepSessionToken || data.sessionToken !== keepSessionToken;
+        const docId = docSnap.id || docSnap.ref?.id || '';
+        if (typeof data.sessionTokenHash === 'string' && data.sessionTokenHash) {
+          return data.sessionTokenHash !== keepHash;
+        }
+        if (docId === keepHash) return false;
+        if (typeof data.sessionToken === 'string' && data.sessionToken) {
+          return data.sessionToken !== keepSessionToken && sha256Hex(data.sessionToken) !== keepHash;
+        }
+        return true;
       });
       if (toDelete.length === 0) return 0;
       return deleteDocsInBatches(firestoreDb, toDelete);
@@ -221,15 +397,7 @@ export function createAuthJsStoreAdapter(store) {
     },
 
     async linkAccount(accountInit) {
-      const stored = {
-        userId: String(accountInit.userId),
-        type: String(accountInit.type || 'oidc'),
-        provider: String(accountInit.provider),
-        providerAccountId: String(accountInit.providerAccountId),
-        ...(accountInit.scope ? { scope: String(accountInit.scope) } : {}),
-        ...(accountInit.token_type ? { token_type: String(accountInit.token_type) } : {}),
-        ...(accountInit.expires_at !== undefined ? { expires_at: accountInit.expires_at } : {}),
-      };
+      const stored = sanitizeAccountForStorage(accountInit);
       await store.putAuthAccount(stored);
       return structuredClone(stored);
     },

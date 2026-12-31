@@ -32,19 +32,26 @@ import {
   AUTHJS_SECURE_SESSION_COOKIE_NAME,
   AUTHJS_SESSION_COOKIE_NAME,
   buildBaseSecurityHeaders,
+  buildClearNativeHandoffCookies,
   buildClearSessionCookies,
   buildCorsHeaders,
+  buildNativeHandoffCookie,
   CLEAR_SITE_DATA_HEADER_VALUE,
+  HOST_NATIVE_HANDOFF_COOKIE_NAME,
   HOST_SESSION_COOKIE_NAME,
   isFetchMetadataAllowed,
+  NATIVE_HANDOFF_COOKIE_NAME,
   resolveAuthJsSessionToken,
+  resolveNativeHandoffCookieToken,
   SESSION_COOKIE_NAME,
 } from './webSecurity.mjs';
 
 export {
   AUTHJS_SECURE_SESSION_COOKIE_NAME,
   AUTHJS_SESSION_COOKIE_NAME,
+  HOST_NATIVE_HANDOFF_COOKIE_NAME,
   HOST_SESSION_COOKIE_NAME,
+  NATIVE_HANDOFF_COOKIE_NAME,
   PROFILE_ID_HEADER_NAME,
   SESSION_COOKIE_NAME,
 };
@@ -55,7 +62,14 @@ export const CSRF_HEADER_VALUE = 'SheepsheadFold';
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const NATIVE_TICKET_TTL_MS = 60_000;
 const MAX_NATIVE_TICKETS = 2_000;
+const NATIVE_HANDOFF_TTL_MS = 5 * 60_000;
+const MAX_NATIVE_HANDOFFS = 2_000;
 const SAFE_TICKET_RE = /^[A-Za-z0-9_-]{32,128}$/;
+const SAFE_HANDOFF_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
+const SAFE_PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
+const SAFE_PKCE_VERIFIER_RE = /^[A-Za-z0-9_-]{43,128}$/;
+const SAFE_HOST_HEADER_RE =
+  /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?$/;
 
 let packageJsonVersion = null;
 try {
@@ -172,14 +186,75 @@ function mergeCookieHeader(existingCookie, setCookieHeaders) {
     .join('; ');
 }
 
-function resolveRequestOrigin(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
-    .split(',')[0]
-    .trim();
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '127.0.0.1')
-    .split(',')[0]
-    .trim();
-  return `${proto}://${host}`;
+function isLoopbackHostname(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
+}
+
+function parseAndNormalizeRequestOrigin(req, trustedProxyHops) {
+  if (trustedProxyHops === 0) {
+    delete req.headers['x-forwarded-host'];
+    delete req.headers['x-forwarded-proto'];
+    delete req.headers['x-forwarded-port'];
+  }
+
+  let rawProto = req.protocol || 'http';
+  if (trustedProxyHops > 0 && req.headers['x-forwarded-proto']) {
+    const protoParts = String(req.headers['x-forwarded-proto'])
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (protoParts.length > 0) {
+      rawProto = protoParts[Math.max(0, protoParts.length - trustedProxyHops)];
+    }
+  }
+  const proto = String(rawProto).trim().toLowerCase();
+  if (proto !== 'http' && proto !== 'https') {
+    return null;
+  }
+
+  let rawHost = req.headers.host || '127.0.0.1';
+  if (trustedProxyHops > 0 && req.headers['x-forwarded-host']) {
+    const hostParts = String(req.headers['x-forwarded-host'])
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hostParts.length > 0) {
+      rawHost = hostParts[Math.max(0, hostParts.length - trustedProxyHops)];
+    }
+  }
+  if (Array.isArray(rawHost)) return null;
+  const hostTrimmed = String(rawHost).trim();
+  const hostMatch = SAFE_HOST_HEADER_RE.exec(hostTrimmed);
+  if (!hostMatch) return null;
+  if (hostMatch[1] !== undefined) {
+    const portNum = Number(hostMatch[1]);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return null;
+    }
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(`${proto}://${hostTrimmed}`);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password || parsed.pathname !== '/') {
+    return null;
+  }
+
+  req.headers.host = parsed.host;
+  if (trustedProxyHops > 0) {
+    req.headers['x-forwarded-host'] = parsed.host;
+    req.headers['x-forwarded-proto'] = proto;
+  }
+
+  return {
+    origin: parsed.origin,
+    host: parsed.host,
+    hostname: parsed.hostname,
+    proto,
+  };
 }
 
 /**
@@ -187,6 +262,9 @@ function resolveRequestOrigin(req) {
  * Authoritative Multiplayer Room HTTP server.
  */
 export function createAuthServer(config = {}) {
+  const hasExplicitAllowedOrigins = Array.isArray(config.allowedOrigins)
+    ? config.allowedOrigins.length > 0
+    : Boolean((process.env.ALLOWED_ORIGINS || '').trim());
   const allowedOrigins = new Set(
     (
       config.allowedOrigins ||
@@ -234,7 +312,7 @@ export function createAuthServer(config = {}) {
   const store = config.store || (config.dataDir ? createFileStore(config.dataDir) : createMemoryStore());
   const authAdapter = config.authAdapter || createAuthJsStoreAdapter(store);
   const log = config.logger || createStructuredLogger({ component: 'auth-api' });
-  const { apiVersion, handHistoryMeta, settingsValidation } = loadEngine();
+  const { apiVersion, handHistoryMeta, matchSession, settingsValidation } = loadEngine();
 
   const rawMinApi = Number(
     config.minSupportedApiVersion ??
@@ -283,6 +361,8 @@ export function createAuthServer(config = {}) {
   const roomPollRateBuckets = new Map();
   const roomActionRateBuckets = new Map();
   const nativeTickets = new Map();
+  const nativeHandoffs = new Map();
+  const activeLongPollsByUser = new Map();
   const allRateBuckets = [
     rateBuckets,
     profileRateBuckets,
@@ -293,6 +373,10 @@ export function createAuthServer(config = {}) {
   const profileRateLimitMax = config.profileRateLimitMax ?? Math.max(rateLimitMax, 120);
   const roomPollRateLimitMax = config.roomPollRateLimitMax ?? 240;
   const roomActionRateLimitMax = config.roomActionRateLimitMax ?? 90;
+  const maxConcurrentLongPollsPerUser = Math.max(
+    1,
+    Number(config.maxConcurrentLongPollsPerUser ?? 3),
+  );
   const maxRateBuckets = Math.max(100, Number(config.maxRateBuckets ?? 10_000));
   const rawTrustHops = config.trustedProxyHops ?? Number(process.env.TRUST_PROXY_HOPS ?? 0);
   const trustedProxyHops = Number.isInteger(rawTrustHops) && rawTrustHops > 0 ? rawTrustHops : 0;
@@ -306,6 +390,9 @@ export function createAuthServer(config = {}) {
     }
     for (const [k, v] of nativeTickets.entries()) {
       if (v.expiresAt <= now) nativeTickets.delete(k);
+    }
+    for (const [k, v] of nativeHandoffs.entries()) {
+      if (v.expiresAt <= now) nativeHandoffs.delete(k);
     }
   }, Math.max(10_000, rateLimitWindowMs));
   ratePruneTimer.unref?.();
@@ -741,9 +828,30 @@ export function createAuthServer(config = {}) {
     );
   }
 
+  function isOAuthRedirectFlowPath(pathname) {
+    return (
+      pathname === '/api/auth/signin' ||
+      pathname.startsWith('/api/auth/signin/') ||
+      pathname.startsWith('/api/auth/callback/') ||
+      pathname === '/api/auth/native-start' ||
+      pathname === '/api/auth/native-complete'
+    );
+  }
+
+  function isTrustedAuthOrigin(originInfo) {
+    if (allowedOrigins.has(originInfo.origin)) return true;
+    return (
+      !hasExplicitAllowedOrigins &&
+      trustedProxyHops === 0 &&
+      !secureCookie &&
+      process.env.NODE_ENV !== 'production' &&
+      isLoopbackHostname(originInfo.hostname)
+    );
+  }
+
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', trustedProxyHops > 0 ? trustedProxyHops : true);
+  app.set('trust proxy', trustedProxyHops > 0 ? trustedProxyHops : false);
 
   const gcpProjectId = (
     config.projectId ||
@@ -773,6 +881,26 @@ export function createAuthServer(config = {}) {
     const pathname = apiPathInfo.canonicalPath;
     const safePath = sanitizePathForLog(pathname);
 
+    const originInfo = parseAndNormalizeRequestOrigin(req, trustedProxyHops);
+    if (!originInfo) {
+      log.warn('host_rejected', 'Rejected malformed Host or forwarded origin header', {
+        ...traceMeta,
+        route: safePath,
+      });
+      sendJson(res, 400, { error: 'Invalid request host' }, corsHeaders);
+      return;
+    }
+
+    if (isOAuthRedirectFlowPath(pathname) && !isTrustedAuthOrigin(originInfo)) {
+      log.warn('host_rejected', 'Rejected untrusted Host on OAuth endpoint', {
+        ...traceMeta,
+        route: safePath,
+        context: { host: originInfo.host },
+      });
+      sendJson(res, 400, { error: 'Untrusted request host' }, corsHeaders);
+      return;
+    }
+
     // Rewrite /api/v1/* -> /api/* transparently for Express & @auth/express route handlers
     if (pathname !== urlObj.pathname) {
       const rewritten = `${pathname}${urlObj.search}`;
@@ -787,6 +915,7 @@ export function createAuthServer(config = {}) {
       safePath,
       urlObj,
       apiPathInfo,
+      origin: originInfo.origin,
     };
 
     res.on('finish', () => {
@@ -1044,7 +1173,7 @@ export function createAuthServer(config = {}) {
   // Native mobile Auth.js OAuth bridge: /api/auth/native-start -> provider -> /api/auth/native-complete -> /api/auth/native-exchange
   app.get('/api/auth/native-start', async (req, res, next) => {
     try {
-      const { corsHeaders, urlObj } = req.sheepsheadCtx;
+      const { corsHeaders, urlObj, origin } = req.sheepsheadCtx;
       if (!checkRateLimit(req)) {
         sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
         return;
@@ -1054,13 +1183,29 @@ export function createAuthServer(config = {}) {
         sendJson(res, 400, { error: 'Requested sign-in provider is not available' }, corsHeaders);
         return;
       }
-      const origin = resolveRequestOrigin(req);
+      const codeChallenge = String(urlObj.searchParams.get('code_challenge') || '').trim();
+      const codeChallengeMethod = String(
+        urlObj.searchParams.get('code_challenge_method') || 'S256',
+      ).trim();
+      if (codeChallengeMethod !== 'S256' || !SAFE_PKCE_CHALLENGE_RE.test(codeChallenge)) {
+        sendJson(
+          res,
+          400,
+          { error: 'Valid S256 PKCE code_challenge is required' },
+          corsHeaders,
+        );
+        return;
+      }
+
       const rawReturnTo = urlObj.searchParams.get('returnTo') || '/profile';
       const safeAbsReturn = resolveSafeAuthRedirect(rawReturnTo, origin);
       const relReturnTo = safeAbsReturn.startsWith(origin)
         ? safeAbsReturn.slice(origin.length)
         : '/profile';
-      const callbackUrl = `${origin}/api/auth/native-complete?returnTo=${encodeURIComponent(relReturnTo)}&provider=${encodeURIComponent(provider)}`;
+
+      const handoffId = crypto.randomBytes(32).toString('base64url');
+      const handoffNonce = crypto.randomBytes(32).toString('base64url');
+      const callbackUrl = `${origin}/api/auth/native-complete?handoff=${encodeURIComponent(handoffNonce)}&returnTo=${encodeURIComponent(relReturnTo)}&provider=${encodeURIComponent(provider)}`;
 
       const csrfResp = await Auth(
         new Request(`${origin}/api/auth/csrf`, {
@@ -1106,10 +1251,26 @@ export function createAuthServer(config = {}) {
         return;
       }
 
-      const allCookies = [...csrfCookies, ...signInCookies];
-      if (allCookies.length > 0) {
-        res.setHeader('Set-Cookie', allCookies);
+      const now = nowFn();
+      if (nativeHandoffs.size >= MAX_NATIVE_HANDOFFS) {
+        const oldest = nativeHandoffs.keys().next().value;
+        if (oldest !== undefined) nativeHandoffs.delete(oldest);
       }
+      nativeHandoffs.set(handoffId, {
+        handoffNonce,
+        codeChallenge,
+        provider,
+        returnTo: relReturnTo,
+        expiresAt: now + NATIVE_HANDOFF_TTL_MS,
+      });
+
+      const handoffCookie = buildNativeHandoffCookie(
+        handoffId,
+        Math.floor(NATIVE_HANDOFF_TTL_MS / 1000),
+        secureCookie,
+      );
+      const allCookies = [...csrfCookies, ...signInCookies, handoffCookie];
+      res.setHeader('Set-Cookie', allCookies);
       res.writeHead(
         302,
         buildBaseSecurityHeaders({
@@ -1126,9 +1287,42 @@ export function createAuthServer(config = {}) {
 
   app.get('/api/auth/native-complete', async (req, res, next) => {
     try {
-      const { urlObj } = req.sheepsheadCtx;
-      const origin = resolveRequestOrigin(req);
-      const rawReturnTo = urlObj.searchParams.get('returnTo') || '/profile';
+      const { corsHeaders, urlObj, origin } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
+        return;
+      }
+
+      const cookies = parseCookies(req.headers.cookie);
+      const handoffId = resolveNativeHandoffCookieToken(cookies);
+      const handoffParam = String(urlObj.searchParams.get('handoff') || '').trim();
+      const handoffRecord =
+        handoffId && SAFE_HANDOFF_TOKEN_RE.test(handoffId)
+          ? nativeHandoffs.get(handoffId)
+          : null;
+      if (handoffId) {
+        nativeHandoffs.delete(handoffId);
+      }
+      const clearHandoffCookies = buildClearNativeHandoffCookies(secureCookie);
+      const now = nowFn();
+
+      if (
+        !handoffRecord ||
+        handoffRecord.expiresAt <= now ||
+        !SAFE_HANDOFF_TOKEN_RE.test(handoffParam) ||
+        !timingSafeEqualStr(handoffParam, handoffRecord.handoffNonce)
+      ) {
+        res.setHeader('Set-Cookie', clearHandoffCookies);
+        sendJson(
+          res,
+          403,
+          { error: 'Missing or invalid native sign-in handoff session' },
+          corsHeaders,
+        );
+        return;
+      }
+
+      const rawReturnTo = urlObj.searchParams.get('returnTo') || handoffRecord.returnTo || '/profile';
       const safeAbsReturn = resolveSafeAuthRedirect(rawReturnTo, origin);
       const relReturnTo = safeAbsReturn.startsWith(origin)
         ? safeAbsReturn.slice(origin.length)
@@ -1136,6 +1330,7 @@ export function createAuthServer(config = {}) {
 
       const auth = await authenticateRequest(req);
       if (!auth?.sessionToken) {
+        res.setHeader('Set-Cookie', clearHandoffCookies);
         const qs = new URLSearchParams({ error: 'AccessDenied', returnTo: relReturnTo });
         res.writeHead(
           302,
@@ -1146,18 +1341,22 @@ export function createAuthServer(config = {}) {
       }
 
       const ticket = crypto.randomBytes(32).toString('base64url');
-      const now = nowFn();
       if (nativeTickets.size >= MAX_NATIVE_TICKETS) {
         const oldest = nativeTickets.keys().next().value;
         if (oldest !== undefined) nativeTickets.delete(oldest);
       }
       nativeTickets.set(ticket, {
         userId: auth.userRecord.profile.id,
-        sessionToken: auth.sessionToken,
+        handoffSessionToken: auth.sessionToken,
+        codeChallenge: handoffRecord.codeChallenge,
         returnTo: relReturnTo,
         expiresAt: now + NATIVE_TICKET_TTL_MS,
       });
 
+      res.setHeader('Set-Cookie', [
+        ...clearHandoffCookies,
+        ...buildClearSessionCookies(secureCookie),
+      ]);
       const qs = new URLSearchParams({ ticket, returnTo: relReturnTo });
       res.writeHead(
         302,
@@ -1217,39 +1416,70 @@ export function createAuthServer(config = {}) {
         sendJson(res, 400, { error: 'Invalid sign-in ticket' }, corsHeaders);
         return;
       }
+      const codeVerifier =
+        typeof body.codeVerifier === 'string'
+          ? body.codeVerifier.trim()
+          : typeof body.code_verifier === 'string'
+            ? body.code_verifier.trim()
+            : '';
+
       const record = nativeTickets.get(ticket);
       nativeTickets.delete(ticket);
       if (!record || record.expiresAt <= nowFn()) {
         sendJson(res, 401, { error: 'Sign-in ticket expired or already used' }, corsHeaders);
         return;
       }
-      const sessionData = await authAdapter.getSessionAndUser(record.sessionToken);
+
+      if (!SAFE_PKCE_VERIFIER_RE.test(codeVerifier)) {
+        await authAdapter.deleteSession(record.handoffSessionToken).catch(() => {});
+        sendJson(res, 401, { error: 'Invalid PKCE code verifier' }, corsHeaders);
+        return;
+      }
+      const computedChallenge = crypto
+        .createHash('sha256')
+        .update(codeVerifier, 'utf8')
+        .digest('base64url');
+      if (!timingSafeEqualStr(computedChallenge, record.codeChallenge)) {
+        await authAdapter.deleteSession(record.handoffSessionToken).catch(() => {});
+        sendJson(res, 401, { error: 'Invalid PKCE code verifier' }, corsHeaders);
+        return;
+      }
+
+      const sessionData = await authAdapter.getSessionAndUser(record.handoffSessionToken);
       if (!sessionData?.session || !sessionData?.user?.id) {
         sendJson(res, 401, { error: 'Session is no longer active' }, corsHeaders);
         return;
       }
       const userRecord = await resolveUserRecord(sessionData.user);
       if (!userRecord) {
+        await authAdapter.deleteSession(record.handoffSessionToken).catch(() => {});
         sendJson(res, 401, { error: 'Profile could not be loaded' }, corsHeaders);
         return;
       }
-      const expiresMs =
+      const expiresDate =
         sessionData.session.expires instanceof Date
-          ? sessionData.session.expires.getTime()
-          : new Date(sessionData.session.expires).getTime();
+          ? sessionData.session.expires
+          : new Date(sessionData.session.expires);
+      const nativeSessionToken = crypto.randomBytes(32).toString('base64url');
+      await authAdapter.createSession({
+        sessionToken: nativeSessionToken,
+        userId: String(sessionData.user.id),
+        expires: expiresDate,
+      });
+      await authAdapter.deleteSession(record.handoffSessionToken).catch(() => {});
 
       sendJson(
         res,
         200,
         {
           authenticated: true,
-          sessionToken: record.sessionToken,
+          sessionToken: nativeSessionToken,
           returnTo: record.returnTo,
           profile: userRecord.profile,
           settings: userRecord.settings,
           activeMatch: userRecord.activeMatch,
           syncVersion: userRecord.profile.syncVersion,
-          sessionExpiresAt: expiresMs,
+          sessionExpiresAt: expiresDate.getTime(),
         },
         corsHeaders,
       );
@@ -1323,7 +1553,21 @@ export function createAuthServer(config = {}) {
   // NOTE: Do NOT mount global express.json() before ExpressAuth (ExpressAuth parses JSON/urlencoded internally).
   const authJsHandler = ExpressAuth(authConfig);
   app.use('/api/auth/*', (req, res, next) => {
-    const { corsHeaders } = req.sheepsheadCtx;
+    const { corsHeaders, pathname } = req.sheepsheadCtx;
+    const isAuthMutationFlow =
+      pathname === '/api/auth/signin' ||
+      pathname.startsWith('/api/auth/signin/') ||
+      pathname.startsWith('/api/auth/callback/') ||
+      pathname === '/api/auth/signout';
+    if (isAuthMutationFlow) {
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
+        return;
+      }
+    } else if (!checkProfileRateLimit(req)) {
+      sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
+      return;
+    }
     for (const [k, v] of Object.entries(buildBaseSecurityHeaders(corsHeaders))) {
       if (k.toLowerCase() === 'cache-control') continue;
       res.setHeader(k, v);
@@ -1433,7 +1677,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many profile updates' }, corsHeaders);
         return;
       }
-      const body = await readJsonBody(req, 256 * 1024);
+      const body = await readJsonBody(req, 96 * 1024);
       if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
         return;
       }
@@ -1502,13 +1746,18 @@ export function createAuthServer(config = {}) {
         sendJson(res, 400, { error: 'Invalid settings payload' }, corsHeaders);
         return;
       }
-      if (
-        body.activeMatch !== undefined &&
-        body.activeMatch !== null &&
-        (typeof body.activeMatch !== 'object' || Array.isArray(body.activeMatch))
-      ) {
-        sendJson(res, 400, { error: 'Invalid activeMatch payload' }, corsHeaders);
-        return;
+      let nextActiveMatch = auth.userRecord.activeMatch;
+      if (body.activeMatch !== undefined) {
+        if (body.activeMatch === null) {
+          nextActiveMatch = null;
+        } else {
+          const sanitizedMatch = matchSession.sanitizeActiveMatchSnapshot(body.activeMatch);
+          if (!sanitizedMatch) {
+            sendJson(res, 400, { error: 'Invalid activeMatch payload' }, corsHeaders);
+            return;
+          }
+          nextActiveMatch = sanitizedMatch;
+        }
       }
 
       const nextSettings =
@@ -1517,8 +1766,6 @@ export function createAuthServer(config = {}) {
           : body.settings === null
             ? null
             : settingsValidation.validatePersistedSettings(body.settings);
-      const nextActiveMatch =
-        body.activeMatch === undefined ? auth.userRecord.activeMatch : body.activeMatch;
 
       const putRes = await store.putUser(
         current.id,
@@ -1942,7 +2189,24 @@ export function createAuthServer(config = {}) {
         sinceParam !== null && /^\d+$/.test(sinceParam) ? Number(sinceParam) : undefined;
       const waitParam = urlObj.searchParams.get('waitMs');
       const waitMs = waitParam !== null && /^\d+$/.test(waitParam) ? Number(waitParam) : 0;
+      const isLongPoll = waitMs > 0 && typeof sinceVersion === 'number';
+      const profileId = auth.userRecord.profile.id;
+      let userPolls = null;
+      if (isLongPoll) {
+        userPolls = activeLongPollsByUser.get(profileId);
+        if (userPolls && userPolls.size >= maxConcurrentLongPollsPerUser) {
+          sendJson(res, 429, { error: 'Too many concurrent room polls' }, corsHeaders);
+          return;
+        }
+        if (!userPolls) {
+          userPolls = new Set();
+          activeLongPollsByUser.set(profileId, userPolls);
+        }
+      }
       const abortController = new AbortController();
+      if (userPolls) {
+        userPolls.add(abortController);
+      }
       const onClose = () => {
         if (!res.writableEnded) abortController.abort();
       };
@@ -1950,7 +2214,7 @@ export function createAuthServer(config = {}) {
       try {
         const result = await roomService.getRoomState(
           req.params.code,
-          auth.userRecord.profile.id,
+          profileId,
           sinceVersion,
           { waitMs, signal: abortController.signal },
         );
@@ -1962,6 +2226,12 @@ export function createAuthServer(config = {}) {
         sendJson(res, result.status, result.payload, corsHeaders);
       } finally {
         req.off('close', onClose);
+        if (userPolls) {
+          userPolls.delete(abortController);
+          if (userPolls.size === 0) {
+            activeLongPollsByUser.delete(profileId);
+          }
+        }
       }
     } catch (err) {
       next(err);

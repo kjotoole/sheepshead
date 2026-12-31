@@ -86,6 +86,16 @@ test.describe('Auth.js + Keycloak E2E authentication flow', () => {
     });
     const profileAfterLogout = await page.request.get('/api/profile');
     expect(profileAfterLogout.status()).toBe(401);
+    await expect(page.getByText('Remembered Profiles on This Device')).toHaveCount(0);
+    const leakedEmailInStorage = await page.evaluate(() => {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        const v = k ? window.localStorage.getItem(k) : null;
+        if (v && v.includes('bob@sheepshead.test')) return true;
+      }
+      return false;
+    });
+    expect(leakedEmailInStorage).toBe(false);
   });
 
   test('secondary user can delete their account permanently across Auth.js and game tables', async ({

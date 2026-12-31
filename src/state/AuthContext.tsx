@@ -1298,13 +1298,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthBusy(true);
     setAuthError(null);
     cancelPendingSync();
+    const signedOutProfileId = storeRef.current.activeProfileId;
     try {
       await logoutFromBackend();
       backendSessionActiveRef.current = false;
       setPendingGuestImport(null);
       setCanImportGuest(false);
       setHasUnsyncedChanges(false);
-      persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
+      if (signedOutProfileId && signedOutProfileId !== GUEST_PROFILE_ID) {
+        const keys = getProfileStorageKeys(signedOutProfileId);
+        await Promise.all([
+          AsyncStorage.removeItem(keys.settingsKey).catch(() => {}),
+          AsyncStorage.removeItem(keys.activeMatchKey).catch(() => {}),
+          AsyncStorage.removeItem(keys.syncMetaKey).catch(() => {}),
+          clearLocalHandHistoryForProfile(signedOutProfileId).catch(() => {}),
+        ]);
+        baselineByProfileRef.current.delete(signedOutProfileId);
+        persistStore((prev) => removeProfileFromStore(prev, signedOutProfileId));
+      } else {
+        persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
+      }
       setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
     } finally {
       setAuthBusy(false);

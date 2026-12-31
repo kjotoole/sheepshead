@@ -501,7 +501,7 @@ jobs:
         run: |
           if [ -n "$EXISTING_BUILD_ID" ]; then
             echo "Reusing existing EAS build: $EXISTING_BUILD_ID"
-            npx --yes eas-cli@latest build:view "$EXISTING_BUILD_ID" --json > /tmp/eas-build.json
+            npm_config_ignore_scripts=true npx --yes eas-cli@28.5.0 build:view "$EXISTING_BUILD_ID" --json > /tmp/eas-build.json
           else
             SHORT_SHA="${GITHUB_SHA::8}"
             EXPO_PUBLIC_APP_BUILD="$SHORT_SHA" node -e '
@@ -517,7 +517,7 @@ jobs:
               };
               fs.writeFileSync("eas.json", JSON.stringify(eas, null, 2) + "\n");
             '
-            npx --yes eas-cli@latest build --platform android --profile production --non-interactive --json --wait > /tmp/eas-build.json
+            npm_config_ignore_scripts=true npx --yes eas-cli@28.5.0 build --platform android --profile production --non-interactive --json --wait > /tmp/eas-build.json
           fi
           node -e '
             const fs = require("fs");
@@ -590,6 +590,7 @@ jobs:
         run: |
           curl -fsSL -o /tmp/maestro.zip \
             "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip"
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  /tmp/maestro.zip" | sha256sum -c -
           unzip -q /tmp/maestro.zip -d /tmp/maestro-dist
           chmod +x /tmp/maestro-dist/maestro/bin/maestro
       - name: Run Maestro E2E on free KVM Android Emulator
@@ -631,7 +632,7 @@ jobs:
           EAS_NO_VCS: '1'
           EAS_BUILD_ID: ${{ needs.build-and-validate-android.outputs.build_id }}
         run: |
-          npx --yes eas-cli@latest submit --platform android --profile production --id "$EAS_BUILD_ID" --non-interactive --wait
+          npm_config_ignore_scripts=true npx --yes eas-cli@28.5.0 submit --platform android --profile production --id "$EAS_BUILD_ID" --non-interactive --wait
       - name: Publish Android release summary
         if: always()
         env:
