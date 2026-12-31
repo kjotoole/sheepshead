@@ -677,3 +677,52 @@ test('Auth.js passthrough endpoints enforce rate limits against unauthenticated 
     server.close();
   }
 });
+
+test('createAuthServer supports dual-secret overlap (previousAuthSecret) for zero-downtime rotation', async () => {
+  const idp = await startMockKeycloakIdp({ host: '127.0.0.1', port: 0 });
+  const store = createMemoryStore();
+  const authAdapter = createAuthJsStoreAdapter(store);
+  const oldSecret = 'old-auth-secret-0123456789abcdef0123456789abcdef';
+  const newSecret = 'new-auth-secret-fedcba9876543210fedcba9876543210';
+
+  const server = createAuthServer({
+    store,
+    authAdapter,
+    authSecret: newSecret,
+    previousAuthSecret: oldSecret,
+    keycloak: {
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+      issuer: idp.issuer,
+    },
+    allowKeycloakTestProvider: true,
+    secureCookie: false,
+    logger: silentLogger,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const jar = new Map();
+    const csrfResp = await fetch(`${baseUrl}/api/auth/csrf`);
+    assert.equal(csrfResp.status, 200);
+    mergeSetCookies(jar, csrfResp.headers.getSetCookie());
+    const { csrfToken } = await csrfResp.json();
+    assert.ok(csrfToken);
+
+    const signInResp = await fetch(`${baseUrl}/api/auth/signin/keycloak`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Auth-Return-Redirect': '1',
+        Cookie: cookieHeader(jar),
+      },
+      body: new URLSearchParams({ csrfToken, callbackUrl: `${baseUrl}/profile` }).toString(),
+    });
+    assert.equal(signInResp.status, 200);
+    const signInData = await signInResp.json();
+    assert.ok(signInData.url.startsWith(`${idp.issuer}/protocol/openid-connect/auth`));
+  } finally {
+    server.close();
+    await idp.close();
+  }
+});

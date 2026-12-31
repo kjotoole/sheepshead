@@ -283,6 +283,15 @@ export function createAuthServer(config = {}) {
   ).trim();
   const hasExplicitAuthSecret = Boolean(rawAuthSecret);
   const authSecret = rawAuthSecret || crypto.randomBytes(32).toString('base64url');
+  const rawPrevAuthSecret = (
+    config.previousAuthSecret ||
+    config.previousSessionSecret ||
+    process.env.AUTH_SECRET_PREVIOUS ||
+    process.env.SESSION_SECRET_PREVIOUS ||
+    ''
+  ).trim();
+  const previousAuthSecret =
+    rawPrevAuthSecret && rawPrevAuthSecret !== authSecret ? rawPrevAuthSecret : '';
   const providersConfig = resolveAuthProvidersConfig(config);
   const authReady = Boolean(
     providersConfig.hasAnyProvider &&
@@ -347,6 +356,7 @@ export function createAuthServer(config = {}) {
   const roomService = createRoomService({
     store,
     sessionSecret: authSecret,
+    previousSessionSecrets: previousAuthSecret ? [previousAuthSecret] : [],
     nowFn,
     logger: log,
     reconnectingThresholdMs: config.reconnectingThresholdMs,
@@ -505,7 +515,7 @@ export function createAuthServer(config = {}) {
   const authConfig = buildAuthJsConfig({
     adapter: authAdapter,
     providersConfig,
-    secret: authSecret,
+    secret: previousAuthSecret ? [authSecret, previousAuthSecret] : authSecret,
     secureCookie,
     logger: log,
     onProfileSync: syncProfileForAuthUser,

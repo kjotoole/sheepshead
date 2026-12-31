@@ -65,6 +65,7 @@ Create a dedicated least-privilege deployer service account (`ci-deployer`) and 
   - `roles/serviceusage.serviceUsageConsumer`
   - `roles/iam.serviceAccountUser` (on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com` and `PROJECT_NUMBER-compute@developer.gserviceaccount.com`)
   - `roles/storage.admin` (scoped to `gs://your-gcp-project-id_cloudbuild`, paired with `--gcs-source-staging-dir="gs://your-gcp-project-id_cloudbuild/source"` so `gcloud builds submit` skips project-level `storage.buckets.list`)
+  - `roles/secretmanager.secretVersionManager` (scoped strictly to the `SESSION_SECRET` Secret Manager secret for automated quarterly rotation via `.github/workflows/rotate-auth-secret.yml`; grants version creation/disabling without granting plaintext `secretmanager.versions.access`)
 
 ### 2. GitHub Actions Secrets
 

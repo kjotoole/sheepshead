@@ -61,6 +61,14 @@ function decryptInviteToken(payload, key) {
   }
 }
 
+function decryptInviteTokenWithKeys(payload, keys) {
+  for (const key of keys) {
+    const plain = decryptInviteToken(payload, key);
+    if (plain !== undefined) return plain;
+  }
+  return undefined;
+}
+
 function computeConnectionStatus(seatRec, now, isWaiting, reconnectingMs, disconnectMs) {
   if (!seatRec || seatRec.seatType === 'empty') return 'disconnected';
   if (seatRec.seatType === 'bot') return 'connected';
@@ -279,6 +287,7 @@ function computeNextTickAt(room, disconnectThresholdMs) {
 export function createRoomService({
   store,
   sessionSecret,
+  previousSessionSecrets = [],
   nowFn = () => Date.now(),
   logger,
   reconnectingThresholdMs,
@@ -289,6 +298,14 @@ export function createRoomService({
   const engine = loadEngine();
   const { ai, bots, botSearch, handHistory, online, playerMemory, protocol, rules: rulesMod, settingsValidation } = engine;
   const inviteEncKey = deriveInviteEncKey(sessionSecret);
+  const inviteDecryptKeys = [
+    inviteEncKey,
+    ...(Array.isArray(previousSessionSecrets)
+      ? previousSessionSecrets
+          .filter((s) => typeof s === 'string' && s.trim() && s !== sessionSecret)
+          .map((s) => deriveInviteEncKey(s))
+      : []),
+  ];
   const effectiveReconnectingMs =
     typeof reconnectingThresholdMs === 'number'
       ? reconnectingThresholdMs
@@ -915,7 +932,7 @@ export function createRoomService({
     const readyNextHandCount = humanSeats.filter((s) => s.readyForNextHand).length;
     const inviteToken =
       viewerSeat === room.hostSeat
-        ? decryptInviteToken(room.inviteTokenEnc, inviteEncKey)
+        ? decryptInviteTokenWithKeys(room.inviteTokenEnc, inviteDecryptKeys)
         : undefined;
 
     return {

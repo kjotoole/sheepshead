@@ -20,6 +20,8 @@ import {
   isExceptionActive,
   isLicenseDisallowed,
   parseOsvToml,
+  parseSecretVersionNumber,
+  planSecretRotationPruning,
   renderCloudRunServiceYaml,
   selectActiveLiveRevision,
 } from '../security-lib.mjs';
@@ -707,4 +709,57 @@ test('deploy/start.sh configures canonical www and non-candidate *.run.app redir
   assert.ok(startSh.includes('server_name "~^(?!candidate---).+\\.run\\.app\\$";'));
   assert.ok(startSh.includes('location ~ ^/healthz?\\$'));
   assert.ok(startSh.includes("grep -Eq '(^|\\.)run\\.app$'"));
+});
+
+test('parseSecretVersionNumber and planSecretRotationPruning manage Secret Manager rotation cleanly', () => {
+  assert.equal(
+    parseSecretVersionNumber('projects/598506659772/secrets/sheepshead-session-secret/versions/12'),
+    12,
+  );
+  assert.equal(parseSecretVersionNumber('7'), 7);
+  assert.equal(parseSecretVersionNumber(3), 3);
+  assert.equal(parseSecretVersionNumber('latest'), null);
+  assert.equal(parseSecretVersionNumber('0'), null);
+  assert.equal(parseSecretVersionNumber(-2), null);
+  assert.equal(parseSecretVersionNumber(''), null);
+  assert.equal(parseSecretVersionNumber(null), null);
+
+  const versions = [
+    { name: 'projects/1/secrets/s/versions/5', state: 'ENABLED' },
+    { name: 'projects/1/secrets/s/versions/4', state: 'ENABLED' },
+    { name: 'projects/1/secrets/s/versions/3', state: 'ENABLED' },
+    { name: 'projects/1/secrets/s/versions/2', state: 'DISABLED' },
+    { name: 'projects/1/secrets/s/versions/1', state: 'DESTROYED' },
+  ];
+
+  // After creating version 5, keep v5 (current) + v4 (overlap previous), disable v3
+  const afterAdd = planSecretRotationPruning(versions, 5, 1);
+  assert.deepEqual(afterAdd, {
+    latestEnabledVersion: 5,
+    previousVersion: 4,
+    versionsToDisable: [3],
+  });
+
+  // First rotation (v2 created with only v1 prior): keep v2 + v1, disable none
+  const firstRot = planSecretRotationPruning(
+    [
+      { name: 'projects/1/secrets/s/versions/2', state: 'ENABLED' },
+      { name: 'projects/1/secrets/s/versions/1', state: 'ENABLED' },
+    ],
+    '2',
+    1,
+  );
+  assert.deepEqual(firstRot, {
+    latestEnabledVersion: 2,
+    previousVersion: 1,
+    versionsToDisable: [],
+  });
+
+  // Dry-run preview (newVersionNumber = null): identifies latest enabled + older enabled beyond overlap
+  const dryRun = planSecretRotationPruning(versions, null, 1);
+  assert.deepEqual(dryRun, {
+    latestEnabledVersion: 5,
+    previousVersion: 5,
+    versionsToDisable: [3],
+  });
 });

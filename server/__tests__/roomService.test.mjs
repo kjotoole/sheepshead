@@ -1978,3 +1978,39 @@ test('getActivePlayingRoomCodes tracks active and bot-replaced playing rooms onl
   assert.equal(p1Leave.closed, true);
   assert.equal((await svc.getActivePlayingRoomCodes('u-act-1')).size, 0);
 });
+
+test('createRoomService decrypts pre-rotation room inviteTokenEnc using previousSessionSecrets', async () => {
+  const store = createMemoryStore();
+  const host = makeUser('u-rot-host', { displayName: 'Host' });
+  const oldSecret = 'old-session-secret-0123456789abcdef0123456789abcdef';
+  const newSecret = 'new-session-secret-fedcba9876543210fedcba9876543210';
+
+  const svcBefore = createRoomService({ store, sessionSecret: oldSecret });
+  const created = await svcBefore.createRoom(host, {});
+  assert.equal(created.ok, true);
+  const originalToken = created.view.inviteToken;
+  assert.ok(originalToken);
+
+  // Without previousSessionSecrets, rotated server cannot decrypt old host invite token
+  const svcNoOverlap = createRoomService({ store, sessionSecret: newSecret });
+  const noOverlapState = await svcNoOverlap.getRoomState(created.view.roomCode, host.profile.id);
+  assert.equal(noOverlapState.ok, true);
+  assert.equal(noOverlapState.payload.inviteToken, undefined);
+
+  // With previousSessionSecrets=[oldSecret], rotated server decrypts existing room token cleanly
+  const svcOverlap = createRoomService({
+    store,
+    sessionSecret: newSecret,
+    previousSessionSecrets: [oldSecret],
+  });
+  const overlapState = await svcOverlap.getRoomState(created.view.roomCode, host.profile.id);
+  assert.equal(overlapState.ok, true);
+  assert.equal(overlapState.payload.inviteToken, originalToken);
+
+  // Newly created room encrypts under newSecret (readable even without previousSessionSecrets)
+  const newRoom = await svcOverlap.createRoom(host, {});
+  assert.equal(newRoom.ok, true);
+  const newRoomRead = await svcNoOverlap.getRoomState(newRoom.view.roomCode, host.profile.id);
+  assert.equal(newRoomRead.ok, true);
+  assert.equal(newRoomRead.payload.inviteToken, newRoom.view.inviteToken);
+});

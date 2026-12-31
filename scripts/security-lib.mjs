@@ -1272,3 +1272,68 @@ export function evaluateSastDastConfigPolicy(configs = {}) {
 
   return { errors, warnings };
 }
+
+/**
+ * Extract the positive integer version number from a GCP Secret Manager version
+ * resource name (e.g. `projects/123/secrets/foo/versions/7` -> `7`) or numeric string.
+ * @param {unknown} versionName
+ * @returns {number | null}
+ */
+export function parseSecretVersionNumber(versionName) {
+  if (typeof versionName === 'number') {
+    return Number.isInteger(versionName) && versionName > 0 ? versionName : null;
+  }
+  if (typeof versionName !== 'string') return null;
+  const trimmed = versionName.trim();
+  if (!trimmed) return null;
+  const match = /(?:^|\/versions\/)([1-9]\d*)$/.exec(trimmed);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Plan Secret Manager version retention and pruning during automated rotation.
+ * Keeps `newVersionNumber` (current) plus up to `keepPreviousCount` most recent
+ * enabled older versions (default 1, for zero-downtime dual-secret overlap and rollback),
+ * and returns all older ENABLED version numbers to disable.
+ *
+ * @param {Array<{ name?: string, state?: string }>} versions
+ * @param {number | string | null | undefined} newVersionNumber
+ * @param {number} [keepPreviousCount=1]
+ * @returns {{ latestEnabledVersion: number | null, previousVersion: number | null, versionsToDisable: number[] }}
+ */
+export function planSecretRotationPruning(versions, newVersionNumber, keepPreviousCount = 1) {
+  const targetNew =
+    newVersionNumber !== null && newVersionNumber !== undefined
+      ? parseSecretVersionNumber(newVersionNumber)
+      : null;
+  const keepCount = Math.max(0, Math.floor(Number(keepPreviousCount) || 0));
+
+  const enabledVersions = Array.from(
+    new Set(
+      (Array.isArray(versions) ? versions : [])
+        .filter((v) => String(v?.state || '').toUpperCase() === 'ENABLED')
+        .map((v) => parseSecretVersionNumber(v?.name))
+        .filter((n) => n !== null),
+    ),
+  ).sort((a, b) => b - a);
+
+  const latestEnabledVersion = enabledVersions[0] ?? null;
+  const olderEnabled =
+    targetNew !== null
+      ? enabledVersions.filter((n) => n < targetNew)
+      : enabledVersions;
+
+  const previousVersion = olderEnabled[0] ?? null;
+  const versionsToDisable =
+    targetNew !== null
+      ? olderEnabled.slice(keepCount)
+      : enabledVersions.slice(keepCount + 1);
+
+  return {
+    latestEnabledVersion,
+    previousVersion,
+    versionsToDisable,
+  };
+}
