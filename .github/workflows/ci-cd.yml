@@ -226,7 +226,8 @@ jobs:
             echo "No .xcworkspace directory found in ios/"
             exit 1
           fi
-          echo "Building scheme=$SCHEME workspace=$WORKSPACE"
+          HOST_ARCH="$(uname -m)"
+          echo "Building scheme=$SCHEME workspace=$WORKSPACE arch=$HOST_ARCH"
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -234,6 +235,8 @@ jobs:
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath ios/build \
+            ARCHS="$HOST_ARCH" \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             | tee /tmp/xcodebuild.log | tail -n 120 || (tail -n 200 /tmp/xcodebuild.log && exit 1)
@@ -247,6 +250,8 @@ jobs:
       - name: Boot iPhone Simulator, install app, and run Maestro E2E
         env:
           APP_ID: ${{ steps.app_id.outputs.app_id }}
+          MAESTRO_CLI_NO_ANALYTICS: '1'
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
         run: |
           APP_PATH="$(find ios/build/Build/Products/Release-iphonesimulator -maxdepth 1 -name '*.app' | head -n 1)"
           if [ -z "$APP_PATH" ]; then
