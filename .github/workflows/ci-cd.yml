@@ -612,17 +612,7 @@ jobs:
           script: |
             adb install -r /tmp/universal.apk
             adb logcat -c
-            if ! /tmp/maestro-dist/maestro/bin/maestro test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml; then
-              echo "::group::Maestro failure diagnostics (UI dump)"
-              adb shell uiautomator dump /sdcard/window_dump.xml || true
-              adb shell cat /sdcard/window_dump.xml | head -c 16000 || true
-              echo ""
-              echo "::endgroup::"
-              echo "::group::Maestro failure diagnostics (adb logcat)"
-              adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|sheepshead|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true
-              echo "::endgroup::"
-              exit 1
-            fi
+            sh -c '/tmp/maestro-dist/maestro/bin/maestro test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml; RC=$?; if [ "$RC" -ne 0 ]; then echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|sheepshead|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; exit "$RC"'
 
   release-android-eas:
     name: Submit Validated AAB to Google Play Internal Track
