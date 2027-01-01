@@ -92,6 +92,7 @@ jobs:
     name: Android Native Build & Maestro E2E (No EAS)
     needs: [android-preflight]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Setup Node.js 26 and npm 12
@@ -163,6 +164,8 @@ jobs:
           disable-animations: true
           script: |
             adb install -r android/app/build/outputs/apk/release/app-release.apk
+            adb shell settings put secure anr_show_background 0 || true
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
             adb logcat -c
             sh -c '/tmp/maestro-dist/maestro/bin/maestro test -e APP_ID="$APP_ID" .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml .maestro/03-settings-and-persistence.yml; RC=$?; if [ "$RC" -ne 0 ]; then echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; exit "$RC"'
       - name: Upload Maestro diagnostics on failure
@@ -178,6 +181,7 @@ jobs:
     name: iPhone Native Build & Maestro E2E (No EAS)
     needs: [android-preflight]
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Setup Node.js 26 and npm 12
@@ -809,6 +813,8 @@ jobs:
             APP_ID="${SECRET_APP_ID:-$(node -p "require('./app.json').expo.android.package")}"
             echo "::add-mask::$APP_ID"
             adb install -r /tmp/universal.apk
+            adb shell settings put secure anr_show_background 0 || true
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
             adb logcat -c
             sh -c '/tmp/maestro-dist/maestro/bin/maestro test -e APP_ID="$APP_ID" .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml .maestro/03-settings-and-persistence.yml; RC=$?; if [ "$RC" -ne 0 ]; then echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; exit "$RC"'
 

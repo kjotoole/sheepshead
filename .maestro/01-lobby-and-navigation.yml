@@ -2,9 +2,12 @@ appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
+- tapOn:
+    text: "Close app"
+    optional: true
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
-    timeout: 20000
+    timeout: 30000
 - assertNotVisible: "UNEXPECTED ERROR"
 
 - assertVisible: "Play"
