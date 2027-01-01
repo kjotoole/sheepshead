@@ -10,6 +10,7 @@ module.exports = defineConfig([
       '.test-dist/*',
       '.server-dist/*',
       '.android-export-check/*',
+      '.ios-export-check/*',
       '.stryker-tmp/*',
       '.playwright-tmp/*',
       'playwright-report/*',

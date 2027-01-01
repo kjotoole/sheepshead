@@ -1,4 +1,4 @@
-appId: dev.otoole.sheepshead
+appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
@@ -20,15 +20,26 @@ appId: dev.otoole.sheepshead
 - extendedWaitUntil:
     visible: ".*Private Online Table.*"
     timeout: 15000
-- back
-- back
+- tapOn: "← Lobby"
+- extendedWaitUntil:
+    visible: "New Game"
+    timeout: 15000
+- tapOn: "← Back"
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 15000
 
 - assertVisible: "Learn"
 - tapOn: "Learn"
 - extendedWaitUntil:
     visible: ".*Academy.*|.*Lesson.*"
     timeout: 15000
-- back
+
+- assertVisible: "History"
+- tapOn: "History"
+- extendedWaitUntil:
+    visible: ".*History.*|.*Hands.*|.*No .*"
+    timeout: 15000
 
 - assertVisible: "Settings"
 - tapOn: "Settings"
@@ -37,6 +48,8 @@ appId: dev.otoole.sheepshead
     timeout: 15000
 - assertNotVisible: "Play →"
 - assertNotVisible: "Resume →"
-- back
 
-- assertVisible: "The Sheepshead Fold"
+- tapOn: "Home"
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 15000

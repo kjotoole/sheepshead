@@ -46,11 +46,12 @@ jobs:
       - run: npm run test:wcag:tokens
       - run: npm run test:markup
       - run: npm run validate:markup
+      - run: npm run validate:maestro
       - run: npm run simulate
       - run: npm run simulate:online
 
   android-preflight:
-    name: Android Pre-flight Validation
+    name: Native Pre-flight Validation (Android & iOS)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -81,6 +82,187 @@ jobs:
           CI: '1'
           EXPO_NO_TELEMETRY: '1'
         run: npx expo export --platform android --output-dir .android-export-check
+      - name: Export iOS JS bundle check
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: npx expo export --platform ios --output-dir .ios-export-check
+
+  maestro-android-ci:
+    name: Android Native Build & Maestro E2E (No EAS)
+    needs: [android-preflight]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Node.js 26 and npm 12
+        uses: ./.github/actions/setup-toolchain
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Free runner disk space for Android build & emulator
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /home/runner
+      - name: Resolve Android appId (GitHub Secret with app.json fallback for forks)
+        id: app_id
+        env:
+          SECRET_APP_ID: ${{ secrets.ANDROID_APP_ID }}
+        run: |
+          APP_ID="${SECRET_APP_ID}"
+          if [ -z "$APP_ID" ]; then
+            APP_ID="$(node -p "require('./app.json').expo.android.package")"
+          fi
+          echo "::add-mask::$APP_ID"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+      - name: Generate native Android project via Expo Prebuild (No EAS)
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+          ANDROID_APP_ID: ${{ steps.app_id.outputs.app_id }}
+        run: npx expo prebuild --platform android --clean
+      - name: Build self-contained x86_64 release APK via Gradle
+        run: |
+          cd android
+          ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install pinned Maestro CLI release archive
+        run: |
+          curl -fsSL -o /tmp/maestro.zip \
+            "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip"
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  /tmp/maestro.zip" | sha256sum -c -
+          unzip -q /tmp/maestro.zip -d /tmp/maestro-dist
+          chmod +x /tmp/maestro-dist/maestro/bin/maestro
+      - name: Run cross-platform Maestro E2E on KVM Android Emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          APP_ID: ${{ steps.app_id.outputs.app_id }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disk-size: 4000M
+          emulator-boot-timeout: 300
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
+          disable-animations: true
+          script: |
+            adb install -r android/app/build/outputs/apk/release/app-release.apk
+            adb logcat -c
+            sh -c '/tmp/maestro-dist/maestro/bin/maestro test -e APP_ID="$APP_ID" .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml .maestro/03-settings-and-persistence.yml; RC=$?; if [ "$RC" -ne 0 ]; then echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; exit "$RC"'
+      - name: Upload Maestro diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: maestro-android-ci-diagnostics
+          path: ~/.maestro/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  maestro-ios-ci:
+    name: iPhone Native Build & Maestro E2E (No EAS)
+    needs: [android-preflight]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Node.js 26 and npm 12
+        uses: ./.github/actions/setup-toolchain
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Resolve iOS appId (GitHub Secret with app.json fallback for forks)
+        id: app_id
+        env:
+          SECRET_APP_ID: ${{ secrets.IOS_APP_ID }}
+        run: |
+          APP_ID="${SECRET_APP_ID}"
+          if [ -z "$APP_ID" ]; then
+            APP_ID="$(node -p "require('./app.json').expo.ios.bundleIdentifier")"
+          fi
+          echo "::add-mask::$APP_ID"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+      - name: Generate native iOS project via Expo Prebuild (No EAS)
+        env:
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
+          IOS_APP_ID: ${{ steps.app_id.outputs.app_id }}
+        run: npx expo prebuild --platform ios --clean --no-install
+      - name: Cache CocoaPods
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ hashFiles('package-lock.json', 'ios/Podfile') }}
+          restore-keys: |
+            pods-${{ runner.os }}-
+      - name: Install CocoaPods dependencies
+        run: |
+          cd ios
+          pod install
+      - name: Build unsigned Release iPhone Simulator app
+        run: |
+          set -o pipefail
+          WORKSPACE="$(ls ios/*.xcworkspace | head -n 1)"
+          SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          echo "Building scheme=$SCHEME workspace=$WORKSPACE"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | tee /tmp/xcodebuild.log | tail -n 120 || (tail -n 200 /tmp/xcodebuild.log && exit 1)
+      - name: Install pinned Maestro CLI release archive
+        run: |
+          curl -fsSL -o /tmp/maestro.zip \
+            "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip"
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  /tmp/maestro.zip" | shasum -a 256 -c -
+          unzip -q /tmp/maestro.zip -d /tmp/maestro-dist
+          chmod +x /tmp/maestro-dist/maestro/bin/maestro
+      - name: Boot iPhone Simulator, install app, and run Maestro E2E
+        env:
+          APP_ID: ${{ steps.app_id.outputs.app_id }}
+        run: |
+          APP_PATH="$(find ios/build/Build/Products/Release-iphonesimulator -maxdepth 1 -name '*.app' | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "Built .app bundle not found in ios/build/Build/Products/Release-iphonesimulator"
+            exit 1
+          fi
+          UDID="$(node -e "
+            const { execFileSync } = require('node:child_process');
+            const data = JSON.parse(execFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { encoding: 'utf8' }));
+            const runtimes = Object.keys(data.devices || {}).filter((r) => r.includes('iOS')).sort().reverse();
+            for (const rt of runtimes) {
+              const dev = (data.devices[rt] || []).find((d) => d.isAvailable !== false && /iPhone/i.test(d.name));
+              if (dev) { process.stdout.write(dev.udid); process.exit(0); }
+            }
+            process.exit(1);
+          ")"
+          echo "Booting iPhone Simulator UDID=$UDID with app=$APP_PATH"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP_PATH"
+          /tmp/maestro-dist/maestro/bin/maestro test -e APP_ID="$APP_ID" \
+            .maestro/01-lobby-and-navigation.yml \
+            .maestro/02-solo-gameplay.yml \
+            .maestro/03-settings-and-persistence.yml
+      - name: Upload Maestro diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: maestro-ios-ci-diagnostics
+          path: ~/.maestro/tests/
+          if-no-files-found: ignore
+          retention-days: 7
 
   web-build-and-e2e:
     name: Web Build & Playwright E2E
@@ -600,6 +782,8 @@ jobs:
           chmod +x /tmp/maestro-dist/maestro/bin/maestro
       - name: Run Maestro E2E on free KVM Android Emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          SECRET_APP_ID: ${{ secrets.ANDROID_APP_ID }}
         with:
           api-level: 34
           arch: x86_64
@@ -610,9 +794,11 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
           disable-animations: true
           script: |
+            APP_ID="${SECRET_APP_ID:-$(node -p "require('./app.json').expo.android.package")}"
+            echo "::add-mask::$APP_ID"
             adb install -r /tmp/universal.apk
             adb logcat -c
-            sh -c '/tmp/maestro-dist/maestro/bin/maestro test .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml; RC=$?; if [ "$RC" -ne 0 ]; then echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|sheepshead|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; exit "$RC"'
+            sh -c '/tmp/maestro-dist/maestro/bin/maestro test -e APP_ID="$APP_ID" .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml .maestro/03-settings-and-persistence.yml; RC=$?; if [ "$RC" -ne 0 ]; then echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; exit "$RC"'
 
   release-android-eas:
     name: Submit Validated AAB to Google Play Internal Track

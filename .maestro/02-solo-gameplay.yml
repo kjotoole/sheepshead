@@ -1,4 +1,4 @@
-appId: dev.otoole.sheepshead
+appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
@@ -15,4 +15,19 @@ appId: dev.otoole.sheepshead
     visible: ".*Hand.*|.*Lobby.*|.*Pick.*"
     timeout: 15000
 - assertNotVisible: "UNEXPECTED ERROR"
-- back
+
+- tapOn:
+    id: "play-menu-btn"
+- extendedWaitUntil:
+    visible: ".*TABLE OPTIONS.*"
+    timeout: 10000
+- assertVisible: "Leave or pause match"
+- tapOn: "Leave or pause match"
+- extendedWaitUntil:
+    visible: "Leave the Table\\?"
+    timeout: 10000
+- tapOn: "Save & Go to Lobby"
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 15000
+- assertVisible: "Resume Match"

@@ -38,6 +38,7 @@ yarn-error.*
 .test-dist/
 .server-dist/
 .android-export-check/
+.ios-export-check/
 .auth-data/
 .stryker-tmp/
 .playwright-tmp/

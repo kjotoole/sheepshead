@@ -89,15 +89,19 @@ npm run validate:markup:web # Playwright runtime DOM HTML & injected <style> CSS
 npm run test:markup         # unit tests for scripts/validate-markup.mjs
 npm run release:bump        # atomically bump package.json, package-lock.json & app.json (>= minor SemVer)
 npm run validate:android    # validate package.json, package-lock.json, app.json, eas.json & assetlinks.json consistency
+npm run validate:maestro    # validate cross-platform .maestro/*.yml flows (secret APP_ID, no Android-only - back)
+npm run test:maestro:android # build & run Maestro E2E locally on Android emulator (requires JDK/SDK/Maestro)
+npm run test:maestro:ios    # build & run Maestro E2E locally on iPhone Simulator (macOS only; deferred to CI otherwise)
 npm run validate:aab        # validate signed Android .aab structure, secrets & merged manifest
 npm run verify              # run standard local pre-push validation suite
-npm run verify:full         # run full local validation (adds E2E, perf:quick, Android JS bundle export)
+npm run verify:full         # run full local validation (adds E2E, perf:quick, Android & iOS JS bundle exports)
 npm run verify:live         # verify live Cloud Run endpoints, headers, /api/v1/version & auth guards
 npm run verify:live:all     # verify live Cloud Run endpoints + live Playwright @smoke E2E
 npm run verify:gh           # wait for & verify all GitHub check-runs and commit statuses on HEAD
 npm run gcp:domain          # check/create Cloud Run custom domain mappings (env/flag driven) & print Cloudflare DNS
 npm run deploy:cloudrun     # build via deploy/cloudbuild.yaml, roll out Cloud Run & run verify:live:all
 npm run build:android:bundle # export Android JS bundle check to .android-export-check/
+npm run build:ios:bundle    # export iOS JS bundle check to .ios-export-check/
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```

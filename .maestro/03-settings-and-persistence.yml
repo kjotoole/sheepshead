@@ -1,0 +1,33 @@
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 20000
+- assertVisible: "Settings"
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: ".*Profile.*|.*Rules.*"
+    timeout: 15000
+
+- tapOn: "Decks"
+- extendedWaitUntil:
+    visible: ".*Classic.*|.*Jumbo.*"
+    timeout: 10000
+
+- tapOn: "Rules"
+- extendedWaitUntil:
+    visible: ".*Partner.*|.*Leasters.*|.*Cracking.*"
+    timeout: 10000
+
+- tapOn: "Profile"
+- extendedWaitUntil:
+    visible: ".*Profile.*"
+    timeout: 10000
+- assertNotVisible: "UNEXPECTED ERROR"
+
+- tapOn: "Home"
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 15000

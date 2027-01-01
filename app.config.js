@@ -2,7 +2,17 @@ const { execFileSync } = require('child_process');
 const baseConfig = require('./app.json');
 
 const SAFE_BUILD_ID_RE = /^[A-Za-z0-9._-]{1,48}$/;
+const SAFE_APP_ID_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_-]+)+$/;
 const ANDROID_APP_LINK_PATH_PREFIXES = ['/join', '/room'];
+
+function resolveOptionalAppId(raw) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (!SAFE_APP_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid appId override: "${trimmed}"`);
+  }
+  return trimmed;
+}
 
 function resolveAppBuild() {
   const envBuild = (process.env.EXPO_PUBLIC_APP_BUILD || '').trim();
@@ -40,6 +50,10 @@ module.exports = ({ config }) => {
   const expo = {
     ...baseConfig.expo,
     ...config,
+    ios: {
+      ...baseConfig.expo.ios,
+      ...(config?.ios || {}),
+    },
     android: {
       ...baseConfig.expo.android,
       ...(config?.android || {}),
@@ -54,6 +68,16 @@ module.exports = ({ config }) => {
       },
     },
   };
+
+  const androidAppIdOverride = resolveOptionalAppId(process.env.ANDROID_APP_ID);
+  if (androidAppIdOverride) {
+    expo.android.package = androidAppIdOverride;
+  }
+
+  const iosAppIdOverride = resolveOptionalAppId(process.env.IOS_APP_ID);
+  if (iosAppIdOverride) {
+    expo.ios.bundleIdentifier = iosAppIdOverride;
+  }
 
   const owner = (process.env.EXPO_OWNER || '').trim();
   if (owner) {

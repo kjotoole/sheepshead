@@ -9,13 +9,17 @@ flowchart LR
   Local["1. Local Dev\nnpm run verify:full"] --> Push["2. Git Push\nmain / tag vX.Y.Z"]
   Push --> CI["3. GitHub Actions\n(Parallel Gates)"]
   subgraph CI["3. GitHub Actions Parallel Gates"]
-    Q["quality-and-tests\n(typecheck, lint, check:unused, unit, server, sim,\nhtml-validate, stylelint)"]
-    A["android-preflight\n(validate:android, expo export)"]
+    Q["quality-and-tests\n(typecheck, lint, check:unused, unit, server, sim,\nhtml-validate, stylelint, validate:maestro)"]
+    A["android-preflight\n(validate:android, Android & iOS expo export)"]
+    MA["maestro-android-ci\n(expo prebuild + Gradle x86_64\n+ KVM Emulator Maestro, no EAS)"]
+    MI["maestro-ios-ci\n(expo prebuild + CocoaPods + Xcode Sim\n+ iPhone Simulator Maestro, no EAS)"]
     W["web-build-and-e2e\n(build:web + HTML/CSS validation\n+ Playwright Chromium & Firefox E2E)"]
     S["security.yml\n(lockfile, OSV, KICS,\nCodeQL SAST, ZAP DAST)"]
     P["performance.yml\n(bundle, engine, API, web)"]
     WC["wcag.yml\n(token contrast, color drift,\naxe-core WCAG 2.2 AA)"]
   end
+  A --> MA
+  A --> MI
   CI --> CR["4. deploy-cloud-run\n(Buildx + 0%-traffic candidate\n-> /api/ready & live validation\n-> promote 100% + rollback)"]
   CR --> Rel{"Release trigger?\n(app.json minor/major bump\n/ manual dispatch)"}
   Rel -- Yes --> EAS["5. EAS Build (1 credit)\nSigned Production AAB"]
@@ -85,6 +89,8 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | `GCP_ARTIFACT_REPO` | Artifact Registry image repository path |
 | `GCP_SESSION_SECRET_NAME` | Secret Manager secret name mounted as `SESSION_SECRET` |
 | `GCP_GOOGLE_CLIENT_SECRET_NAME` | Secret Manager secret name mounted as `GOOGLE_CLIENT_SECRET` |
+| `ANDROID_APP_ID` | Android applicationId passed to `expo prebuild` and Maestro `-e APP_ID=...` (masked in CI logs) |
+| `IOS_APP_ID` | iOS bundleIdentifier passed to `expo prebuild` and Maestro `-e APP_ID=...` (masked in CI logs) |
 | `ANDROID_ASSETLINKS_SHA256` | Play App Signing SHA-256 certificate fingerprint injected at build time |
 | `EAS_PROJECT_ID` | Expo EAS project UUID (injected dynamically via `app.config.js`) |
 | `EXPO_OWNER` | Expo account/organization owner slug (injected dynamically via `app.config.js`) |
@@ -140,6 +146,18 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.
    - *(CI deduplication: `ci-cd.yml` triggers only on `push` to `main`, not separately on `refs/tags/v*`, so `git push origin main --follow-tags` starts exactly **one** workflow run, verifies the `v*` tag on `HEAD` matches `app.json`, validates the minimum-minor increment, deploys Cloud Run, and consumes **one** EAS build credit.)*
    - GitHub Actions verifies everything, deploys Cloud Run, builds the signed production `.aab` on EAS (1 build credit), downloads it, validates it with `scripts/validate-aab.mjs` + `bundletool`, runs Maestro E2E against a universal APK extracted from that **exact** `.aab` on a free KVM Android emulator, and runs `eas submit` to the Google Play Internal Testing track.
    - *(Note: `.eas/workflows/` was removed because Expo's GitHub App attempts to create workflow runs on every push even for `workflow_dispatch: {}` files, and `type: maestro` requires a paid Expo plan. All Android release and Maestro E2E orchestration lives in `.github/workflows/ci-cd.yml`.)*
+
+## Cross-Platform Maestro E2E Testing (No EAS / No Publishing)
+
+All flows in [`.maestro/`](../.maestro/) (`01-lobby-and-navigation.yml`, `02-solo-gameplay.yml`, `03-settings-and-persistence.yml`) are validated to run identically on **both Android and iPhone (iOS)** with zero npm dependencies:
+
+- **Secret `appId` parameterization**: Every flow declares `appId: ${APP_ID}` and receives the identifier at runtime via `-e APP_ID=...` (sourced from `ANDROID_APP_ID` / `IOS_APP_ID` GitHub Secrets and masked with `::add-mask::`). `app.config.js` supports `ANDROID_APP_ID` and `IOS_APP_ID` env overrides during `expo prebuild`.
+- **Cross-platform navigation**: Bare Android-only `- back` commands are rejected by `scripts/maestro-lib.mjs` (`npm run validate:maestro`); flows use in-app controls (`← Lobby`, `← Back`, bottom tabs, Table Menu → `Save & Go to Lobby`).
+- **Local vs. CI execution**:
+  - Locally on any OS: `npm run validate:maestro`, `npm run build:android:bundle`, `npm run build:ios:bundle`, and `npm run verify:full` validate flows, unit tests, and both JS bundles without publishing.
+  - Locally on Android (when JDK 17+, Android SDK/emulator, and Maestro CLI are installed): `npm run test:maestro:android` (pass `--apk=<path>` to test a prebuilt APK or `--keep-native` to retain generated `android/`).
+  - Locally on macOS for iPhone: `npm run test:maestro:ios`. On Windows/Linux, `test:maestro:ios` prints a deferral message pointing to GitHub Actions job `maestro-ios-ci` (`macos-latest`).
+  - In GitHub Actions CI (no `EXPO_TOKEN`, no EAS credits, no signing certs): `maestro-android-ci` builds an x86_64 release APK via Gradle and runs Maestro on a KVM emulator; `maestro-ios-ci` builds an unsigned Release iOS Simulator `.app` via `xcodebuild` (with CocoaPods caching) and runs Maestro on a booted iPhone Simulator.
 
 ## Post-Push Verification
 

@@ -9,6 +9,7 @@ const isWin = process.platform === 'win32';
 const npmBin = isWin ? 'npm.cmd' : 'npm';
 const npxBin = isWin ? 'npx.cmd' : 'npx';
 const exportDir = path.join(rootDir, '.android-export-check');
+const iosExportDir = path.join(rootDir, '.ios-export-check');
 
 const env = {
   ...process.env,
@@ -45,6 +46,7 @@ try {
   runStep('Headless game simulation', npmBin, ['run', 'simulate']);
   runStep('Online multiplayer latency & disconnect simulation', npmBin, ['run', 'simulate:online']);
   runStep('Android project config validation', npmBin, ['run', 'validate:android']);
+  runStep('Maestro cross-platform flow validation', npmBin, ['run', 'validate:maestro']);
   runStep('Offline supply-chain security check', npmBin, ['run', 'security:check:offline']);
   runStep('Web SPA export', npmBin, ['run', 'build:web']);
   runStep('HTML & CSS validation (source & built dist)', npmBin, ['run', 'validate:markup', '--', '--require-dist']);
@@ -61,11 +63,22 @@ try {
       '--output-dir',
       '.android-export-check',
     ]);
+    runStep('iOS JS bundle export check', npxBin, [
+      'expo',
+      'export',
+      '--platform',
+      'ios',
+      '--output-dir',
+      '.ios-export-check',
+    ]);
   }
 
   console.log(`\n[verify-local] All ${isFull ? 'full' : 'standard'} checks passed.`);
 } finally {
   if (fs.existsSync(exportDir)) {
     fs.rmSync(exportDir, { recursive: true, force: true });
+  }
+  if (fs.existsSync(iosExportDir)) {
+    fs.rmSync(iosExportDir, { recursive: true, force: true });
   }
 }
