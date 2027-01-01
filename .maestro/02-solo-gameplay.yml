@@ -2,9 +2,6 @@ appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
-- tapOn:
-    text: "Close app"
-    optional: true
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 30000
@@ -21,6 +18,12 @@ appId: ${APP_ID}
     visible:
       id: "play-menu-btn"
     timeout: 15000
+- assertVisible:
+    id: "play-felt-oval"
+- assertVisible:
+    id: "play-hand-fan"
+- assertVisible:
+    id: "play-table-info"
 - assertNotVisible: "UNEXPECTED ERROR"
 
 - tapOn:
@@ -37,4 +40,61 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 15000
-- assertVisible: ".*Resume Match.*"
+- assertVisible:
+    id: "home-resume-card"
+- assertVisible:
+    id: "home-resume-btn"
+
+# Verify active match persists across a cold restart
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 30000
+- assertVisible:
+    id: "home-resume-card"
+- assertVisible:
+    id: "home-resume-btn"
+
+# Resume the persisted match
+- tapOn:
+    id: "home-resume-btn"
+- extendedWaitUntil:
+    visible:
+      id: "play-menu-btn"
+    timeout: 15000
+- assertVisible:
+    id: "play-felt-oval"
+- assertVisible:
+    id: "play-hand-fan"
+- assertNotVisible: "UNEXPECTED ERROR"
+
+# Pause back to lobby and abandon the saved match
+- tapOn:
+    id: "play-menu-btn"
+- extendedWaitUntil:
+    visible: ".*TABLE OPTIONS.*"
+    timeout: 10000
+- tapOn: "Leave or pause match"
+- extendedWaitUntil:
+    visible: "Leave the Table\\?"
+    timeout: 10000
+- tapOn: ".*Save & Go to Lobby.*"
+- extendedWaitUntil:
+    visible:
+      id: "home-abandon-btn"
+    timeout: 15000
+- tapOn:
+    id: "home-abandon-btn"
+- extendedWaitUntil:
+    visible:
+      id: "abandon-match-confirm-btn"
+    timeout: 10000
+- tapOn:
+    id: "abandon-match-confirm-btn"
+- extendedWaitUntil:
+    visible:
+      id: "home-play-cta"
+    timeout: 15000
+- assertNotVisible:
+    id: "home-resume-card"

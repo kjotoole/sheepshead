@@ -2,9 +2,6 @@ appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
-- tapOn:
-    text: "Close app"
-    optional: true
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 30000
@@ -16,7 +13,13 @@ appId: ${APP_ID}
 
 - tapOn: "Decks"
 - extendedWaitUntil:
-    visible: ".*Classic.*|.*Jumbo.*"
+    visible: ".*4-Color \\(Default\\).*"
+    timeout: 10000
+
+- tapOn:
+    id: "settings-color-mode-2-color"
+- extendedWaitUntil:
+    visible: ".*2-Color Classic:.*"
     timeout: 10000
 
 - tapOn: "Rules"
@@ -29,6 +32,21 @@ appId: ${APP_ID}
     visible: ".*Profile.*"
     timeout: 10000
 - assertNotVisible: "UNEXPECTED ERROR"
+
+# Verify deck color preference persists across a cold restart
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "The Sheepshead Fold"
+    timeout: 30000
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: ".*Profile.*|.*Rules.*"
+    timeout: 15000
+- tapOn: "Decks"
+- extendedWaitUntil:
+    visible: ".*2-Color Classic:.*"
+    timeout: 10000
 
 - tapOn: "Home"
 - extendedWaitUntil:

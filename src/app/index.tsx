@@ -270,6 +270,7 @@ export default function HomeScreen() {
 
                 <View style={styles.resumeActions}>
                   <ChessButton
+                    testID="home-resume-btn"
                     title="Resume Match"
                     variant="primary"
                     size="md"
@@ -287,6 +288,7 @@ export default function HomeScreen() {
                     }}
                   />
                   <Pressable
+                    testID="home-abandon-btn"
                     onPress={() => {
                       triggerLightHaptic();
                       setShowAbandonModal(true);

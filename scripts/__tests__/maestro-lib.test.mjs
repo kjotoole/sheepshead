@@ -4,6 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  APP_ID_RE,
+  DEFAULT_CI_TEST_APP_ID,
   buildMaestroTestArgs,
   checkLocalToolchain,
   resolveMaestroAppId,
@@ -12,8 +14,15 @@ import {
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+describe('DEFAULT_CI_TEST_APP_ID', () => {
+  it('is a valid reverse-DNS test-only identifier', () => {
+    assert.match(DEFAULT_CI_TEST_APP_ID, APP_ID_RE);
+    assert.equal(DEFAULT_CI_TEST_APP_ID, 'com.example.sheepshead.e2e');
+  });
+});
+
 describe('validateMaestroFlows', () => {
-  it('accepts valid cross-platform secret-parameterized flows', () => {
+  it('accepts valid cross-platform parameterized flows with persistence and gameplay checks', () => {
     const result = validateMaestroFlows([
       {
         file: '.maestro/01-lobby.yml',
@@ -22,7 +31,13 @@ describe('validateMaestroFlows', () => {
           '---',
           '- launchApp:',
           '    clearState: true',
+          '- assertVisible:',
+          '    id: "play-felt-oval"',
+          '- assertVisible:',
+          '    id: "play-hand-fan"',
           '- assertNotVisible: "UNEXPECTED ERROR"',
+          '- launchApp:',
+          '    clearState: false',
           '- tapOn: "Play"',
         ].join('\n'),
       },
@@ -43,7 +58,12 @@ describe('validateMaestroFlows', () => {
         content: [
           'appId: dev.otoole.sheepshead',
           '---',
-          '- launchApp',
+          '- launchApp:',
+          '    clearState: false',
+          '- assertVisible:',
+          '    id: "play-felt-oval"',
+          '- assertVisible:',
+          '    id: "play-hand-fan"',
           '- assertNotVisible: "UNEXPECTED ERROR"',
         ].join('\n'),
       },
@@ -59,8 +79,13 @@ describe('validateMaestroFlows', () => {
         content: [
           'appId: ${APP_ID}',
           '---',
-          '- launchApp',
+          '- launchApp:',
+          '    clearState: false',
           '- back',
+          '- assertVisible:',
+          '    id: "play-felt-oval"',
+          '- assertVisible:',
+          '    id: "play-hand-fan"',
           '- assertNotVisible: "UNEXPECTED ERROR"',
         ].join('\n'),
       },
@@ -69,7 +94,53 @@ describe('validateMaestroFlows', () => {
     assert.match(result.errors.join('\n'), /Android-only "- back"/);
   });
 
-  it('rejects flows missing separator, launchApp, or UNEXPECTED ERROR guard', () => {
+  it('rejects slow optional "Close app" taps inside flows', () => {
+    const result = validateMaestroFlows([
+      {
+        file: '.maestro/slow.yml',
+        content: [
+          'appId: ${APP_ID}',
+          '---',
+          '- launchApp:',
+          '    clearState: true',
+          '- tapOn:',
+          '    text: "Close app"',
+          '    optional: true',
+          '- launchApp:',
+          '    clearState: false',
+          '- assertVisible:',
+          '    id: "play-felt-oval"',
+          '- assertVisible:',
+          '    id: "play-hand-fan"',
+          '- assertNotVisible: "UNEXPECTED ERROR"',
+        ].join('\n'),
+      },
+    ]);
+    assert.equal(result.ok, false);
+    assert.match(result.errors.join('\n'), /slow optional "Close app"/i);
+
+    const inlineResult = validateMaestroFlows([
+      {
+        file: '.maestro/slow-inline.yml',
+        content: [
+          'appId: ${APP_ID}',
+          '---',
+          '- launchApp:',
+          '    clearState: false',
+          '- tapOn: "Close app"',
+          '- assertVisible:',
+          '    id: "play-felt-oval"',
+          '- assertVisible:',
+          '    id: "play-hand-fan"',
+          '- assertNotVisible: "UNEXPECTED ERROR"',
+        ].join('\n'),
+      },
+    ]);
+    assert.equal(inlineResult.ok, false);
+    assert.match(inlineResult.errors.join('\n'), /slow optional "Close app"/i);
+  });
+
+  it('rejects flows missing separator, launchApp, error guard, persistence, or gameplay checks', () => {
     const result = validateMaestroFlows([
       {
         file: '.maestro/incomplete.yml',
@@ -81,6 +152,8 @@ describe('validateMaestroFlows', () => {
     assert.match(joined, /missing "---"/);
     assert.match(joined, /missing "- launchApp"/);
     assert.match(joined, /UNEXPECTED ERROR/);
+    assert.match(joined, /clearState: false/);
+    assert.match(joined, /play-hand-fan/);
   });
 
   it('passes against the real .maestro/*.yml files in this repository', () => {

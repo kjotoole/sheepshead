@@ -1,15 +1,20 @@
 // Pure ESM helpers for cross-platform Maestro flow validation and runner orchestration.
 
 export const APP_ID_RE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_-]+)+$/;
+export const DEFAULT_CI_TEST_APP_ID = 'com.example.sheepshead.e2e';
 
 const APP_ID_HEADER_RE = /^appId:\s*\$\{APP_ID\}\s*$/m;
 const BARE_BACK_RE = /^\s*-\s*back\s*(?:#.*)?$/m;
 const LAUNCH_APP_RE = /^\s*-\s*launchApp\b/m;
 const UNEXPECTED_ERROR_GUARD_RE = /assertNotVisible:\s*["']?UNEXPECTED ERROR["']?/;
+const SLOW_CLOSE_APP_TAP_RE = /-\s*tapOn:\s*(?:\n\s+text:\s*)?["']Close app["']/m;
+const CLEAR_STATE_FALSE_RE = /clearState:\s*false\b/;
+const GAMEPLAY_HAND_FAN_RE = /id:\s*["']?play-hand-fan["']?/;
+const GAMEPLAY_FELT_OVAL_RE = /id:\s*["']?play-felt-oval["']?/;
 
 /**
- * Validate Maestro flow files for cross-platform Android + iOS compatibility
- * and secret-parameterized appId usage.
+ * Validate Maestro flow files for cross-platform Android + iOS compatibility,
+ * speed hygiene, effectiveness coverage, and parameterized appId usage.
  * @param {Array<{ file: string, content: string }>} flows
  * @returns {{ ok: boolean, errors: string[] }}
  */
@@ -24,6 +29,8 @@ export function validateMaestroFlows(flows) {
   }
 
   let hasUnexpectedErrorGuard = false;
+  let hasColdRelaunchPersistenceCheck = false;
+  let hasGameplayTableCheck = false;
 
   for (const flow of flows) {
     const file = flow?.file || '<unknown>';
@@ -52,14 +59,40 @@ export function validateMaestroFlows(flows) {
       );
     }
 
+    if (SLOW_CLOSE_APP_TAP_RE.test(normalized)) {
+      errors.push(
+        `${file}: contains slow optional "Close app" tap; suppress Android ANR dialogs via adb setup instead of stalling every flow.`,
+      );
+    }
+
     if (UNEXPECTED_ERROR_GUARD_RE.test(normalized)) {
       hasUnexpectedErrorGuard = true;
+    }
+
+    if (CLEAR_STATE_FALSE_RE.test(normalized)) {
+      hasColdRelaunchPersistenceCheck = true;
+    }
+
+    if (GAMEPLAY_HAND_FAN_RE.test(normalized) && GAMEPLAY_FELT_OVAL_RE.test(normalized)) {
+      hasGameplayTableCheck = true;
     }
   }
 
   if (!hasUnexpectedErrorGuard) {
     errors.push(
       'At least one Maestro flow must include assertNotVisible: "UNEXPECTED ERROR".',
+    );
+  }
+
+  if (!hasColdRelaunchPersistenceCheck) {
+    errors.push(
+      'At least one Maestro flow must verify persistence across a cold relaunch (clearState: false).',
+    );
+  }
+
+  if (!hasGameplayTableCheck) {
+    errors.push(
+      'At least one Maestro flow must assert live gameplay table rendering (play-hand-fan and play-felt-oval).',
     );
   }
 

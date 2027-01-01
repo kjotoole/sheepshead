@@ -89,8 +89,6 @@ In **GitHub → Settings → Secrets and variables → Actions**, add:
 | `GCP_ARTIFACT_REPO` | Artifact Registry image repository path |
 | `GCP_SESSION_SECRET_NAME` | Secret Manager secret name mounted as `SESSION_SECRET` |
 | `GCP_GOOGLE_CLIENT_SECRET_NAME` | Secret Manager secret name mounted as `GOOGLE_CLIENT_SECRET` |
-| `ANDROID_APP_ID` | Android applicationId passed to `expo prebuild` and Maestro `-e APP_ID=...` (masked in CI logs) |
-| `IOS_APP_ID` | iOS bundleIdentifier passed to `expo prebuild` and Maestro `-e APP_ID=...` (masked in CI logs) |
 | `ANDROID_ASSETLINKS_SHA256` | Play App Signing SHA-256 certificate fingerprint injected at build time |
 | `EAS_PROJECT_ID` | Expo EAS project UUID (injected dynamically via `app.config.js`) |
 | `EXPO_OWNER` | Expo account/organization owner slug (injected dynamically via `app.config.js`) |
@@ -151,13 +149,19 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.
 
 All flows in [`.maestro/`](../.maestro/) (`01-lobby-and-navigation.yml`, `02-solo-gameplay.yml`, `03-settings-and-persistence.yml`) are validated to run identically on **both Android and iPhone (iOS)** with zero npm dependencies:
 
-- **Secret `appId` parameterization**: Every flow declares `appId: ${APP_ID}` and receives the identifier at runtime via `-e APP_ID=...` (sourced from `ANDROID_APP_ID` / `IOS_APP_ID` GitHub Secrets and masked with `::add-mask::`). `app.config.js` supports `ANDROID_APP_ID` and `IOS_APP_ID` env overrides during `expo prebuild`.
-- **Cross-platform navigation**: Bare Android-only `- back` commands are rejected by `scripts/maestro-lib.mjs` (`npm run validate:maestro`); flows use in-app controls (`← Lobby`, `← Back`, bottom tabs, Table Menu → `Save & Go to Lobby`).
+- **Parameterized `appId` (no CI secrets required)**: Every flow declares `appId: ${APP_ID}` and receives the identifier at runtime via `-e APP_ID=...`. Unsigned/debug CI builds (`maestro-android-ci`, `maestro-ios-ci`) use the hardcoded test-only `com.example.sheepshead.e2e` (`DEFAULT_CI_TEST_APP_ID` in `scripts/maestro-lib.mjs`), while the production AAB test (`maestro-android-e2e`) reads `expo.android.package` directly from `app.json`. `app.config.js` still supports optional `ANDROID_APP_ID` and `IOS_APP_ID` env overrides during `expo prebuild`.
+- **Cross-platform navigation & effectiveness guards**: `scripts/maestro-lib.mjs` (`npm run validate:maestro`) rejects bare Android-only `- back` commands and slow optional `"Close app"` taps (Android ANR dismissal is handled via `adb` before Maestro runs), and requires at least one cold-relaunch persistence check (`clearState: false`), live gameplay table assertions (`play-hand-fan` + `play-felt-oval`), and the `assertNotVisible: "UNEXPECTED ERROR"` guard:
+  - `01-lobby-and-navigation.yml`: lobby → new game → private online table → Academy Lesson 1 live table (`play-felt-oval`, `play-hand-fan`, `academy-coach-panel`) → History → Settings → Home.
+  - `02-solo-gameplay.yml`: start solo match → verify live table → pause & save to lobby → cold restart (`clearState: false`) → verify resume card persisted → resume saved match → pause & abandon → verify resume card cleared.
+  - `03-settings-and-persistence.yml`: switch deck color mode from 4-color to 2-color → visit Rules & Profile → cold restart (`clearState: false`) → verify 2-color preference persisted in native `AsyncStorage`.
+- **Native shell caching & JS bundle injection in CI**:
+  - `maestro-android-ci` caches the prebuilt x86_64 APK shell (keyed strictly on `package-lock.json`, `app.json`, `app.config.js`, and `assets/**`), the Android AVD snapshot, and the pinned Maestro CLI. On cache hits, it skips `expo prebuild` and Gradle completely, compiles a fresh Hermes bytecode bundle (`expo export:embed --bytecode --minify false`), repacks/zipaligns/signs the cached APK, and runs all 3 flows.
+  - `maestro-ios-ci` caches the unsigned Release iPhone Simulator `.app` shell (keyed strictly on host arch, Xcode version, `package-lock.json`, `app.json`, `app.config.js`, and `assets/**`) and the pinned Maestro CLI. On cache hits, it skips `expo prebuild`, CocoaPods, and `xcodebuild`, boots the iPhone Simulator in parallel with Hermes JS bundling, ad-hoc re-signs the updated `.app`, and runs all 3 flows.
 - **Local vs. CI execution**:
   - Locally on any OS: `npm run validate:maestro`, `npm run build:android:bundle`, `npm run build:ios:bundle`, and `npm run verify:full` validate flows, unit tests, and both JS bundles without publishing.
   - Locally on Android (when JDK 17+, Android SDK/emulator, and Maestro CLI are installed): `npm run test:maestro:android` (pass `--apk=<path>` to test a prebuilt APK or `--keep-native` to retain generated `android/`).
   - Locally on macOS for iPhone: `npm run test:maestro:ios`. On Windows/Linux, `test:maestro:ios` prints a deferral message pointing to GitHub Actions job `maestro-ios-ci` (`macos-latest`).
-  - In GitHub Actions CI (no `EXPO_TOKEN`, no EAS credits, no signing certs): `maestro-android-ci` builds an x86_64 release APK via Gradle and runs Maestro on a KVM emulator; `maestro-ios-ci` builds an unsigned Release iOS Simulator `.app` via `xcodebuild` (with CocoaPods caching) and runs Maestro on a booted iPhone Simulator.
+  - In GitHub Actions CI (no `EXPO_TOKEN`, no EAS credits, no signing certs, no appId secrets): `maestro-android-ci` and `maestro-ios-ci` test the full native apps on every run.
 
 ## Post-Push Verification
 

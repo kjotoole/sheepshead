@@ -2,9 +2,6 @@ appId: ${APP_ID}
 ---
 - launchApp:
     clearState: true
-- tapOn:
-    text: "Close app"
-    optional: true
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 30000
@@ -41,7 +38,30 @@ appId: ${APP_ID}
 - assertVisible: "Learn"
 - tapOn: "Learn"
 - extendedWaitUntil:
-    visible: ".*Academy.*|.*Lesson.*"
+    visible:
+      id: "learn-continue-cta"
+    timeout: 15000
+- tapOn:
+    id: "learn-continue-cta"
+- extendedWaitUntil:
+    visible:
+      id: "play-felt-oval"
+    timeout: 15000
+- assertVisible:
+    id: "play-hand-fan"
+- assertVisible:
+    id: "academy-coach-panel"
+- assertNotVisible: "UNEXPECTED ERROR"
+
+- tapOn:
+    id: "play-menu-btn"
+- extendedWaitUntil:
+    visible: ".*TABLE OPTIONS.*"
+    timeout: 10000
+- tapOn: "All Academy Lessons"
+- extendedWaitUntil:
+    visible:
+      id: "learn-progress-card"
     timeout: 15000
 
 - assertVisible: "History"
@@ -56,7 +76,6 @@ appId: ${APP_ID}
     visible: ".*Profile.*|.*Rules.*"
     timeout: 15000
 - assertNotVisible: "Play →"
-- assertNotVisible: "Resume →"
 
 - tapOn: "Home"
 - extendedWaitUntil:

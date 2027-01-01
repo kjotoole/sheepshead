@@ -357,11 +357,14 @@ export default function SettingsScreen() {
                     return (
                       <Pressable
                         key={mode.id}
+                        testID={`settings-color-mode-${mode.id}`}
                         onPress={() => {
                           triggerLightHaptic();
                           playSound('select', { pitchJitter: 0.06 });
                           setDeckColorMode(mode.id);
                         }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                         style={[styles.pillBtn, active && styles.pillBtnActive]}
                       >
                         <Text style={[styles.pillBtnText, active && styles.pillBtnTextActive]}>
