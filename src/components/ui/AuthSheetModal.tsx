@@ -7,10 +7,12 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PrimaryAuthProvider } from '../../engine/profiles';
 import { useAuth } from '../../state/AuthContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { computeAuthSheetPadding } from '../../utils/authSheet';
 import { triggerLightHaptic } from '../../utils/haptics';
 import { AppModal } from './AppModal';
 import { Heading } from './Heading';
@@ -20,7 +22,15 @@ export function AuthSheetModal() {
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const isMobileSheet = width < 640;
+  const sheetPadding = computeAuthSheetPadding({
+    isMobileSheet,
+    insetTop: insets.top,
+    insetBottom: insets.bottom,
+    insetLeft: insets.left,
+    insetRight: insets.right,
+  });
 
   const {
     authSheetVisible,
@@ -56,9 +66,22 @@ export function AuthSheetModal() {
       title="Log in or sign up"
       visible={authSheetVisible}
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={closeAuthSheet}
     >
-      <View style={[styles.overlay, isMobileSheet && styles.overlayBottom]}>
+      <View
+        style={[
+          styles.overlay,
+          isMobileSheet && styles.overlayBottom,
+          {
+            paddingTop: sheetPadding.overlayPaddingTop,
+            paddingBottom: sheetPadding.overlayPaddingBottom,
+            paddingLeft: sheetPadding.overlayPaddingLeft,
+            paddingRight: sheetPadding.overlayPaddingRight,
+          },
+        ]}
+      >
         <Pressable
           style={styles.backdropDismiss}
           accessibilityRole="button"
@@ -70,7 +93,15 @@ export function AuthSheetModal() {
         />
         <View
           testID="auth-sheet-modal"
-          style={[styles.sheet, isMobileSheet ? styles.sheetMobile : styles.sheetDesktop]}
+          style={[
+            styles.sheet,
+            isMobileSheet ? styles.sheetMobile : styles.sheetDesktop,
+            {
+              paddingBottom: sheetPadding.sheetPaddingBottom,
+              paddingLeft: sheetPadding.sheetPaddingLeft,
+              paddingRight: sheetPadding.sheetPaddingRight,
+            },
+          ]}
         >
           {isMobileSheet ? <View style={styles.grabHandle} /> : null}
 
@@ -232,6 +263,7 @@ const createStyles = (THEME: ThemePalette) =>
     },
     sheet: {
       width: '100%',
+      maxHeight: '100%',
       backgroundColor: THEME.authSheetBg,
       borderWidth: 1,
       borderColor: THEME.borderStrong,

@@ -6,12 +6,14 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AnimationSpeed } from '../../engine/settingsValidation';
 import { formatHandAndTableRounds } from '../../engine/tableLayout';
 import { formatAnimationSpeedLabel, formatTrickPauseLabel } from '../../engine/tablePace';
 import { CoachAssistMode, DeckColorMode, DeckStyleId, ResolvedTheme, ThemeMode } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { clampSafeAreaInset } from '../../utils/authSheet';
 import { triggerLightHaptic } from '../../utils/haptics';
 import {
   getCoachModeIconName,
@@ -162,6 +164,7 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
 }: MobileTableMenuModalProps) {
   const styles = useThemedStyles(createStyles);
   const { themeMode, resolvedTheme, cycleThemeMode } = useTheme();
+  const insets = useSafeAreaInsets();
   if (!visible) return null;
 
   const currentDeck = DECK_STYLES.find((d) => d.id === deckStyle) ?? DECK_STYLES[0];
@@ -175,10 +178,12 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
       visible={visible}
       title="Table Options"
       transparent
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="fade"
       onRequestClose={onClose}
     >
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, { paddingTop: clampSafeAreaInset(insets.top) }]}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={onClose}
@@ -212,7 +217,17 @@ export const MobileTableMenuModal = React.memo(function MobileTableMenuModal({
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} bounces={false}>
+          <ScrollView
+            contentContainerStyle={[
+              styles.body,
+              {
+                paddingBottom: 20 + clampSafeAreaInset(insets.bottom),
+                paddingLeft: 12 + clampSafeAreaInset(insets.left),
+                paddingRight: 12 + clampSafeAreaInset(insets.right),
+              },
+            ]}
+            bounces={false}
+          >
             {academyMenu && (
               <>
                 <MenuRow

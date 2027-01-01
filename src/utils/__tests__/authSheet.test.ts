@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  clampSafeAreaInset,
+  computeAuthSheetPadding,
   isOnlineAuthRoute,
   shouldShowAuthSheetGuestOption,
 } from '../authSheet';
@@ -73,4 +75,160 @@ test('shouldShowAuthSheetGuestOption respects explicit allowGuest option overrid
   assert.equal(shouldShowAuthSheetGuestOption('/multiplayer', { allowGuest: false }), false);
   assert.equal(shouldShowAuthSheetGuestOption('/multiplayer', undefined), false);
   assert.equal(shouldShowAuthSheetGuestOption('/multiplayer', {}), false);
+});
+
+test('clampSafeAreaInset rounds up positive finite insets and clamps invalid values to 0', () => {
+  assert.equal(clampSafeAreaInset(0), 0);
+  assert.equal(clampSafeAreaInset(-12), 0);
+  assert.equal(clampSafeAreaInset(Number.NaN), 0);
+  assert.equal(clampSafeAreaInset(Number.POSITIVE_INFINITY), 0);
+  assert.equal(clampSafeAreaInset(Number.NEGATIVE_INFINITY), 0);
+  assert.equal(clampSafeAreaInset(24), 24);
+  assert.equal(clampSafeAreaInset(48), 48);
+  assert.equal(clampSafeAreaInset(47.2), 48);
+  assert.equal(clampSafeAreaInset(0.1), 1);
+});
+
+test('computeAuthSheetPadding preserves default padding with zero insets', () => {
+  assert.deepEqual(
+    computeAuthSheetPadding({
+      isMobileSheet: true,
+      insetTop: 0,
+      insetBottom: 0,
+      insetLeft: 0,
+      insetRight: 0,
+    }),
+    {
+      overlayPaddingTop: 16,
+      overlayPaddingBottom: 0,
+      overlayPaddingLeft: 0,
+      overlayPaddingRight: 0,
+      sheetPaddingBottom: 28,
+      sheetPaddingLeft: 24,
+      sheetPaddingRight: 24,
+    },
+  );
+
+  assert.deepEqual(
+    computeAuthSheetPadding({
+      isMobileSheet: false,
+      insetTop: 0,
+      insetBottom: 0,
+      insetLeft: 0,
+      insetRight: 0,
+    }),
+    {
+      overlayPaddingTop: 16,
+      overlayPaddingBottom: 16,
+      overlayPaddingLeft: 16,
+      overlayPaddingRight: 16,
+      sheetPaddingBottom: 28,
+      sheetPaddingLeft: 24,
+      sheetPaddingRight: 24,
+    },
+  );
+});
+
+test('computeAuthSheetPadding applies mobile bottom and horizontal safe-area insets to the sheet', () => {
+  // Android 3-button navigation bar (48dp bottom, 24dp status bar)
+  assert.deepEqual(
+    computeAuthSheetPadding({
+      isMobileSheet: true,
+      insetTop: 24,
+      insetBottom: 48,
+      insetLeft: 0,
+      insetRight: 0,
+    }),
+    {
+      overlayPaddingTop: 40,
+      overlayPaddingBottom: 0,
+      overlayPaddingLeft: 0,
+      overlayPaddingRight: 0,
+      sheetPaddingBottom: 76,
+      sheetPaddingLeft: 24,
+      sheetPaddingRight: 24,
+    },
+  );
+
+  // Android gesture bar (24dp) and iOS home indicator (34dp)
+  assert.equal(
+    computeAuthSheetPadding({
+      isMobileSheet: true,
+      insetTop: 24,
+      insetBottom: 24,
+      insetLeft: 0,
+      insetRight: 0,
+    }).sheetPaddingBottom,
+    52,
+  );
+  assert.equal(
+    computeAuthSheetPadding({
+      isMobileSheet: true,
+      insetTop: 47,
+      insetBottom: 34,
+      insetLeft: 0,
+      insetRight: 0,
+    }).sheetPaddingBottom,
+    62,
+  );
+
+  // Fractional & landscape left/right insets on mobile sheet
+  assert.deepEqual(
+    computeAuthSheetPadding({
+      isMobileSheet: true,
+      insetTop: 10.2,
+      insetBottom: 47.2,
+      insetLeft: 44,
+      insetRight: 32.1,
+    }),
+    {
+      overlayPaddingTop: 27,
+      overlayPaddingBottom: 0,
+      overlayPaddingLeft: 0,
+      overlayPaddingRight: 0,
+      sheetPaddingBottom: 76,
+      sheetPaddingLeft: 68,
+      sheetPaddingRight: 57,
+    },
+  );
+});
+
+test('computeAuthSheetPadding applies desktop insets to overlay and clamps invalid values', () => {
+  assert.deepEqual(
+    computeAuthSheetPadding({
+      isMobileSheet: false,
+      insetTop: 24,
+      insetBottom: 34,
+      insetLeft: 44,
+      insetRight: 16.5,
+    }),
+    {
+      overlayPaddingTop: 40,
+      overlayPaddingBottom: 50,
+      overlayPaddingLeft: 60,
+      overlayPaddingRight: 33,
+      sheetPaddingBottom: 28,
+      sheetPaddingLeft: 24,
+      sheetPaddingRight: 24,
+    },
+  );
+
+  assert.deepEqual(
+    computeAuthSheetPadding({
+      isMobileSheet: true,
+      insetTop: -10,
+      insetBottom: Number.NaN,
+      insetLeft: Number.POSITIVE_INFINITY,
+      insetRight: Number.NEGATIVE_INFINITY,
+    }),
+    {
+      overlayPaddingTop: 16,
+      overlayPaddingBottom: 0,
+      overlayPaddingLeft: 0,
+      overlayPaddingRight: 0,
+      sheetPaddingBottom: 28,
+      sheetPaddingLeft: 24,
+      sheetPaddingRight: 24,
+    },
+  );
 });
