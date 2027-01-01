@@ -290,7 +290,7 @@ const DISPLAY_SUIT_ORDER: Record<EffectiveSuit, number> = {
  * Trumps on the left (Q♣ -> 7♦), then fail suits (Clubs, Spades, Hearts) high to low.
  */
 export function sortHand(hand: readonly Card[]): Card[] {
-  return hand.toSorted((a, b) => {
+  return [...hand].sort((a, b) => {
     const suitDiff = DISPLAY_SUIT_ORDER[a.effectiveSuit] - DISPLAY_SUIT_ORDER[b.effectiveSuit];
     if (suitDiff !== 0) return suitDiff;
     if (a.isTrump && b.isTrump) {

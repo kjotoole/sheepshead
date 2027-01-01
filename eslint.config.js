@@ -18,6 +18,26 @@ module.exports = defineConfig([
     ],
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(toSorted|toReversed|toSpliced|findLast|findLastIndex|groupBy|fromAsync|withResolvers)$/]',
+          message:
+            'Avoid ES2023+ methods unsupported on Android Hermes (use [...arr].sort(), [...arr].reverse(), manual loops, etc.).',
+        },
+        {
+          selector: 'CallExpression[callee.name="structuredClone"]',
+          message:
+            'Avoid structuredClone in app code — not supported on older Android Hermes runtimes.',
+        },
+      ],
+    },
+  },
+  {
     files: ['scripts/**/*.mjs', 'server/**/*.mjs'],
     languageOptions: {
       globals: {

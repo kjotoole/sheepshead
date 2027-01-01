@@ -385,7 +385,7 @@ export function getLegalUnderCards(hand: readonly Card[]): Card[] {
 export function chooseDefaultUnderCard(hand: readonly Card[]): CardId | null {
   const failCards = getLegalUnderCards(hand);
   if (failCards.length === 0) return null;
-  const sorted = failCards.toSorted(
+  const sorted = [...failCards].sort(
     (a, b) => a.points - b.points || a.failOrder - b.failOrder,
   );
   return sorted[0].id;

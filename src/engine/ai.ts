@@ -498,7 +498,7 @@ export function chooseUnderCard(hand: readonly Card[]): CardId {
   if (failCards.length === 0) {
     throw new Error('Cannot choose Card Under from a hand with no fail cards');
   }
-  const scored = failCards.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+  const scored = [...failCards].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
   return scored[0].id;
 }
 
@@ -1493,7 +1493,7 @@ export function choosePlayCard(
     }
     if (calledInfo.calledCardPendingBehind) {
       if (calledInfo.pickerPartnerGuaranteedBehind || tracker.enemyTrumpsRemaining === 0) {
-        const highestPts = legal.toSorted(
+        const highestPts = [...legal].sort(
           (a, b) => b.points - a.points || b.failOrder - a.failOrder,
         );
         return highestPts[0].id;
@@ -1693,7 +1693,7 @@ export function choosePlayCard(
 }
 
 function sortWinningCards(winningCards: readonly Card[]): Card[] {
-  return winningCards.toSorted((a, b) => {
+  return [...winningCards].sort((a, b) => {
     if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
     if (a.isTrump && b.isTrump) return a.trumpOrder - b.trumpOrder;
     return a.failOrder - b.failOrder;
@@ -1841,7 +1841,7 @@ function chooseLeadCard(
         return calledSuitFail[0].id;
       }
     }
-    const safeFails = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+    const safeFails = [...fails].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
     if (safeFails.length > 0) {
       if (state.pickerSeat !== null && tracker.voidSuits[state.pickerSeat].size > 0) {
         const pickerVoids = tracker.voidSuits[state.pickerSeat];
@@ -1863,7 +1863,7 @@ function chooseLeadCard(
       ? trumps[0].id
       : trumps[trumps.length - 1].id;
   }
-  const sortedFails = fails.toSorted((a, b) => a.points - b.points || a.failOrder - b.failOrder);
+  const sortedFails = [...fails].sort((a, b) => a.points - b.points || a.failOrder - b.failOrder);
   return (sortedFails[0] ?? normalLegal[0] ?? legal[0]).id;
 }
 
@@ -1874,7 +1874,7 @@ function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardI
   const remainingCards = state.hands[seat].length;
 
   if (isLeading) {
-    const sorted = legal.toSorted((a, b) => {
+    const sorted = [...legal].sort((a, b) => {
       if (a.points !== b.points) return a.points - b.points;
       if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
       return a.failOrder - b.failOrder;
@@ -1890,21 +1890,21 @@ function chooseLeasterPlay(state: GameState, seat: number, legal: Card[]): CardI
   const winners = legal.filter((c) => compareCardsInTrick(c, best.card, leadSuit) > 0);
 
   if (isFinalTrick && myTricks > 0 && losers.length > 0) {
-    const dump = losers.toSorted((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
+    const dump = [...losers].sort((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
     return dump[0].id;
   }
 
   if (losers.length > 0 && (myTricks > 0 || trick.points > 4 || remainingCards > 2)) {
-    const dump = losers.toSorted((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
+    const dump = [...losers].sort((a, b) => b.points - a.points || b.trumpOrder - a.trumpOrder);
     return dump[0].id;
   }
 
   if (myTricks === 0 && trick.points <= 4 && winners.length > 0) {
-    const cheapWin = winners.toSorted((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
+    const cheapWin = [...winners].sort((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
     return cheapWin[0].id;
   }
 
-  const safest = legal.toSorted((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
+  const safest = [...legal].sort((a, b) => a.points - b.points || a.trumpOrder - b.trumpOrder);
   return safest[0].id;
 }
 
@@ -1922,7 +1922,7 @@ function pickCheapestDuck(cards: Card[], fullHand?: readonly Card[]): CardId {
     }
   }
 
-  const sorted = cards.toSorted((a, b) => {
+  const sorted = [...cards].sort((a, b) => {
     if (a.isTrump !== b.isTrump) return a.isTrump ? 1 : -1;
     if (a.points !== b.points) return a.points - b.points;
     if (a.isTrump && b.isTrump) return a.trumpOrder - b.trumpOrder;

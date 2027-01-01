@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - **UI Consistency:** Aligned Game History and Settings headers with Coach Academy (`f235a1e`, `e1bdd54`).
 
 ### Fixed
+- **Android / Hermes:** Replaced all 14 ES2023 `Array.prototype.toSorted()` calls in `src/engine/` (`cards.ts`, `rules.ts`, `suspicion.ts`, `ai.ts`) with `[...arr].sort()` to fix a crash when starting a match on Android Hermes, and added an ESLint `no-restricted-syntax` guard against unsupported ES2023+ methods in `src/`.
 - **Security:** Hardened native PKCE handoff, Firestore token hashing, proxy host validation, and API bounds (`57fac20`).
 - **Auth UX:** Hid the guest option when signing in specifically for online multiplayer (`9919cbd`).
 - **Navigation:** Eliminated dark screen flashes across primary tab switches and Academy lessons, including Firefox Mobile (`ace4807`, `e16c33c`).
