@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { pluralize } from '../../engine/grammar';
@@ -11,6 +12,7 @@ import { ActiveMatchMode, ActiveMatchSummary } from '../../engine/matchSession';
 import type { ThemePalette } from '../../theme/colors';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
+import { shouldStackModalActions } from '../../utils/modalLayout';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
@@ -33,6 +35,8 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
   onAbandonMatch,
 }: LeaveMatchModalProps) {
   const styles = useThemedStyles(createStyles);
+  const { width } = useWindowDimensions();
+  const stackActions = shouldStackModalActions(width, 400);
   const [confirmingAbandon, setConfirmingAbandon] = useState(false);
 
   useEffect(() => {
@@ -111,7 +115,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
             </Heading>
           </View>
 
-          <ScrollView contentContainerStyle={styles.content} bounces={false}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
             {/* Current Match Status Box */}
             <View
               style={[
@@ -147,7 +151,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
                   </View>
                 )}
 
-                <View style={styles.confirmRow}>
+                <View style={stackActions ? styles.confirmColumn : styles.confirmRow}>
                   <ChessButton
                     title="Keep Match"
                     variant="secondary"
@@ -155,7 +159,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
                       triggerLightHaptic();
                       setConfirmingAbandon(false);
                     }}
-                    style={styles.confirmBtn}
+                    style={stackActions ? styles.confirmBtnStacked : styles.confirmBtn}
                   />
                   <ChessButton
                     title={isBetweenHands ? 'Yes, End Match' : 'Yes, Abandon'}
@@ -164,7 +168,7 @@ export const LeaveMatchModal = React.memo(function LeaveMatchModal({
                       triggerLightHaptic();
                       onAbandonMatch();
                     }}
-                    style={styles.confirmBtn}
+                    style={stackActions ? styles.confirmBtnStacked : styles.confirmBtn}
                   />
                 </View>
               </>
@@ -260,11 +264,16 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderColor: THEME.dangerAction,
   },
   header: {
+    flexShrink: 0,
     backgroundColor: THEME.bgInset,
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   headerDanger: {
     borderBottomColor: THEME.dangerBorder,
@@ -408,12 +417,19 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   confirmRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'stretch',
     gap: 10,
     marginTop: 4,
   },
+  confirmColumn: {
+    flexDirection: 'column',
+    gap: 10,
+    marginTop: 4,
+  },
+  confirmBtnStacked: {
+    width: '100%',
+  },
   confirmBtn: {
     flex: 1,
-    minWidth: 136,
   },
 });

@@ -1381,4 +1381,91 @@ test.describe('Visual & layout verification matrix', () => {
       'Expected hand tag labels to be measured across inspected tricks',
     ).toBeGreaterThanOrEqual(1);
   });
+
+  test('AbandonMatchModal stacks action buttons cleanly on 360x740 and sits side-by-side on 1280x800', async ({ page }) => {
+    await seedActiveTrickOneMatch(page, { handNumber: 9, pauseOnHumanTurn: true });
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('/new-game', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('new-game-resume-card')).toBeVisible();
+    await page.getByTestId('new-game-start-btn').click();
+
+    const sheet = page.getByTestId('abandon-match-modal');
+    const resumeBtn = page.getByTestId('abandon-match-resume-btn');
+    const cancelBtn = page.getByTestId('abandon-match-cancel-btn');
+    const confirmBtn = page.getByTestId('abandon-match-confirm-btn');
+
+    await expect(sheet).toBeVisible();
+    await expect(resumeBtn).toBeVisible();
+    await expect(cancelBtn).toBeVisible();
+    await expect(confirmBtn).toBeVisible();
+
+    const assertButtonsInsideSheet = async (label: string) => {
+      const sheetBox = await sheet.boundingBox();
+      const resumeBox = await resumeBtn.boundingBox();
+      const cancelBox = await cancelBtn.boundingBox();
+      const confirmBox = await confirmBtn.boundingBox();
+      expect(sheetBox, `${label}: sheet boundingBox`).not.toBeNull();
+      expect(resumeBox, `${label}: resumeBtn boundingBox`).not.toBeNull();
+      expect(cancelBox, `${label}: cancelBtn boundingBox`).not.toBeNull();
+      expect(confirmBox, `${label}: confirmBtn boundingBox`).not.toBeNull();
+
+      for (const [name, box] of [
+        ['resume', resumeBox!],
+        ['cancel', cancelBox!],
+        ['confirm', confirmBox!],
+      ] as const) {
+        expect(
+          box.y,
+          `${label}: ${name} top (${box.y}) should be inside sheet (${sheetBox!.y})`,
+        ).toBeGreaterThanOrEqual(sheetBox!.y);
+        expect(
+          box.y + box.height,
+          `${label}: ${name} bottom (${box.y + box.height}) should be inside sheet (${sheetBox!.y + sheetBox!.height})`,
+        ).toBeLessThanOrEqual(sheetBox!.y + sheetBox!.height + 1);
+      }
+
+      expect(
+        cancelBox!.height,
+        `${label}: cancel height (${cancelBox!.height}) should stay compact`,
+      ).toBeLessThanOrEqual(64);
+      expect(
+        confirmBox!.height,
+        `${label}: confirm height (${confirmBox!.height}) should stay compact`,
+      ).toBeLessThanOrEqual(64);
+      expect(
+        Math.abs(cancelBox!.height - confirmBox!.height),
+        `${label}: cancel (${cancelBox!.height}) and confirm (${confirmBox!.height}) heights should match closely`,
+      ).toBeLessThanOrEqual(14);
+
+      return { sheetBox: sheetBox!, resumeBox: resumeBox!, cancelBox: cancelBox!, confirmBox: confirmBox! };
+    };
+
+    // Android portrait width (360x740): stacked full-width buttons, unclipped
+    const mobile = await assertButtonsInsideSheet('360x740');
+    expect(
+      mobile.cancelBox.y + mobile.cancelBox.height,
+      '360x740: Cancel button should sit strictly above Abandon button',
+    ).toBeLessThanOrEqual(mobile.confirmBox.y + 1);
+    expect(
+      Math.abs(mobile.cancelBox.width - mobile.resumeBox.width),
+      '360x740: Cancel button should match Resume button full width',
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(mobile.confirmBox.width - mobile.resumeBox.width),
+      '360x740: Abandon button should match Resume button full width',
+    ).toBeLessThanOrEqual(2);
+
+    // Desktop width (1280x800): side-by-side single-row buttons, unclipped
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForTimeout(100);
+    const desktop = await assertButtonsInsideSheet('1280x800');
+    expect(
+      Math.abs(desktop.cancelBox.y - desktop.confirmBox.y),
+      '1280x800: Cancel and Abandon buttons should share a single row',
+    ).toBeLessThanOrEqual(4);
+    expect(
+      desktop.cancelBox.x + desktop.cancelBox.width,
+      '1280x800: Cancel button should sit left of Abandon button',
+    ).toBeLessThanOrEqual(desktop.confirmBox.x + 1);
+  });
 });

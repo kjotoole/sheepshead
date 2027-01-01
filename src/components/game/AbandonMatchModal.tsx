@@ -4,12 +4,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { ActiveMatchSummary } from '../../engine/matchSession';
 import type { ThemePalette } from '../../theme/colors';
 import { useThemedStyles } from '../../theme/ThemeContext';
 import { triggerLightHaptic } from '../../utils/haptics';
+import { shouldStackModalActions } from '../../utils/modalLayout';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
 import { Heading } from '../ui/Heading';
@@ -34,6 +36,8 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
   onConfirmAbandon,
 }: AbandonMatchModalProps) {
   const styles = useThemedStyles(createStyles);
+  const { width } = useWindowDimensions();
+  const stackActions = shouldStackModalActions(width, 440);
   if (!visible || !summary) return null;
 
   const isStartNew = intent === 'start-new';
@@ -55,7 +59,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
           accessibilityLabel="Cancel and keep saved match"
         />
 
-        <View style={styles.sheet}>
+        <View testID="abandon-match-modal" style={styles.sheet}>
           <View style={styles.header}>
             <Text style={styles.kicker}>PERMANENT ACTION · SAVED MATCH IN PROGRESS</Text>
             <Heading level={1} style={styles.title}>
@@ -63,7 +67,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
             </Heading>
           </View>
 
-          <ScrollView contentContainerStyle={styles.content} bounces={false}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
             <View style={styles.warningCard}>
               <View style={styles.topRow}>
                 <Text style={styles.modeText}>{summary.modeLabel}</Text>
@@ -85,6 +89,7 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
 
             {isStartNew && onResumeSaved ? (
               <ChessButton
+                testID="abandon-match-resume-btn"
                 title="Resume Saved Match"
                 variant="primary"
                 size="lg"
@@ -95,24 +100,32 @@ export const AbandonMatchModal = React.memo(function AbandonMatchModal({
               />
             ) : null}
 
-            <View style={styles.actionsRow}>
+            <View style={stackActions ? styles.actionsColumn : styles.actionsRow}>
               <ChessButton
+                testID="abandon-match-cancel-btn"
                 title={isStartNew ? 'Cancel' : 'Keep Match'}
                 variant="secondary"
                 onPress={() => {
                   triggerLightHaptic();
                   onCancel();
                 }}
-                style={styles.cancelBtn}
+                style={stackActions ? styles.stackedBtn : styles.cancelBtn}
               />
               <ChessButton
+                testID="abandon-match-confirm-btn"
                 title={isStartNew ? 'Abandon & Start New' : 'Yes, Abandon'}
                 variant="danger"
                 onPress={() => {
                   triggerLightHaptic();
                   onConfirmAbandon();
                 }}
-                style={isStartNew ? styles.confirmStartBtn : styles.confirmAbandonBtn}
+                style={
+                  stackActions
+                    ? styles.stackedBtn
+                    : isStartNew
+                      ? styles.confirmStartBtn
+                      : styles.confirmAbandonBtn
+                }
               />
             </View>
           </ScrollView>
@@ -141,11 +154,16 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     overflow: 'hidden',
   },
   header: {
+    flexShrink: 0,
     backgroundColor: THEME.bgInset,
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: THEME.dangerBorder,
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   kicker: {
     color: THEME.dangerText,
@@ -217,20 +235,25 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'stretch',
     gap: 10,
     marginTop: 2,
   },
+  actionsColumn: {
+    flexDirection: 'column',
+    gap: 10,
+    marginTop: 2,
+  },
+  stackedBtn: {
+    width: '100%',
+  },
   cancelBtn: {
     flex: 1,
-    minWidth: 116,
   },
   confirmStartBtn: {
     flex: 1.5,
-    minWidth: 196,
   },
   confirmAbandonBtn: {
     flex: 1,
-    minWidth: 136,
   },
 });

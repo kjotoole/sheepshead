@@ -36,6 +36,8 @@
     "src/utils/authSheet.ts",
     "src/utils/__tests__/authSheet.test.ts",
     "src/utils/nativeTicketDedupe.ts",
-    "src/utils/__tests__/nativeTicketDedupe.test.ts"
+    "src/utils/__tests__/nativeTicketDedupe.test.ts",
+    "src/utils/modalLayout.ts",
+    "src/utils/__tests__/modalLayout.test.ts"
   ]
 }

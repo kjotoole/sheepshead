@@ -4,10 +4,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { PrePickGoAloneWarning } from '../../engine/rules';
 import { useThemedStyles } from '../../theme/ThemeContext';
+import { shouldStackModalActions } from '../../utils/modalLayout';
 import { formatAccessibleSuitText } from '../../utils/suitText';
 import { AppModal } from '../ui/AppModal';
 import { ChessButton } from '../ui/ChessButton';
@@ -31,6 +33,8 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
   onConfirm,
 }: SoloPickConfirmModalProps) {
   const styles = useThemedStyles(createSoloConfirmStyles);
+  const { width } = useWindowDimensions();
+  const stackActions = shouldStackModalActions(width, 400);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   if (!visible || !warning || !warning.forcesGoAlone) {
@@ -122,7 +126,7 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
             </Heading>
           </View>
 
-          <ScrollView contentContainerStyle={styles.content} bounces={false}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
             <SuitText text={explanation} style={styles.bodyText} />
 
             {extraNote ? (
@@ -138,18 +142,18 @@ export const SoloPickConfirmModal = React.memo(function SoloPickConfirmModal({
               onToggle={() => setDontShowAgain((prev) => !prev)}
             />
 
-            <View style={styles.actionsRow}>
+            <View style={stackActions ? styles.actionsColumn : styles.actionsRow}>
               <ChessButton
                 title="Pass"
                 variant="secondary"
                 onPress={handlePass}
-                style={styles.actionBtn}
+                style={stackActions ? styles.actionBtnStacked : styles.actionBtn}
               />
               <ChessButton
                 title="Pick Up Blind"
                 variant="gold"
                 onPress={handleConfirm}
-                style={styles.actionBtn}
+                style={stackActions ? styles.actionBtnStacked : styles.actionBtn}
               />
             </View>
           </ScrollView>

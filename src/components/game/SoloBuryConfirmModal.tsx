@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { countPoints, formatCardShort } from '../../engine/cards';
@@ -12,6 +13,7 @@ import { BuryGoAloneWarning } from '../../engine/rules';
 import { Card, DeckColorMode, DeckStyleId } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
+import { shouldStackModalActions } from '../../utils/modalLayout';
 import { formatAccessibleSuitText } from '../../utils/suitText';
 import { SvgCard } from '../cards/SvgCard';
 import { AppModal } from '../ui/AppModal';
@@ -88,6 +90,8 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
   onConfirm,
 }: SoloBuryConfirmModalProps) {
   const styles = useThemedStyles(createSoloConfirmStyles);
+  const { width } = useWindowDimensions();
+  const stackActions = shouldStackModalActions(width, 400);
   const [dontShowAgain, setDontShowAgain] = useState(false);
 
   if (!visible || !warning || !warning.forcesGoAlone || buriedCards.length !== 2) {
@@ -168,7 +172,7 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
             </Heading>
           </View>
 
-          <ScrollView contentContainerStyle={styles.content} bounces={false}>
+          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
             {/* Selected Bury Preview */}
             <View style={styles.previewCard}>
               <View style={styles.cardsPair}>
@@ -224,18 +228,18 @@ export const SoloBuryConfirmModal = React.memo(function SoloBuryConfirmModal({
               onToggle={() => setDontShowAgain((prev) => !prev)}
             />
 
-            <View style={styles.actionsRow}>
+            <View style={stackActions ? styles.actionsColumn : styles.actionsRow}>
               <ChessButton
                 title="Change Bury"
                 variant="secondary"
                 onPress={handleClose}
-                style={styles.actionBtn}
+                style={stackActions ? styles.actionBtnStacked : styles.actionBtn}
               />
               <ChessButton
                 title="Bury & Go Alone"
                 variant="gold"
                 onPress={handleConfirm}
-                style={styles.actionBtn}
+                style={stackActions ? styles.actionBtnStacked : styles.actionBtn}
               />
             </View>
           </ScrollView>
@@ -264,10 +268,15 @@ export const createSoloConfirmStyles = (THEME: ThemePalette) => StyleSheet.creat
     overflow: 'hidden',
   },
   header: {
+    flexShrink: 0,
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: THEME.borderSubtle,
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   kicker: {
     color: THEME.goldLight,
@@ -399,12 +408,19 @@ export const createSoloConfirmStyles = (THEME: ThemePalette) => StyleSheet.creat
   },
   actionsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'stretch',
     gap: 10,
     marginTop: 2,
   },
+  actionsColumn: {
+    flexDirection: 'column',
+    gap: 10,
+    marginTop: 2,
+  },
+  actionBtnStacked: {
+    width: '100%',
+  },
   actionBtn: {
     flex: 1,
-    minWidth: 136,
   },
 });
