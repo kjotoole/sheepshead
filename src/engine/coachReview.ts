@@ -25,6 +25,7 @@ import {
   canSeatSeeGoingAlone,
   compareCardsInTrick,
   comparePlayAgainstBest,
+  formatBlitzPairLabel,
   getCallableOptions,
   getLegalPlays,
   getTrickWinningPlay,
@@ -54,7 +55,11 @@ const REVIEW_COACH_PERSONALITY = makePersonality('balanced', 'hard');
 function formatActionLabel(action: GameAction): string {
   switch (action.type) {
     case 'pick':
-      return action.pick ? 'Pick Blind' : 'Pass';
+      return action.pick
+        ? action.blitz
+          ? `Blitz & Pick (${formatBlitzPairLabel(action.blitz)})`
+          : 'Pick Blind'
+        : 'Pass';
     case 'bury':
       return `Bury ${formatCardShort(action.cardIds[0])} & ${formatCardShort(action.cardIds[1])}`;
     case 'call':
@@ -73,7 +78,9 @@ function formatBestLabel(adviceAction: NonNullable<ReturnType<typeof getStrategi
   if (!adviceAction) return 'Recommended';
   switch (adviceAction.type) {
     case 'pick':
-      return 'Pick Blind';
+      return adviceAction.blitz
+        ? `Blitz & Pick (${formatBlitzPairLabel(adviceAction.blitz)})`
+        : 'Pick Blind';
     case 'pass':
       return 'Pass';
     case 'bury':
@@ -1012,7 +1019,9 @@ export function evaluateHumanDecision(
   if (action.type === 'pick') {
     const evalRes = evaluateHandStrength(stateBefore.hands[seat], stateBefore.rules.playerCount);
     const recPick = advice?.recommendedAction?.type === 'pick';
-    if (action.pick === recPick) {
+    const recBlitz =
+      advice?.recommendedAction?.type === 'pick' ? advice.recommendedAction.blitz : undefined;
+    if (action.pick === recPick && action.blitz === recBlitz) {
       return {
         id,
         seat,
@@ -1022,7 +1031,24 @@ export function evaluateHumanDecision(
         bestActionLabel,
         classification: 'best',
         accuracyScore: 100,
-        coachComment: buildPickComparisonComment(stateBefore, action.pick, evalRes, 'best'),
+        coachComment: action.blitz
+          ? `Strong Blitz with ${formatBlitzPairLabel(action.blitz)} — doubling to 2x stakes makes the most of your Queen pair.`
+          : buildPickComparisonComment(stateBefore, action.pick, evalRes, 'best'),
+      };
+    }
+    if (action.pick === recPick && action.blitz !== recBlitz) {
+      return {
+        id,
+        seat,
+        phase: stateBefore.phase,
+        trickNumber,
+        playerActionLabel,
+        bestActionLabel,
+        classification: 'good',
+        accuracyScore: 85,
+        coachComment: action.blitz
+          ? `Reasonable pick, though Blitzing ${formatBlitzPairLabel(action.blitz)} doubles stakes (2x) with somewhat thin support.`
+          : `Solid pick — you also had the option to Blitz ${formatBlitzPairLabel(recBlitz!)} for 2x stakes with strong support.`,
       };
     }
     const threshold = getPickThreshold(stateBefore, {

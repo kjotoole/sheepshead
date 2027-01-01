@@ -6,8 +6,13 @@ import {
   objectName,
   pluralize,
 } from '../../engine/grammar';
-import type { BuryGoAloneWarning } from '../../engine/rules';
+import {
+  type BuryGoAloneWarning,
+  formatBlitzDisplayName,
+  formatBlitzPairLabel,
+} from '../../engine/rules';
 import type {
+  BlitzType,
   CallOption,
   Card,
   CardId,
@@ -36,6 +41,7 @@ export interface FeltPhasePromptProps {
   activePendingUnknownOption: Extract<CallOption, { type: 'call' }> | null;
   callOptions: CallOption[];
   waitingSeat?: number;
+  blitzOption?: BlitzType | null;
 }
 
 /**
@@ -55,6 +61,7 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
   activePendingUnknownOption,
   callOptions,
   waitingSeat,
+  blitzOption = null,
 }: FeltPhasePromptProps) {
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -68,11 +75,18 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
           <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
           <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
         </View>
-        <Text style={styles.feltSub} numberOfLines={2}>
-          {isMyTurn
-            ? 'Your turn: Pick up the blind or Pass?'
-            : `Waiting on ${objectName(state.players[activeSeat]?.name)}...`}
-        </Text>
+        <SuitText
+          text={
+            isMyTurn
+              ? blitzOption
+                ? `Your turn: Pick, Blitz ${formatBlitzDisplayName(blitzOption)} (2x), or Pass?`
+                : 'Your turn: Pick up the blind or Pass?'
+              : `Waiting on ${objectName(state.players[activeSeat]?.name)}...`
+          }
+          colorMode={colorMode}
+          style={styles.feltSub}
+          numberOfLines={2}
+        />
       </View>
     );
   }
@@ -179,7 +193,8 @@ export interface TableActionDockProps {
   activePendingUnknownOption: Extract<CallOption, { type: 'call' }> | null;
   activeSelectedUnderCardId: CardId | null;
   callOptions: CallOption[];
-  onPick: (pick: boolean) => void;
+  blitzOption?: BlitzType | null;
+  onPick: (pick: boolean, blitz?: BlitzType) => void;
   onConfirmBury: () => void;
   onClearBury: () => void;
   onConfirmUnknownCall: () => void;
@@ -207,6 +222,7 @@ export const TableActionDock = React.memo(function TableActionDock({
   activePendingUnknownOption,
   activeSelectedUnderCardId,
   callOptions,
+  blitzOption = null,
   onPick,
   onConfirmBury,
   onClearBury,
@@ -222,6 +238,15 @@ export const TableActionDock = React.memo(function TableActionDock({
   if (phase === 'picking') {
     return (
       <View style={[styles.actionDock, isShort && styles.actionDockShort]}>
+        {blitzOption && (
+          <ChessButton
+            title={`Blitz & Pick (${formatBlitzPairLabel(blitzOption)})`}
+            size={btnSize}
+            disabled={disabled}
+            onPress={() => onPick(true, blitzOption)}
+            variant="gold"
+          />
+        )}
         <ChessButton
           title="Pick Up Blind"
           size={btnSize}

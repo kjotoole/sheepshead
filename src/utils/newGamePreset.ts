@@ -21,6 +21,14 @@ export function formatPresetDetail(rules: HouseRules, coachMode: CoachAssistMode
   if (rules.allowCracking) {
     parts.push('Cracking');
   }
+  if (rules.blitzRule === 'high-queens') {
+    parts.push('Blitz (Q♣ Q♠)');
+  } else if (rules.blitzRule === 'both-queens') {
+    parts.push('Blitz (High/Low)');
+  }
+  if (rules.allowNoAceNoFaceNoTrump) {
+    parts.push('Misdeal Rule');
+  }
   if (rules.doubleOnTheBump) {
     parts.push('Double on Bump');
   }

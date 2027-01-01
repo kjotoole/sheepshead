@@ -3,6 +3,7 @@ import {
   chooseCallOption,
   choosePlayCard,
   chooseUnderCard,
+  decideBlitz,
   decideCrack,
   decidePick,
   evaluateHandStrength,
@@ -24,6 +25,7 @@ import {
 import { analyzeSuspicionThroughTrick } from './suspicion';
 import type {
   AIPersonality,
+  BlitzType,
   CallOption,
   Card,
   CardId,
@@ -1012,6 +1014,14 @@ export function chooseBotPick(
 
   const threshold = (mode === '5p-ca' && state.passedSeats.length <= 3) || mode === '3p' ? 0.05 : 0;
   return cfr.evDiff + riskBias + earlyMauerAdj + bumpPenalty + doublerAdj >= threshold;
+}
+
+export function chooseBotBlitz(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+): BlitzType | undefined {
+  return decideBlitz(state, seat, personality);
 }
 
 export function chooseBotBury(

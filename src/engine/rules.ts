@@ -15,11 +15,13 @@ import {
   formatHandDealtLog,
   formatNameList,
   formatSubjectVerb,
+  isSecondPerson,
   objectName,
   pluralize,
 } from './grammar';
 import {
   ActionLogEntry,
+  BlitzType,
   CallOption,
   Card,
   CardId,
@@ -120,6 +122,86 @@ function createEmptyTrick(number: number, leadSeat: number): Trick {
   };
 }
 
+const HIGH_QUEENS_BLITZ_CARDS: readonly [CardId, CardId] = ['Q-clubs', 'Q-spades'];
+const LOW_QUEENS_BLITZ_CARDS: readonly [CardId, CardId] = ['Q-hearts', 'Q-diamonds'];
+
+export function getBlitzCardsForType(blitzType: BlitzType): CardId[] {
+  return blitzType === 'high-queens'
+    ? [...HIGH_QUEENS_BLITZ_CARDS]
+    : [...LOW_QUEENS_BLITZ_CARDS];
+}
+
+export function formatBlitzPairLabel(blitzType: BlitzType): string {
+  return blitzType === 'high-queens' ? 'Q♣ Q♠' : 'Q♥ Q♦';
+}
+
+export function formatBlitzDisplayName(blitzType: BlitzType): string {
+  return blitzType === 'high-queens'
+    ? 'High Queens (Q♣ Q♠)'
+    : 'Low Queens (Q♥ Q♦)';
+}
+
+/**
+ * Returns the Blitz types a player is legally eligible to declare on pick
+ * given their dealt hand and active table rules.
+ */
+export function getBlitzOptionsForHand(
+  hand: readonly Card[],
+  rules: HouseRules,
+): BlitzType[] {
+  if (rules.blitzRule === 'none') return [];
+  const options: BlitzType[] = [];
+  const hasClubsQ = hand.some((c) => c.id === 'Q-clubs');
+  const hasSpadesQ = hand.some((c) => c.id === 'Q-spades');
+  if (hasClubsQ && hasSpadesQ) {
+    options.push('high-queens');
+  }
+  if (rules.blitzRule === 'both-queens') {
+    const hasHeartsQ = hand.some((c) => c.id === 'Q-hearts');
+    const hasDiamondsQ = hand.some((c) => c.id === 'Q-diamonds');
+    if (hasHeartsQ && hasDiamondsQ) {
+      options.push('low-queens');
+    }
+  }
+  return options;
+}
+
+/**
+ * Returns true if `hand` qualifies for the "No Ace, No Face, No Trump" misdeal rule:
+ * contains zero Aces, zero face cards (K, Q, J), and zero trump (all Q, J, and ♦).
+ * Equivalently: every card is a fail 7, 8, 9, or 10.
+ */
+export function isNoAceNoFaceNoTrumpHand(hand: readonly Card[]): boolean {
+  if (hand.length === 0) return false;
+  return hand.every(
+    (c) =>
+      !c.isTrump &&
+      c.rank !== 'A' &&
+      c.rank !== 'K' &&
+      c.rank !== 'Q' &&
+      c.rank !== 'J',
+  );
+}
+
+/**
+ * Finds the first seat (starting from `firstToAct` clockwise) holding a
+ * "No Ace, No Face, No Trump" hand, or `null` if none qualifies.
+ */
+export function findNoAceNoFaceNoTrumpSeat(
+  hands: readonly (readonly Card[])[],
+  firstToAct = 0,
+): number | null {
+  const count = hands.length;
+  if (count === 0) return null;
+  for (let offset = 0; offset < count; offset++) {
+    const seat = (firstToAct + offset) % count;
+    if (isNoAceNoFaceNoTrumpHand(hands[seat])) {
+      return seat;
+    }
+  }
+  return null;
+}
+
 export function startNewHand(params: {
   players: PlayerConfig[];
   rules: HouseRules;
@@ -167,8 +249,7 @@ export function startNewHand(params: {
   }
 
   const firstToAct = nextSeat(dealerSeat, count);
-
-  return {
+  const baseState: GameState = {
     handNumber,
     dealerSeat,
     doublerMultiplier,
@@ -191,6 +272,9 @@ export function startNewHand(params: {
     crackingQueue: [],
     crackedBySeat: null,
     recracked: false,
+    blitzedBySeat: null,
+    blitzType: null,
+    blitzCards: [],
     currentTrick: createEmptyTrick(1, firstToAct),
     completedTricks: [],
     trickPoints: Array(count).fill(0),
@@ -210,6 +294,50 @@ export function startNewHand(params: {
       ),
     ],
   };
+
+  if (rules.allowNoAceNoFaceNoTrump) {
+    const misdealSeat = findNoAceNoFaceNoTrumpSeat(hands, firstToAct);
+    if (misdealSeat !== null) {
+      const misdealPlayer = players[misdealSeat];
+      const handLabel = hands[misdealSeat].map(formatCardShort).join(' ');
+      const reasons = [
+        `${formatSubjectVerb(misdealPlayer.name, 'were', 'was')} dealt No Ace, No Face, No Trump (${handLabel}) — automatic misdeal & redeal.`,
+      ];
+      if (doublerMultiplier > 1) {
+        reasons.push(`${doublerMultiplier}x Doubler stakes carry over to the next hand.`);
+      }
+      const breakdown: HandScoreBreakdown = {
+        isLeaster: false,
+        isDoublerRedeal: false,
+        isMisdealRedeal: true,
+        misdealBySeat: misdealSeat,
+        pickerWon: false,
+        pickerPoints: 0,
+        defenderPoints: 0,
+        buryPoints: 0,
+        pickerTricks: 0,
+        defenderTricks: 0,
+        multiplier: doublerMultiplier,
+        reasons,
+        seatDeltas: Array(count).fill(0),
+        leasterWinnerSeats: [],
+        leasterSeatPoints: Array(count).fill(0),
+        leasterSeatTricks: Array(count).fill(0),
+      };
+      return {
+        ...baseState,
+        phase: 'hand-over',
+        partnerRevealed: true,
+        lastHandResult: breakdown,
+        actionLog: appendLog(
+          baseState.actionLog,
+          makeLog(reasons[0], misdealSeat, 'warn'),
+        ),
+      };
+    }
+  }
+
+  return baseState;
 }
 
 /**
@@ -590,6 +718,7 @@ export function applyPickDecision(
   state: GameState,
   seat: number,
   pick: boolean,
+  blitz?: BlitzType,
 ): GameState {
   if (state.phase !== 'picking' || state.turnSeat !== seat) {
     throw new Error(`Invalid pick decision by seat ${seat} in phase ${state.phase}`);
@@ -597,19 +726,37 @@ export function applyPickDecision(
   const player = state.players[seat];
   const count = state.rules.playerCount;
 
+  if (blitz !== undefined) {
+    if (!pick) {
+      throw new Error('Cannot declare a Blitz when passing');
+    }
+    const allowedBlitz = getBlitzOptionsForHand(state.hands[seat], state.rules);
+    if (!allowedBlitz.includes(blitz)) {
+      throw new Error(`Hand is not eligible for Blitz (${blitz})`);
+    }
+  }
+
   if (pick) {
     const newHands = state.hands.map((h, i) =>
       i === seat ? sortHand([...h, ...state.blind]) : h,
     );
+    const blitzCards = blitz ? getBlitzCardsForType(blitz) : [];
+    const pickVerb = isSecondPerson(player.name) ? 'pick' : 'picks';
+    const pickLogText = blitz
+      ? `${formatSubjectVerb(player.name, 'BLITZ', 'BLITZES')} with ${formatBlitzDisplayName(blitz)} & ${pickVerb} up the blind! (2x stakes)`
+      : `${formatSubjectVerb(player.name, 'pick', 'picks')} up the blind!`;
     return {
       ...state,
       hands: newHands,
       pickerSeat: seat,
       phase: 'burying',
       turnSeat: seat,
+      blitzedBySeat: blitz ? seat : null,
+      blitzType: blitz ?? null,
+      blitzCards,
       actionLog: appendLog(
         state.actionLog,
-        makeLog(`${formatSubjectVerb(player.name, 'pick', 'picks')} up the blind!`, seat, 'highlight'),
+        makeLog(pickLogText, seat, blitz ? 'warn' : 'highlight'),
       ),
     };
   }
@@ -1438,6 +1585,13 @@ export function scoreHand(state: GameState): HandScoreBreakdown {
   }
 
   let totalMult = baseMult;
+  if (state.blitzedBySeat !== null) {
+    totalMult *= 2;
+    const bType = state.blitzType ?? 'high-queens';
+    reasons.push(
+      `Blitzed (${formatBlitzPairLabel(bType)}) by ${objectName(state.players[state.blitzedBySeat].name)} (2x)`,
+    );
+  }
   if (state.crackedBySeat !== null) {
     totalMult *= 2;
     reasons.push(`Cracked by ${objectName(state.players[state.crackedBySeat].name)} (2x)`);

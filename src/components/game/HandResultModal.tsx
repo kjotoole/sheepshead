@@ -318,9 +318,21 @@ export const HandResultModal = React.memo(function HandResultModal({
   }, [visible, reviewSummary, state, viewerSeat]);
 
   const hasReviewSummary = Boolean(reviewSummary && reviewSummary.entries.length > 0);
-  const hasScoreSplit = Boolean(result && !result.isDoublerRedeal && !result.isLeaster);
+  const isMisdealRedeal = Boolean(result?.isMisdealRedeal);
+  const hasScoreSplit = Boolean(
+    result && !result.isDoublerRedeal && !isMisdealRedeal && !result.isLeaster,
+  );
+  const misdealCards =
+    isMisdealRedeal &&
+    result?.misdealBySeat !== null &&
+    result?.misdealBySeat !== undefined
+      ? (state.hands[result.misdealBySeat] ?? [])
+      : [];
   const hasBuryCards = Boolean(
-    result && (state.buried.length > 0 || (result.isLeaster && state.blind.length > 0)),
+    result &&
+      (misdealCards.length > 0 ||
+        state.buried.length > 0 ||
+        (result.isLeaster && state.blind.length > 0)),
   );
   const hasSecondaryActions = Boolean(secondaryFooterAction || onRequestLeave);
 
@@ -356,16 +368,18 @@ export const HandResultModal = React.memo(function HandResultModal({
 
   if (!visible || !result) return null;
 
-  const title = result.isDoublerRedeal
-    ? `All Passed — ${result.multiplier}x Doubler!`
-    : result.isLeaster
-      ? 'Leaster Complete'
-      : result.pickerWon
-        ? 'Picker Side Wins!'
-        : 'Defenders Win!';
+  const title = result.isMisdealRedeal
+    ? 'Misdeal — No Ace, No Face, No Trump'
+    : result.isDoublerRedeal
+      ? `All Passed — ${result.multiplier}x Doubler!`
+      : result.isLeaster
+        ? 'Leaster Complete'
+        : result.pickerWon
+          ? 'Picker Side Wins!'
+          : 'Defenders Win!';
 
   const viewerDelta = result.seatDeltas[viewerSeat] ?? 0;
-  const headerAccent = result.isDoublerRedeal
+  const headerAccent = result.isDoublerRedeal || result.isMisdealRedeal
     ? THEME.gold
     : viewerDelta > 0
       ? THEME.accentEmerald
@@ -381,7 +395,12 @@ export const HandResultModal = React.memo(function HandResultModal({
 
   const formattedReasons = formatHandResultReasons(result.reasons, layout.inlineReasons);
   const primaryLabel =
-    primaryActionTitle ?? (result.isDoublerRedeal ? 'Deal Doubler Hand' : 'Deal Next Hand');
+    primaryActionTitle ??
+    (result.isMisdealRedeal
+      ? 'Redeal Hand'
+      : result.isDoublerRedeal
+        ? 'Deal Doubler Hand'
+        : 'Deal Next Hand');
 
   // On web, CSS percentages resolve directly against ModalContent's `position: fixed; inset: 0`,
   // avoiding Firefox Mobile `visualViewport` vs layout-viewport drift during toolbar animations.
@@ -396,13 +415,29 @@ export const HandResultModal = React.memo(function HandResultModal({
 
   const canScroll = tab === 'review' || summaryNeedsScroll;
 
-  const buryLabel = result.isLeaster
-    ? layout.horizontalBury
-      ? `Blind (${pluralize(result.buryPoints, 'pt')})`
-      : `Blind Cards (${pluralize(result.buryPoints, 'pt')} to the last trick winner)`
-    : state.pickerSeat !== null && isSecondPerson(state.players[state.pickerSeat]?.name)
-      ? `Your Buried Cards (${pluralize(result.buryPoints, 'pt')})`
-      : `Picker's Buried Cards (${pluralize(result.buryPoints, 'pt')})`;
+  const revealedStripCards =
+    misdealCards.length > 0
+      ? misdealCards
+      : result.isLeaster
+        ? state.blind
+        : state.buried;
+  const revealedCardWidth =
+    misdealCards.length > 6
+      ? Math.min(layout.buryCardWidth, 30)
+      : misdealCards.length > 2
+        ? Math.min(layout.buryCardWidth, 38)
+        : layout.buryCardWidth;
+
+  const buryLabel =
+    misdealCards.length > 0
+      ? `${state.players[result.misdealBySeat!]?.name ?? 'Player'}'s Dealt Hand`
+      : result.isLeaster
+        ? layout.horizontalBury
+          ? `Blind (${pluralize(result.buryPoints, 'pt')})`
+          : `Blind Cards (${pluralize(result.buryPoints, 'pt')} to the last trick winner)`
+        : state.pickerSeat !== null && isSecondPerson(state.players[state.pickerSeat]?.name)
+          ? `Your Buried Cards (${pluralize(result.buryPoints, 'pt')})`
+          : `Picker's Buried Cards (${pluralize(result.buryPoints, 'pt')})`;
 
   const burySubLabel =
     result.isLeaster && layout.horizontalBury ? 'To last trick winner' : null;
@@ -711,13 +746,13 @@ export const HandResultModal = React.memo(function HandResultModal({
                         ) : null}
                       </View>
                       <View style={styles.buryRowCards}>
-                        {(result.isLeaster ? state.blind : state.buried).map((c) => (
+                        {revealedStripCards.map((c) => (
                           <SvgCard
                             key={c.id}
                             card={c}
                             deckStyle={deckStyle}
                             colorMode={colorMode}
-                            width={layout.buryCardWidth}
+                            width={revealedCardWidth}
                             showTrumpBadge={showTrumpBadges}
                             showPointBadge={showPointBadges}
                           />
@@ -728,13 +763,13 @@ export const HandResultModal = React.memo(function HandResultModal({
                     <View style={styles.burySection}>
                       <Text style={styles.sectionLabel}>{buryLabel}</Text>
                       <View style={styles.buryCards}>
-                        {(result.isLeaster ? state.blind : state.buried).map((c) => (
+                        {revealedStripCards.map((c) => (
                           <SvgCard
                             key={c.id}
                             card={c}
                             deckStyle={deckStyle}
                             colorMode={colorMode}
-                            width={layout.buryCardWidth}
+                            width={revealedCardWidth}
                             showTrumpBadge={showTrumpBadges}
                             showPointBadge={showPointBadges}
                           />

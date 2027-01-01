@@ -10,6 +10,8 @@ import {
   AIPersonality,
   AIPersonalityPreset,
   AvatarId,
+  BlitzRule,
+  BlitzType,
   CalledCardInfo,
   Card,
   CardId,
@@ -163,7 +165,13 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     typeof state.rules.schneiderBonus !== 'boolean' ||
     typeof state.rules.noTrickerBonus !== 'boolean' ||
     (state.rules.doubleOnTheBump !== undefined &&
-      typeof state.rules.doubleOnTheBump !== 'boolean')
+      typeof state.rules.doubleOnTheBump !== 'boolean') ||
+    (state.rules.blitzRule !== undefined &&
+      state.rules.blitzRule !== 'none' &&
+      state.rules.blitzRule !== 'high-queens' &&
+      state.rules.blitzRule !== 'both-queens') ||
+    (state.rules.allowNoAceNoFaceNoTrump !== undefined &&
+      typeof state.rules.allowNoAceNoFaceNoTrump !== 'boolean')
   ) {
     return false;
   }
@@ -190,6 +198,29 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   if (state.pickerSeat !== null && !isValidSeatIndex(state.pickerSeat, playerCount)) return false;
   if (state.partnerSeat !== null && !isValidSeatIndex(state.partnerSeat, playerCount)) return false;
   if (state.crackedBySeat !== null && !isValidSeatIndex(state.crackedBySeat, playerCount)) return false;
+  if (
+    state.blitzedBySeat !== undefined &&
+    state.blitzedBySeat !== null &&
+    !isValidSeatIndex(state.blitzedBySeat, playerCount)
+  ) {
+    return false;
+  }
+  if (
+    state.blitzType !== undefined &&
+    state.blitzType !== null &&
+    state.blitzType !== 'high-queens' &&
+    state.blitzType !== 'low-queens'
+  ) {
+    return false;
+  }
+  if (
+    state.blitzCards !== undefined &&
+    (!Array.isArray(state.blitzCards) ||
+      state.blitzCards.length > 2 ||
+      !state.blitzCards.every((id) => typeof id === 'string' && VALID_CARD_IDS.has(id)))
+  ) {
+    return false;
+  }
   if (
     typeof state.partnerRevealed !== 'boolean' ||
     typeof state.goingAlone !== 'boolean' ||
@@ -607,6 +638,10 @@ function sanitizeHandResultClone(raw: HandScoreBreakdown, playerCount: number): 
   if (
     typeof rec.isLeaster !== 'boolean' ||
     typeof rec.isDoublerRedeal !== 'boolean' ||
+    (rec.isMisdealRedeal !== undefined && typeof rec.isMisdealRedeal !== 'boolean') ||
+    (rec.misdealBySeat !== undefined &&
+      rec.misdealBySeat !== null &&
+      !isValidSeatIndex(rec.misdealBySeat, playerCount)) ||
     typeof rec.pickerWon !== 'boolean' ||
     typeof rec.pickerPoints !== 'number' ||
     !Number.isFinite(rec.pickerPoints) ||
@@ -635,6 +670,8 @@ function sanitizeHandResultClone(raw: HandScoreBreakdown, playerCount: number): 
   return {
     isLeaster: rec.isLeaster,
     isDoublerRedeal: rec.isDoublerRedeal,
+    ...(rec.isMisdealRedeal === true ? { isMisdealRedeal: true } : {}),
+    ...(rec.misdealBySeat !== undefined ? { misdealBySeat: rec.misdealBySeat as number | null } : {}),
     pickerWon: rec.pickerWon,
     pickerPoints: rec.pickerPoints,
     defenderPoints: rec.defenderPoints,
@@ -876,6 +913,11 @@ export function sanitizeActiveMatchSnapshot(raw: unknown): ActiveMatchSnapshot |
     schneiderBonus: st.rules.schneiderBonus,
     noTrickerBonus: st.rules.noTrickerBonus,
     doubleOnTheBump: st.rules.doubleOnTheBump === true,
+    blitzRule:
+      st.rules.blitzRule === 'high-queens' || st.rules.blitzRule === 'both-queens'
+        ? (st.rules.blitzRule as BlitzRule)
+        : 'none',
+    allowNoAceNoFaceNoTrump: st.rules.allowNoAceNoFaceNoTrump === true,
   };
 
   const cleanState: GameState = {
@@ -901,6 +943,13 @@ export function sanitizeActiveMatchSnapshot(raw: unknown): ActiveMatchSnapshot |
     crackingQueue: [...st.crackingQueue],
     crackedBySeat: st.crackedBySeat,
     recracked: st.recracked,
+    blitzedBySeat:
+      st.blitzedBySeat === undefined ? null : (st.blitzedBySeat as number | null),
+    blitzType:
+      st.blitzType === 'high-queens' || st.blitzType === 'low-queens'
+        ? (st.blitzType as BlitzType)
+        : null,
+    blitzCards: Array.isArray(st.blitzCards) ? [...(st.blitzCards as CardId[])] : [],
     currentTrick,
     completedTricks,
     trickPoints: [...st.trickPoints],
@@ -984,6 +1033,12 @@ export function describeActiveMatch(snapshot: ActiveMatchSnapshot): ActiveMatchS
       : '1 vs. 2',
     rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
     rules.allowCracking ? 'Cracking On' : null,
+    rules.blitzRule === 'high-queens'
+      ? 'Blitz (High Queens)'
+      : rules.blitzRule === 'both-queens'
+        ? 'Blitz (High & Low)'
+        : null,
+    rules.allowNoAceNoFaceNoTrump ? 'Misdeal Rule' : null,
     rules.playerCount === 5 && rules.partnerRule === 'called-ace' && rules.allowUnknown
       ? 'Unknown On'
       : null,
@@ -1052,7 +1107,9 @@ export function mergeLiveSettingsIntoMatch(params: {
     liveRules.playerCount !== matchRules.playerCount ||
     liveRules.partnerRule !== matchRules.partnerRule ||
     liveRules.allPassRule !== matchRules.allPassRule ||
-    liveRules.allowCracking !== matchRules.allowCracking;
+    liveRules.allowCracking !== matchRules.allowCracking ||
+    liveRules.blitzRule !== matchRules.blitzRule ||
+    liveRules.allowNoAceNoFaceNoTrump !== matchRules.allowNoAceNoFaceNoTrump;
 
   const rules: HouseRules = {
     ...matchRules,

@@ -71,7 +71,12 @@ export const TableFeltStatusBar = React.memo(function TableFeltStatusBar({
     state.pickerSeat !== null &&
     Boolean(state.calledCard || state.calledPartnerCardId);
   const isHighlightedContract =
-    !maskPicking && (hasCalledPartner || isGoingAlone || state.isLeaster || state.crackedBySeat !== null);
+    !maskPicking &&
+    (hasCalledPartner ||
+      isGoingAlone ||
+      state.isLeaster ||
+      state.crackedBySeat !== null ||
+      (state.blitzedBySeat !== null && state.blitzedBySeat !== undefined));
 
   const contractLabel = useMemo(() => {
     if (!isMobile) {

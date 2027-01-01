@@ -2,6 +2,7 @@ import { getCard, MASTER_DECK } from './cards';
 import { canSeatSeeGoingAlone, getIllegalPlayReasons, getLegalPlays } from './rules';
 import { FORBIDDEN_KEYS, isPlainObject } from './settingsValidation';
 import {
+  BlitzType,
   CallOption,
   Card,
   CardId,
@@ -126,6 +127,7 @@ export interface OnlineActionEvent {
   partnerRevealed?: boolean;
   goingAlone?: boolean;
   isLeaster?: boolean;
+  blitzType?: BlitzType;
   logText?: string;
   logEmphasis?: 'normal' | 'highlight' | 'warn';
   delayMs: number;
@@ -242,7 +244,7 @@ export interface OnlineRoomPollUnchanged {
 }
 
 export type ClientOnlineAction =
-  | { type: 'pick'; pick: boolean }
+  | { type: 'pick'; pick: boolean; blitz?: BlitzType }
   | { type: 'bury'; cardIds: [CardId, CardId] }
   | { type: 'call'; option: CallOption }
   | { type: 'crack'; crack: boolean }
@@ -353,6 +355,15 @@ export function validateClientGameAction(
   if (type === 'pick') {
     if (typeof raw.pick !== 'boolean') {
       return { ok: false, error: 'pick action requires boolean pick' };
+    }
+    if (raw.blitz !== undefined) {
+      if (!raw.pick) {
+        return { ok: false, error: 'Cannot declare blitz when passing' };
+      }
+      if (raw.blitz !== 'high-queens' && raw.blitz !== 'low-queens') {
+        return { ok: false, error: 'Invalid blitz type' };
+      }
+      return { ok: true, action: { type: 'pick', pick: raw.pick, blitz: raw.blitz } };
     }
     return { ok: true, action: { type: 'pick', pick: raw.pick } };
   }
@@ -560,6 +571,8 @@ export function sanitizeOnlineGameState(
       schneiderBonus: state.rules.schneiderBonus,
       noTrickerBonus: state.rules.noTrickerBonus,
       doubleOnTheBump: state.rules.doubleOnTheBump,
+      blitzRule: state.rules.blitzRule ?? 'none',
+      allowNoAceNoFaceNoTrump: state.rules.allowNoAceNoFaceNoTrump === true,
     },
     players: state.players.map(sanitizePlayerConfigForPublic),
     hands: sanitizedHands,
@@ -582,6 +595,9 @@ export function sanitizeOnlineGameState(
     crackingQueue: [...state.crackingQueue],
     crackedBySeat: state.crackedBySeat,
     recracked: state.recracked,
+    blitzedBySeat: state.blitzedBySeat ?? null,
+    blitzType: state.blitzType ?? null,
+    blitzCards: Array.isArray(state.blitzCards) ? [...state.blitzCards] : [],
     currentTrick: {
       number: state.currentTrick.number,
       leadSeat: state.currentTrick.leadSeat,
@@ -613,6 +629,10 @@ export function sanitizeOnlineGameState(
       ? {
           isLeaster: state.lastHandResult.isLeaster,
           isDoublerRedeal: state.lastHandResult.isDoublerRedeal,
+          ...(state.lastHandResult.isMisdealRedeal ? { isMisdealRedeal: true } : {}),
+          ...(state.lastHandResult.misdealBySeat !== undefined
+            ? { misdealBySeat: state.lastHandResult.misdealBySeat }
+            : {}),
           pickerWon: state.lastHandResult.pickerWon,
           pickerPoints: state.lastHandResult.pickerPoints,
           defenderPoints: state.lastHandResult.defenderPoints,
@@ -820,6 +840,9 @@ export function buildOnlineDisplayGameState(
     calledPartnerCardId: isPreCall ? null : state.calledPartnerCardId,
     crackedBySeat: isPreCall ? null : state.crackedBySeat,
     recracked: isPreCall ? false : state.recracked,
+    blitzedBySeat: isPreContract ? null : state.blitzedBySeat,
+    blitzType: isPreContract ? null : state.blitzType,
+    blitzCards: isPreContract ? [] : state.blitzCards,
     doublerMultiplier,
     blindCount,
     buried,

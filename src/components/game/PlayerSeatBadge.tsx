@@ -67,6 +67,7 @@ function areBadgePropsEqual(prev: PlayerSeatBadgeProps, next: PlayerSeatBadgePro
     a.partnerRevealed === b.partnerRevealed &&
     a.goingAlone === b.goingAlone &&
     (a.crackedBySeat === seat) === (b.crackedBySeat === seat) &&
+    (a.blitzedBySeat === seat) === (b.blitzedBySeat === seat) &&
     a.scores[seat] === b.scores[seat] &&
     a.trickPoints[seat] === b.trickPoints[seat] &&
     a.trickCounts[seat] === b.trickCounts[seat] &&
@@ -110,6 +111,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
     state.partnerSeat === seat &&
     (state.partnerRevealed || seat === viewerSeat);
   const isCracker = state.crackedBySeat === seat;
+  const isBlitzer = state.blitzedBySeat === seat;
   const score = state.scores[seat] ?? 0;
   const trickPts = state.trickPoints[seat] ?? 0;
   const trickCnt = state.trickCounts[seat] ?? 0;
@@ -227,6 +229,11 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
       ) : canToggleSuspect ? (
         <RoleBadge role="suspect" compact muted />
       ) : null}
+      {isBlitzer && (
+        <View style={[styles.pill, styles.pillPicker]}>
+          <Text style={styles.pillTextDark}>BLITZ 2x</Text>
+        </View>
+      )}
       {isCracker && (
         <View style={[styles.pill, styles.pillCrack]}>
           <Text style={styles.pillTextLight}>2x</Text>
@@ -396,7 +403,12 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
                   <Text style={styles.pillTextLightLg}>PARTNER</Text>
                 </View>
               )}
-              {isCracker && (
+              {isBlitzer && (
+        <View style={[styles.pill, styles.pillPicker]}>
+          <Text style={styles.pillTextDark}>BLITZ 2x</Text>
+        </View>
+      )}
+      {isCracker && (
                 <View style={[styles.pillLg, styles.pillCrack]}>
                   <Text style={styles.pillTextLightLg}>2x</Text>
                 </View>

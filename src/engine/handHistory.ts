@@ -76,7 +76,12 @@ export function createInProgressHandTape(
 export function toRecordedHandAction(action: GameAction): RecordedHandAction | null {
   switch (action.type) {
     case 'pick':
-      return { type: 'pick', seat: action.seat, pick: action.pick };
+      return {
+        type: 'pick',
+        seat: action.seat,
+        pick: action.pick,
+        ...(action.blitz ? { blitz: action.blitz } : {}),
+      };
     case 'bury':
       return {
         type: 'bury',
@@ -124,7 +129,12 @@ export function appendActionToHandTape(
 function recordedToGameAction(recorded: RecordedHandAction): GameAction {
   switch (recorded.type) {
     case 'pick':
-      return { type: 'pick', seat: recorded.seat, pick: recorded.pick };
+      return {
+        type: 'pick',
+        seat: recorded.seat,
+        pick: recorded.pick,
+        ...(recorded.blitz ? { blitz: recorded.blitz } : {}),
+      };
     case 'bury':
       return { type: 'bury', seat: recorded.seat, cardIds: recorded.cardIds };
     case 'crack':
@@ -216,6 +226,9 @@ function createInitialStateFromTape(params: {
     crackingQueue: [],
     crackedBySeat: null,
     recracked: false,
+    blitzedBySeat: null,
+    blitzType: null,
+    blitzCards: [],
     currentTrick: {
       number: 1,
       leadSeat: firstTurn,
@@ -237,7 +250,11 @@ function formatActionSummaryLabel(action: RecordedHandAction, players: readonly 
   const actor = players[action.seat]?.name ?? `Seat ${action.seat + 1}`;
   switch (action.type) {
     case 'pick':
-      return action.pick ? `${actor} picks blind` : `${actor} passes`;
+      return action.pick
+        ? action.blitz
+          ? `${actor} blitzes (${action.blitz === 'high-queens' ? 'Q♣ Q♠' : 'Q♥ Q♦'}) & picks`
+          : `${actor} picks blind`
+        : `${actor} passes`;
     case 'bury':
       return `${actor} buries 2 cards`;
     case 'call':
@@ -431,13 +448,15 @@ export function replayHandTimeline(record: CompletedHandRecord): HandReplayTimel
     });
   }
 
-  const finalLabel = curState.lastHandResult?.isDoublerRedeal
-    ? `All passed — ${curState.doublerMultiplier}x Doubler redeal`
-    : curState.lastHandResult?.isLeaster
-      ? 'Leaster complete'
-      : curState.lastHandResult?.pickerWon
-        ? 'Hand complete — Picker side wins'
-        : 'Hand complete — Defenders win';
+  const finalLabel = curState.lastHandResult?.isMisdealRedeal
+    ? 'Misdeal — No Ace, No Face, No Trump redeal'
+    : curState.lastHandResult?.isDoublerRedeal
+      ? `All passed — ${curState.doublerMultiplier}x Doubler redeal`
+      : curState.lastHandResult?.isLeaster
+        ? 'Leaster complete'
+        : curState.lastHandResult?.pickerWon
+          ? 'Hand complete — Picker side wins'
+          : 'Hand complete — Defenders win';
 
   frames.push({
     index: frames.length,
@@ -601,13 +620,14 @@ export function buildCompletedHandRecordFromTape(params: {
       );
 
   const viewerDelta = result.seatDeltas[viewerSeat] ?? 0;
-  const viewerWon = !result.isDoublerRedeal && viewerDelta > 0;
+  const viewerWon = !result.isDoublerRedeal && !result.isMisdealRedeal && viewerDelta > 0;
   const calledCardId = finalState.calledCard?.cardId ?? finalState.calledPartnerCardId ?? null;
   const calledIsUnknown = finalState.calledCard?.isUnknown === true;
   const contractSummary = formatHandHistoryContract({
     rules: finalState.rules,
     isLeaster: result.isLeaster,
     isDoublerRedeal: result.isDoublerRedeal,
+    isMisdealRedeal: result.isMisdealRedeal,
     goingAlone: finalState.goingAlone,
     pickerSeat: finalState.pickerSeat,
     calledCardId,
@@ -639,6 +659,7 @@ export function buildCompletedHandRecordFromTape(params: {
     goingAlone: finalState.goingAlone,
     isLeaster: result.isLeaster,
     isDoublerRedeal: result.isDoublerRedeal,
+    ...(result.isMisdealRedeal ? { isMisdealRedeal: true } : {}),
     calledCardId,
     ...(calledIsUnknown ? { calledIsUnknown: true } : {}),
     crackedBySeat: finalState.crackedBySeat,

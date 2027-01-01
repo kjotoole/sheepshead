@@ -3,6 +3,7 @@ import {
   canSeatSeeGoingAlone,
   compareCardsInTrick,
   comparePlayAgainstBest,
+  getBlitzOptionsForHand,
   getCallableOptions,
   getLegalPlays,
   getTrickWinningPlay,
@@ -13,6 +14,7 @@ import {
 } from './tableDefaults';
 import {
   AIPersonality,
+  BlitzType,
   CallOption,
   Card,
   CardId,
@@ -277,6 +279,38 @@ export function decidePick(
         : 0;
 
   return m.score + positionBonus + noise >= threshold;
+}
+
+/**
+ * Decides whether a picking bot should also declare a Blitz (2x stakes).
+ * - High Queens (Q♣ Q♠): blitzes on any solid pick hand (and with aggressive personalities).
+ * - Low Queens (Q♥ Q♦): requires meaningfully stronger trump/ace support before doubling.
+ */
+export function decideBlitz(
+  state: GameState,
+  seat: number,
+  personality: AIPersonality,
+): BlitzType | undefined {
+  const hand = state.hands[seat];
+  const options = getBlitzOptionsForHand(hand, state.rules);
+  if (options.length === 0) return undefined;
+  const m = computeHandMetrics(hand, state.rules.playerCount);
+  const bumpPenalty = state.rules.doubleOnTheBump ? 5 : 0;
+  const riskAdj = (personality.riskAppetite - 50) * 0.14;
+
+  if (options.includes('high-queens')) {
+    const needed = (state.rules.playerCount === 3 ? 62 : 52) + bumpPenalty - riskAdj;
+    if (m.score >= needed || m.trumpCount >= 4) {
+      return 'high-queens';
+    }
+  }
+  if (options.includes('low-queens')) {
+    const needed = (state.rules.playerCount === 3 ? 72 : 62) + bumpPenalty - riskAdj;
+    if (m.score >= needed && (m.trumpCount >= 4 || m.failAceCount >= 1)) {
+      return 'low-queens';
+    }
+  }
+  return undefined;
 }
 
 const SUIT_INDEX: Record<FailSuit, 0 | 1 | 2> = {

@@ -14,8 +14,9 @@ import {
   DEFAULT_HOUSE_RULES,
   startNewHand,
 } from '../rules';
+import { getCard } from '../cards';
 import { validatePersistedSettings } from '../settingsValidation';
-import { GameState } from '../types';
+import { CardId, GameState } from '../types';
 
 function makeBaseState(overrides: Partial<GameState> = {}): GameState {
   const players = createDefaultPlayers(5, 'medium');
@@ -361,4 +362,58 @@ test('resolveActiveRuleReminder triggers call-unknown at start of trick 1', () =
   assert.ok(/Unknown/.test(content.title));
   assert.ok(/7♦/.test(content.rules[0].text));
   assert.ok(!/7♦/.test(getRuleReminderContent('call-unknown', { ...unknownState, pickerSeat: 2 }).rules[0].text));
+});
+
+test('resolveActiveRuleReminder and getRuleReminderContent handle blitz during picking and playing', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const blitzState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens' },
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'A-diamonds', '10-diamonds', '9-clubs', '7-hearts'] as CardId[]).map(getCard),
+        (['Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades', '9-spades', '8-hearts'] as CardId[]).map(getCard),
+        (['J-hearts', 'J-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'] as CardId[]).map(getCard),
+        (['A-clubs', '10-clubs', 'K-clubs', '8-clubs', '7-clubs', 'A-spades'] as CardId[]).map(getCard),
+        (['10-spades', 'K-spades', '8-spades', '7-spades', 'A-hearts', '10-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['K-hearts', '9-hearts'] as CardId[]).map(getCard),
+    },
+  });
+
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: blitzState,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'blitz',
+  );
+  const pickContent = getRuleReminderContent('blitz', blitzState, 0);
+  assert.ok(/Blitz/i.test(pickContent.title));
+  assert.ok(/High Queens/.test(pickContent.intro));
+  assert.ok(/Black Queens/.test(pickContent.intro));
+
+  const playingBlitzed = makeBaseState({
+    phase: 'playing',
+    pickerSeat: 1,
+    blitzedBySeat: 1,
+    blitzType: 'low-queens',
+    blitzCards: ['Q-hearts', 'Q-diamonds'],
+    completedTricks: [],
+  });
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: playingBlitzed,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'blitz',
+  );
+  const playContent = getRuleReminderContent('blitz', playingBlitzed, 0);
+  assert.ok(/Low Queens/.test(playContent.intro));
+  assert.ok(/Red Queens/.test(playContent.intro));
 });

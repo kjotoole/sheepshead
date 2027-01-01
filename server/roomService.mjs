@@ -465,7 +465,13 @@ export function createRoomService({
 
   function commitCompletedHandHistoryInPlace(room, now) {
     const gs = room.gameState;
-    if (!gs || gs.phase !== 'hand-over' || !gs.lastHandResult || !room.handTape) {
+    if (
+      !gs ||
+      gs.phase !== 'hand-over' ||
+      !gs.lastHandResult ||
+      gs.lastHandResult.isMisdealRedeal ||
+      !room.handTape
+    ) {
       return [];
     }
     if (room.handTape.archivedHandNumber === gs.handNumber) {
@@ -559,7 +565,13 @@ export function createRoomService({
 
   function commitCompletedHandBehaviorsInPlace(room) {
     const gs = room.gameState;
-    if (!gs || gs.phase !== 'hand-over' || !gs.lastHandResult || gs.lastHandResult.isDoublerRedeal) {
+    if (
+      !gs ||
+      gs.phase !== 'hand-over' ||
+      !gs.lastHandResult ||
+      gs.lastHandResult.isDoublerRedeal ||
+      gs.lastHandResult.isMisdealRedeal
+    ) {
       return [];
     }
     if (room.committedBehaviorHand === gs.handNumber) {
@@ -660,12 +672,20 @@ export function createRoomService({
     const searchFn = botSearch ?? null;
     const serverOpts = { profile: 'server' };
     if (phase === 'picking') {
+      const pick = searchFn
+        ? searchFn.chooseBotPick(gameState, seat, adaptedPersonality, undefined, serverOpts)
+        : ai.decidePick(gameState, seat, adaptedPersonality);
+      const blitz =
+        pick && typeof searchFn?.chooseBotBlitz === 'function'
+          ? searchFn.chooseBotBlitz(gameState, seat, adaptedPersonality)
+          : pick && typeof ai.decideBlitz === 'function'
+            ? ai.decideBlitz(gameState, seat, adaptedPersonality)
+            : undefined;
       return {
         type: 'pick',
         seat,
-        pick: searchFn
-          ? searchFn.chooseBotPick(gameState, seat, adaptedPersonality, undefined, serverOpts)
-          : ai.decidePick(gameState, seat, adaptedPersonality),
+        pick,
+        ...(blitz ? { blitz } : {}),
       };
     }
     if (phase === 'burying') {
@@ -1017,7 +1037,9 @@ export function createRoomService({
     const handNumber = prev ? prev.handNumber + 1 : 1;
     const scores = prev ? prev.scores : Array(room.rules.playerCount).fill(0);
     const doublerMultiplier =
-      prev?.lastHandResult?.isDoublerRedeal ? prev.doublerMultiplier : 1;
+      prev?.lastHandResult?.isDoublerRedeal || prev?.lastHandResult?.isMisdealRedeal
+        ? prev.doublerMultiplier
+        : 1;
 
     room.gameState = rulesMod.startNewHand({
       players,
@@ -1201,6 +1223,7 @@ export function createRoomService({
       ...(nextState.partnerRevealed ? { partnerRevealed: true } : {}),
       ...(rulesMod.isGoingAlonePublic(nextState) ? { goingAlone: true } : {}),
       ...(nextState.isLeaster ? { isLeaster: true } : {}),
+      ...(action.type === 'pick' && action.blitz ? { blitzType: action.blitz } : {}),
       ...(lastLog ? { logText: lastLog.text, logEmphasis: lastLog.emphasis } : {}),
       delayMs,
     };
@@ -1896,7 +1919,12 @@ export function createRoomService({
 
         let dispatchable;
         if (act.type === 'pick') {
-          dispatchable = { type: 'pick', seat: viewerSeat, pick: act.pick };
+          dispatchable = {
+            type: 'pick',
+            seat: viewerSeat,
+            pick: act.pick,
+            ...(act.blitz ? { blitz: act.blitz } : {}),
+          };
         } else if (act.type === 'bury') {
           dispatchable = { type: 'bury', seat: viewerSeat, cardIds: act.cardIds };
         } else if (act.type === 'crack') {

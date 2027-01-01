@@ -43,6 +43,8 @@ function makeContractState(overrides: Partial<GameState> = {}): GameState {
       schneiderBonus: true,
       noTrickerBonus: true,
       doubleOnTheBump: false,
+      blitzRule: 'none',
+      allowNoAceNoFaceNoTrump: false,
     },
     players: makePlayers(5),
     hands: [[], [], [], [], []],
@@ -62,6 +64,9 @@ function makeContractState(overrides: Partial<GameState> = {}): GameState {
     crackingQueue: [],
     crackedBySeat: null,
     recracked: false,
+    blitzedBySeat: null,
+    blitzType: null,
+    blitzCards: [],
     currentTrick: {
       number: 1,
       leadSeat: 0,

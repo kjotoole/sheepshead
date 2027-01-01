@@ -22,6 +22,8 @@ export const DEFAULT_HOUSE_RULES: HouseRules = {
   schneiderBonus: true,
   noTrickerBonus: true,
   doubleOnTheBump: false,
+  blitzRule: 'none',
+  allowNoAceNoFaceNoTrump: false,
 };
 
 interface PresetDefinition {
@@ -594,6 +596,7 @@ export const RULE_REMINDER_IDS = [
   'doubler',
   'crack',
   'recrack',
+  'blitz',
   'going-alone',
   'call-ten',
   'call-unknown',

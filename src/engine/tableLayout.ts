@@ -1,7 +1,7 @@
 import { formatCardShort } from './cards';
 import { formatContractStatusAction } from './grammar';
 import type { OnlineReplayFrame } from './online';
-import { canSeatSeeGoingAlone, isGoingAlonePublic } from './rules';
+import { canSeatSeeGoingAlone, formatBlitzPairLabel, isGoingAlonePublic } from './rules';
 import type { GameState } from './types';
 
 export interface TableLayoutInput {
@@ -468,7 +468,7 @@ export function formatContractStatus(
     | 'phase'
     | 'crackedBySeat'
     | 'recracked'
-  >,
+  > & Partial<Pick<GameState, 'blitzedBySeat' | 'blitzType'>>,
   options: ContractStatusOptions = {},
 ): string {
   const { modeTag = '', maskPicking = false, viewerSeat } = options;
@@ -515,6 +515,9 @@ export function formatContractStatus(
   } else {
     parts.push(formatContractStatusAction(pickerName, 'picked'));
   }
+  if (state.blitzedBySeat !== null && state.blitzedBySeat !== undefined) {
+    parts.push(`Blitz (${formatBlitzPairLabel(state.blitzType ?? 'high-queens')}) 2x`);
+  }
   if (state.crackedBySeat !== null) {
     parts.push(state.recracked ? 'Recracked 4x' : 'Cracked 2x');
   }
@@ -541,7 +544,7 @@ export function formatCompactContractStatus(
     | 'phase'
     | 'crackedBySeat'
     | 'recracked'
-  >,
+  > & Partial<Pick<GameState, 'blitzedBySeat' | 'blitzType'>>,
   options: { maskPicking?: boolean; viewerSeat?: number } = {},
 ): string {
   const { maskPicking = false, viewerSeat } = options;
@@ -573,6 +576,9 @@ export function formatCompactContractStatus(
     parts.push('Call');
   } else {
     parts.push('Picked');
+  }
+  if (state.blitzedBySeat !== null && state.blitzedBySeat !== undefined) {
+    parts.push('Blitz 2x');
   }
   if (state.crackedBySeat !== null) {
     parts.push(state.recracked ? '4x' : '2x');

@@ -2,6 +2,7 @@ import { formatCardShort, MASTER_DECK } from './cards';
 import { FORBIDDEN_KEYS, isPlainObject, sanitizeHouseRules, sanitizePlayerName } from './settingsValidation';
 import {
   AvatarId,
+  BlitzType,
   CallOption,
   CardId,
   FailSuit,
@@ -77,7 +78,7 @@ export interface HandHistoryPlayer {
 }
 
 export type RecordedHandAction =
-  | { type: 'pick'; seat: number; pick: boolean }
+  | { type: 'pick'; seat: number; pick: boolean; blitz?: BlitzType }
   | { type: 'bury'; seat: number; cardIds: [CardId, CardId] }
   | {
       type: 'call';
@@ -125,6 +126,7 @@ export interface HandHistorySummary {
   goingAlone: boolean;
   isLeaster: boolean;
   isDoublerRedeal: boolean;
+  isMisdealRedeal?: boolean;
   calledCardId: CardId | null;
   calledIsUnknown?: boolean;
   crackedBySeat: number | null;
@@ -182,6 +184,7 @@ export interface HandHistoryContractInput {
   rules: Pick<HouseRules, 'playerCount' | 'partnerRule'>;
   isLeaster: boolean;
   isDoublerRedeal: boolean;
+  isMisdealRedeal?: boolean;
   goingAlone: boolean;
   pickerSeat: number | null;
   calledCardId: CardId | null;
@@ -237,6 +240,11 @@ export function validateRecordedHandAction(
 
   if (raw.type === 'pick') {
     if (typeof raw.pick !== 'boolean') return null;
+    if (raw.blitz !== undefined) {
+      if (!raw.pick) return null;
+      if (raw.blitz !== 'high-queens' && raw.blitz !== 'low-queens') return null;
+      return { type: 'pick', seat, pick: raw.pick, blitz: raw.blitz };
+    }
     return { type: 'pick', seat, pick: raw.pick };
   }
   if (raw.type === 'crack') {
@@ -501,6 +509,7 @@ export function validateHandHistorySummary(raw: unknown): HandHistorySummary | n
     goingAlone: raw.goingAlone === true,
     isLeaster: raw.isLeaster === true,
     isDoublerRedeal: raw.isDoublerRedeal === true,
+    ...(raw.isMisdealRedeal === true ? { isMisdealRedeal: true } : {}),
     calledCardId,
     ...(raw.calledIsUnknown === true ? { calledIsUnknown: true } : {}),
     crackedBySeat: raw.crackedBySeat,
@@ -658,6 +667,11 @@ function validateHandScoreBreakdown(
   return {
     isLeaster: raw.isLeaster === true,
     isDoublerRedeal: raw.isDoublerRedeal === true,
+    ...(raw.isMisdealRedeal === true ? { isMisdealRedeal: true } : {}),
+    ...(raw.misdealBySeat !== undefined &&
+    (raw.misdealBySeat === null || isValidSeat(raw.misdealBySeat, playerCount))
+      ? { misdealBySeat: raw.misdealBySeat }
+      : {}),
     pickerWon: raw.pickerWon === true,
     pickerPoints: clampInt(raw.pickerPoints, 0, 120, 0),
     defenderPoints: clampInt(raw.defenderPoints, 0, 120, 0),
@@ -767,6 +781,7 @@ export function extractHandHistorySummary(record: CompletedHandRecord): HandHist
     goingAlone: record.goingAlone,
     isLeaster: record.isLeaster,
     isDoublerRedeal: record.isDoublerRedeal,
+    ...(record.isMisdealRedeal ? { isMisdealRedeal: true } : {}),
     calledCardId: record.calledCardId,
     ...(record.calledIsUnknown ? { calledIsUnknown: true } : {}),
     crackedBySeat: record.crackedBySeat,
@@ -866,7 +881,7 @@ export function computeHandHistoryStats(
     if (item.mode === 'online-multiplayer') onlineHands++;
     else soloHands++;
 
-    if (!item.isDoublerRedeal) {
+    if (!item.isDoublerRedeal && !item.isMisdealRedeal) {
       if (item.viewerWon) wins++;
       else if (item.viewerDelta < 0) losses++;
     }
@@ -912,6 +927,9 @@ export function computeHandHistoryStats(
 }
 
 export function formatHandHistoryContract(info: HandHistoryContractInput): string {
+  if (info.isMisdealRedeal) {
+    return 'Misdeal · No Ace, No Face, No Trump';
+  }
   if (info.isDoublerRedeal) {
     return `All Passed · ${info.doublerMultiplier}x Doubler`;
   }

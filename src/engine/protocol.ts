@@ -12,6 +12,7 @@ import {
   startNewHand,
 } from './rules';
 import {
+  BlitzType,
   CallOption,
   Card,
   CardId,
@@ -22,7 +23,7 @@ import {
 } from './types';
 
 export type GameAction =
-  | { type: 'pick'; seat: number; pick: boolean }
+  | { type: 'pick'; seat: number; pick: boolean; blitz?: BlitzType }
   | { type: 'bury'; seat: number; cardIds: [CardId, CardId] }
   | { type: 'call'; seat: number; option: CallOption }
   | { type: 'crack'; seat: number; crack: boolean }
@@ -47,7 +48,7 @@ export function dispatchGameAction(
 ): GameState {
   switch (action.type) {
     case 'pick':
-      return applyPickDecision(state, action.seat, action.pick);
+      return applyPickDecision(state, action.seat, action.pick, action.blitz);
     case 'bury':
       return applyBury(state, action.seat, action.cardIds);
     case 'call':
@@ -70,7 +71,10 @@ export function dispatchGameAction(
         dealerSeat: (state.dealerSeat + 1) % rules.playerCount,
         handNumber: state.handNumber + 1,
         scores: state.scores,
-        doublerMultiplier: state.lastHandResult?.isDoublerRedeal ? state.doublerMultiplier : 1,
+        doublerMultiplier:
+          state.lastHandResult?.isDoublerRedeal || state.lastHandResult?.isMisdealRedeal
+            ? state.doublerMultiplier
+            : 1,
         rng: opts?.rng,
       });
     }

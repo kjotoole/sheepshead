@@ -7,7 +7,12 @@ import {
   possessiveName,
   verbForCount,
 } from './grammar';
-import { canSeatSeeGoingAlone } from './rules';
+import {
+  canSeatSeeGoingAlone,
+  formatBlitzDisplayName,
+  formatBlitzPairLabel,
+  getBlitzOptionsForHand,
+} from './rules';
 import {
   RULE_REMINDER_IDS,
   type RuleReminderId,
@@ -44,6 +49,11 @@ export const RULE_REMINDER_CATALOG: readonly RuleReminderMeta[] = [
     id: 'recrack',
     label: 'Recracking (4× Stakes)',
     description: 'Explain quadrupling stakes when deciding to Recrack or after a Picker Recracks.',
+  },
+  {
+    id: 'blitz',
+    label: 'Blitz (2× Queen Pair)',
+    description: 'Explain showing High Queens (Q♣ Q♠) or Low Queens (Q♥ Q♦) on the pick to double stakes.',
   },
   {
     id: 'going-alone',
@@ -113,6 +123,16 @@ export function resolveActiveRuleReminder({
     return 'doubler';
   }
 
+  // Human decision moment when eligible to Blitz on pick
+  if (
+    state.phase === 'picking' &&
+    state.turnSeat === viewerSeat &&
+    getBlitzOptionsForHand(state.hands[viewerSeat] ?? [], state.rules).length > 0 &&
+    isAvailable('blitz')
+  ) {
+    return 'blitz';
+  }
+
   // Human decision moments during the cracking phase
   if (state.phase === 'cracking' && state.turnSeat === viewerSeat) {
     if (
@@ -144,6 +164,9 @@ export function resolveActiveRuleReminder({
     }
     if (state.recracked && isAvailable('recrack')) {
       return 'recrack';
+    }
+    if (state.blitzedBySeat !== null && isAvailable('blitz')) {
+      return 'blitz';
     }
     if (state.crackedBySeat !== null && isAvailable('crack')) {
       return 'crack';
@@ -357,6 +380,66 @@ export function getRuleReminderContent(
           },
         ],
         tip: 'Tip: Every trick matters—protect Aces and 10s, and avoid risky schmears.',
+        ctaLabel: 'Got It — Play Hand',
+      };
+    }
+
+    case 'blitz': {
+      const blitzOptions =
+        state.phase === 'picking' && typeof viewerSeat === 'number'
+          ? getBlitzOptionsForHand(state.hands[viewerSeat] ?? [], state.rules)
+          : [];
+      const activeType = state.blitzType ?? blitzOptions[0] ?? 'high-queens';
+      const pairLabel = formatBlitzPairLabel(activeType);
+      const displayName = formatBlitzDisplayName(activeType);
+      const traditionalName =
+        activeType === 'high-queens' ? 'Black Queens' : 'Red Queens';
+      const blitzerName =
+        state.blitzedBySeat !== null
+          ? (state.players[state.blitzedBySeat]?.name ?? 'The Picker')
+          : 'The Picker';
+
+      if (state.phase === 'picking') {
+        return {
+          id: 'blitz',
+          kicker: `BLITZ OPTION · ${pairLabel} (2×)`,
+          title: 'Blitz on the Pick (2×)',
+          intro: `You were dealt ${displayName} (traditionally called ${traditionalName}). You may reveal them now as you pick to double stakes.`,
+          rules: [
+            {
+              label: '2× Stakes',
+              text: 'Declaring a Blitz doubles the hand value and stacks with Schneider, Schwarz, Cracking, Bump, and Doublers.',
+            },
+            {
+              label: 'Declare Before Blind',
+              text: 'You must announce your Blitz right when taking the blind—before seeing the 2 blind cards.',
+            },
+            {
+              label: '4-Color Deck Naming',
+              text: 'High Queens = Q♣ Q♠ (Black Queens); Low Queens = Q♥ Q♦ (Red Queens).',
+            },
+          ],
+          tip: 'Tip: High Queens control the top of trump; blitz Low Queens only when you also hold solid extra trump or Aces.',
+          ctaLabel: 'Got It — Decide',
+        };
+      }
+
+      return {
+        id: 'blitz',
+        kicker: `BLITZED · ${pairLabel} (2×)`,
+        title: `Blitz Stakes (${pairLabel})`,
+        intro: `${formatSubjectVerb(blitzerName, 'declare', 'declares')} a Blitz showing ${displayName} (${traditionalName}) on the pick.`,
+        rules: [
+          {
+            label: '2× Multiplier',
+            text: 'All stakes won or lost double, stacking with Schneider (2×), Schwarz (3×), Cracking (2×), Recracking (2×), Bump (2×), and Doublers.',
+          },
+          {
+            label: 'Public Information',
+            text: `${formatSubjectVerb(blitzerName, 'are', 'is')} guaranteed to hold both ${pairLabel} unless buried.`,
+          },
+        ],
+        tip: 'Tip: Double-check your Queen count—both top trump pairs matter for trick control.',
         ctaLabel: 'Got It — Play Hand',
       };
     }

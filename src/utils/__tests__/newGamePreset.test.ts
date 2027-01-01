@@ -92,4 +92,27 @@ test('formatPresetDetail composes all-pass, optional multipliers, and coach labe
     ),
     'Doublers · Double on Bump · Coach ON',
   );
+
+  assert.equal(
+    formatPresetDetail(
+      {
+        ...DEFAULT_HOUSE_RULES,
+        blitzRule: 'high-queens',
+        allowNoAceNoFaceNoTrump: true,
+      },
+      'coach',
+    ),
+    'Leasters · Blitz (Q♣ Q♠) · Misdeal Rule · Coach ON',
+  );
+
+  assert.equal(
+    formatPresetDetail(
+      {
+        ...DEFAULT_HOUSE_RULES,
+        blitzRule: 'both-queens',
+      },
+      'hints',
+    ),
+    'Leasters · Blitz (High/Low) · Hints Only',
+  );
 });

@@ -7,6 +7,7 @@ import {
   chooseCallOption,
   choosePlayCard,
   createDefaultPlayers,
+  decideBlitz,
   decideCrack,
   decidePick,
   getPlayedCardKnowledge,
@@ -1357,4 +1358,40 @@ test('AI respects fail-only Card Under, prefers fewest-buried void suit, goes al
   });
   const pickedQ3T5 = applyBury(applyPickDecision(q3t5State, 0, true), 0, ['7-diamonds', '10-clubs']);
   assert.equal(chooseCallOption(pickedQ3T5, 0, players[0].personality).type, 'alone');
+});
+
+test('decideBlitz and getStrategicAdvice recommend Blitz on strong High/Low Queens hands', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const strongHighQ = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens' },
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', 'A-clubs', '7-hearts'] as CardId[]).map(getCard),
+        (['Q-hearts', 'Q-diamonds', 'J-spades', 'J-hearts', '9-spades', '8-hearts'] as CardId[]).map(getCard),
+        (['J-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'] as CardId[]).map(getCard),
+        (['10-clubs', 'K-clubs', '9-clubs', '8-clubs', '7-clubs', 'A-spades'] as CardId[]).map(getCard),
+        (['10-spades', 'K-spades', '8-spades', '7-spades', 'A-hearts', '10-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['K-hearts', '9-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  assert.equal(decideBlitz(strongHighQ, 0, players[0].personality), 'high-queens');
+  const advice = getStrategicAdvice(strongHighQ, 0);
+  assert.equal(advice?.recommendedAction?.type, 'pick');
+  assert.equal(
+    advice?.recommendedAction?.type === 'pick' ? advice.recommendedAction.blitz : undefined,
+    'high-queens',
+  );
+  assert.ok(/Blitz/.test(advice?.headline ?? ''));
+  assert.ok(/Q♣ Q♠/.test(advice?.headline ?? ''));
+
+  // Low Queens with strong support -> 'low-queens'
+  const afterPass0 = applyPickDecision(strongHighQ, 0, false);
+  assert.equal(decideBlitz(afterPass0, 1, players[1].personality), 'low-queens');
+
+  // With blitzRule 'none' -> undefined
+  const noBlitzState = { ...strongHighQ, rules: { ...strongHighQ.rules, blitzRule: 'none' as const } };
+  assert.equal(decideBlitz(noBlitzState, 0, players[0].personality), undefined);
 });

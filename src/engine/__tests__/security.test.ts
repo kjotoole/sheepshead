@@ -233,3 +233,27 @@ test('createSecureRng, secureRandomInt, and shuffleDeck preserve all 32 cards in
   }
   assert.equal(threw, true);
 });
+
+test('validatePersistedSettings sanitizes blitzRule and allowNoAceNoFaceNoTrump', () => {
+  const valid = validatePersistedSettings({
+    rules: {
+      ...DEFAULT_HOUSE_RULES,
+      blitzRule: 'both-queens',
+      allowNoAceNoFaceNoTrump: true,
+    },
+  });
+  assert.ok(valid);
+  assert.equal(valid!.rules.blitzRule, 'both-queens');
+  assert.equal(valid!.rules.allowNoAceNoFaceNoTrump, true);
+
+  const tampered = validatePersistedSettings({
+    rules: {
+      ...DEFAULT_HOUSE_RULES,
+      blitzRule: 'invalid-mode',
+      allowNoAceNoFaceNoTrump: 'yes',
+    },
+  });
+  assert.ok(tampered);
+  assert.equal(tampered!.rules.blitzRule, 'none');
+  assert.equal(tampered!.rules.allowNoAceNoFaceNoTrump, false);
+});

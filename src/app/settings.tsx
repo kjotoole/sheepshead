@@ -701,6 +701,46 @@ export default function SettingsScreen() {
                   value={settings.rules.doubleOnTheBump}
                   onValueChange={(v) => updateRules({ doubleOnTheBump: v })}
                 />
+                <Text style={styles.subLabel}>Blitz (2x Stakes on Pick)</Text>
+                <Text style={styles.cardSub}>
+                  Show a matching Queen pair right when picking the blind (before seeing it) to double stakes. Named for 4-color deck clarity: High Queens (Q♣ Q♠) are traditionally &ldquo;Black Queens&rdquo;, and Low Queens (Q♥ Q♦) are &ldquo;Red Queens&rdquo;.
+                </Text>
+                <View style={styles.chipRow}>
+                  {(
+                    [
+                      { id: 'none', label: 'Off' },
+                      { id: 'high-queens', label: 'High Queens (Q♣ Q♠)' },
+                      { id: 'both-queens', label: 'High & Low (Q♣ Q♠ / Q♥ Q♦)' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = settings.rules.blitzRule === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          updateRules({ blitzRule: opt.id });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={[styles.pillBtn, active && styles.pillBtnActive]}
+                      >
+                        <SuitText
+                          text={opt.label}
+                          colorMode={settings.deckColorMode}
+                          surface={active ? 'inherit' : 'dark'}
+                          style={[styles.pillBtnText, active && styles.pillBtnTextActive]}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <ToggleRow
+                  label="No Ace, No Face, No Trump (Misdeal)"
+                  sub="Automatically redeal with no score change if any player is dealt only fail 7, 8, 9, or 10 cards (no Aces, Kings, Queens, Jacks, or Diamonds)."
+                  value={settings.rules.allowNoAceNoFaceNoTrump}
+                  onValueChange={(v) => updateRules({ allowNoAceNoFaceNoTrump: v })}
+                />
               </View>
 
               <View style={styles.card}>

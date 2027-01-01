@@ -13,6 +13,7 @@ import {
   AIPersonality,
   AIPersonalityPreset,
   AvatarId,
+  BlitzRule,
   CoachAssistMode,
   DeckColorMode,
   DeckStyleId,
@@ -185,6 +186,12 @@ export function sanitizeHouseRules(
     raw.allPassRule === 'doublers' || raw.allPassRule === 'leasters'
       ? raw.allPassRule
       : fallback.allPassRule;
+  const blitzRule: BlitzRule =
+    raw.blitzRule === 'none' ||
+    raw.blitzRule === 'high-queens' ||
+    raw.blitzRule === 'both-queens'
+      ? raw.blitzRule
+      : fallback.blitzRule;
   return {
     playerCount,
     partnerRule,
@@ -196,6 +203,11 @@ export function sanitizeHouseRules(
     noTrickerBonus: typeof raw.noTrickerBonus === 'boolean' ? raw.noTrickerBonus : fallback.noTrickerBonus,
     doubleOnTheBump:
       typeof raw.doubleOnTheBump === 'boolean' ? raw.doubleOnTheBump : fallback.doubleOnTheBump,
+    blitzRule,
+    allowNoAceNoFaceNoTrump:
+      typeof raw.allowNoAceNoFaceNoTrump === 'boolean'
+        ? raw.allowNoAceNoFaceNoTrump
+        : fallback.allowNoAceNoFaceNoTrump,
   };
 }
 

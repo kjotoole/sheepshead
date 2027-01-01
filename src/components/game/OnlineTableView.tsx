@@ -33,6 +33,7 @@ import {
   analyzeBuryGoAloneWarning,
   analyzePrePickGoAloneWarning,
   chooseDefaultUnderCard,
+  getBlitzOptionsForHand,
   getTrickWinningPlay,
 } from '../../engine/rules';
 import {
@@ -45,7 +46,7 @@ import {
   canUsePartnerSuspects,
   togglePartnerSuspect,
 } from '../../engine/tableRoles';
-import { CallOption, Card, CardId, DeckStyleId, PlayedCard } from '../../engine/types';
+import { BlitzType, CallOption, Card, CardId, DeckStyleId, PlayedCard } from '../../engine/types';
 import { useAuth } from '../../state/AuthContext';
 import { useGameSettings } from '../../state/GameSettingsContext';
 import type { ThemePalette } from '../../theme/colors';
@@ -133,6 +134,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
 
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingPickConfirm, setPendingPickConfirm] = useState(false);
+  const pendingPickBlitzRef = useRef<BlitzType | undefined>(undefined);
   const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
   const [selectedUnderCardId, setSelectedUnderCardId] = useState<CardId | null>(null);
   const [suspectSeats, setSuspectSeats] = useState<number[]>([]);
@@ -1562,6 +1564,11 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
                 activePendingUnknownOption={activePendingUnknown}
                 callOptions={callOptions}
                 waitingSeat={displayActiveSeat ?? gs.turnSeat}
+                blitzOption={
+                  displayPhase === 'picking' && isMyTurn
+                    ? (getBlitzOptionsForHand(gs.hands[room.viewerSeat] ?? [], gs.rules)[0] ?? null)
+                    : null
+                }
               />
 
               {/* Phase: Playing / Trick Over / Hand Over -> Exact Trick Arena */}
@@ -1725,15 +1732,22 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           activePendingUnknownOption={activePendingUnknown}
           activeSelectedUnderCardId={activeSelectedUnderCardId}
           callOptions={callOptions}
-          onPick={(pick) => {
+          blitzOption={
+            gs.phase === 'picking' && isMyTurn
+              ? (getBlitzOptionsForHand(gs.hands[room.viewerSeat] ?? [], gs.rules)[0] ?? null)
+              : null
+          }
+          onPick={(pick, blitz?: BlitzType) => {
             if (pick && settings.confirmSoloBury && prePickGoAloneWarning?.forcesGoAlone) {
               triggerLightHaptic();
               playSound('select', { pitchJitter: 0.05 });
+              pendingPickBlitzRef.current = blitz;
               setPendingPickConfirm(true);
               return;
             }
             setPendingPickConfirm(false);
-            sendAction({ type: 'pick', pick });
+            pendingPickBlitzRef.current = undefined;
+            sendAction({ type: 'pick', pick, ...(blitz ? { blitz } : {}) });
           }}
           onConfirmBury={handleConfirmBury}
           onClearBury={() => setSelectedBuryIds([])}
@@ -1983,8 +1997,10 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
           if (dontShowAgain) {
             setConfirmSoloBury(false);
           }
+          const blitz = pendingPickBlitzRef.current;
+          pendingPickBlitzRef.current = undefined;
           setPendingPickConfirm(false);
-          sendAction({ type: 'pick', pick: true });
+          sendAction({ type: 'pick', pick: true, ...(blitz ? { blitz } : {}) });
         }}
       />
     </SafeAreaView>

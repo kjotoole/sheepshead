@@ -12,6 +12,7 @@ import {
   chooseCallOption,
   choosePlayCard,
   countUnseenFailCards,
+  decideBlitz,
   decideCrack,
   decidePick,
   evaluateHandStrength,
@@ -22,7 +23,16 @@ import {
   isBossTrump,
   makePersonality,
 } from './ai';
-import { canSeatSeeGoingAlone, compareCardsInTrick, comparePlayAgainstBest, getLegalPlays, getTrickWinningPlay } from './rules';
+import {
+  canSeatSeeGoingAlone,
+  compareCardsInTrick,
+  comparePlayAgainstBest,
+  formatBlitzDisplayName,
+  formatBlitzPairLabel,
+  getBlitzOptionsForHand,
+  getLegalPlays,
+  getTrickWinningPlay,
+} from './rules';
 import { getSuspicionBeforePlay } from './suspicion';
 import { pluralize } from './grammar';
 import {
@@ -287,7 +297,14 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
       : '';
 
     if (shouldPick) {
+      const blitzOptions = getBlitzOptionsForHand(hand, state.rules);
+      const recBlitz = decideBlitz(state, seat, COACH_PERSONALITY);
       const confidence = evalResult.score >= 68 ? 'strong' : evalResult.score >= 56 ? 'moderate' : 'close';
+      const blitzNote = recBlitz
+        ? ` You hold ${formatBlitzDisplayName(recBlitz)} — Blitzing doubles the stakes (2x) while your hand has strong support.`
+        : blitzOptions.length > 0
+          ? ` You hold ${formatBlitzDisplayName(blitzOptions[0])}, though picking normally is safer than doubling to 2x with marginal support.`
+          : '';
       const detail =
         (state.rules.playerCount === 3
           ? `${evalResult.summary}. In 3-player (1 vs. 2), only pick with clear Queen control—picking only about 1 in 6 hands pays off best.`
@@ -295,16 +312,26 @@ export function getStrategicAdvice(state: GameState, seat: number): AdviceSugges
             ? `${evalResult.summary}. Picking lets you bury 2 cards and take the blind against 4 defenders.`
             : `${evalResult.summary}. Picking lets you bury 2 fail pointers, carve a void, and tap the blind—taking playable blinds pays off in 5-player.`) +
         jdSoloNote +
+        blitzNote +
         bumpNote;
       return {
-        headline: 'Recommended: Pick Up the Blind',
+        headline: recBlitz
+          ? `Recommended: Blitz & Pick (${formatBlitzPairLabel(recBlitz)})`
+          : 'Recommended: Pick Up the Blind',
         detail,
-        badges,
-        recommendedAction: { type: 'pick' },
+        badges: [
+          ...badges,
+          ...(recBlitz ? [{ label: `Blitz ${formatBlitzPairLabel(recBlitz)}`, tone: 'trump' as const }] : []),
+        ],
+        recommendedAction: recBlitz ? { type: 'pick', blitz: recBlitz } : { type: 'pick' },
         highlightedCardIds: trumpIds,
         confidence,
-        tacticTag: holdingJDInJDMode ? 'Solo Pick (J♦)' : 'Pick Evaluation',
-        coachMood: confidence === 'strong' ? 'excited' : 'encouraging',
+        tacticTag: recBlitz
+          ? 'Blitz Pick (2x)'
+          : holdingJDInJDMode
+            ? 'Solo Pick (J♦)'
+            : 'Pick Evaluation',
+        coachMood: confidence === 'strong' || recBlitz ? 'excited' : 'encouraging',
       };
     }
 

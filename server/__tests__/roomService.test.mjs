@@ -2016,3 +2016,32 @@ test('createRoomService decrypts pre-rotation room inviteTokenEnc using previous
   assert.equal(newRoomRead.ok, true);
   assert.equal(newRoomRead.payload.inviteToken, newRoom.view.inviteToken);
 });
+
+test('roomService preserves blitzRule and allowNoAceNoFaceNoTrump on room creation and handles start', async () => {
+  const store = createMemoryStore();
+  const host = makeUser('u-blitz-host', { displayName: 'Host' });
+  const svc = createRoomService({ store, sessionSecret: 'secret-blitz-test-0123456789abcdef' });
+  const created = await svc.createRoom(host, {
+    rules: {
+      playerCount: 5,
+      partnerRule: 'called-ace',
+      allPassRule: 'leasters',
+      allowCracking: false,
+      allowCallTen: true,
+      allowUnknown: false,
+      schneiderBonus: true,
+      noTrickerBonus: true,
+      doubleOnTheBump: false,
+      blitzRule: 'both-queens',
+      allowNoAceNoFaceNoTrump: true,
+    },
+  });
+  assert.equal(created.ok, true);
+  assert.equal(created.view.rules.blitzRule, 'both-queens');
+  assert.equal(created.view.rules.allowNoAceNoFaceNoTrump, true);
+
+  const started = await svc.startRoom(created.view.roomCode, host.profile.id);
+  assert.equal(started.ok, true);
+  assert.equal(started.view.rules.blitzRule, 'both-queens');
+  assert.equal(started.view.rules.allowNoAceNoFaceNoTrump, true);
+});

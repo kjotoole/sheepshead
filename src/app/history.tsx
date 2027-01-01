@@ -534,7 +534,7 @@ export default function HistoryScreen() {
                         <View
                           style={[
                             styles.resultChip,
-                            detailRecord.isDoublerRedeal
+                            detailRecord.isDoublerRedeal || detailRecord.isMisdealRedeal
                               ? styles.resultChipDraw
                               : detailRecord.viewerWon
                                 ? styles.resultChipWin
@@ -544,14 +544,14 @@ export default function HistoryScreen() {
                           <Text
                             style={[
                               styles.resultChipText,
-                              detailRecord.isDoublerRedeal
+                              detailRecord.isDoublerRedeal || detailRecord.isMisdealRedeal
                                 ? styles.resultChipDrawText
                                 : detailRecord.viewerWon
                                   ? styles.resultChipWinText
                                   : styles.resultChipLossText,
                             ]}
                           >
-                            {detailRecord.isDoublerRedeal
+                            {detailRecord.isDoublerRedeal || detailRecord.isMisdealRedeal
                               ? 'REDEAL'
                               : `${detailRecord.viewerWon ? 'WIN' : 'LOSS'} ${formatSigned(detailRecord.viewerDelta)}`}
                           </Text>
@@ -874,9 +874,11 @@ export default function HistoryScreen() {
                         <View style={styles.tabBody}>
                           {timeline.finalState.completedTricks.length === 0 ? (
                             <Text style={styles.mutedLine}>
-                              {detailRecord.isDoublerRedeal
-                                ? 'All passed — no tricks played.'
-                                : 'No completed tricks recorded.'}
+                              {detailRecord.isMisdealRedeal
+                                ? 'Misdeal (No Ace, No Face, No Trump) — no tricks played.'
+                                : detailRecord.isDoublerRedeal
+                                  ? 'All passed — no tricks played.'
+                                  : 'No completed tricks recorded.'}
                             </Text>
                           ) : (
                             timeline.finalState.completedTricks.map((trick) => {
@@ -1452,7 +1454,7 @@ export default function HistoryScreen() {
                         />
 
                         <View style={styles.handBottomMeta}>
-                          {!item.isDoublerRedeal && !item.isLeaster && (
+                          {!item.isDoublerRedeal && !item.isMisdealRedeal && !item.isLeaster && (
                             <Text style={styles.handPts}>
                               Picker {item.pickerPoints}–{item.defenderPoints} Def
                             </Text>
@@ -1479,7 +1481,7 @@ export default function HistoryScreen() {
                         <View
                           style={[
                             styles.resultChip,
-                            item.isDoublerRedeal
+                            item.isDoublerRedeal || item.isMisdealRedeal
                               ? styles.resultChipDraw
                               : item.viewerWon
                                 ? styles.resultChipWin
@@ -1489,14 +1491,14 @@ export default function HistoryScreen() {
                           <Text
                             style={[
                               styles.resultChipText,
-                              item.isDoublerRedeal
+                              item.isDoublerRedeal || item.isMisdealRedeal
                                 ? styles.resultChipDrawText
                                 : item.viewerWon
                                   ? styles.resultChipWinText
                                   : styles.resultChipLossText,
                             ]}
                           >
-                            {item.isDoublerRedeal
+                            {item.isDoublerRedeal || item.isMisdealRedeal
                               ? 'REDEAL'
                               : `${item.viewerWon ? 'W' : 'L'} ${formatSigned(item.viewerDelta)}`}
                           </Text>

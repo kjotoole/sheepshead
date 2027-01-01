@@ -488,6 +488,8 @@ test('detectBanterCandidate emits alone (not reveal/partner) when bot Picker rev
       schneiderBonus: true,
       noTrickerBonus: true,
       doubleOnTheBump: false,
+      blitzRule: 'none',
+      allowNoAceNoFaceNoTrump: false,
     },
     players,
     hands: [
@@ -513,6 +515,9 @@ test('detectBanterCandidate emits alone (not reveal/partner) when bot Picker rev
     crackingQueue: [],
     crackedBySeat: null,
     recracked: false,
+    blitzedBySeat: null,
+    blitzType: null,
+    blitzCards: [],
     currentTrick: {
       number: 1,
       leadSeat: 1,

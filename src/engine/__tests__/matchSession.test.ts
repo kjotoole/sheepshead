@@ -858,3 +858,46 @@ test('sanitizeActiveMatchSnapshot strips smuggled properties, preserves valid fi
   assert.equal(sanitizeActiveMatchSnapshot(null), null);
   assert.equal(sanitizeActiveMatchSnapshot({ arbitrary: true }), null);
 });
+
+test('matchSession validates blitz and misdeal rule fields and locks them during active matches', () => {
+  const snap = makeSnapshot();
+  snap.state.rules = {
+    ...snap.state.rules,
+    blitzRule: 'both-queens',
+    allowNoAceNoFaceNoTrump: true,
+  };
+  snap.state.blitzedBySeat = 0;
+  snap.state.blitzType = 'high-queens';
+  snap.state.blitzCards = ['Q-clubs', 'Q-spades'];
+  assert.equal(isValidActiveMatchSnapshot(snap), true);
+
+  const sanitized = sanitizeActiveMatchSnapshot(snap);
+  assert.equal(sanitized?.state.rules.blitzRule, 'both-queens');
+  assert.equal(sanitized?.state.rules.allowNoAceNoFaceNoTrump, true);
+  assert.equal(sanitized?.state.blitzedBySeat, 0);
+  assert.equal(sanitized?.state.blitzType, 'high-queens');
+  assert.deepEqual(sanitized?.state.blitzCards, ['Q-clubs', 'Q-spades']);
+
+  const badBlitz = makeSnapshot();
+  (badBlitz.state as unknown as Record<string, unknown>).blitzType = 'invalid';
+  assert.equal(isValidActiveMatchSnapshot(badBlitz), false);
+
+  const badRule = makeSnapshot();
+  badRule.state.rules = { ...badRule.state.rules };
+  (badRule.state.rules as unknown as Record<string, unknown>).blitzRule = 'jack-blitz';
+  assert.equal(isValidActiveMatchSnapshot(badRule), false);
+
+  const summary = describeActiveMatch(snap);
+  assert.ok(/Blitz \(High & Low\)/.test(summary.rulesSummary));
+  assert.ok(/Misdeal Rule/.test(summary.rulesSummary));
+
+  const merged = mergeLiveSettingsIntoMatch({
+    matchPlayers: snap.state.players,
+    matchRules: snap.state.rules,
+    livePlayers: snap.state.players,
+    liveRules: { ...snap.state.rules, blitzRule: 'none', allowNoAceNoFaceNoTrump: false },
+  });
+  assert.equal(merged.coreRulesDiffer, true);
+  assert.equal(merged.rules.blitzRule, 'both-queens');
+  assert.equal(merged.rules.allowNoAceNoFaceNoTrump, true);
+});

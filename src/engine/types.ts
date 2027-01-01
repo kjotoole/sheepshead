@@ -21,6 +21,8 @@ export interface Card {
 export type PlayerCount = 3 | 5;
 export type PartnerRule = 'called-ace' | 'jack-of-diamonds';
 export type AllPassRule = 'leasters' | 'doublers';
+export type BlitzRule = 'none' | 'high-queens' | 'both-queens';
+export type BlitzType = 'high-queens' | 'low-queens';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type DeckStyleId = 'classic' | 'heritage' | 'modern' | 'jumbo';
 export type DeckColorMode = '4-color' | '2-color';
@@ -111,6 +113,8 @@ export interface HouseRules {
   schneiderBonus: boolean;
   noTrickerBonus: boolean;
   doubleOnTheBump: boolean;
+  blitzRule: BlitzRule;
+  allowNoAceNoFaceNoTrump: boolean;
 }
 
 export type GamePhase =
@@ -164,6 +168,8 @@ export interface Trick {
 export interface HandScoreBreakdown {
   isLeaster: boolean;
   isDoublerRedeal: boolean;
+  isMisdealRedeal?: boolean;
+  misdealBySeat?: number | null;
   pickerWon: boolean;
   pickerPoints: number;
   defenderPoints: number;
@@ -211,6 +217,10 @@ export interface GameState {
   crackingQueue: number[];
   crackedBySeat: number | null;
   recracked: boolean;
+  /** Blitz state (declared on pick) */
+  blitzedBySeat: number | null;
+  blitzType: BlitzType | null;
+  blitzCards: CardId[];
   /** Trick play state */
   currentTrick: Trick;
   completedTricks: Trick[];
@@ -232,7 +242,7 @@ export interface AdviceSuggestion {
   detail: string;
   badges?: AdviceBadge[];
   recommendedAction?:
-    | { type: 'pick' }
+    | { type: 'pick'; blitz?: BlitzType }
     | { type: 'pass' }
     | { type: 'bury'; cardIds: [CardId, CardId] }
     | { type: 'call'; option: CallOption }

@@ -2297,3 +2297,65 @@ test('buildOnlineDisplayGameState rewinds scores, trickPoints, trickCounts, curr
   assert.equal(leasterView.buriedCount, 0);
   assert.deepEqual(leasterView.buried, []);
 });
+
+test('validateClientGameAction and sanitizeOnlineGameState handle blitz and misdeal fields', () => {
+  const validHigh = validateClientGameAction({ type: 'pick', pick: true, blitz: 'high-queens' });
+  assert.equal(validHigh.ok, true);
+  if (validHigh.ok) {
+    assert.deepEqual(validHigh.action, { type: 'pick', pick: true, blitz: 'high-queens' });
+  }
+
+  const validLow = validateClientGameAction({ type: 'pick', pick: true, blitz: 'low-queens' });
+  assert.equal(validLow.ok, true);
+
+  const passWithBlitz = validateClientGameAction({ type: 'pick', pick: false, blitz: 'high-queens' });
+  assert.equal(passWithBlitz.ok, false);
+  if (!passWithBlitz.ok) assert.ok(/pass/i.test(passWithBlitz.error));
+
+  const bogusBlitz = validateClientGameAction({ type: 'pick', pick: true, blitz: 'bogus' });
+  assert.equal(bogusBlitz.ok, false);
+  if (!bogusBlitz.ok) assert.ok(/invalid blitz/i.test(bogusBlitz.error));
+
+  const players = createDefaultPlayers(5, 'hard');
+  const rawState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens', allowNoAceNoFaceNoTrump: true },
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'A-diamonds', '10-diamonds', '9-clubs', '7-hearts'] as CardId[]).map(getCard),
+        (['Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades', '9-spades', '8-hearts'] as CardId[]).map(getCard),
+        (['J-hearts', 'J-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'] as CardId[]).map(getCard),
+        (['A-clubs', '10-clubs', 'K-clubs', '8-clubs', '7-clubs', 'A-spades'] as CardId[]).map(getCard),
+        (['10-spades', 'K-spades', '8-spades', '7-spades', 'A-hearts', '10-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['K-hearts', '9-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  const blitzed = applyPickDecision(rawState, 0, true, 'high-queens');
+  const sanitized = sanitizeOnlineGameState(blitzed, 2);
+  assert.equal(sanitized.rules.blitzRule, 'both-queens');
+  assert.equal(sanitized.rules.allowNoAceNoFaceNoTrump, true);
+  assert.equal(sanitized.blitzedBySeat, 0);
+  assert.equal(sanitized.blitzType, 'high-queens');
+  assert.deepEqual(sanitized.blitzCards, ['Q-clubs', 'Q-spades']);
+
+  const misdealState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowNoAceNoFaceNoTrump: true },
+    dealerSeat: 4,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades'] as CardId[]).map(getCard),
+        (['7-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard),
+        (['J-hearts', 'J-diamonds', 'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds'] as CardId[]).map(getCard),
+        (['8-diamonds', '7-diamonds', 'A-clubs', 'K-clubs', 'A-spades', '10-spades'] as CardId[]).map(getCard),
+        (['K-spades', '9-spades', '8-spades', 'A-hearts', '10-hearts', 'K-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['9-hearts', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+  const sanitizedMisdeal = sanitizeOnlineGameState(misdealState, 0);
+  assert.equal(sanitizedMisdeal.lastHandResult?.isMisdealRedeal, true);
+  assert.equal(sanitizedMisdeal.lastHandResult?.misdealBySeat, 1);
+});

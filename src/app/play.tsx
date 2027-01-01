@@ -52,6 +52,7 @@ import {
   tickBanterQueue,
 } from '../engine/banterQueue';
 import {
+  chooseBotBlitz,
   chooseBotBury,
   chooseBotCallOption,
   chooseBotCrack,
@@ -107,6 +108,7 @@ import {
   analyzeBuryGoAloneWarning,
   analyzePrePickGoAloneWarning,
   chooseDefaultUnderCard,
+  getBlitzOptionsForHand,
   getCallableOptions,
   getForcedSoloCallOption,
   isGoingAlonePublic,
@@ -127,6 +129,7 @@ import {
   TABLE_PACE_MS,
 } from '../engine/tablePace';
 import {
+  BlitzType,
   CallOption,
   CardId,
   GameState,
@@ -378,6 +381,7 @@ function PlayTable({
   const [selectedBuryIds, setSelectedBuryIds] = useState<CardId[]>([]);
   const [pendingSoloBuryIds, setPendingSoloBuryIds] = useState<[CardId, CardId] | null>(null);
   const [pendingPickConfirm, setPendingPickConfirm] = useState(false);
+  const pendingPickBlitzRef = useRef<BlitzType | undefined>(undefined);
   const [pendingUnknownOption, setPendingUnknownOption] = useState<CallOption | null>(null);
   const [selectedUnderCardId, setSelectedUnderCardId] = useState<CardId | null>(null);
   const [dismissedReminderKeys, setDismissedReminderKeys] = useState<string[]>([]);
@@ -763,7 +767,7 @@ function PlayTable({
     const viewer = transport.getViewerSeat();
     triggerSuccessHaptic();
     const res = state.lastHandResult;
-    if (res?.isDoublerRedeal) {
+    if (res?.isDoublerRedeal || res?.isMisdealRedeal) {
       playSound('sweep');
       return;
     }
@@ -906,7 +910,7 @@ function PlayTable({
             }
           }
         }
-        if (!next.lastHandResult.isDoublerRedeal) {
+        if (!next.lastHandResult.isDoublerRedeal && !next.lastHandResult.isMisdealRedeal) {
           handHighlight = recordHandMemory(handStyleObsRef.current, next);
           recordProfileHandResult(delta, {
             isPicker: next.pickerSeat === viewer,
@@ -1201,12 +1205,13 @@ function PlayTable({
         const persona = { ...p.personality, difficulty: 'hard' as const };
         if (cur.phase === 'picking') {
           const willPick = chooseBotPick(cur, seat, persona, undefined, { profile: 'solo' });
+          const blitz = willPick ? chooseBotBlitz(cur, seat, persona) : undefined;
           if (willPick) {
             playDealBurst(2, 95);
           } else {
             playSound('pass', { pitchJitter: 0.06 });
           }
-          dispatchAction({ type: 'pick', seat, pick: willPick });
+          dispatchAction({ type: 'pick', seat, pick: willPick, ...(blitz ? { blitz } : {}) });
         } else if (cur.phase === 'burying') {
           playSound('bury');
           dispatchAction({
@@ -1304,7 +1309,7 @@ function PlayTable({
 
   // Human Actions (guarded against stale double-taps)
   const executePick = useCallback(
-    (pick: boolean) => {
+    (pick: boolean, blitz?: BlitzType) => {
       const cur = transport.getState();
       if (cur.phase !== 'picking' || cur.turnSeat !== viewerSeat) return;
       triggerMediumHaptic();
@@ -1315,13 +1320,14 @@ function PlayTable({
       }
       setSelectedBuryIds([]);
       setPendingPickConfirm(false);
-      dispatchAction({ type: 'pick', seat: viewerSeat, pick }, true);
+      pendingPickBlitzRef.current = undefined;
+      dispatchAction({ type: 'pick', seat: viewerSeat, pick, ...(blitz ? { blitz } : {}) }, true);
     },
     [transport, dispatchAction, viewerSeat],
   );
 
   const requestPick = useCallback(
-    (pick: boolean) => {
+    (pick: boolean, blitz?: BlitzType) => {
       const cur = transport.getState();
       if (cur.phase !== 'picking' || cur.turnSeat !== viewerSeat) return;
       if (pick && settings.confirmSoloBury) {
@@ -1329,11 +1335,12 @@ function PlayTable({
         if (warning.forcesGoAlone) {
           triggerLightHaptic();
           playSound('select', { pitchJitter: 0.05 });
+          pendingPickBlitzRef.current = blitz;
           setPendingPickConfirm(true);
           return;
         }
       }
-      executePick(pick);
+      executePick(pick, blitz);
     },
     [transport, viewerSeat, settings.confirmSoloBury, executePick],
   );
@@ -1352,7 +1359,7 @@ function PlayTable({
       if (dontShowAgain) {
         setConfirmSoloBury(false);
       }
-      executePick(true);
+      executePick(true, pendingPickBlitzRef.current);
     },
     [setConfirmSoloBury, executePick],
   );
@@ -2306,6 +2313,11 @@ function PlayTable({
               selectedBuryWarning={selectedBuryWarning}
               activePendingUnknownOption={activePendingUnknownOption}
               callOptions={callOptions}
+              blitzOption={
+                state.phase === 'picking' && isHumanTurn
+                  ? (getBlitzOptionsForHand(state.hands[viewerSeat] ?? [], state.rules)[0] ?? null)
+                  : null
+              }
             />
 
             {/* Phase: Playing / Trick Over -> Show Trick Cards */}
@@ -2533,6 +2545,11 @@ function PlayTable({
               activePendingUnknownOption={activePendingUnknownOption}
               activeSelectedUnderCardId={activeSelectedUnderCardId}
               callOptions={callOptions}
+              blitzOption={
+                state.phase === 'picking' && isHumanTurn
+                  ? (getBlitzOptionsForHand(state.hands[viewerSeat] ?? [], state.rules)[0] ?? null)
+                  : null
+              }
               onPick={requestPick}
               onConfirmBury={handleConfirmBury}
               onClearBury={() => setSelectedBuryIds([])}

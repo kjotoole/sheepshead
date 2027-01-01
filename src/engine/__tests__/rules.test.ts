@@ -27,12 +27,18 @@ import {
   compareCardsInTrick,
   comparePlayAgainstBest,
   DEFAULT_HOUSE_RULES,
+  findNoAceNoFaceNoTrumpSeat,
+  formatBlitzDisplayName,
+  formatBlitzPairLabel,
+  getBlitzCardsForType,
+  getBlitzOptionsForHand,
   getCallableOptions,
   getForcedSoloCallOption,
   getIllegalPlayReasons,
   getLegalPlays,
   getLegalUnderCards,
   getTrickWinningPlay,
+  isNoAceNoFaceNoTrumpHand,
   scoreHand,
   startNewHand,
 } from '../rules';
@@ -1975,4 +1981,215 @@ test('players who passed cannot crack in 5-player or 3-player mode', () => {
   assert.equal(s3Dealer.phase, 'playing');
   assert.deepEqual(s3Dealer.crackingQueue, []);
   assert.equal(s3Dealer.turnSeat, 1);
+});
+
+test('Blitz options and formatting handle High Queens (Q♣ Q♠) and Low Queens (Q♥ Q♦)', () => {
+  const highQHand = (['Q-clubs', 'Q-spades', 'A-diamonds', '10-diamonds', '7-hearts', '8-clubs'] as CardId[]).map(getCard);
+  const lowQHand = (['Q-hearts', 'Q-diamonds', 'A-diamonds', '10-diamonds', '7-hearts', '8-clubs'] as CardId[]).map(getCard);
+  const allQHand = (['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', '7-hearts', '8-clubs'] as CardId[]).map(getCard);
+  const mixedQHand = (['Q-clubs', 'Q-hearts', 'A-diamonds', '10-diamonds', '7-hearts', '8-clubs'] as CardId[]).map(getCard);
+
+  assert.deepEqual(getBlitzOptionsForHand(highQHand, { ...DEFAULT_HOUSE_RULES, blitzRule: 'none' }), []);
+  assert.deepEqual(getBlitzOptionsForHand(highQHand, { ...DEFAULT_HOUSE_RULES, blitzRule: 'high-queens' }), ['high-queens']);
+  assert.deepEqual(getBlitzOptionsForHand(lowQHand, { ...DEFAULT_HOUSE_RULES, blitzRule: 'high-queens' }), []);
+  assert.deepEqual(getBlitzOptionsForHand(lowQHand, { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens' }), ['low-queens']);
+  assert.deepEqual(getBlitzOptionsForHand(allQHand, { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens' }), ['high-queens', 'low-queens']);
+  assert.deepEqual(getBlitzOptionsForHand(mixedQHand, { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens' }), []);
+
+  assert.deepEqual(getBlitzCardsForType('high-queens'), ['Q-clubs', 'Q-spades']);
+  assert.deepEqual(getBlitzCardsForType('low-queens'), ['Q-hearts', 'Q-diamonds']);
+  assert.equal(formatBlitzPairLabel('high-queens'), 'Q♣ Q♠');
+  assert.equal(formatBlitzPairLabel('low-queens'), 'Q♥ Q♦');
+  assert.equal(formatBlitzDisplayName('high-queens'), 'High Queens (Q♣ Q♠)');
+  assert.equal(formatBlitzDisplayName('low-queens'), 'Low Queens (Q♥ Q♦)');
+});
+
+test('applyPickDecision validates blitz eligibility and records blitz state', () => {
+  const players = makePlayers(5);
+  const customDeal = {
+    hands: [
+      (['Q-clubs', 'Q-spades', 'A-diamonds', '10-diamonds', '9-clubs', '7-hearts'] as CardId[]).map(getCard),
+      (['Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades', '9-spades', '8-hearts'] as CardId[]).map(getCard),
+      (['J-hearts', 'J-diamonds', 'K-diamonds', '9-diamonds', '8-diamonds', '7-diamonds'] as CardId[]).map(getCard),
+      (['A-clubs', '10-clubs', 'K-clubs', '8-clubs', '7-clubs', 'A-spades'] as CardId[]).map(getCard),
+      (['10-spades', 'K-spades', '8-spades', '7-spades', 'A-hearts', '10-hearts'] as CardId[]).map(getCard),
+    ],
+    blind: (['K-hearts', '9-hearts'] as CardId[]).map(getCard),
+  };
+
+  // Passing with blitz throws
+  const sNone = startNewHand({ players, rules: { ...DEFAULT_HOUSE_RULES, blitzRule: 'both-queens' }, dealerSeat: 4, customDeal });
+  assert.throws(() => applyPickDecision(sNone, 0, false, 'high-queens'), 'passing with blitz');
+
+  // Blitz when rule is 'none' throws
+  const sOff = startNewHand({ players, rules: { ...DEFAULT_HOUSE_RULES, blitzRule: 'none' }, dealerSeat: 4, customDeal });
+  assert.throws(() => applyPickDecision(sOff, 0, true, 'high-queens'), 'blitz rule disabled');
+
+  // Low Queens rejected under 'high-queens' only
+  const sHighOnly = startNewHand({ players, rules: { ...DEFAULT_HOUSE_RULES, blitzRule: 'high-queens' }, dealerSeat: 4, customDeal });
+  const passed0 = applyPickDecision(sHighOnly, 0, false);
+  assert.throws(() => applyPickDecision(passed0, 1, true, 'low-queens'), 'low queens rejected under high-queens');
+
+  // Valid High Queens blitz
+  const blitzed = applyPickDecision(sNone, 0, true, 'high-queens');
+  assert.equal(blitzed.blitzedBySeat, 0);
+  assert.equal(blitzed.blitzType, 'high-queens');
+  assert.deepEqual(blitzed.blitzCards, ['Q-clubs', 'Q-spades']);
+  assert.equal(blitzed.phase, 'burying');
+  assert.ok(/BLITZ.*High Queens/.test(blitzed.actionLog[blitzed.actionLog.length - 1].text));
+
+  // Valid Low Queens blitz when 'both-queens'
+  const lowBlitzed = applyPickDecision(applyPickDecision(sNone, 0, false), 1, true, 'low-queens');
+  assert.equal(lowBlitzed.blitzedBySeat, 1);
+  assert.equal(lowBlitzed.blitzType, 'low-queens');
+  assert.deepEqual(lowBlitzed.blitzCards, ['Q-hearts', 'Q-diamonds']);
+
+  // Seat 0 cannot declare low-queens without holding them
+  assert.throws(() => applyPickDecision(sNone, 0, true, 'low-queens'), 'missing low queens');
+});
+
+test('scoreHand applies 2x Blitz multiplier and stacks with Crack, Recrack, Schneider, Bump while staying zero-sum', () => {
+  const players5 = makePlayers(5);
+  const base5 = startNewHand({
+    players: players5,
+    rules: {
+      ...DEFAULT_HOUSE_RULES,
+      blitzRule: 'both-queens',
+      allowCracking: true,
+      schneiderBonus: true,
+      doubleOnTheBump: true,
+    },
+    dealerSeat: 4,
+    rng: createSeededRng(42),
+  });
+
+  const makeScoredState = (overrides: Partial<GameState>): GameState => ({
+    ...base5,
+    pickerSeat: 0,
+    partnerSeat: 1,
+    goingAlone: false,
+    buried: (['7-clubs', '8-clubs'] as CardId[]).map(getCard),
+    trickPoints: [40, 30, 20, 20, 10], // picker side 70 -> win
+    trickCounts: [2, 2, 1, 1, 0],
+    blitzedBySeat: 0,
+    blitzType: 'high-queens',
+    blitzCards: ['Q-clubs', 'Q-spades'],
+    ...overrides,
+  });
+
+  // Plain Blitz (2x): picker +4, partner +2, defenders -2 each
+  const b1 = scoreHand(makeScoredState({}));
+  assert.equal(b1.multiplier, 2);
+  assert.deepEqual(b1.seatDeltas, [4, 2, -2, -2, -2]);
+  assert.equal(b1.seatDeltas.reduce((a, b) => a + b, 0), 0);
+  assert.ok(b1.reasons.some((r) => /Blitzed \(Q♣ Q♠\) by you \(2x\)/i.test(r)));
+
+  // Blitz + Crack (4x)
+  const b2 = scoreHand(makeScoredState({ crackedBySeat: 2 }));
+  assert.equal(b2.multiplier, 4);
+  assert.deepEqual(b2.seatDeltas, [8, 4, -4, -4, -4]);
+
+  // Blitz + Crack + Recrack (8x)
+  const b3 = scoreHand(makeScoredState({ crackedBySeat: 2, recracked: true }));
+  assert.equal(b3.multiplier, 8);
+  assert.deepEqual(b3.seatDeltas, [16, 8, -8, -8, -8]);
+
+  // Blitz + Schneider (4x)
+  const b4 = scoreHand(
+    makeScoredState({
+      trickPoints: [60, 40, 10, 10, 0],
+      trickCounts: [3, 2, 1, 0, 0],
+    }),
+  );
+  assert.equal(b4.multiplier, 4);
+  assert.equal(b4.seatDeltas.reduce((a, b) => a + b, 0), 0);
+
+  // Blitz + Bump (4x) on picker loss
+  const b5 = scoreHand(
+    makeScoredState({
+      trickPoints: [25, 25, 30, 20, 20], // picker side 50 -> loss
+      trickCounts: [1, 1, 2, 1, 1],
+      blitzType: 'low-queens',
+    }),
+  );
+  assert.equal(b5.pickerWon, false);
+  assert.equal(b5.multiplier, 4);
+  assert.deepEqual(b5.seatDeltas, [-8, -4, 4, 4, 4]);
+  assert.ok(b5.reasons.some((r) => /Q♥ Q♦/.test(r)));
+
+  // 3-player Blitz (2x)
+  const players3 = makePlayers(3);
+  const base3 = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, blitzRule: 'high-queens' },
+    dealerSeat: 2,
+    rng: createSeededRng(7),
+  });
+  const b3p = scoreHand({
+    ...base3,
+    pickerSeat: 0,
+    partnerSeat: null,
+    goingAlone: true,
+    buried: (['7-clubs', '8-clubs'] as CardId[]).map(getCard),
+    trickPoints: [70, 30, 20],
+    trickCounts: [4, 3, 3],
+    blitzedBySeat: 0,
+    blitzType: 'high-queens',
+    blitzCards: ['Q-clubs', 'Q-spades'],
+  });
+  assert.equal(b3p.multiplier, 2);
+  assert.deepEqual(b3p.seatDeltas, [4, -2, -2]);
+});
+
+test('isNoAceNoFaceNoTrumpHand and startNewHand misdeal redeal rule', () => {
+  const garbageHand = (['7-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard);
+  assert.equal(isNoAceNoFaceNoTrumpHand(garbageHand), true);
+  assert.equal(isNoAceNoFaceNoTrumpHand([]), false);
+  assert.equal(isNoAceNoFaceNoTrumpHand((['A-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard)), false);
+  assert.equal(isNoAceNoFaceNoTrumpHand((['K-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard)), false);
+  assert.equal(isNoAceNoFaceNoTrumpHand((['Q-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard)), false);
+  assert.equal(isNoAceNoFaceNoTrumpHand((['J-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard)), false);
+  assert.equal(isNoAceNoFaceNoTrumpHand((['7-diamonds', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard)), false);
+
+  const players = makePlayers(5);
+  const customDeal = {
+    hands: [
+      (['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades'] as CardId[]).map(getCard),
+      (['7-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard), // seat 1 garbage
+      (['J-hearts', 'J-diamonds', 'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds'] as CardId[]).map(getCard),
+      (['8-diamonds', '7-diamonds', 'A-clubs', 'K-clubs', 'A-spades', '10-spades'] as CardId[]).map(getCard),
+      (['K-spades', '9-spades', '8-spades', 'A-hearts', '10-hearts', 'K-hearts'] as CardId[]).map(getCard),
+    ],
+    blind: (['9-hearts', '7-hearts'] as CardId[]).map(getCard),
+  };
+
+  assert.equal(findNoAceNoFaceNoTrumpSeat(customDeal.hands, 0), 1);
+
+  // Disabled -> normal picking phase
+  const normal = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowNoAceNoFaceNoTrump: false },
+    dealerSeat: 4,
+    customDeal,
+  });
+  assert.equal(normal.phase, 'picking');
+  assert.equal(normal.lastHandResult, null);
+
+  // Enabled -> immediate hand-over misdeal redeal preserving doublerMultiplier
+  const misdeal = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowNoAceNoFaceNoTrump: true },
+    dealerSeat: 4,
+    doublerMultiplier: 2,
+    customDeal,
+  });
+  assert.equal(misdeal.phase, 'hand-over');
+  assert.equal(misdeal.partnerRevealed, true);
+  assert.equal(misdeal.lastHandResult?.isMisdealRedeal, true);
+  assert.equal(misdeal.lastHandResult?.isDoublerRedeal, false);
+  assert.equal(misdeal.lastHandResult?.misdealBySeat, 1);
+  assert.equal(misdeal.lastHandResult?.multiplier, 2);
+  assert.deepEqual(misdeal.lastHandResult?.seatDeltas, [0, 0, 0, 0, 0]);
+  assert.ok(misdeal.lastHandResult?.reasons.some((r) => /No Ace, No Face, No Trump/.test(r)));
+  assert.ok(misdeal.lastHandResult?.reasons.some((r) => /2x Doubler stakes carry over/.test(r)));
 });
