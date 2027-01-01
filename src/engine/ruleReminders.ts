@@ -56,6 +56,11 @@ export const RULE_REMINDER_CATALOG: readonly RuleReminderMeta[] = [
     description: 'Explain showing High Queens (Q♣ Q♠) or Low Queens (Q♥ Q♦) on the pick to double stakes.',
   },
   {
+    id: 'no-ace-no-face-no-trump',
+    label: 'No Ace, No Face, No Trump (Misdeal)',
+    description: 'Explain automatic redeals when any player is dealt only fail 7–10 cards (zero Aces, face cards, or trump).',
+  },
+  {
     id: 'going-alone',
     label: 'Going It Alone (1 vs. 4)',
     description: 'Explain solo 1-vs-4 scoring and open teams in 5-player hands.',
@@ -111,6 +116,15 @@ export function resolveActiveRuleReminder({
   const isAvailable = (id: RuleReminderId): boolean =>
     !disabledReminders.has(id) &&
     !dismissedForHand.has(makeHandReminderKey(state.handNumber, id));
+
+  // Automatic Misdeal redeal (No Ace, No Face, No Trump)
+  if (
+    state.phase === 'hand-over' &&
+    state.lastHandResult?.isMisdealRedeal &&
+    isAvailable('no-ace-no-face-no-trump')
+  ) {
+    return 'no-ace-no-face-no-trump';
+  }
 
   // Doubler redeal hand begins (picking phase before anyone acts)
   if (
@@ -441,6 +455,43 @@ export function getRuleReminderContent(
         ],
         tip: 'Tip: Double-check your Queen count—both top trump pairs matter for trick control.',
         ctaLabel: 'Got It — Play Hand',
+      };
+    }
+
+    case 'no-ace-no-face-no-trump': {
+      const misdealSeat = state.lastHandResult?.misdealBySeat;
+      const misdealName =
+        typeof misdealSeat === 'number' && misdealSeat >= 0
+          ? (state.players[misdealSeat]?.name ?? 'A player')
+          : 'A player';
+      const carriedMult = state.lastHandResult?.multiplier ?? state.doublerMultiplier;
+      return {
+        id: 'no-ace-no-face-no-trump',
+        kicker:
+          carriedMult > 1
+            ? `MISDEAL REDEAL · ${carriedMult}× DOUBLER CARRIED`
+            : 'HOUSE RULE · MISDEAL REDEAL',
+        title: 'No Ace, No Face, No Trump',
+        intro: `${formatSubjectVerb(misdealName, 'were', 'was')} dealt only fail 7, 8, 9, or 10 cards—triggering an automatic misdeal and redeal.`,
+        rules: [
+          {
+            label: 'What Qualifies',
+            text: 'No Aces, no face cards (K, Q, J), and no trump (all Q, J, and ♦). Any single Ace, King, Queen, Jack, or Diamond keeps the hand live.',
+          },
+          {
+            label: 'Zero Score Change',
+            text: 'No tricks are played and every player scores 0 for the misdealt hand.',
+          },
+          {
+            label: 'Carried Stakes',
+            text:
+              carriedMult > 1
+                ? `The existing ${carriedMult}× Doubler multiplier carries straight onto the redeal without doubling again.`
+                : 'Any active Doubler multiplier carries straight onto the redeal without doubling again.',
+          },
+        ],
+        tip: 'Tip: This optional Wisconsin house rule prevents players from sitting through a completely dead hand with zero trick-taking power.',
+        ctaLabel: 'Got It — View Misdeal',
       };
     }
 

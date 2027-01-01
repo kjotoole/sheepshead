@@ -20,6 +20,7 @@ import { dispatchGameAction, GameAction } from './protocol';
 import { DEFAULT_HOUSE_RULES, startNewHand } from './rules';
 import {
   AdviceSuggestion,
+  BlitzType,
   CardId,
   GamePhase,
   GameState,
@@ -53,7 +54,7 @@ interface AcademyCheckpointMatch {
 }
 
 type AcademyExpectedAction =
-  | { type: 'pick'; pick: boolean }
+  | { type: 'pick'; pick: boolean; blitz?: BlitzType }
   | { type: 'bury'; cardIds: [CardId, CardId] }
   | {
       type: 'call';
@@ -68,6 +69,7 @@ type AcademyExpectedAction =
 interface AcademyWrongMoveRule {
   matchCardId?: CardId;
   matchPick?: boolean;
+  matchBlitz?: BlitzType | null;
   matchCrack?: boolean;
   matchAlone?: boolean;
   matchCallCardId?: CardId;
@@ -1441,7 +1443,182 @@ export const ACADEMY_LESSONS: readonly AcademyLesson[] = [
       },
     ],
     completionSummary:
-      'Congratulations! You graduated from all 15 Coach Academy lessons—from your very first trick to 3-player duels and every house rule!',
+      'Congratulations! You graduated from 3-player Sheepshead—try the Blitz and Misdeal house rules next!',
+  },
+  {
+    ...getAcademyCatalogEntry('house-blitz'),
+    conceptSummary:
+      'Blitz lets a Picker double the hand stakes (2×) right when taking the blind—before seeing the 2 blind cards—by showing a matching Queen pair. For 4-color deck clarity we call them High Queens (Q♣ Q♠, traditionally "Black Queens") and Low Queens (Q♥ Q♦, traditionally "Red Queens").',
+    keyTakeaways: [
+      'Blitz must be declared right as you pick up the blind—never after looking at the 2 blind cards.',
+      'High Queens (Q♣ Q♠, "Black Queens") dominate trump; Low Queens (Q♥ Q♦, "Red Queens") need extra trump or Ace support.',
+      'Blitz adds a 2× multiplier that stacks with Schneider (2×), Schwarz (3×), Cracking (2×), Recracking (2×), Bump (2×), and Doublers.',
+      'In Settings, pick Off, High Queens (Q♣ Q♠) only, or High & Low Queens (both options).',
+    ],
+    visualAid: 'house-rules-summary',
+    rules: {
+      ...BASE_5P_RULES,
+      blitzRule: 'both-queens',
+    },
+    dealerSeat: 4,
+    deal: {
+      hands: [
+        // Seat 0: High Queens (Q♣, Q♠) + J♣, A♦, 10♥, K♥ (+ blind 10♦, 7♣)
+        ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-hearts', 'K-hearts'],
+        ['Q-hearts', 'J-spades', 'K-diamonds', 'A-clubs', '9-clubs', '8-clubs'],
+        ['Q-diamonds', 'J-hearts', '9-diamonds', 'A-spades', '10-spades', 'K-spades'],
+        ['J-diamonds', '8-diamonds', '7-diamonds', '9-spades', '8-spades', '7-spades'],
+        ['A-hearts', '9-hearts', '8-hearts', '7-hearts', '10-clubs', 'K-clubs'],
+      ],
+      blind: ['10-diamonds', '7-clubs'],
+    },
+    checkpoints: [
+      {
+        id: 't0-blitz-pick',
+        match: { phase: 'picking' },
+        tacticTag: 'BLITZ (2×)',
+        headline: 'Tap "Blitz & Pick (Q♣ Q♠)" to double stakes!',
+        why: 'You hold both High Queens (Q♣ Q♠) plus J♣ and A♦—a textbook Blitz pick! Revealing Q♣ Q♠ before seeing the blind locks in 2× stakes.',
+        expected: { type: 'pick', pick: true, blitz: 'high-queens' },
+        highlightCardIds: ['Q-clubs', 'Q-spades'],
+        successNote: 'Blitzed for 2× stakes! The blind added 10♦ (5th trump!) and 7♣. Now bury 10♥ & K♥.',
+        defaultWrongFeedback: 'With Q♣ Q♠, J♣, and A♦, tap the gold "Blitz & Pick (Q♣ Q♠)" button to double stakes!',
+        wrongMoveRules: [
+          {
+            matchPick: true,
+            matchBlitz: null,
+            feedback: 'Picking normally leaves 2× value on the table! Tap the gold "Blitz & Pick (Q♣ Q♠)" button instead.',
+          },
+          {
+            matchPick: false,
+            feedback: 'Never pass High Queens (Q♣ Q♠) with trump support—tap "Blitz & Pick (Q♣ Q♠)"!',
+          },
+        ],
+      },
+      {
+        id: 't0-blitz-bury',
+        match: { phase: 'burying' },
+        tacticTag: 'BURY + VOID HEARTS',
+        headline: 'Bury 10♥ & K♥ (+14 pts!)',
+        why: 'Banking 10♥ + K♥ locks in 14 safe points AND gives you a clean Hearts void while keeping 7♣ to call A♣.',
+        expected: { type: 'bury', cardIds: ['10-hearts', 'K-hearts'] },
+        highlightCardIds: ['10-hearts', 'K-hearts'],
+        successNote: '14 points banked and Hearts voided! Now call your secret partner.',
+        defaultWrongFeedback: 'Bury 10♥ and K♥ (+14 pts) to void Hearts and keep all 5 trumps plus 7♣.',
+      },
+      {
+        id: 't0-blitz-call',
+        match: { phase: 'calling' },
+        tacticTag: 'CALL PARTNER',
+        headline: 'Call A♣ as your secret partner!',
+        why: 'Your 7♣ is a clean hold card for A♣. Calling A♣ pairs you with Seat 1 while your 2× Blitz stays active.',
+        expected: { type: 'call', cardId: 'A-clubs' },
+        successNote: 'A♣ called at 2× Blitz stakes! Now lead trump to control the hand.',
+        defaultWrongFeedback: 'Tap "Call A♣" so the holder of the Ace of Clubs joins your 2× Blitz team.',
+      },
+      {
+        id: 't1-blitz-lead-qc',
+        match: { phase: 'playing', trickNumber: 1, playsCount: 0 },
+        tacticTag: 'PROTECT BLITZ',
+        headline: 'Lead Q♣ to pull defenders’ trumps!',
+        why: 'At 2× Blitz stakes, pulling trump immediately with Q♣ keeps defenders from ruffing your points and protects the multiplier.',
+        expected: { type: 'play-card', cardId: 'Q-clubs' },
+        highlightCardIds: ['Q-clubs'],
+        successNote: 'Textbook Blitz lead! Finish the hand to lock in your 2× payout.',
+        defaultWrongFeedback: 'Lead Q♣ to bleed trump and protect your 2× Blitz stakes.',
+      },
+    ],
+    completionSummary:
+      'You mastered Blitz! Both High Queens (Q♣ Q♠) and Low Queens (Q♥ Q♦) can double stakes right on the pick.',
+  },
+  {
+    ...getAcademyCatalogEntry('house-no-ace-no-face-no-trump'),
+    conceptSummary:
+      'When enabled, No Ace, No Face, No Trump forces an automatic 0-score misdeal and redeal whenever any player is dealt ONLY fail 7, 8, 9, or 10 cards (zero Aces, zero Kings/Queens/Jacks, and zero Diamonds/Trump). Any active Doubler multiplier carries straight onto the redeal without doubling again.',
+    keyTakeaways: [
+      'Strictly fail 7, 8, 9, and 10 only qualifies: no Aces, no face cards (K, Q, J), and no trump (Q, J, ♦).',
+      'Even a single Ace, King, Queen, Jack, or Diamond keeps the hand live—like your K♥ in this lesson!',
+      'When a misdeal triggers, no tricks are played, every player scores 0, and any Doubler multiplier carries over unchanged.',
+      'Enable it in Settings → Stakes & Scoring Rules, or in Quick Table Setup on the New Game screen.',
+    ],
+    visualAid: 'house-rules-summary',
+    rules: {
+      ...BASE_5P_RULES,
+      allowNoAceNoFaceNoTrump: true,
+    },
+    dealerSeat: 4,
+    deal: {
+      hands: [
+        // Seat 0: 5 fail 7–10 + K♥ (one face card keeps this borderline hand LIVE!)
+        ['7-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', 'K-hearts'],
+        ['Q-clubs', 'Q-spades', 'J-clubs', 'A-diamonds', '10-diamonds', '9-spades'],
+        ['Q-hearts', 'Q-diamonds', 'J-spades', 'K-diamonds', 'K-clubs', 'A-spades'],
+        ['J-hearts', 'J-diamonds', '7-diamonds', '10-spades', 'K-spades', 'A-clubs'],
+        ['8-spades', 'A-hearts', '10-hearts', '9-hearts', '8-hearts', '7-hearts'],
+      ],
+      blind: ['9-diamonds', '8-diamonds'],
+    },
+    scriptedBotActions: [
+      {
+        phase: 'picking',
+        passedCount: 1,
+        seat: 1,
+        action: { type: 'pick', seat: 1, pick: true },
+      },
+      {
+        phase: 'burying',
+        seat: 1,
+        action: { type: 'bury', seat: 1, cardIds: ['9-diamonds', '8-diamonds'] },
+      },
+      {
+        phase: 'calling',
+        seat: 1,
+        action: {
+          type: 'call',
+          seat: 1,
+          option: {
+            type: 'call',
+            suit: 'spades',
+            rank: 'A',
+            cardId: 'A-spades',
+            label: 'Call A♠',
+            description: 'Holder of A♠ is partner.',
+          },
+        },
+      },
+    ],
+    checkpoints: [
+      {
+        id: 't0-misdeal-pass',
+        match: { phase: 'picking' },
+        tacticTag: 'NOT A MISDEAL',
+        headline: 'Pass—K♥ keeps this hand live!',
+        why: 'If you held only fail 7–10 cards, the Misdeal rule would automatically redeal at 0 pts. Your single K♥ (a face card!) keeps the hand alive—so pass cleanly!',
+        expected: { type: 'pick', pick: false },
+        highlightCardIds: ['K-hearts'],
+        successNote: 'Good eye! Because K♥ is a face card, play continues—if all 6 were fail 7–10, the table would redeal automatically.',
+        defaultWrongFeedback: 'With 0 trump and 0 Aces, pass! Notice how your single K♥ prevents a No Ace, No Face, No Trump misdeal.',
+        wrongMoveRules: [
+          {
+            matchPick: true,
+            feedback: 'Never pick a near-misdeal hand with zero trump! Pass and play defense.',
+          },
+        ],
+      },
+      {
+        id: 't1-misdeal-duck',
+        match: { phase: 'playing', trickNumber: 1, playsCount: 0 },
+        tacticTag: 'SAFE LEAD',
+        headline: 'Lead 7♣ (0 pts) safely!',
+        why: 'With a weak near-misdeal hand, avoid feeding 10♣ or K♥ on Trick 1. Lead 7♣ to keep risk at zero.',
+        expected: { type: 'play-card', cardId: '7-clubs', acceptedCardIds: ['8-clubs', '9-clubs', '7-spades'] },
+        highlightCardIds: ['7-clubs'],
+        successNote: 'Smart zero-point lead! You graduated from all 17 Coach Academy lessons—including every house rule.',
+        defaultWrongFeedback: 'Don’t lead 10♣ or K♥ here—play a 0-point fail card like 7♣ to stay safe!',
+      },
+    ],
+    completionSummary:
+      'Congratulations! You graduated from all 17 Coach Academy lessons—from your very first trick to Blitz, Misdeals, and every house rule!',
   },
 ];
 
@@ -1594,10 +1771,21 @@ export function evaluateCheckpointAction(
   const exp = checkpoint.expected;
 
   if (exp.type === 'pick' && action.type === 'pick') {
-    if (action.pick === exp.pick) {
+    const blitzMatch = exp.blitz === undefined || action.blitz === exp.blitz;
+    if (action.pick === exp.pick && blitzMatch) {
       return { ok: true, feedback: checkpoint.successNote };
     }
-    const rule = checkpoint.wrongMoveRules?.find((r) => r.matchPick === action.pick);
+    const exactRule = checkpoint.wrongMoveRules?.find(
+      (r) =>
+        r.matchPick === action.pick &&
+        r.matchBlitz !== undefined &&
+        (r.matchBlitz === null ? action.blitz === undefined : r.matchBlitz === action.blitz),
+    );
+    const rule =
+      exactRule ??
+      checkpoint.wrongMoveRules?.find(
+        (r) => r.matchPick === action.pick && r.matchBlitz === undefined,
+      );
     return { ok: false, feedback: rule?.feedback ?? checkpoint.defaultWrongFeedback };
   }
 
@@ -1683,7 +1871,12 @@ export function getExpectedGameAction(
   const exp = checkpoint.expected;
   switch (exp.type) {
     case 'pick':
-      return { type: 'pick', seat, pick: exp.pick };
+      return {
+        type: 'pick',
+        seat,
+        pick: exp.pick,
+        ...(exp.blitz ? { blitz: exp.blitz } : {}),
+      };
     case 'bury':
       return { type: 'bury', seat, cardIds: exp.cardIds };
     case 'call': {

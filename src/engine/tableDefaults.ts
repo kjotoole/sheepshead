@@ -597,6 +597,7 @@ export const RULE_REMINDER_IDS = [
   'crack',
   'recrack',
   'blitz',
+  'no-ace-no-face-no-trump',
   'going-alone',
   'call-ten',
   'call-unknown',

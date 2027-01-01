@@ -53,7 +53,7 @@ test.describe('Coach Academy live-table tutorial', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
 
-    const academyCard = page.getByRole('button', { name: /Coach Academy: 0 of 15 lessons completed/i });
+    const academyCard = page.getByRole('button', { name: /Coach Academy: 0 of 17 lessons completed/i });
     await expect(academyCard).toBeVisible();
     await academyCard.click();
 
@@ -65,7 +65,7 @@ test.describe('Coach Academy live-table tutorial', () => {
     await expect(page.getByTestId('play-felt-oval')).toBeVisible();
     await expect(page.getByTestId('play-hand-fan')).toBeVisible();
     await expect(page.getByTestId('academy-coach-panel')).toBeVisible();
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('1/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('1/17');
     await expect(page.getByTestId('academy-coach-panel')).toContainText(/Play A.*to win 25 points!/i);
 
     // No "Play Best" shortcut in Academy — learners must pick the card themselves
@@ -159,7 +159,7 @@ test.describe('Coach Academy live-table tutorial', () => {
 
     // Verify completion persisted in localStorage across reload
     await page.goto('/');
-    await expect(page.getByRole('button', { name: /Coach Academy: 1 of 15 lessons completed/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Coach Academy: 1 of 17 lessons completed/i })).toBeVisible();
   });
 
   test('Learn tab renders chapter-grouped lesson selector with highlighted bottom nav and launches selected lesson', async ({
@@ -181,19 +181,19 @@ test.describe('Coach Academy live-table tutorial', () => {
     await expect(learnNav.getByTestId('bottom-nav-tab-learn')).toHaveAttribute('aria-current', 'page');
     await expect(learnNav.getByTestId('bottom-nav-tab-home')).not.toHaveAttribute('aria-current', 'page');
 
-    // All 4 chapters and 15 lessons are selectable directly on Learn
+    // All 4 chapters and 17 lessons are selectable directly on Learn
     await expect(page.getByText(/CHAPTER 1 · TRICK-TAKING BASICS/i)).toBeVisible();
     await expect(page.getByText(/CHAPTER 2 · CORE SHEEPSHEAD RULES/i)).toBeVisible();
     await expect(page.getByText(/CHAPTER 3 · STRATEGY & TACTICS/i)).toBeVisible();
     await expect(page.getByText(/CHAPTER 4 · HOUSE RULES & MODES/i)).toBeVisible();
-    await expect(page.locator('[data-testid^="academy-lesson-row-"]')).toHaveCount(15);
+    await expect(page.locator('[data-testid^="academy-lesson-row-"]')).toHaveCount(17);
 
     await expectNoHorizontalOverflow(page, 'learn-curriculum-mobile');
 
     // Selecting Lesson 4 launches live Academy on Lesson 4
     await page.getByTestId('academy-lesson-row-core-pick-bury-call').click();
     await expect(page).toHaveURL(/\/play\?mode=academy&lesson=core-pick-bury-call/);
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/17');
   });
 
   test('curriculum modal switches lessons, locks non-recommended bury cards with tooltips, and avoids truncation on mobile', async ({
@@ -206,7 +206,7 @@ test.describe('Coach Academy live-table tutorial', () => {
     await expect(page.getByTestId('play-table-info')).toBeVisible();
     await expect(page.getByTestId('play-contract-badge')).toBeVisible();
     await expect(page.getByTestId('play-arena')).toBeVisible();
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('1/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('1/17');
     await expectNoHorizontalOverflow(page, 'academy-mobile-lesson-1');
     await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-1');
 
@@ -233,7 +233,7 @@ test.describe('Coach Academy live-table tutorial', () => {
     await page.getByTestId('academy-lesson-selector').click();
     await expect(page.getByText('Coach Academy Curriculum')).toBeVisible();
     await page.getByRole('button', { name: /Lesson 4: Picking, Burying & Calling/i }).click();
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/17');
     await page.getByRole('button', { name: /Pick Up Blind/i }).click();
     await expect(page.getByTestId('academy-coach-panel')).toContainText(/Bury 10.*& K/i);
     await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-4-bury');
@@ -251,26 +251,34 @@ test.describe('Coach Academy live-table tutorial', () => {
     // Jump to Lesson 10 (Leasters)
     await page.getByTestId('academy-lesson-selector').click();
     await page.getByRole('button', { name: /Lesson 10: Leasters/i }).click();
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('10/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('10/17');
     await expect(page.getByTestId('academy-coach-panel')).toContainText('Pass to play a Leaster!');
     await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-10');
 
     // Jump to Lesson 14 (Unknown / Card Under)
     await page.getByTestId('academy-lesson-selector').click();
     await page.getByRole('button', { name: /Lesson 14: Unknown Ace & Card Under/i }).click();
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('14/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('14/17');
     await expect(page.getByTestId('academy-coach-panel')).toContainText('Pick Up the Blind!');
     await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-14');
 
     // Jump to Lesson 15 (3-Player mode: 10-card hand)
     await page.getByTestId('academy-lesson-selector').click();
     await page.getByRole('button', { name: /Lesson 15: 3-Player Sheepshead/i }).click();
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('15/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('15/17');
     await expectNoHorizontalOverflow(page, 'academy-mobile-lesson-15');
     await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-15');
     const handBox15 = await page.getByTestId('play-hand-fan').boundingBox();
     expect(handBox15).not.toBeNull();
     expect(handBox15!.y + handBox15!.height).toBeLessThanOrEqual(735 + 1);
+
+    // Jump to Lesson 16 (Blitz: High & Low Queens)
+    await page.getByTestId('academy-lesson-selector').click();
+    await page.getByRole('button', { name: /Lesson 16: Blitz/i }).click();
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('16/17');
+    await expect(page.getByTestId('academy-coach-panel')).toContainText(/Blitz & Pick/i);
+    await expect(page.getByRole('button', { name: /Blitz & Pick/i })).toBeVisible();
+    await expectCoachTextNotTruncated(page, 'academy-mobile-lesson-16');
   });
 
   test('Academy preserves an active saved Solo match untouched', async ({ page }) => {
@@ -309,7 +317,7 @@ test.describe('Coach Academy live-table tutorial', () => {
     );
 
     await page.goto('/play?mode=academy&lesson=core-pick-bury-call');
-    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/15');
+    await expect(page.getByTestId('academy-lesson-selector')).toContainText('4/17');
     await page.getByRole('button', { name: /Pick Up Blind/i }).click();
     await expect(page.getByTestId('academy-coach-panel')).toContainText(/Bury 10.*& K/i);
 

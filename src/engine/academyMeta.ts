@@ -25,6 +25,8 @@ export const ACADEMY_LESSON_SUMMARIES: readonly AcademyLessonSummary[] = [
   { id: 'house-call-ten', number: 13, shortTitle: 'Call-10 Rule' },
   { id: 'house-unknown-card-under', number: 14, shortTitle: 'Unknown / Under' },
   { id: 'house-three-player', number: 15, shortTitle: '3-Player Mode' },
+  { id: 'house-blitz', number: 16, shortTitle: 'Blitz (2×)' },
+  { id: 'house-no-ace-no-face-no-trump', number: 17, shortTitle: 'Misdeal Rule' },
 ];
 
 export const ACADEMY_LESSON_IDS: readonly string[] = ACADEMY_LESSON_SUMMARIES.map((l) => l.id);

@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlayerAvatar } from '../components/avatars/PlayerAvatar';
 import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
+import { SuitText } from '../components/ui/SuitText';
 import {
   formatRoomCodeDisplay,
   isValidInviteToken,
@@ -20,6 +21,7 @@ import {
   OnlineLobbyPreview,
 } from '../engine/online';
 import { useAuth } from '../state/AuthContext';
+import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { dismissToRoute, replaceRoute, useWarmRoutes } from '../utils/appNavigation';
@@ -41,6 +43,7 @@ export default function JoinRoomScreen() {
   const validToken = isValidInviteToken(inviteToken);
 
   const { hydrated: authHydrated, isAuthenticated, authBusy, openAuthSheet } = useAuth();
+  const { settings } = useGameSettings();
   const [preview, setPreview] = useState<OnlineLobbyPreview | null>(null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
@@ -141,6 +144,13 @@ export default function JoinRoomScreen() {
           : '1 vs. 2',
         preview.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
         preview.rules.allowCracking ? 'Cracking' : null,
+        preview.rules.blitzRule === 'high-queens'
+          ? 'Blitz (Q♣ Q♠)'
+          : preview.rules.blitzRule === 'both-queens'
+            ? 'Blitz (High/Low)'
+            : null,
+        preview.rules.allowNoAceNoFaceNoTrump ? 'Misdeal Rule' : null,
+        preview.rules.doubleOnTheBump ? 'Bump 2x' : null,
         preview.turnTimerSeconds > 0 ? `${preview.turnTimerSeconds}s Timer` : 'No Timer',
       ]
         .filter(Boolean)
@@ -226,7 +236,11 @@ export default function JoinRoomScreen() {
               <Text style={styles.kicker}>PRIVATE TABLE INVITE</Text>
               <Heading level={2} style={styles.title}>{preview.hostName} invited you to play</Heading>
               <Text style={styles.roomBadge}>ROOM {formatRoomCodeDisplay(preview.roomCode)}</Text>
-              <Text style={styles.ruleText}>{ruleLine}</Text>
+              <SuitText
+                text={ruleLine}
+                colorMode={settings.deckColorMode}
+                style={styles.ruleText}
+              />
 
               <View style={styles.seatsGrid}>
                 {preview.seats.map((seat) => {

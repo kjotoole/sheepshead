@@ -228,6 +228,14 @@ export default function MultiplayerScreen() {
                       : '1 vs. 2'
                   } · ${settings.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers'}${
                     settings.rules.allowCracking ? ' · Cracking' : ''
+                  }${
+                    settings.rules.blitzRule === 'high-queens'
+                      ? ' · Blitz (Q♣ Q♠)'
+                      : settings.rules.blitzRule === 'both-queens'
+                        ? ' · Blitz (High/Low)'
+                        : ''
+                  }${settings.rules.allowNoAceNoFaceNoTrump ? ' · Misdeal Rule' : ''}${
+                    settings.rules.doubleOnTheBump ? ' · Bump 2x' : ''
                   }`}
                   variant="primary"
                   size="lg"

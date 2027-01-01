@@ -2685,7 +2685,7 @@ function PlayTable({
 
       {/* End-of-Hand Scoring + Coach Game Review Modal */}
       <HandResultModal
-        visible={state.phase === 'hand-over' && !showLeaveModal}
+        visible={state.phase === 'hand-over' && !showLeaveModal && !ruleReminderModalVisible}
         state={state}
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}

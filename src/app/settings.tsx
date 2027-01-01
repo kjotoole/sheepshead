@@ -545,7 +545,7 @@ export default function SettingsScreen() {
                       Active Match Locked ({activeSummary.rulesSummary})
                     </Text>
                     <Text style={styles.activeMatchNoticeSub}>
-                      Changes to seat count, partner rule, all-pass behavior, or cracking will apply to your next new match without interrupting {activeSummary.handLabel}.
+                      Changes to seat count, partner rule, all-pass behavior, cracking, blitz, or misdeal rules will apply to your next new match without interrupting {activeSummary.handLabel}.
                     </Text>
                   </View>
                 )}

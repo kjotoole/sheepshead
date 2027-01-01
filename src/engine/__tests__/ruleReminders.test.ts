@@ -417,3 +417,39 @@ test('resolveActiveRuleReminder and getRuleReminderContent handle blitz during p
   assert.ok(/Low Queens/.test(playContent.intro));
   assert.ok(/Red Queens/.test(playContent.intro));
 });
+
+test('resolveActiveRuleReminder and getRuleReminderContent handle no-ace-no-face-no-trump misdeal', () => {
+  const players = createDefaultPlayers(5, 'hard');
+  const misdealState = startNewHand({
+    players,
+    rules: { ...DEFAULT_HOUSE_RULES, allowNoAceNoFaceNoTrump: true },
+    dealerSeat: 4,
+    doublerMultiplier: 2,
+    customDeal: {
+      hands: [
+        (['Q-clubs', 'Q-spades', 'Q-hearts', 'Q-diamonds', 'J-clubs', 'J-spades'] as CardId[]).map(getCard),
+        (['7-clubs', '8-clubs', '9-clubs', '10-clubs', '7-spades', '8-hearts'] as CardId[]).map(getCard),
+        (['J-hearts', 'J-diamonds', 'A-diamonds', '10-diamonds', 'K-diamonds', '9-diamonds'] as CardId[]).map(getCard),
+        (['8-diamonds', '7-diamonds', 'A-clubs', 'K-clubs', 'A-spades', '10-spades'] as CardId[]).map(getCard),
+        (['K-spades', '9-spades', '8-spades', 'A-hearts', '10-hearts', 'K-hearts'] as CardId[]).map(getCard),
+      ],
+      blind: (['9-hearts', '7-hearts'] as CardId[]).map(getCard),
+    },
+  });
+
+  assert.equal(
+    resolveActiveRuleReminder({
+      state: misdealState,
+      viewerSeat: 0,
+      disabledReminders: new Set(),
+      dismissedForHand: new Set(),
+    }),
+    'no-ace-no-face-no-trump',
+  );
+  const content = getRuleReminderContent('no-ace-no-face-no-trump', misdealState, 0);
+  assert.equal(content.title, 'No Ace, No Face, No Trump');
+  assert.ok(/2× DOUBLER/i.test(content.kicker));
+  assert.ok(/fail 7, 8, 9, or 10/.test(content.intro));
+  assert.ok(/2× Doubler multiplier carries/.test(content.rules[2].text));
+  assert.ok(RULE_REMINDER_IDS.includes('no-ace-no-face-no-trump'));
+});

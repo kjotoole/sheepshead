@@ -22,6 +22,7 @@ import {
   OnlineRoomView,
 } from '../engine/online';
 import { useAuth } from '../state/AuthContext';
+import { useGameSettings } from '../state/GameSettingsContext';
 import type { ThemePalette } from '../theme/colors';
 import { useTheme, useThemedStyles } from '../theme/ThemeContext';
 import { dismissToRoute, replaceRoute, useWarmRoutes } from '../utils/appNavigation';
@@ -50,6 +51,7 @@ export default function OnlineRoomLobbyScreen() {
   const validCode = isValidRoomCode(roomCode);
 
   const { hydrated: authHydrated, isAuthenticated } = useAuth();
+  const { settings } = useGameSettings();
   const [room, setRoom] = useState<OnlineRoomView | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -350,11 +352,24 @@ export default function OnlineRoomLobbyScreen() {
                   </View>
                 </View>
 
-                <Text style={styles.ruleLine}>
-                  {room.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers'} ·{' '}
-                  {room.rules.allowCracking ? 'Cracking ON' : 'No Cracking'} ·{' '}
-                  {room.turnTimerSeconds > 0 ? `${room.turnTimerSeconds}s Turn Timer` : 'No Timer'}
-                </Text>
+                <SuitText
+                  colorMode={settings.deckColorMode}
+                  style={styles.ruleLine}
+                  text={[
+                    room.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers',
+                    room.rules.allowCracking ? 'Cracking ON' : 'No Cracking',
+                    room.rules.blitzRule === 'high-queens'
+                      ? 'Blitz (Q♣ Q♠)'
+                      : room.rules.blitzRule === 'both-queens'
+                        ? 'Blitz (High/Low)'
+                        : null,
+                    room.rules.allowNoAceNoFaceNoTrump ? 'Misdeal Rule' : null,
+                    room.rules.doubleOnTheBump ? 'Bump 2x' : null,
+                    room.turnTimerSeconds > 0 ? `${room.turnTimerSeconds}s Turn Timer` : 'No Timer',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                />
 
                 {isHost && inviteUrl && (
                   <View style={styles.inviteBox}>

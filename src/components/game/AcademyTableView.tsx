@@ -17,6 +17,7 @@ import {
 } from './academyBundleCache';
 import { getStrategicAdvice } from '../../engine/advisor';
 import {
+  chooseBotBlitz,
   chooseBotBury,
   chooseBotCallOption,
   chooseBotCrack,
@@ -35,6 +36,7 @@ import {
 import {
   analyzeBuryGoAloneWarning,
   chooseDefaultUnderCard,
+  getBlitzOptionsForHand,
   getCallableOptions,
 } from '../../engine/rules';
 import {
@@ -359,8 +361,9 @@ function AcademyTableInner({
       try {
         if (cur.phase === 'picking') {
           const willPick = chooseBotPick(cur, seat, persona, undefined, { profile: 'solo' });
+          const blitz = willPick ? chooseBotBlitz(cur, seat, persona) : undefined;
           playSound(willPick ? 'select' : 'pass', { volumeScale: 0.65 });
-          commitAction({ type: 'pick', seat, pick: willPick });
+          commitAction({ type: 'pick', seat, pick: willPick, ...(blitz ? { blitz } : {}) });
         } else if (cur.phase === 'burying') {
           playSound('bury');
           commitAction({
@@ -929,6 +932,11 @@ function AcademyTableInner({
                 selectedBuryWarning={selectedBuryWarning}
                 activePendingUnknownOption={activePendingUnknownOption}
                 callOptions={callOptions}
+                blitzOption={
+                  state.phase === 'picking' && isHumanTurn
+                    ? (getBlitzOptionsForHand(state.hands[VIEWER_SEAT] ?? [], state.rules)[0] ?? null)
+                    : null
+                }
               />
 
               {isTrickPhase && (
@@ -1053,7 +1061,14 @@ function AcademyTableInner({
           activePendingUnknownOption={activePendingUnknownOption}
           activeSelectedUnderCardId={activeSelectedUnderCardId}
           callOptions={callOptions}
-          onPick={(pick) => submitHumanAction({ type: 'pick', seat: VIEWER_SEAT, pick })}
+          blitzOption={
+            state.phase === 'picking' && isHumanTurn
+              ? (getBlitzOptionsForHand(state.hands[VIEWER_SEAT] ?? [], state.rules)[0] ?? null)
+              : null
+          }
+          onPick={(pick, blitz) =>
+            submitHumanAction({ type: 'pick', seat: VIEWER_SEAT, pick, ...(blitz ? { blitz } : {}) })
+          }
           onConfirmBury={handleConfirmBury}
           onClearBury={() => setSelectedBuryIds([])}
           onConfirmUnknownCall={handleConfirmUnknownCall}

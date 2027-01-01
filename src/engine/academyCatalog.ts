@@ -47,7 +47,7 @@ export const ACADEMY_CHAPTERS: readonly AcademyChapterMeta[] = [
     id: 'house-rules',
     number: 4,
     title: 'House Rules & Modes',
-    subtitle: 'Master Leasters, Cracking, Doublers, Jack of Diamonds, Call-10, Unknown Aces, and 3-Player mode.',
+    subtitle: 'Master Leasters, Cracking, Doublers, Jack of Diamonds, Call-10, Unknown Aces, 3-Player, Blitz, and Misdeals.',
   },
 ];
 
@@ -185,6 +185,24 @@ export const ACADEMY_LESSON_CATALOG: readonly AcademyLessonCatalogEntry[] = [
     title: '3-Player Sheepshead (1 vs. 2)',
     shortTitle: '3-Player Mode',
     subtitle: 'Ten cards each, ten tricks, no partner—pure tactical duel!',
+    levelLabel: 'House Rule',
+  },
+  {
+    id: 'house-blitz',
+    number: 16,
+    chapter: 'house-rules',
+    title: 'Blitz: High & Low Queens (2×)',
+    shortTitle: 'Blitz (2×)',
+    subtitle: 'Reveal High Queens (Q♣ Q♠) or Low Queens (Q♥ Q♦) on the pick to double stakes.',
+    levelLabel: 'House Rule',
+  },
+  {
+    id: 'house-no-ace-no-face-no-trump',
+    number: 17,
+    chapter: 'house-rules',
+    title: 'No Ace, No Face, No Trump (Misdeal)',
+    shortTitle: 'Misdeal Rule',
+    subtitle: 'Automatic zero-score redeal when any seat is dealt only fail 7–10 cards.',
     levelLabel: 'House Rule',
   },
 ];

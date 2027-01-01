@@ -49,10 +49,10 @@ function pickBotAction(state: GameState, seat: number): GameAction {
   }
 }
 
-test('academy curriculum has 4 chapters and 15 valid unique 32-card deals', () => {
+test('academy curriculum has 4 chapters and 17 valid unique 32-card deals', () => {
   assert.equal(ACADEMY_CHAPTERS.length, 4);
-  assert.equal(ACADEMY_LESSONS.length, 15);
-  assert.equal(new Set(ACADEMY_LESSON_IDS).size, 15);
+  assert.equal(ACADEMY_LESSONS.length, 17);
+  assert.equal(new Set(ACADEMY_LESSON_IDS).size, 17);
   assert.deepEqual(
     ACADEMY_LESSON_SUMMARIES,
     ACADEMY_LESSONS.map((l) => ({
@@ -149,7 +149,7 @@ test('academy curriculum has 4 chapters and 15 valid unique 32-card deals', () =
   assert.ok(validateAcademyDeal(missingCard).some((e) => e.includes('missing:')));
 });
 
-test('all 15 academy lessons play cleanly through real dispatchGameAction to hand-over', () => {
+test('all 17 academy lessons play cleanly through real dispatchGameAction to hand-over', () => {
   for (const lesson of ACADEMY_LESSONS) {
     let state = createAcademyLessonState(lesson);
     if (lesson.id === 'house-cracking-doublers') {
@@ -233,6 +233,15 @@ test('all 15 academy lessons play cleanly through real dispatchGameAction to han
       assert.equal(state.rules.playerCount, 3);
       assert.equal(state.completedTricks.length, 10);
     }
+    if (lesson.id === 'house-blitz') {
+      assert.equal(state.rules.blitzRule, 'both-queens');
+      assert.equal(state.blitzedBySeat, 0);
+      assert.equal(state.blitzType, 'high-queens');
+      assert.ok(state.lastHandResult.multiplier >= 2, `Expected >=2x Blitz multiplier, got ${state.lastHandResult.multiplier}`);
+    }
+    if (lesson.id === 'house-no-ace-no-face-no-trump') {
+      assert.equal(state.rules.allowNoAceNoFaceNoTrump, true);
+    }
     if (lesson.id === 'core-scoring-schneider') {
       assert.ok(
         state.lastHandResult.multiplier >= 2,
@@ -302,6 +311,29 @@ test('wrong-move evaluation returns tailored feedback across action types', () =
   assert.equal(wrongUnder.ok, false);
   assert.ok(/7♣/.test(wrongUnder.feedback));
 
+  const l16 = getAcademyLessonById('house-blitz');
+  const pickWithoutBlitz = evaluateCheckpointAction(l16.checkpoints[0], {
+    type: 'pick',
+    seat: 0,
+    pick: true,
+  });
+  assert.equal(pickWithoutBlitz.ok, false);
+  assert.ok(/Blitz & Pick/i.test(pickWithoutBlitz.feedback));
+  const passOnBlitz = evaluateCheckpointAction(l16.checkpoints[0], {
+    type: 'pick',
+    seat: 0,
+    pick: false,
+  });
+  assert.equal(passOnBlitz.ok, false);
+  assert.ok(/High Queens/i.test(passOnBlitz.feedback));
+  const blitzOk = evaluateCheckpointAction(l16.checkpoints[0], {
+    type: 'pick',
+    seat: 0,
+    pick: true,
+    blitz: 'high-queens',
+  });
+  assert.equal(blitzOk.ok, true);
+
   // Wrong play-card with no matching rule uses defaultWrongFeedback
   const defaultWrong = evaluateCheckpointAction(l1.checkpoints[0], { type: 'play-card', seat: 0, cardId: '9-hearts' });
   assert.equal(defaultWrong.ok, false);
@@ -322,7 +354,9 @@ test('lesson lookup, legacy migration, players, and post-trick notes work cleanl
   assert.equal(getAcademyLessonById('nonexistent').id, 'basics-tricks-and-points');
 
   assert.equal(getNextAcademyLesson('basics-tricks-and-points')?.id, 'basics-trump-power');
-  assert.equal(getNextAcademyLesson('house-three-player'), null);
+  assert.equal(getNextAcademyLesson('house-three-player')?.id, 'house-blitz');
+  assert.equal(getNextAcademyLesson('house-blitz')?.id, 'house-no-ace-no-face-no-trump');
+  assert.equal(getNextAcademyLesson('house-no-ace-no-face-no-trump'), null);
   assert.equal(getNextAcademyLesson('missing'), null);
 
   assert.deepEqual(

@@ -209,13 +209,19 @@ export const AcademyLessonGuideModal = React.memo(function AcademyLessonGuideMod
             {lesson.visualAid === 'house-rules-summary' && (
               <View style={styles.sectionBox}>
                 <Text style={styles.sectionTitle}>Active Table Rules for This Lesson</Text>
-                <Text style={styles.summaryLine}>
-                  • Players: {lesson.rules.playerCount} ({lesson.rules.playerCount === 3 ? '1 vs. 2' : lesson.rules.partnerRule === 'jack-of-diamonds' ? 'J♦ Partner' : 'Called Ace'}){'\n'}
-                  • All Pass: {lesson.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers (2×–8×)'}{'\n'}
-                  • Cracking: {lesson.rules.allowCracking ? 'Enabled (2× / 4× Recrack)' : 'Off'}{'\n'}
-                  • Double on the Bump: {lesson.rules.doubleOnTheBump ? 'Enabled (2× Picker Loss)' : 'Off'}{'\n'}
-                  • Call-10: {lesson.rules.allowCallTen ? 'Enabled' : 'Off'} · Unknown / Card Under: {lesson.rules.allowUnknown ? 'Enabled' : 'Off'}
-                </Text>
+                <SuitText
+                  colorMode={colorMode}
+                  style={styles.summaryLine}
+                  text={
+                    `• Players: ${lesson.rules.playerCount} (${lesson.rules.playerCount === 3 ? '1 vs. 2' : lesson.rules.partnerRule === 'jack-of-diamonds' ? 'J♦ Partner' : 'Called Ace'})\n` +
+                    `• All Pass: ${lesson.rules.allPassRule === 'leasters' ? 'Leasters' : 'Doublers (2×–8×)'}\n` +
+                    `• Cracking: ${lesson.rules.allowCracking ? 'Enabled (2× / 4× Recrack)' : 'Off'}\n` +
+                    `• Blitz: ${lesson.rules.blitzRule === 'high-queens' ? 'High Queens (Q♣ Q♠)' : lesson.rules.blitzRule === 'both-queens' ? 'High & Low (Q♣ Q♠ / Q♥ Q♦)' : 'Off'}\n` +
+                    `• No Ace, No Face, No Trump: ${lesson.rules.allowNoAceNoFaceNoTrump ? 'Enabled (Misdeal Redeal)' : 'Off'}\n` +
+                    `• Double on the Bump: ${lesson.rules.doubleOnTheBump ? 'Enabled (2× Picker Loss)' : 'Off'}\n` +
+                    `• Call-10: ${lesson.rules.allowCallTen ? 'Enabled' : 'Off'} · Unknown / Card Under: ${lesson.rules.allowUnknown ? 'Enabled' : 'Off'}`
+                  }
+                />
               </View>
             )}
 

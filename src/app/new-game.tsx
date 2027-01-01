@@ -239,9 +239,13 @@ export default function NewGameScreen() {
                   surface="inherit"
                   style={styles.presetTitle}
                 />
-                <Text style={styles.presetSub} numberOfLines={2}>
-                  {presetDetail}
-                </Text>
+                <SuitText
+                  text={presetDetail}
+                  colorMode={settings.deckColorMode}
+                  surface="inherit"
+                  style={styles.presetSub}
+                  numberOfLines={2}
+                />
               </View>
               <View
                 style={[
@@ -355,6 +359,64 @@ export default function NewGameScreen() {
                         onPress={() => {
                           triggerLightHaptic();
                           updateRules({ allPassRule: opt.id });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        aria-pressed={active}
+                        style={[styles.chipBtn, active && styles.chipBtnActive]}
+                      >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.groupLabel}>Blitz (2× Stakes on Pick)</Text>
+                <View style={styles.chipRow}>
+                  {([
+                    { id: 'none', label: 'Off' },
+                    { id: 'high-queens', label: 'High (Q♣ Q♠)' },
+                    { id: 'both-queens', label: 'High & Low' },
+                  ] as const).map((opt) => {
+                    const active = settings.rules.blitzRule === opt.id;
+                    return (
+                      <Pressable
+                        key={`ng-blitz-${opt.id}`}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          updateRules({ blitzRule: opt.id });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        aria-pressed={active}
+                        style={[styles.chipBtn, active && styles.chipBtnActive]}
+                      >
+                        <SuitText
+                          text={opt.label}
+                          colorMode={settings.deckColorMode}
+                          surface="inherit"
+                          style={[styles.chipText, active && styles.chipTextActive]}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.groupLabel}>Misdeal Rule</Text>
+                <View style={styles.chipRow}>
+                  {([
+                    { id: false, label: 'Off' },
+                    { id: true, label: 'No Ace, No Face, No Trump' },
+                  ] as const).map((opt) => {
+                    const active = settings.rules.allowNoAceNoFaceNoTrump === opt.id;
+                    return (
+                      <Pressable
+                        key={`ng-misdeal-${String(opt.id)}`}
+                        onPress={() => {
+                          triggerLightHaptic();
+                          updateRules({ allowNoAceNoFaceNoTrump: opt.id });
                         }}
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}
