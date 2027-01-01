@@ -48,7 +48,12 @@
       "themeColor": "#161816"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
       [
         "expo-audio",
         {
@@ -122,6 +127,7 @@
     ],
     "extra": {
       "router": {
+        "sitemap": false,
         "asyncRoutes": {
           "web": true
         }

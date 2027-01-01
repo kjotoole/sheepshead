@@ -115,6 +115,27 @@ test.describe('Lobby, navigation & API health', () => {
     );
   });
 
+  test('disables /_sitemap and renders branded not-found page without leaking query params', async ({
+    page,
+  }) => {
+    await page.goto('/_sitemap');
+    await expect(page.getByRole('heading', { name: /couldn't find that page/i })).toBeVisible();
+    await expect(page.getByText('PAGE NOT FOUND')).toBeVisible();
+    await expect(page.getByTestId('expo-router-sitemap')).toHaveCount(0);
+    await expect(page.getByText(/sitemap/i)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Back to Lobby' })).toBeVisible();
+
+    await page.goto('/nonexistent-table-route?code=secret-oauth-code-123');
+    await expect(page.getByRole('heading', { name: /couldn't find that page/i })).toBeVisible();
+    await expect(page.getByText(/Unmatched Route/i)).toHaveCount(0);
+    await expect(page.getByText(/sitemap/i)).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText('secret-oauth-code-123');
+
+    await page.getByRole('button', { name: 'Back to Lobby' }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId('home-play-cta')).toBeVisible();
+  });
+
   test('prominent Play dock opens Chess.com-style New Game hub with expandable preset and uniform modes', async ({
     page,
   }) => {

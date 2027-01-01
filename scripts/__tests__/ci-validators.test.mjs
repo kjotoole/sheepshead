@@ -38,12 +38,19 @@ const validConfig = () => ({
               {
                 scheme: 'https',
                 host: 'example.run.app',
+                pathPrefix: '/join',
+              },
+              {
+                scheme: 'https',
+                host: 'example.run.app',
+                pathPrefix: '/room',
               },
             ],
           },
         ],
       },
       extra: {
+        router: { sitemap: false },
         eas: { projectId: '00000000-0000-4000-8000-000000000001' },
       },
     },
@@ -117,6 +124,38 @@ describe('validateAndroidProjectConfig', () => {
     assert.equal(preRes.ok, false);
     assert.equal(preRes.errors.length, 2);
   });
+
+  it('requires sitemap: false and scoped non-/api App Links pathPrefix values', () => {
+    const noSitemap = validConfig();
+    noSitemap.appJson.expo.extra.router = { sitemap: true };
+    const noSitemapRes = validateAndroidProjectConfig(noSitemap);
+    assert.equal(noSitemapRes.ok, false);
+    assert.equal(noSitemapRes.errors.some((e) => e.includes('sitemap must be false')), true);
+
+    const catchAll = validConfig();
+    catchAll.appJson.expo.android.intentFilters[0].data = [
+      { scheme: 'https', host: 'example.run.app', pathPrefix: '/' },
+    ];
+    const catchAllRes = validateAndroidProjectConfig(catchAll);
+    assert.equal(catchAllRes.ok, false);
+    assert.equal(catchAllRes.errors.some((e) => e.includes('pathPrefix "/"')), true);
+
+    const pathless = validConfig();
+    pathless.appJson.expo.android.intentFilters[0].data = [
+      { scheme: 'https', host: 'example.run.app' },
+    ];
+    const pathlessRes = validateAndroidProjectConfig(pathless);
+    assert.equal(pathlessRes.ok, false);
+    assert.equal(pathlessRes.errors.some((e) => e.includes('scoped non-root')), true);
+
+    const apiIntercept = validConfig();
+    apiIntercept.appJson.expo.android.intentFilters[0].data = [
+      { scheme: 'https', host: 'example.run.app', pathPrefix: '/api/auth' },
+    ];
+    const apiRes = validateAndroidProjectConfig(apiIntercept);
+    assert.equal(apiRes.ok, false);
+    assert.equal(apiRes.errors.some((e) => e.includes('/api/auth')), true);
+  });
 });
 
 describe('validateMergedAndroidManifest', () => {
@@ -126,7 +165,8 @@ describe('validateMergedAndroidManifest', () => {
       <application>
         <activity android:name=".MainActivity">
           <intent-filter android:autoVerify="true">
-            <data android:scheme="https" android:host="example.run.app" />
+            <data android:scheme="https" android:host="example.run.app" android:pathPrefix="/join" />
+            <data android:scheme="https" android:host="example.run.app" android:pathPrefix="/room" />
           </intent-filter>
           <intent-filter>
             <data android:scheme="sheepshead" />
@@ -163,6 +203,39 @@ describe('validateMergedAndroidManifest', () => {
     });
     assert.equal(res.ok, false);
     assert.equal(res.errors.length >= 2, true);
+  });
+
+  it('rejects catch-all, pathless, or /api App Links entries in merged manifest', () => {
+    const expected = {
+      packageName: 'dev.otoole.sheepshead',
+      versionName: '1.0.0',
+      blockedPermissions: ['android.permission.RECORD_AUDIO'],
+      appLinksHost: 'example.run.app',
+      customScheme: 'sheepshead',
+    };
+
+    const catchAllManifest = sampleManifest.replace(
+      'android:pathPrefix="/join"',
+      'android:pathPrefix="/"',
+    );
+    const catchAllRes = validateMergedAndroidManifest(catchAllManifest, expected);
+    assert.equal(catchAllRes.ok, false);
+    assert.equal(catchAllRes.errors.some((e) => e.includes('android:pathPrefix="/"')), true);
+
+    const apiManifest = sampleManifest.replace(
+      'android:pathPrefix="/room"',
+      'android:pathPrefix="/api/auth/callback"',
+    );
+    const apiRes = validateMergedAndroidManifest(apiManifest, expected);
+    assert.equal(apiRes.ok, false);
+    assert.equal(apiRes.errors.some((e) => e.includes('/api/auth/callback')), true);
+
+    const pathlessManifest = sampleManifest
+      .replace(' android:pathPrefix="/join"', '')
+      .replace(' android:pathPrefix="/room"', '');
+    const pathlessRes = validateMergedAndroidManifest(pathlessManifest, expected);
+    assert.equal(pathlessRes.ok, false);
+    assert.equal(pathlessRes.errors.some((e) => e.includes('scoped non-root')), true);
   });
 });
 
@@ -291,7 +364,7 @@ describe('pure Node ZIP/AAB reader', () => {
   });
 });
 
-describe('app.config.js extra.appBuild', () => {
+describe('app.config.js extra.appBuild and Android App Links', () => {
   it('uses EXPO_PUBLIC_APP_BUILD when valid and falls back to 8-char git SHA otherwise', () => {
     const prevBuild = process.env.EXPO_PUBLIC_APP_BUILD;
     try {
@@ -307,6 +380,31 @@ describe('app.config.js extra.appBuild', () => {
         delete process.env.EXPO_PUBLIC_APP_BUILD;
       } else {
         process.env.EXPO_PUBLIC_APP_BUILD = prevBuild;
+      }
+    }
+  });
+
+  it('disables sitemap and scopes Android App Links strictly to /join and /room', () => {
+    const prevApiUrl = process.env.EXPO_PUBLIC_AUTH_API_URL;
+    try {
+      process.env.EXPO_PUBLIC_AUTH_API_URL = 'https://sheepshead.example.com';
+      const resolved = appConfigFn({ config: {} });
+      assert.equal(resolved.extra?.router?.sitemap, false);
+      const filters = resolved.android?.intentFilters ?? [];
+      assert.equal(filters.length, 1);
+      assert.equal(filters[0].autoVerify, true);
+      assert.deepEqual(filters[0].data, [
+        { scheme: 'https', host: 'sheepshead.example.com', pathPrefix: '/join' },
+        { scheme: 'https', host: 'sheepshead.example.com', pathPrefix: '/room' },
+      ]);
+      // Passing extra.router.sitemap: true should still be forced false by app.config.js
+      const forcedOff = appConfigFn({ config: { extra: { router: { sitemap: true } } } });
+      assert.equal(forcedOff.extra?.router?.sitemap, false);
+    } finally {
+      if (prevApiUrl === undefined) {
+        delete process.env.EXPO_PUBLIC_AUTH_API_URL;
+      } else {
+        process.env.EXPO_PUBLIC_AUTH_API_URL = prevApiUrl;
       }
     }
   });

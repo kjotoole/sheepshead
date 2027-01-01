@@ -18,6 +18,7 @@ import {
   getClientVersionHeaders,
   notifyUpgradeRequired,
 } from './clientVersion';
+import { createTicketExchangeDeduplicator } from './nativeTicketDedupe';
 import {
   clearNativeSessionToken,
   consumeOAuthPendingRaw,
@@ -302,6 +303,7 @@ export async function startAuthJsSignIn(options: {
 }
 
 const NATIVE_PKCE_PENDING_TTL_MS = 10 * 60_000;
+const nativeTicketDeduplicator = createTicketExchangeDeduplicator<OAuthCallbackResult>();
 
 /**
  * Exchanges a one-time Auth.js native sign-in handoff ticket + S256 PKCE verifier for an
@@ -313,8 +315,8 @@ export async function exchangeNativeAuthTicket(params: {
   error?: string;
   returnTo?: string;
 }): Promise<OAuthCallbackResult> {
-  const pendingRaw = await consumeOAuthPendingRaw().catch(() => null);
   if (params.error) {
+    await consumeOAuthPendingRaw().catch(() => null);
     return {
       ok: false,
       code: params.error === 'AccessDenied' ? 'cancelled' : 'server',
@@ -322,6 +324,7 @@ export async function exchangeNativeAuthTicket(params: {
     };
   }
   if (!params.ticket || params.ticket.length < 32) {
+    await consumeOAuthPendingRaw().catch(() => null);
     return {
       ok: false,
       code: 'expired',
@@ -329,82 +332,87 @@ export async function exchangeNativeAuthTicket(params: {
     };
   }
 
-  let codeVerifier = typeof params.codeVerifier === 'string' ? params.codeVerifier.trim() : '';
-  if (!codeVerifier && pendingRaw) {
-    try {
-      const parsedPending = JSON.parse(pendingRaw) as {
-        codeVerifier?: unknown;
-        createdAt?: unknown;
-      };
-      if (
-        typeof parsedPending.codeVerifier === 'string' &&
-        typeof parsedPending.createdAt === 'number' &&
-        Number.isFinite(parsedPending.createdAt) &&
-        Date.now() - parsedPending.createdAt <= NATIVE_PKCE_PENDING_TTL_MS
-      ) {
-        codeVerifier = parsedPending.codeVerifier.trim();
+  const trimmedTicket = params.ticket.trim();
+  return nativeTicketDeduplicator.run(trimmedTicket, async () => {
+    const pendingRaw = await consumeOAuthPendingRaw().catch(() => null);
+
+    let codeVerifier = typeof params.codeVerifier === 'string' ? params.codeVerifier.trim() : '';
+    if (!codeVerifier && pendingRaw) {
+      try {
+        const parsedPending = JSON.parse(pendingRaw) as {
+          codeVerifier?: unknown;
+          createdAt?: unknown;
+        };
+        if (
+          typeof parsedPending.codeVerifier === 'string' &&
+          typeof parsedPending.createdAt === 'number' &&
+          Number.isFinite(parsedPending.createdAt) &&
+          Date.now() - parsedPending.createdAt <= NATIVE_PKCE_PENDING_TTL_MS
+        ) {
+          codeVerifier = parsedPending.codeVerifier.trim();
+        }
+      } catch {
+        codeVerifier = '';
       }
-    } catch {
-      codeVerifier = '';
     }
-  }
-  if (codeVerifier.length < 43 || codeVerifier.length > 128) {
-    return {
-      ok: false,
-      code: 'csrf',
-      error: 'Could not verify your sign-in session. Please start again.',
-    };
-  }
-
-  const config = getAuthRuntimeConfig();
-  if (!config.isBackendConfigured) {
-    return {
-      ok: false,
-      code: 'not-configured',
-      error: 'Sign-in is not available right now. You can continue playing as a Guest.',
-    };
-  }
-
-  try {
-    const headers = await buildApiHeaders(true);
-    const resp = await fetchWithTimeout(`${config.authApiUrl}/api/auth/native-exchange`, {
-      method: 'POST',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      headers,
-      body: JSON.stringify({ ticket: params.ticket, codeVerifier }),
-    });
-    const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!resp.ok || !data) {
+    if (codeVerifier.length < 43 || codeVerifier.length > 128) {
       return {
         ok: false,
-        code: 'server',
-        error: sanitizeAuthErrorForUi(data?.error, 'Could not finish signing in. Please try again.'),
+        code: 'csrf',
+        error: 'Could not verify your sign-in session. Please start again.',
       };
     }
-    const profile = validateUserProfile(data.profile);
-    if (!profile) {
-      return { ok: false, code: 'server', error: 'Could not load your profile right now.' };
+
+    const config = getAuthRuntimeConfig();
+    if (!config.isBackendConfigured) {
+      return {
+        ok: false,
+        code: 'not-configured',
+        error: 'Sign-in is not available right now. You can continue playing as a Guest.',
+      };
     }
-    if (Platform.OS !== 'web' && typeof data.sessionToken === 'string' && data.sessionToken) {
-      await saveNativeSessionToken(data.sessionToken);
+
+    try {
+      const headers = await buildApiHeaders(true);
+      const resp = await fetchWithTimeout(`${config.authApiUrl}/api/auth/native-exchange`, {
+        method: 'POST',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        headers,
+        body: JSON.stringify({ ticket: trimmedTicket, codeVerifier }),
+      });
+      const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!resp.ok || !data) {
+        return {
+          ok: false,
+          code: 'server',
+          error: sanitizeAuthErrorForUi(data?.error, 'Could not finish signing in. Please try again.'),
+        };
+      }
+      const profile = validateUserProfile(data.profile);
+      if (!profile) {
+        return { ok: false, code: 'server', error: 'Could not load your profile right now.' };
+      }
+      if (Platform.OS !== 'web' && typeof data.sessionToken === 'string' && data.sessionToken) {
+        await saveNativeSessionToken(data.sessionToken);
+      }
+      return {
+        ok: true,
+        returnTo: getSafeReturnRoute(data.returnTo ?? params.returnTo, '/profile'),
+        profile,
+        settings: data.settings ?? null,
+        activeMatch: data.activeMatch ?? null,
+        syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
+        sessionExpiresAt: typeof data.sessionExpiresAt === 'number' ? data.sessionExpiresAt : undefined,
+      };
+    } catch {
+      return {
+        ok: false,
+        code: 'network',
+        error: 'Could not connect to sign in. Check your internet connection, or keep playing as a Guest.',
+      };
     }
-    return {
-      ok: true,
-      returnTo: getSafeReturnRoute(data.returnTo ?? params.returnTo, '/profile'),
-      profile,
-      settings: data.settings ?? null,
-      activeMatch: data.activeMatch ?? null,
-      syncVersion: typeof data.syncVersion === 'number' ? data.syncVersion : profile.syncVersion,
-      sessionExpiresAt: typeof data.sessionExpiresAt === 'number' ? data.sessionExpiresAt : undefined,
-    };
-  } catch {
-    return {
-      ok: false,
-      code: 'network',
-      error: 'Could not connect to sign in. Check your internet connection, or keep playing as a Guest.',
-    };
-  }
+  });
 }
 
 export async function fetchBackendSession(opts?: {

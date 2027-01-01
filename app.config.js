@@ -2,6 +2,7 @@ const { execFileSync } = require('child_process');
 const baseConfig = require('./app.json');
 
 const SAFE_BUILD_ID_RE = /^[A-Za-z0-9._-]{1,48}$/;
+const ANDROID_APP_LINK_PATH_PREFIXES = ['/join', '/room'];
 
 function resolveAppBuild() {
   const envBuild = (process.env.EXPO_PUBLIC_APP_BUILD || '').trim();
@@ -46,6 +47,11 @@ module.exports = ({ config }) => {
     extra: {
       ...baseConfig.expo.extra,
       ...(config?.extra || {}),
+      router: {
+        ...(baseConfig.expo.extra?.router || {}),
+        ...(config?.extra?.router || {}),
+        sitemap: false,
+      },
     },
   };
 
@@ -79,13 +85,11 @@ module.exports = ({ config }) => {
       {
         action: 'VIEW',
         autoVerify: true,
-        data: [
-          {
-            scheme: 'https',
-            host: apiHost,
-            pathPrefix: '/',
-          },
-        ],
+        data: ANDROID_APP_LINK_PATH_PREFIXES.map((pathPrefix) => ({
+          scheme: 'https',
+          host: apiHost,
+          pathPrefix,
+        })),
         category: ['BROWSABLE', 'DEFAULT'],
       },
     ];

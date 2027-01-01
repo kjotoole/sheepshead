@@ -34,6 +34,8 @@
     "src/utils/authConfigCore.ts",
     "src/utils/__tests__/authConfigCore.test.ts",
     "src/utils/authSheet.ts",
-    "src/utils/__tests__/authSheet.test.ts"
+    "src/utils/__tests__/authSheet.test.ts",
+    "src/utils/nativeTicketDedupe.ts",
+    "src/utils/__tests__/nativeTicketDedupe.test.ts"
   ]
 }

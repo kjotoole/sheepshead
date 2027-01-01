@@ -43,10 +43,50 @@ export function validateMergedAndroidManifest(manifestXml, expected) {
 
   if (expected.appLinksHost) {
     const hostEsc = expected.appLinksHost.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const hasAutoVerify = /android:autoVerify="true"/.test(manifestXml);
-    const hasHost = new RegExp(`android:host="${hostEsc}"`).test(manifestXml);
-    if (!hasAutoVerify || !hasHost) {
-      errors.push(`Merged manifest missing autoVerify App Links filter for host "${expected.appLinksHost}"`);
+    const hostAttrRe = new RegExp(`\\bandroid:host="${hostEsc}"`);
+    const intentFilterRe = /<intent-filter\b([^>]*)>([\s\S]*?)<\/intent-filter>/g;
+    let foundHostFilter = false;
+    let foundScopedPath = false;
+    let match;
+    while ((match = intentFilterRe.exec(manifestXml)) !== null) {
+      const attrs = match[1] || '';
+      const body = match[2] || '';
+      if (!/\bandroid:autoVerify="true"/.test(attrs) || !hostAttrRe.test(body)) {
+        continue;
+      }
+      foundHostFilter = true;
+      const dataTagRe = /<data\b([^>]*)\/?>/g;
+      let dataMatch;
+      while ((dataMatch = dataTagRe.exec(body)) !== null) {
+        const dataAttrs = dataMatch[1] || '';
+        if (!hostAttrRe.test(dataAttrs)) {
+          continue;
+        }
+        const pathMatch = /\bandroid:path(?:Prefix|Pattern)?="([^"]*)"/.exec(dataAttrs);
+        if (!pathMatch || !pathMatch[1] || !pathMatch[1].startsWith('/')) {
+          errors.push(
+            `Merged manifest autoVerify App Links <data> for "${expected.appLinksHost}" must specify a scoped non-root android:path* attribute`,
+          );
+          continue;
+        }
+        const matchedPath = pathMatch[1];
+        if (matchedPath === '/') {
+          errors.push(
+            `Merged manifest autoVerify App Links <data> for "${expected.appLinksHost}" must not use catch-all android:pathPrefix="/"`,
+          );
+        } else if (matchedPath === '/api' || matchedPath.startsWith('/api/')) {
+          errors.push(
+            `Merged manifest autoVerify App Links <data> for "${expected.appLinksHost}" must not intercept "${matchedPath}"`,
+          );
+        } else {
+          foundScopedPath = true;
+        }
+      }
+    }
+    if (!foundHostFilter || !foundScopedPath) {
+      errors.push(
+        `Merged manifest missing scoped autoVerify App Links filter for host "${expected.appLinksHost}"`,
+      );
     }
   }
 

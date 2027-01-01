@@ -108,6 +108,10 @@ export function validateAndroidProjectConfig({ pkg, pkgLock, appJson, easJson, a
     );
   }
 
+  if (expo.extra?.router?.sitemap !== false) {
+    errors.push('app.json expo.extra.router.sitemap must be false to disable the debug sitemap in production');
+  }
+
   const apiUrl = prodBuild?.env?.EXPO_PUBLIC_AUTH_API_URL || env.EXPO_PUBLIC_AUTH_API_URL || '';
   let apiHost = '';
   if (apiUrl) {
@@ -119,16 +123,37 @@ export function validateAndroidProjectConfig({ pkg, pkgLock, appJson, easJson, a
   }
 
   if (apiHost && Array.isArray(android.intentFilters) && android.intentFilters.length > 0) {
-    const matchingFilter = android.intentFilters.some(
+    const matchingFilters = android.intentFilters.filter(
       (f) =>
         f?.autoVerify === true &&
         Array.isArray(f?.data) &&
         f.data.some((d) => d?.scheme === 'https' && d?.host === apiHost),
     );
-    if (!matchingFilter) {
+    if (matchingFilters.length === 0) {
       errors.push(
         `app.json expo.android.intentFilters missing autoVerify HTTPS entry matching "${apiHost}"`,
       );
+    } else {
+      for (const f of matchingFilters) {
+        for (const d of f.data) {
+          if (d?.scheme === 'https' && d?.host === apiHost) {
+            const rawPath = d.pathPrefix ?? d.path ?? d.pathPattern ?? '';
+            if (!rawPath || typeof rawPath !== 'string' || !rawPath.startsWith('/')) {
+              errors.push(
+                `app.json expo.android.intentFilters HTTPS entry for "${apiHost}" must specify a scoped non-root pathPrefix/path/pathPattern`,
+              );
+            } else if (rawPath === '/') {
+              errors.push(
+                `app.json expo.android.intentFilters HTTPS entry for "${apiHost}" must not use catch-all pathPrefix "/" (breaks /api/auth/callback/*)`,
+              );
+            } else if (rawPath === '/api' || rawPath.startsWith('/api/')) {
+              errors.push(
+                `app.json expo.android.intentFilters HTTPS entry for "${apiHost}" must not intercept "${rawPath}"`,
+              );
+            }
+          }
+        }
+      }
     }
   }
 
