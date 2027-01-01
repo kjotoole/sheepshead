@@ -10,24 +10,30 @@ appId: ${APP_ID}
     timeout: 30000
 - assertNotVisible: "UNEXPECTED ERROR"
 
-- assertVisible: "Play"
-- tapOn: "Play"
+- assertVisible:
+    id: "home-play-cta"
+- tapOn:
+    id: "home-play-cta"
 - extendedWaitUntil:
     visible: "New Game"
     timeout: 15000
-- assertVisible: "Start Game"
-- assertVisible: "Play Online"
-- assertVisible: "Play vs. Bots"
+- assertVisible:
+    id: "new-game-start-btn"
+- assertVisible:
+    id: "new-game-online-btn"
+- assertVisible:
+    id: "new-game-bots-btn"
 
-- tapOn: "Play Online"
+- tapOn:
+    id: "new-game-online-btn"
 - extendedWaitUntil:
     visible: ".*Private Online Table.*"
     timeout: 15000
-- tapOn: "← Lobby"
+- tapOn: "Back to Lobby"
 - extendedWaitUntil:
     visible: "New Game"
     timeout: 15000
-- tapOn: "← Back"
+- tapOn: "Go back"
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 15000
