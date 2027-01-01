@@ -101,7 +101,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Free runner disk space for Android build & emulator
         run: |
@@ -124,6 +123,15 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
           ANDROID_APP_ID: ${{ steps.app_id.outputs.app_id }}
         run: npx expo prebuild --platform android --clean
+      - name: Cache Gradle dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package-lock.json', 'android/build.gradle', 'android/app/build.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - name: Build self-contained x86_64 release APK via Gradle
         run: |
           cd android
@@ -208,8 +216,12 @@ jobs:
       - name: Build unsigned Release iPhone Simulator app
         run: |
           set -o pipefail
-          WORKSPACE="$(ls ios/*.xcworkspace | head -n 1)"
+          WORKSPACE="$(find ios -maxdepth 1 -name '*.xcworkspace' -type d | head -n 1)"
           SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
+          if [ -z "$WORKSPACE" ] || [ -z "$SCHEME" ]; then
+            echo "No .xcworkspace directory found in ios/"
+            exit 1
+          fi
           echo "Building scheme=$SCHEME workspace=$WORKSPACE"
           xcodebuild \
             -workspace "$WORKSPACE" \
