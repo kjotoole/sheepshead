@@ -7,7 +7,6 @@ import {
   generateAppleClientSecret,
   resolveAuthProvidersConfig,
   resolveSafeAuthRedirect,
-  SAFE_AUTH_USER_ID_RE,
   sanitizeAuthAvatarUrl,
   sanitizeAuthDisplayName,
   sanitizeAuthEmail,
@@ -118,13 +117,6 @@ test('resolveSafeAuthRedirect blocks open redirects and validates invite params'
     resolveSafeAuthRedirect(`/api/auth/native-complete?returnTo=/play&provider=google&handoff=${'h'.repeat(31)}!`, base),
     `${base}/api/auth/native-complete?returnTo=%2Fplay&provider=google`,
   );
-
-  assert.equal(SAFE_AUTH_USER_ID_RE.test('abc12345'), true);
-  assert.equal(SAFE_AUTH_USER_ID_RE.test('-bc12345'), false);
-  assert.equal(SAFE_AUTH_USER_ID_RE.test('abc1234'), false);
-  assert.equal(SAFE_AUTH_USER_ID_RE.test('abc12345!'), false);
-  assert.equal(SAFE_AUTH_USER_ID_RE.test('xabc12345'), true);
-  assert.equal(SAFE_AUTH_USER_ID_RE.test('!abc12345'), false);
 });
 
 test('sanitizers strip unsafe characters and disallow untrusted avatar hosts', () => {

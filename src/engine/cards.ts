@@ -1,8 +1,8 @@
 import { Card, CardId, DeckColorMode, EffectiveSuit, FailSuit, Rank, ResolvedTheme, Suit } from './types';
 
-export const SUITS: readonly Suit[] = ['clubs', 'spades', 'hearts', 'diamonds'];
+const SUITS: readonly Suit[] = ['clubs', 'spades', 'hearts', 'diamonds'];
 export const FAIL_SUITS: readonly FailSuit[] = ['clubs', 'spades', 'hearts'];
-export const RANKS: readonly Rank[] = ['7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+const RANKS: readonly Rank[] = ['7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
 
 /**
  * Standard 4-color deck palette:
@@ -37,6 +37,7 @@ export function getSuitColors(
 }
 
 /** High-contrast suit colors tuned for dark obsidian (#161816 / #232824) surfaces */
+/** @public Loaded dynamically by scripts/wcag-lib.mjs */
 export const DARK_SUIT_TEXT_COLORS: Record<Suit, string> = {
   spades: '#E6EBE7',
   clubs: '#6EE7A8',
@@ -44,20 +45,21 @@ export const DARK_SUIT_TEXT_COLORS: Record<Suit, string> = {
   diamonds: '#93C5FD',
 };
 
-export const DARK_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
+const DARK_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
   spades: '#E6EBE7',
   clubs: '#E6EBE7',
   hearts: '#FF9B9E',
   diamonds: '#FF9B9E',
 };
 
-export function getDarkSurfaceSuitColors(
+function getDarkSurfaceSuitColors(
   mode: DeckColorMode = '4-color',
 ): Record<Suit, string> {
   return mode === '2-color' ? DARK_SUIT_TEXT_COLORS_2 : DARK_SUIT_TEXT_COLORS;
 }
 
 /** High-contrast suit colors tuned for sunlit alabaster/linen light surfaces (including #E1EFE5 felt) */
+/** @public Loaded dynamically by scripts/wcag-lib.mjs */
 export const LIGHT_SUIT_TEXT_COLORS: Record<Suit, string> = {
   spades: '#14181F',
   clubs: '#0C5A31',
@@ -65,14 +67,14 @@ export const LIGHT_SUIT_TEXT_COLORS: Record<Suit, string> = {
   diamonds: '#1D4ED8',
 };
 
-export const LIGHT_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
+const LIGHT_SUIT_TEXT_COLORS_2: Record<Suit, string> = {
   spades: '#14181F',
   clubs: '#14181F',
   hearts: '#B91C1C',
   diamonds: '#B91C1C',
 };
 
-export function getLightSurfaceSuitColors(
+function getLightSurfaceSuitColors(
   mode: DeckColorMode = '4-color',
 ): Record<Suit, string> {
   return mode === '2-color' ? LIGHT_SUIT_TEXT_COLORS_2 : LIGHT_SUIT_TEXT_COLORS;
@@ -101,7 +103,7 @@ export const SUIT_NAMES: Record<Suit, string> = {
   diamonds: 'Diamonds',
 };
 
-export const CARD_POINTS: Record<Rank, number> = {
+const CARD_POINTS: Record<Rank, number> = {
   A: 11,
   '10': 10,
   K: 4,
@@ -157,19 +159,30 @@ const CARD_CATALOG: ReadonlyMap<CardId, Card> = (() => {
       const isTrump = trumpOrder > 0;
       const effectiveSuit: EffectiveSuit = isTrump ? 'trump' : (suit as FailSuit);
       const failOrder = isTrump ? 0 : FAIL_RANK_ORDER[rank];
-      map.set(id, {
+      map.set(
         id,
-        suit,
-        rank,
-        isTrump,
-        trumpOrder,
-        failOrder,
-        points: CARD_POINTS[rank],
-        effectiveSuit,
-      });
+        Object.freeze({
+          id,
+          suit,
+          rank,
+          isTrump,
+          trumpOrder,
+          failOrder,
+          points: CARD_POINTS[rank],
+          effectiveSuit,
+        }),
+      );
     }
   }
   return map;
+})();
+
+const CARD_SHORT_LABELS: Readonly<Record<CardId, string>> = (() => {
+  const out = {} as Record<CardId, string>;
+  for (const [id, c] of CARD_CATALOG) {
+    out[id] = `${c.rank}${SUIT_SYMBOLS[c.suit]}`;
+  }
+  return Object.freeze(out);
 })();
 
 export const MASTER_DECK: readonly Card[] = Object.freeze(Array.from(CARD_CATALOG.values()));
@@ -288,27 +301,11 @@ export function sortHand(hand: readonly Card[]): Card[] {
 }
 
 export function formatCardShort(card: Card | CardId): string {
-  const c = typeof card === 'string' ? getCard(card) : card;
-  return `${c.rank}${SUIT_SYMBOLS[c.suit]}`;
+  return typeof card === 'string' ? CARD_SHORT_LABELS[card] : CARD_SHORT_LABELS[card.id];
 }
 
 export function formatSuitWithSymbol(suit: Suit): string {
   return `${SUIT_SYMBOLS[suit]} ${SUIT_NAMES[suit]}`;
-}
-
-export function formatCardLong(card: Card | CardId): string {
-  const c = typeof card === 'string' ? getCard(card) : card;
-  const rankWord: Record<Rank, string> = {
-    A: 'Ace',
-    K: 'King',
-    Q: 'Queen',
-    J: 'Jack',
-    '10': '10',
-    '9': '9',
-    '8': '8',
-    '7': '7',
-  };
-  return `${rankWord[c.rank]} of ${SUIT_NAMES[c.suit]}`;
 }
 
 export function countPoints(cards: readonly Card[]): number {

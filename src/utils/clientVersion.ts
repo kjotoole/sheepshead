@@ -8,7 +8,7 @@ import {
   sanitizeStoreUrl,
 } from '../engine/apiVersion';
 
-export interface UpgradeRequiredEvent {
+interface UpgradeRequiredEvent {
   minSupportedApiVersion?: number;
   minSupportedAppVersion?: string;
   latestAppVersion?: string;

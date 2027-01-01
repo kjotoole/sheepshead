@@ -1,49 +1,17 @@
+import * as Clipboard from 'expo-clipboard';
 import { Platform, Share } from 'react-native';
 import { formatRoomCodeDisplay } from '../engine/online';
 
 /**
- * Copies text to the clipboard using web Clipboard API (with execCommand fallback).
- * Returns true on success so callers can show crisp "Copied! ✓" confirmation.
+ * Copies text to the clipboard across Web, iOS, and Android via `expo-clipboard`.
+ * Returns true on success so callers can show confirmation.
  */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback below
-    }
+  try {
+    return await Clipboard.setStringAsync(text);
+  } catch {
+    return false;
   }
-  if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    let textarea: HTMLTextAreaElement | null = null;
-    try {
-      textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.setAttribute('readonly', '');
-      textarea.setAttribute('aria-hidden', 'true');
-      textarea.tabIndex = -1;
-      textarea.style.position = 'fixed';
-      textarea.style.top = '0';
-      textarea.style.left = '0';
-      textarea.style.width = '1px';
-      textarea.style.height = '1px';
-      textarea.style.opacity = '0';
-      textarea.style.pointerEvents = 'none';
-      document.body.appendChild(textarea);
-      textarea.select();
-      return document.execCommand('copy');
-    } catch {
-      return false;
-    } finally {
-      textarea?.remove();
-      if (previouslyFocused && previouslyFocused.isConnected) {
-        previouslyFocused.focus({ preventScroll: true });
-      }
-    }
-  }
-  return false;
 }
 
 /**

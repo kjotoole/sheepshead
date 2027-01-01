@@ -1,6 +1,5 @@
 import { secureRandomInt } from './cards';
 import {
-  createPlayerView,
   dispatchGameAction,
   GameAction,
   MatchCapabilities,
@@ -74,10 +73,6 @@ export class LocalMatchTransport implements MatchTransport {
 
   getViewerSeat(): number {
     return this.viewerSeat;
-  }
-
-  getPlayerView() {
-    return createPlayerView(this.state, this.viewerSeat);
   }
 
   dispatch(action: GameAction): GameState {

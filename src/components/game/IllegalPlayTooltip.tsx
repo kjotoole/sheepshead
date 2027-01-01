@@ -22,7 +22,7 @@ const CARET_EDGE_PADDING = 14;
  * Estimates tooltip width before `onLayout` measures the rendered node to avoid
  * an off-screen flash on the first hovered frame.
  */
-export function estimateIllegalPlayTooltipWidth(
+function estimateIllegalPlayTooltipWidth(
   text: string,
   maxTooltipWidth: number,
 ): number {
@@ -37,7 +37,7 @@ export function estimateIllegalPlayTooltipWidth(
  * Clamps a card legality tooltip horizontally inside the table container and
  * aligns its downward pointer caret directly over the hovered card.
  */
-export function computeIllegalPlayTooltipLayout(params: {
+function computeIllegalPlayTooltipLayout(params: {
   containerWidth: number;
   horizontalPad: number;
   anchorCenterX: number;

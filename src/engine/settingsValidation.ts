@@ -1,13 +1,14 @@
 import { normalizeCompletedLessonIds } from './academyMeta';
-import { createDefaultPlayers } from './ai';
-import { getBotById } from './bots';
 import {
+  createDefaultPlayers,
   createEmptyPlayerMemory,
+  DEFAULT_HOUSE_RULES,
+  getBotById,
   PlayerStyleMemory,
+  RuleReminderId,
   sanitizePlayerStyleMemory,
-} from './playerMemory';
-import { RuleReminderId, sanitizeRuleReminderIds } from './ruleReminders';
-import { DEFAULT_HOUSE_RULES } from './rules';
+  sanitizeRuleReminderIds,
+} from './tableDefaults';
 import {
   AIPersonality,
   AIPersonalityPreset,
@@ -38,7 +39,6 @@ export interface ValidatedSettings {
   deckStyleCustomized?: boolean;
   deckColorMode: DeckColorMode;
   themeMode: ThemeMode;
-  showTips: boolean;
   coachMode: CoachAssistMode;
   showBotBanter: boolean;
   humanRating: number;
@@ -50,7 +50,6 @@ export interface ValidatedSettings {
   animationSpeed: AnimationSpeed;
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
-  showLeasterRules: boolean;
   disabledRuleReminders: RuleReminderId[];
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
@@ -58,7 +57,7 @@ export interface ValidatedSettings {
 
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-export const VALID_AVATAR_IDS = new Set<AvatarId>([
+const VALID_AVATAR_IDS = new Set<AvatarId>([
   'human-classic',
   'human-cap',
   'human-glasses',
@@ -300,13 +299,13 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
       ? (raw.themeMode as ThemeMode)
       : 'system';
 
-  const showTipsRaw = typeof raw.showTips === 'boolean' ? raw.showTips : true;
+  // One-way migration from retired showTips boolean when coachMode is absent
   const coachMode: CoachAssistMode =
     typeof raw.coachMode === 'string' && VALID_COACH_MODES.has(raw.coachMode as CoachAssistMode)
       ? (raw.coachMode as CoachAssistMode)
-      : showTipsRaw
-        ? 'coach'
-        : 'challenge';
+      : raw.showTips === false
+        ? 'challenge'
+        : 'coach';
 
   const animationSpeed: AnimationSpeed =
     typeof raw.animationSpeed === 'string' && VALID_ANIM_SPEEDS.has(raw.animationSpeed as AnimationSpeed)
@@ -321,16 +320,14 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
       ? raw.autoAdvanceTricks
       : true;
 
-  const rawShowLeaster =
-    typeof raw.showLeasterRules === 'boolean' ? raw.showLeasterRules : true;
+  // One-way migration from retired showLeasterRules boolean
   const disabledSet = new Set<RuleReminderId>(
     sanitizeRuleReminderIds(raw.disabledRuleReminders),
   );
-  if (!rawShowLeaster) {
+  if (raw.showLeasterRules === false) {
     disabledSet.add('leaster');
   }
   const disabledRuleReminders = Array.from(disabledSet);
-  const showLeasterRules = !disabledSet.has('leaster');
 
   return {
     settingsVersion: SETTINGS_SCHEMA_VERSION,
@@ -340,7 +337,6 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     deckStyleCustomized,
     deckColorMode,
     themeMode,
-    showTips: coachMode === 'coach' ? true : showTipsRaw,
     coachMode,
     showBotBanter: typeof raw.showBotBanter === 'boolean' ? raw.showBotBanter : true,
     humanRating,
@@ -352,7 +348,6 @@ export function validatePersistedSettings(raw: unknown): ValidatedSettings | nul
     animationSpeed,
     autoAdvanceTricks,
     confirmSoloBury: typeof raw.confirmSoloBury === 'boolean' ? raw.confirmSoloBury : true,
-    showLeasterRules,
     disabledRuleReminders,
     completedLessons,
     playerMemory: raw.playerMemory

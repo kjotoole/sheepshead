@@ -16,14 +16,12 @@ import { buildVersionedApiUrl, getClientVersionHeaders } from './clientVersion';
 
 const CSRF_HEADER_NAME = 'X-Requested-With';
 const CSRF_HEADER_VALUE = 'SheepsheadFold';
-const MAX_RING_BUFFER = 50;
 const DEDUP_WINDOW_MS = 15_000;
 const MAX_REPORTS_PER_MIN = 8;
 const REPORT_WINDOW_MS = 60_000;
 const CHUNK_RELOAD_STORAGE_KEY = 'sheepshead_chunk_reload_at';
 const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
 
-const recentLogs: ClientLogEntry[] = [];
 const dedupTimestamps = new Map<string, number>();
 let reportTimestamps: number[] = [];
 let globalHandlersInstalled = false;
@@ -137,11 +135,6 @@ function logEvent(
     const validated = validateClientLogEntry(rawEntry);
     if (!validated) return;
 
-    recentLogs.push(validated);
-    if (recentLogs.length > MAX_RING_BUFFER) {
-      recentLogs.shift();
-    }
-
     writeLocalConsole(validated);
 
     if (shouldReportToServer(validated.severity, options?.report)) {
@@ -167,10 +160,6 @@ export const logger = {
   critical: (event: string, message: string, options?: LogOptions) =>
     logEvent('CRITICAL', event, message, options),
 };
-
-export function getRecentClientLogs(): readonly ClientLogEntry[] {
-  return [...recentLogs];
-}
 
 /**
  * Triggers a single guarded page reload on web when a lazy-loaded route chunk

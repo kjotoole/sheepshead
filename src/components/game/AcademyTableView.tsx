@@ -1,5 +1,5 @@
 import { useIsFocused } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -70,6 +70,8 @@ import { TableHumanZone } from './TableHumanZone';
 import { FeltPhasePrompt, TableActionDock } from './TablePhaseControls';
 import { TrickCardsGrid } from './TrickCardsGrid';
 import { useIllegalPlayTooltip } from './useIllegalPlayTooltip';
+
+const EMPTY_SEAT_SET: ReadonlySet<number> = new Set();
 
 interface AcademyTableViewProps {
   initialLessonId?: string;
@@ -984,7 +986,7 @@ function AcademyTableInner({
                       players={state.players}
                       state={state}
                       viewerSeat={VIEWER_SEAT}
-                      viewerSuspectSeats={new Set()}
+                      viewerSuspectSeats={EMPTY_SEAT_SET}
                       deckStyle={settings.deckStyle}
                       colorMode={settings.deckColorMode}
                       showTrumpBadges={settings.showTrumpBadges}
@@ -1175,7 +1177,6 @@ function AcademyTableInner({
         }}
         onRequestLeave={handleBackToLobby}
         reviewSummary={reviewSummary}
-        ratingChange={null}
         viewerSeat={VIEWER_SEAT}
       />
 
@@ -1207,7 +1208,7 @@ function AcademyTableInner({
         trick={lastCompletedTrick}
         state={state}
         viewerSeat={VIEWER_SEAT}
-        viewerSuspectSeats={new Set()}
+        viewerSuspectSeats={EMPTY_SEAT_SET}
         deckStyle={settings.deckStyle}
         colorMode={settings.deckColorMode}
         showTrumpBadges={settings.showTrumpBadges}

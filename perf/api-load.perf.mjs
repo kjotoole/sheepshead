@@ -10,7 +10,9 @@ import zlib from 'node:zlib';
 import { createAuthJsStoreAdapter } from '../server/authAdapter.mjs';
 import { createAuthServer } from '../server/authServer.mjs';
 import { createMemoryStore } from '../server/firestoreStore.mjs';
-import { deriveProfileIdFromGoogleSub } from '../server/oauthValidation.mjs';
+import { sha256Hex } from '../server/oauthValidation.mjs';
+
+const deriveTestProfileId = (sub) => `google_${sha256Hex(`sheepshead-fold:google:v1:${sub}`).slice(0, 24)}`;
 import {
   computeStats,
   evaluateBudgets,
@@ -50,7 +52,7 @@ const silentLogger = {
 
 async function seedUser(store, authAdapter, now, idx) {
   const googleSub = `perf-google-sub-${idx}`;
-  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const profileId = deriveTestProfileId(googleSub);
   const sessionToken = crypto.randomBytes(32).toString('base64url');
   const record = {
     profile: {

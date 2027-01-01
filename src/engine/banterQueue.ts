@@ -9,7 +9,7 @@ export interface BanterStateMarker {
 
 export const BANTER_GAP_MS = 150;
 
-export const BANTER_EVENT_PRIORITY: Readonly<Record<BotBanterEvent, number>> = {
+const BANTER_EVENT_PRIORITY: Readonly<Record<BotBanterEvent, number>> = {
   mauerCallout: 5,
   alone: 4,
   recrack: 4,

@@ -25,7 +25,7 @@ export interface ScheduledSoundStep {
 export const MAX_NATURAL_PITCH_JITTER = 0.038;
 
 /** Perceptual loudness curve exponent for volume slider & scaling. */
-export const PERCEPTUAL_GAIN_EXPONENT = 1.35;
+const PERCEPTUAL_GAIN_EXPONENT = 1.35;
 
 /** Default shuffle duration alignment before the first dealt card slides out (ms). */
 export const SHUFFLE_TO_DEAL_DELAY_MS = 700;

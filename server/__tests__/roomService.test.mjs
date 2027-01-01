@@ -5,7 +5,9 @@ import { createAuthJsStoreAdapter } from '../authAdapter.mjs';
 import { createAuthServer } from '../authServer.mjs';
 import { loadEngine } from '../engineLoader.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
-import { deriveProfileIdFromGoogleSub } from '../oauthValidation.mjs';
+import { sha256Hex } from '../oauthValidation.mjs';
+
+const deriveTestProfileId = (sub) => `google_${sha256Hex(`sheepshead-fold:google:v1:${sub}`).slice(0, 24)}`;
 import { createRoomService } from '../roomService.mjs';
 
 const TEST_GOOGLE_CLIENT_ID = 'test-rooms.apps.googleusercontent.com';
@@ -13,7 +15,7 @@ const TEST_GOOGLE_CLIENT_SECRET = 'test-rooms-google-secret';
 
 async function seedAuthenticatedUser(store, _sessionSecret, now, opts) {
   const googleSub = `sub-${opts.profileId}`;
-  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const profileId = deriveTestProfileId(googleSub);
   const authAdapter = createAuthJsStoreAdapter(store);
   const sessionToken = crypto.randomBytes(32).toString('base64url');
   const linkedAccounts = [

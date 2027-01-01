@@ -17,7 +17,6 @@ import {
 import {
   advanceAfterTrick,
   analyzeBuryGoAloneWarning,
-  analyzeHandForcedGoAlone,
   analyzePrePickGoAloneWarning,
   applyBury,
   applyCallDecision,
@@ -30,7 +29,6 @@ import {
   DEFAULT_HOUSE_RULES,
   getCallableOptions,
   getForcedSoloCallOption,
-  getIllegalPlayReason,
   getIllegalPlayReasons,
   getLegalPlays,
   getLegalUnderCards,
@@ -39,6 +37,10 @@ import {
   startNewHand,
 } from '../rules';
 import { CardId, GameState, HouseRules, PlayerConfig } from '../types';
+
+function getIllegalPlayReason(state: GameState, seat: number, cardId: CardId): string | null {
+  return getIllegalPlayReasons(state, seat)[cardId] ?? null;
+}
 
 function makePlayers(count: 3 | 5): PlayerConfig[] {
   const names = ['You', 'Klara', 'Otto', 'Greta', 'Danny'];
@@ -1226,119 +1228,6 @@ test('Call-10 only triggers when holding all 3 fail Aces, and Unknown / Card Und
   const offSuitLegal = getLegalPlays(offSuitState, 0).map((c) => c.id);
   assert.ok(!offSuitLegal.includes('K-spades'));
   assert.ok(/Reserved face-down/.test(getIllegalPlayReason(offSuitState, 0, 'K-spades') ?? ''));
-});
-
-test('analyzeHandForcedGoAlone works for Called Ace and Jack of Diamonds post-pick hands', () => {
-  // User screenshot-like hand: void in clubs & hearts, holds A♠ + K♠ -> forced alone when Unknown is off
-  const screenshotIds: CardId[] = [
-    'Q-spades',
-    'Q-hearts',
-    'J-clubs',
-    '10-diamonds',
-    '9-diamonds',
-    '7-diamonds',
-    'A-spades',
-    'K-spades',
-  ];
-  const screenshotHand = screenshotIds.map(getCard);
-
-  const withoutUnknown = analyzeHandForcedGoAlone(screenshotHand, {
-    ...DEFAULT_HOUSE_RULES,
-    allowCallTen: true,
-    allowUnknown: false,
-  });
-  assert.equal(withoutUnknown.forcesGoAlone, true);
-  assert.equal(withoutUnknown.reason, 'no-callable-partner');
-  assert.equal(withoutUnknown.canUseUnknownRule, true);
-  assert.equal(withoutUnknown.canUseCallTenRule, false);
-
-  const withUnknown = analyzeHandForcedGoAlone(screenshotHand, {
-    ...DEFAULT_HOUSE_RULES,
-    allowCallTen: true,
-    allowUnknown: true,
-  });
-  assert.equal(withUnknown.forcesGoAlone, false);
-
-  // All 3 fail Aces with Call-10 OFF -> forcesGoAlone with canUseCallTenRule: true
-  const allThreeAcesIds: CardId[] = [
-    'Q-clubs',
-    'Q-spades',
-    'J-clubs',
-    'A-diamonds',
-    '7-diamonds',
-    'A-clubs',
-    'A-spades',
-    'A-hearts',
-  ];
-  const allThreeAces = allThreeAcesIds.map(getCard);
-  const allThreeNoCallTen = analyzeHandForcedGoAlone(allThreeAces, {
-    ...DEFAULT_HOUSE_RULES,
-    allowCallTen: false,
-    allowUnknown: true,
-  });
-  assert.equal(allThreeNoCallTen.forcesGoAlone, true);
-  assert.equal(allThreeNoCallTen.holdsAllThreeFailAces, true);
-  assert.equal(allThreeNoCallTen.canUseCallTenRule, true);
-  assert.equal(allThreeNoCallTen.canUseUnknownRule, false);
-
-  // Jack of Diamonds mode: holding both J♦ and J♥ -> forced alone!
-  const bothJacksIds: CardId[] = [
-    'Q-clubs',
-    'Q-spades',
-    'J-diamonds',
-    'J-hearts',
-    'A-diamonds',
-    '7-diamonds',
-    '7-clubs',
-    '8-spades',
-  ];
-  const bothJacks = bothJacksIds.map(getCard);
-  const jdForced = analyzeHandForcedGoAlone(bothJacks, {
-    ...DEFAULT_HOUSE_RULES,
-    partnerRule: 'jack-of-diamonds',
-  });
-  assert.equal(jdForced.forcesGoAlone, true);
-  assert.equal(jdForced.reason, 'holding-jack-diamonds');
-  assert.equal(jdForced.hasJackDiamonds, true);
-
-  // Jack of Diamonds mode: holding J♦ alone (without J♥) IS forced alone
-  const jdOnlyIds: CardId[] = [
-    'Q-clubs',
-    'Q-spades',
-    'J-diamonds',
-    'J-clubs',
-    'A-diamonds',
-    '7-diamonds',
-    '7-clubs',
-    '8-spades',
-  ];
-  const jdOnly = jdOnlyIds.map(getCard);
-  const jdOnlyForced = analyzeHandForcedGoAlone(jdOnly, {
-    ...DEFAULT_HOUSE_RULES,
-    partnerRule: 'jack-of-diamonds',
-  });
-  assert.equal(jdOnlyForced.forcesGoAlone, true);
-  assert.equal(jdOnlyForced.reason, 'holding-jack-diamonds');
-  assert.equal(jdOnlyForced.hasJackDiamonds, true);
-
-  // Jack of Diamonds mode: without J♦ -> NOT forced alone
-  const noJdIds: CardId[] = [
-    'Q-clubs',
-    'Q-spades',
-    'J-hearts',
-    'J-clubs',
-    'A-diamonds',
-    '7-diamonds',
-    '7-clubs',
-    '8-spades',
-  ];
-  assert.equal(
-    analyzeHandForcedGoAlone(noJdIds.map(getCard), {
-      ...DEFAULT_HOUSE_RULES,
-      partnerRule: 'jack-of-diamonds',
-    }).forcesGoAlone,
-    false,
-  );
 });
 
 test('analyzePrePickGoAloneWarning checks 6-card hand before picking up blind', () => {

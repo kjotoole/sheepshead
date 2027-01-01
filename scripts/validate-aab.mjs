@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const MAX_AAB_BYTES = 80 * 1024 * 1024;
 const SECRET_PATTERNS = [
@@ -59,37 +60,93 @@ export function validateMergedAndroidManifest(manifestXml, expected) {
   return { ok: errors.length === 0, errors };
 }
 
-function listZipEntries(aabPath) {
-  try {
-    const out = execFileSync('unzip', ['-Z1', aabPath], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-    return out.split(/\r?\n/).filter(Boolean);
-  } catch {
-    const pyScript = `import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print("\\n".join(z.namelist()))`;
-    const out = execFileSync('python3', ['-c', pyScript, aabPath], {
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    return out.split(/\r?\n/).filter(Boolean);
+function parseZipCentralDirectory(zipBuf) {
+  const EOCD_SIG = 0x06054b50;
+  const CD_SIG = 0x02014b50;
+  const minEocdSize = 22;
+  const maxCommentLen = 0xffff;
+  const searchStart = Math.max(0, zipBuf.length - minEocdSize - maxCommentLen);
+
+  let eocdOffset = -1;
+  for (let i = zipBuf.length - minEocdSize; i >= searchStart; i -= 1) {
+    if (zipBuf.readUInt32LE(i) === EOCD_SIG) {
+      eocdOffset = i;
+      break;
+    }
   }
+  if (eocdOffset < 0) {
+    throw new Error('Invalid ZIP/AAB archive: End of Central Directory record not found');
+  }
+
+  const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
+  const entries = [];
+  let cursor = cdOffset;
+
+  for (let idx = 0; idx < totalEntries && cursor + 46 <= zipBuf.length; idx += 1) {
+    if (zipBuf.readUInt32LE(cursor) !== CD_SIG) {
+      throw new Error(`Invalid ZIP/AAB archive: malformed Central Directory entry at offset ${cursor}`);
+    }
+    const compressionMethod = zipBuf.readUInt16LE(cursor + 10);
+    const compressedSize = zipBuf.readUInt32LE(cursor + 20);
+    const fileNameLen = zipBuf.readUInt16LE(cursor + 28);
+    const extraLen = zipBuf.readUInt16LE(cursor + 30);
+    const commentLen = zipBuf.readUInt16LE(cursor + 32);
+    const localHeaderOffset = zipBuf.readUInt32LE(cursor + 42);
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + fileNameLen;
+    if (nameEnd > zipBuf.length) {
+      throw new Error('Invalid ZIP/AAB archive: truncated entry file name');
+    }
+    entries.push({
+      name: zipBuf.toString('utf8', nameStart, nameEnd),
+      compressionMethod,
+      compressedSize,
+      localHeaderOffset,
+    });
+    cursor = nameEnd + extraLen + commentLen;
+  }
+
+  return entries;
 }
 
-function dumpBundleForSecrets(aabPath, entryName) {
+/**
+ * Lists all entry names inside a ZIP/AAB archive using pure Node.js (zero external binaries).
+ */
+export function listZipEntries(aabPath) {
+  const zipBuf = fs.readFileSync(aabPath);
+  return parseZipCentralDirectory(zipBuf).map((e) => e.name);
+}
+
+/**
+ * Extracts a single entry from a ZIP/AAB archive as a `latin1` string for secret scanning.
+ * Supports stored (method 0) and deflate (method 8) entries without shelling out to unzip/python3.
+ */
+export function dumpBundleForSecrets(aabPath, entryName) {
+  const LFH_SIG = 0x04034b50;
   try {
-    return execFileSync('unzip', ['-p', aabPath, entryName], {
-      encoding: 'latin1',
-      maxBuffer: 80 * 1024 * 1024,
-    });
-  } catch {
-    try {
-      const py =
-        'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); sys.stdout.buffer.write(z.read(sys.argv[2]))';
-      return execFileSync('python3', ['-c', py, aabPath, entryName], {
-        encoding: 'latin1',
-        maxBuffer: 80 * 1024 * 1024,
-      });
-    } catch {
+    const zipBuf = fs.readFileSync(aabPath);
+    const entry = parseZipCentralDirectory(zipBuf).find((e) => e.name === entryName);
+    if (!entry) return null;
+    const offset = entry.localHeaderOffset;
+    if (offset + 30 > zipBuf.length || zipBuf.readUInt32LE(offset) !== LFH_SIG) {
       return null;
     }
+    const localNameLen = zipBuf.readUInt16LE(offset + 26);
+    const localExtraLen = zipBuf.readUInt16LE(offset + 28);
+    const dataStart = offset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + entry.compressedSize;
+    if (dataEnd > zipBuf.length) return null;
+    const slice = zipBuf.subarray(dataStart, dataEnd);
+    if (entry.compressionMethod === 0) {
+      return slice.toString('latin1');
+    }
+    if (entry.compressionMethod === 8) {
+      return zlib.inflateRawSync(slice).toString('latin1');
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 

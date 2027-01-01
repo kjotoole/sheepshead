@@ -213,12 +213,10 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
     if (!isPlainObject(p.personality)) return false;
     const pers = p.personality as Record<string, unknown>;
     for (const numKey of [
-      'aggression',
       'riskAppetite',
       'goAloneTendency',
-      'schmearTendency',
-      'trumpLeadTendency',
-      'buryPointsBias',
+      'schmearAggression',
+      'trumpAggression',
     ]) {
       if (
         pers[numKey] !== undefined &&
@@ -463,27 +461,6 @@ export function isValidActiveMatchSnapshot(raw: unknown): raw is ActiveMatchSnap
   }
 
   return true;
-}
-
-/**
- * Pure normalization helper for a validated ActiveMatchSnapshot (no in-place mutation inside the type guard).
- */
-export function normalizeActiveMatchSnapshot(snapshot: ActiveMatchSnapshot): ActiveMatchSnapshot {
-  return {
-    ...snapshot,
-    state: {
-      ...snapshot.state,
-      rules: {
-        ...snapshot.state.rules,
-        allowUnknown: snapshot.state.rules.allowUnknown === true,
-        doubleOnTheBump: snapshot.state.rules.doubleOnTheBump === true,
-      },
-      players: snapshot.state.players.map((p) => ({
-        ...p,
-        name: sanitizePlayerName(p.name, 'Player'),
-      })),
-    },
-  };
 }
 
 const VALID_PERSONALITY_PRESETS = new Set<AIPersonalityPreset>([
@@ -976,8 +953,6 @@ export function sanitizeActiveMatchSnapshot(raw: unknown): ActiveMatchSnapshot |
   };
 }
 
-export type { CardId };
-
 /**
  * Returns true once any player has acted, cards have been played, or hands/scores have progressed.
  */
@@ -1066,8 +1041,6 @@ export function mergeLiveSettingsIntoMatch(params: {
   matchRules: HouseRules;
   livePlayers: PlayerConfig[];
   liveRules: HouseRules;
-  mode: ActiveMatchMode;
-  localSeats: readonly number[];
 }): {
   players: PlayerConfig[];
   rules: HouseRules;

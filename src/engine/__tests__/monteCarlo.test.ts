@@ -5,10 +5,6 @@ import { createSeededRng, getCard } from '../cards';
 import {
   enrichHandReviewWithMonteCarlo,
   evaluatePlayWithMonteCarlo,
-  getCrackMonteCarloStats,
-  getPickMonteCarloStats,
-  getSoloMonteCarloStats,
-  MC_CALIBRATION,
   sampleDeterminizedHands,
 } from '../monteCarlo';
 import {
@@ -21,30 +17,6 @@ import {
   startNewHand,
 } from '../rules';
 import type { CardId, GameState, MoveReviewEntry } from '../types';
-
-test('O(1) Monte Carlo lookup tables return calibrated empirical stats across modes', () => {
-  const p5 = getPickMonteCarloStats(72, 5, 'called-ace');
-  assert.ok(p5 && p5.samples >= 1000 && p5.winPct > 70 && p5.avgDelta > 1);
-
-  const p3 = getPickMonteCarloStats(82, 3);
-  assert.ok(p3 && p3.samples >= 500 && p3.winPct > 80);
-
-  const sAlone = getSoloMonteCarloStats(2, 5, true, 'jack-of-diamonds');
-  const sPartner = getSoloMonteCarloStats(2, 5, false, 'jack-of-diamonds');
-  assert.ok(sAlone && sPartner);
-  assert.ok(
-    sPartner.winPct > sAlone.winPct,
-    `Expected J♦ 2Q_5T partner (${sPartner.winPct}%) > alone (${sAlone.winPct}%)`,
-  );
-
-  const c3Weak = getCrackMonteCarloStats(2, 4, 3);
-  const c3Strong = getCrackMonteCarloStats(2, 5, 3);
-  assert.ok(c3Weak && c3Strong);
-  assert.ok(c3Weak.avgDelta < 0, `Expected 3P 2Q_4T crack to be -EV, got ${c3Weak.avgDelta}`);
-  assert.ok(c3Strong.avgDelta > 0, `Expected 3P 2Q_5T crack to be +EV, got ${c3Strong.avgDelta}`);
-
-  assert.ok(Object.keys(MC_CALIBRATION.fivePlayerCalledAce.pick).length >= 5);
-});
 
 test('sampleDeterminizedHands conserves all 32 cards, preserves viewer hand, and respects voids', () => {
   const players = createDefaultPlayers(5, 'hard');

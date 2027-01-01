@@ -14,13 +14,13 @@ import {
 import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE, PROFILE_ID_HEADER_NAME } from './oauthClient';
 import { loadNativeSessionToken } from './secureStorage';
 
-export interface HistoryApiResult<T> {
+interface HistoryApiResult<T> {
   ok: true;
   data: T;
   status: number;
 }
 
-export interface HistoryApiError {
+interface HistoryApiError {
   ok: false;
   error: string;
   status: number;

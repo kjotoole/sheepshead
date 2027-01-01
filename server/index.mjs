@@ -6,7 +6,6 @@ import {
 } from './authAdapter.mjs';
 import { resolveAuthProvidersConfig } from './authConfig.mjs';
 import { createAuthServer } from './authServer.mjs';
-import { ensureAuthJsFreshStart } from './firestoreReset.mjs';
 import {
   createFileStore,
   createFirestoreStore,
@@ -64,16 +63,6 @@ async function createConfiguredBackends() {
     if (projectId) {
       const databaseId = (process.env.FIRESTORE_DATABASE_ID || '(default)').trim();
       const firestoreDb = initFirebaseAdminFirestore({ projectId, databaseId });
-      try {
-        await ensureAuthJsFreshStart(firestoreDb, { logger: log });
-      } catch (err) {
-        log.critical(
-          'db_fresh_start_failed',
-          err?.message || 'Initial Auth.js Firestore fresh-start reset failed.',
-          { errorName: err?.name, stack: err?.stack },
-        );
-        process.exit(1);
-      }
       const store = createFirestoreStore({ projectId, databaseId });
       const authAdapter = createAuthJsFirestoreAdapter(firestoreDb);
       return { store, authAdapter };

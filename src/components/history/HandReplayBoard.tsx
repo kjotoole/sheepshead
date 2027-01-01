@@ -113,7 +113,7 @@ export const HandReplayBoard = React.memo(function HandReplayBoard({
 
   const safeIdx = Math.max(0, Math.min(timeline.frames.length - 1, frameIndex));
   const frame = timeline.frames[safeIdx];
-  const displayState = frame.kind === 'deal' ? frame.stateAfter : frame.kind === 'action' ? frame.stateAfter : frame.stateAfter;
+  const displayState = frame.stateAfter;
   const viewerHandState =
     frame.kind === 'action' && frame.isViewerDecision ? frame.stateBefore : frame.stateAfter;
   const totalTricks = record.rules.playerCount === 5 ? 6 : 10;

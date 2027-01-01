@@ -12,12 +12,12 @@ import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { SheepsheadIcon } from '../ui/SheepsheadIcon';
 import { SuitText } from '../ui/SuitText';
 
-export interface TableFeltOnlineStatus {
+interface TableFeltOnlineStatus {
   connStatus: 'connected' | 'reconnecting' | 'connecting' | string;
   turnSecondsLeft: number | null;
 }
 
-export interface TableFeltAcademyLesson {
+interface TableFeltAcademyLesson {
   number: number;
   totalLessons: number;
   title: string;

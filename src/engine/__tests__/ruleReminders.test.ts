@@ -312,7 +312,7 @@ test('resolveActiveRuleReminder handles going-alone (and silent J♦ solo) and c
   assert.ok(/J♦/.test(secretContent.intro));
 });
 
-test('sanitizeRuleReminderIds and validatePersistedSettings keep showLeasterRules and disabledRuleReminders synced', () => {
+test('sanitizeRuleReminderIds and validatePersistedSettings migrate legacy showLeasterRules and sanitize IDs', () => {
   assert.deepEqual(
     sanitizeRuleReminderIds(['doubler', 'bogus', 42, 'doubler', 'crack']),
     ['doubler', 'crack'],
@@ -321,15 +321,13 @@ test('sanitizeRuleReminderIds and validatePersistedSettings keep showLeasterRule
   // Legacy showLeasterRules: false migrates cleanly into disabledRuleReminders
   const legacyOff = validatePersistedSettings({ showLeasterRules: false });
   assert.ok(legacyOff);
-  assert.equal(legacyOff.showLeasterRules, false);
   assert.deepEqual(legacyOff.disabledRuleReminders, ['leaster']);
 
-  // disabledRuleReminders containing 'leaster' syncs showLeasterRules to false
+  // disabledRuleReminders filters invalid IDs and keeps valid entries
   const listOff = validatePersistedSettings({
     disabledRuleReminders: ['leaster', 'recrack', 'not-real'],
   });
   assert.ok(listOff);
-  assert.equal(listOff.showLeasterRules, false);
   assert.deepEqual(listOff.disabledRuleReminders, ['leaster', 'recrack']);
 
   // All IDs in RULE_REMINDER_IDS are valid

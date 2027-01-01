@@ -1,4 +1,3 @@
-import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatVersionLabel } from '../../engine/apiVersion';
 import { useAppCompatibility } from '../../state/AppCompatibilityContext';

@@ -9,17 +9,17 @@ import React, {
   useState,
 } from 'react';
 import { Dimensions } from 'react-native';
-import { createDefaultPlayers } from '../engine/ai';
-import { normalizePlayerConfig } from '../engine/bots';
 import {
   commitHandToPlayerMemory,
+  createDefaultPlayers,
   createEmptyPlayerMemory,
+  DEFAULT_HOUSE_RULES,
   HandStyleObservation,
+  normalizePlayerConfig,
   PlayerHandHighlight,
   PlayerStyleMemory,
-} from '../engine/playerMemory';
-import { RuleReminderId } from '../engine/ruleReminders';
-import { DEFAULT_HOUSE_RULES } from '../engine/rules';
+  RuleReminderId,
+} from '../engine/tableDefaults';
 import {
   AnimationSpeed,
   sanitizePlayerNameInput,
@@ -51,7 +51,6 @@ export interface PersistedSettings {
   deckStyleCustomized?: boolean;
   deckColorMode: DeckColorMode;
   themeMode: ThemeMode;
-  showTips: boolean;
   coachMode: CoachAssistMode;
   showBotBanter: boolean;
   humanRating: number;
@@ -63,7 +62,6 @@ export interface PersistedSettings {
   animationSpeed: AnimationSpeed;
   autoAdvanceTricks: boolean;
   confirmSoloBury: boolean;
-  showLeasterRules: boolean;
   disabledRuleReminders: RuleReminderId[];
   completedLessons: string[];
   playerMemory: PlayerStyleMemory;
@@ -83,7 +81,6 @@ function createInitialSettings(): PersistedSettings {
     deckStyleCustomized: false,
     deckColorMode: '4-color',
     themeMode: 'system',
-    showTips: true,
     coachMode: 'coach',
     showBotBanter: true,
     humanRating: 1200,
@@ -95,7 +92,6 @@ function createInitialSettings(): PersistedSettings {
     animationSpeed: 'normal',
     autoAdvanceTricks: true,
     confirmSoloBury: true,
-    showLeasterRules: true,
     disabledRuleReminders: [],
     completedLessons: [],
     playerMemory: createEmptyPlayerMemory(),
@@ -113,16 +109,10 @@ interface GameSettingsContextValue {
   setThemeMode: (mode: ThemeMode) => void;
   cycleThemeMode: () => void;
   toggleTips: () => void;
-  setShowTips: (val: boolean) => void;
   setCoachMode: (mode: CoachAssistMode) => void;
   setShowBotBanter: (val: boolean) => void;
   toggleBotBanter: () => void;
   setHumanAvatarId: (avatarId: AvatarId) => void;
-  recordHumanHandResult: (seatDelta: number, avgOpponentRating: number) => {
-    before: number;
-    after: number;
-    delta: number;
-  };
   setShowTrumpBadges: (val: boolean) => void;
   setShowPointBadges: (val: boolean) => void;
   toggleSound: () => void;
@@ -132,7 +122,6 @@ interface GameSettingsContextValue {
   setAutoAdvanceTricks: (val: boolean) => void;
   toggleAutoAdvanceTricks: () => void;
   setConfirmSoloBury: (val: boolean) => void;
-  setShowLeasterRules: (val: boolean) => void;
   setRuleReminderEnabled: (id: RuleReminderId, enabled: boolean) => void;
   resetRuleReminders: () => void;
   updatePlayerName: (seat: number, name: string) => void;
@@ -141,7 +130,6 @@ interface GameSettingsContextValue {
     obs: HandStyleObservation,
     endState: GameState,
   ) => PlayerHandHighlight | null;
-  resetPlayerMemory: () => void;
   resetDefaults: () => void;
 }
 
@@ -377,7 +365,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       persist((prev) => ({
         ...prev,
         coachMode,
-        showTips: coachMode === 'coach',
       })),
     [persist],
   );
@@ -394,19 +381,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
         return {
           ...prev,
           coachMode: nextMode,
-          showTips: nextMode === 'coach',
         };
       }),
-    [persist],
-  );
-
-  const setShowTips = useCallback(
-    (showTips: boolean) =>
-      persist((prev) => ({
-        ...prev,
-        showTips,
-        coachMode: showTips ? 'coach' : 'challenge',
-      })),
     [persist],
   );
 
@@ -430,15 +406,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       }));
     },
     [persist],
-  );
-
-  const recordHumanHandResult = useCallback(
-    (_seatDelta: number, _avgOpponentRating: number) => {
-      // Ranking scores have been removed from gameplay; keep return shape for compatibility.
-      const current = settingsRef.current.humanRating;
-      return { before: current, after: current, delta: 0 };
-    },
-    [],
   );
 
   const setShowTrumpBadges = useCallback(
@@ -511,19 +478,12 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
         } else {
           nextSet.add(id);
         }
-        const disabledRuleReminders = Array.from(nextSet);
         return {
           ...prev,
-          disabledRuleReminders,
-          showLeasterRules: !nextSet.has('leaster'),
+          disabledRuleReminders: Array.from(nextSet),
         };
       }),
     [persist],
-  );
-
-  const setShowLeasterRules = useCallback(
-    (showLeasterRules: boolean) => setRuleReminderEnabled('leaster', showLeasterRules),
-    [setRuleReminderEnabled],
   );
 
   const resetRuleReminders = useCallback(
@@ -531,7 +491,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       persist((prev) => ({
         ...prev,
         disabledRuleReminders: [],
-        showLeasterRules: true,
       })),
     [persist],
   );
@@ -575,10 +534,6 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     [persist],
   );
 
-  const resetPlayerMemory = useCallback(() => {
-    persist((prev) => ({ ...prev, playerMemory: createEmptyPlayerMemory() }));
-  }, [persist]);
-
   const resetDefaults = useCallback(() => {
     persist(() => createInitialSettings());
   }, [persist]);
@@ -595,12 +550,10 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setThemeMode,
       cycleThemeMode,
       toggleTips,
-      setShowTips,
       setCoachMode,
       setShowBotBanter,
       toggleBotBanter,
       setHumanAvatarId,
-      recordHumanHandResult,
       setShowTrumpBadges,
       setShowPointBadges,
       toggleSound,
@@ -610,13 +563,11 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setAutoAdvanceTricks,
       toggleAutoAdvanceTricks,
       setConfirmSoloBury,
-      setShowLeasterRules,
       setRuleReminderEnabled,
       resetRuleReminders,
       updatePlayerName,
       markLessonCompleted,
       recordHandMemory,
-      resetPlayerMemory,
       resetDefaults,
     }),
     [
@@ -630,12 +581,10 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setThemeMode,
       cycleThemeMode,
       toggleTips,
-      setShowTips,
       setCoachMode,
       setShowBotBanter,
       toggleBotBanter,
       setHumanAvatarId,
-      recordHumanHandResult,
       setShowTrumpBadges,
       setShowPointBadges,
       toggleSound,
@@ -645,13 +594,11 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
       setAutoAdvanceTricks,
       toggleAutoAdvanceTricks,
       setConfirmSoloBury,
-      setShowLeasterRules,
       setRuleReminderEnabled,
       resetRuleReminders,
       updatePlayerName,
       markLessonCompleted,
       recordHandMemory,
-      resetPlayerMemory,
       resetDefaults,
     ],
   );

@@ -20,7 +20,7 @@ export type RouteLoaderMap<K extends string = AppRouteChunkKey> = Record<
   () => Promise<unknown>
 >;
 
-export type PreloadScheduler = (run: () => void) => () => void;
+type PreloadScheduler = (run: () => void) => () => void;
 
 export interface RoutePreloader<K extends string = AppRouteChunkKey> {
   isChunkLoaded: (key: K) => boolean;

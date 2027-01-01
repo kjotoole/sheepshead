@@ -1,15 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sha256Hex } from './oauthValidation.mjs';
 
 const METADATA_TOKEN_URL =
   'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
 const METADATA_PROJECT_ID_URL =
   'http://metadata.google.internal/computeMetadata/v1/project/project-id';
-
-function sha256Hex(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
-}
 
 const MAX_SERVER_HAND_HISTORY = 200;
 
@@ -148,7 +145,6 @@ function encodeRoomFields(room) {
  */
 export function createMemoryStore() {
   const users = new Map();
-  const sessions = new Map();
   const playIdIndex = new Map();
   const rooms = new Map();
   const roomRevSeq = new Map();
@@ -188,41 +184,6 @@ export function createMemoryStore() {
     },
     async deleteUser(profileId) {
       users.delete(profileId);
-    },
-    async getSession(sessionId) {
-      const rec = sessions.get(sha256Hex(sessionId));
-      return rec ? structuredClone(rec) : null;
-    },
-    async putSession(sessionId, session) {
-      sessions.set(sha256Hex(sessionId), structuredClone(session));
-    },
-    async deleteSession(sessionId) {
-      sessions.delete(sha256Hex(sessionId));
-    },
-    async deleteSessionsForProfile(profileId) {
-      for (const [key, sess] of sessions.entries()) {
-        if (sess.profileId === profileId) sessions.delete(key);
-      }
-    },
-    async deleteOtherSessionsForProfile(profileId, keepSessionId) {
-      const keepKey = keepSessionId ? sha256Hex(keepSessionId) : null;
-      let removed = 0;
-      for (const [key, sess] of sessions.entries()) {
-        if (sess.profileId === profileId && key !== keepKey) {
-          sessions.delete(key);
-          removed += 1;
-        }
-      }
-      return removed;
-    },
-    async claimPlayId(playerId, profileId) {
-      const key = sha256Hex(playerId);
-      const owner = playIdIndex.get(key);
-      if (owner && owner !== profileId) {
-        return { ok: false, conflict: true };
-      }
-      playIdIndex.set(key, profileId);
-      return { ok: true };
     },
     async releasePlayId(playerId, profileId) {
       const key = sha256Hex(playerId);
@@ -432,15 +393,42 @@ export function createMemoryStore() {
  */
 export function createFileStore(dataDir) {
   const dbPath = path.join(dataDir, 'profiles-db.json');
+  let cachedDb = null;
+  let cachedMtimeMs = -1;
+  let dirEnsured = false;
+
+  function ensureDir() {
+    if (dirEnsured) return;
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    dirEnsured = true;
+  }
+
+  function makeEmptyDb() {
+    return {
+      users: {},
+      playIdIndex: {},
+      rooms: {},
+      roomRevs: {},
+      playerBehaviors: {},
+      handHistories: {},
+      authUsers: {},
+      authAccounts: {},
+      authSessions: {},
+      authVerificationTokens: {},
+    };
+  }
 
   function load() {
     try {
+      const stat = fs.statSync(dbPath);
+      if (cachedDb && stat.mtimeMs === cachedMtimeMs) {
+        return cachedDb;
+      }
       const raw = fs.readFileSync(dbPath, 'utf8');
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        return {
+        cachedDb = {
           users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
-          sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
           playIdIndex:
             parsed.playIdIndex && typeof parsed.playIdIndex === 'object' ? parsed.playIdIndex : {},
           rooms: parsed.rooms && typeof parsed.rooms === 'object' ? parsed.rooms : {},
@@ -463,40 +451,40 @@ export function createFileStore(dataDir) {
               ? parsed.authVerificationTokens
               : {},
         };
+        cachedMtimeMs = stat.mtimeMs;
+        return cachedDb;
       }
     } catch {
-      // Fresh DB
+      cachedDb = null;
+      cachedMtimeMs = -1;
     }
-    return {
-      users: {},
-      sessions: {},
-      playIdIndex: {},
-      rooms: {},
-      roomRevs: {},
-      playerBehaviors: {},
-      handHistories: {},
-      authUsers: {},
-      authAccounts: {},
-      authSessions: {},
-      authVerificationTokens: {},
-    };
+    cachedDb = makeEmptyDb();
+    cachedMtimeMs = -1;
+    return cachedDb;
   }
 
   function save(db) {
-    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    ensureDir();
     const tmpPath = `${dbPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(db), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmpPath, dbPath);
+    cachedDb = db;
+    try {
+      cachedMtimeMs = fs.statSync(dbPath).mtimeMs;
+    } catch {
+      cachedMtimeMs = -1;
+    }
   }
 
   return {
     backend: 'file',
     async checkReady() {
       try {
-        fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+        ensureDir();
         fs.accessSync(dataDir, fs.constants.R_OK | fs.constants.W_OK);
         return { ok: true, backend: 'file' };
       } catch (err) {
+        dirEnsured = false;
         return { ok: false, backend: 'file', error: err?.message || 'File store directory unavailable' };
       }
     },
@@ -527,70 +515,6 @@ export function createFileStore(dataDir) {
         delete db.users[profileId];
         save(db);
       }
-    },
-    async getSession(sessionId) {
-      const db = load();
-      return db.sessions[sha256Hex(sessionId)] ?? db.sessions[sessionId] ?? null;
-    },
-    async putSession(sessionId, session) {
-      const db = load();
-      const pruneBefore = Math.min(
-        Date.now(),
-        typeof session?.createdAt === 'number' && Number.isFinite(session.createdAt)
-          ? session.createdAt
-          : Date.now(),
-      );
-      for (const [k, s] of Object.entries(db.sessions)) {
-        if (s && typeof s.expiresAt === 'number' && s.expiresAt <= pruneBefore) {
-          delete db.sessions[k];
-        }
-      }
-      db.sessions[sha256Hex(sessionId)] = session;
-      save(db);
-    },
-    async deleteSession(sessionId) {
-      const db = load();
-      const hashed = sha256Hex(sessionId);
-      if (db.sessions[hashed] || db.sessions[sessionId]) {
-        delete db.sessions[hashed];
-        delete db.sessions[sessionId];
-        save(db);
-      }
-    },
-    async deleteSessionsForProfile(profileId) {
-      const db = load();
-      let changed = false;
-      for (const [k, s] of Object.entries(db.sessions)) {
-        if (s && s.profileId === profileId) {
-          delete db.sessions[k];
-          changed = true;
-        }
-      }
-      if (changed) save(db);
-    },
-    async deleteOtherSessionsForProfile(profileId, keepSessionId) {
-      const db = load();
-      const keepKey = keepSessionId ? sha256Hex(keepSessionId) : null;
-      let removed = 0;
-      for (const [k, s] of Object.entries(db.sessions)) {
-        if (s && s.profileId === profileId && k !== keepKey && k !== keepSessionId) {
-          delete db.sessions[k];
-          removed += 1;
-        }
-      }
-      if (removed > 0) save(db);
-      return removed;
-    },
-    async claimPlayId(playerId, profileId) {
-      const db = load();
-      const key = sha256Hex(playerId);
-      const owner = db.playIdIndex[key] ?? db.playIdIndex[playerId];
-      if (owner && owner !== profileId) {
-        return { ok: false, conflict: true };
-      }
-      db.playIdIndex[key] = profileId;
-      save(db);
-      return { ok: true };
     },
     async releasePlayId(playerId, profileId) {
       const db = load();
@@ -1114,190 +1038,6 @@ export function createFirestoreStore(options = {}) {
     },
     async deleteUser(profileId) {
       await deleteDoc('profiles', profileId);
-    },
-    async getSession(sessionId) {
-      const doc = await getRawDoc('sessions', sha256Hex(sessionId));
-      if (!doc || !doc.fields) return null;
-      const profileId = decodeStringField(doc.fields.profileId);
-      if (!profileId) return null;
-      const authProvider = decodeStringField(doc.fields.authProvider);
-      const googleSubHash = decodeStringField(doc.fields.googleSubHash);
-      const googleAudience = decodeStringField(doc.fields.googleAudience);
-      const bindingMac = decodeStringField(doc.fields.bindingMac);
-      const googleVerifiedAt = doc.fields.googleVerifiedAt
-        ? decodeIntField(doc.fields.googleVerifiedAt, 0)
-        : undefined;
-      return {
-        profileId,
-        ...(authProvider ? { authProvider } : {}),
-        ...(googleSubHash ? { googleSubHash } : {}),
-        ...(googleAudience ? { googleAudience } : {}),
-        ...(googleVerifiedAt !== undefined ? { googleVerifiedAt } : {}),
-        ...(bindingMac ? { bindingMac } : {}),
-        createdAt: decodeIntField(doc.fields.createdAt, 0),
-        expiresAt: decodeIntField(doc.fields.expiresAt, 0),
-      };
-    },
-    async putSession(sessionId, session) {
-      const fields = {
-        profileId: encodeStringField(session.profileId),
-        createdAt: encodeIntField(session.createdAt),
-        expiresAt: encodeIntField(session.expiresAt),
-        expireAt: encodeTimestampField(session.expiresAt),
-      };
-      if (session.authProvider) {
-        fields.authProvider = encodeStringField(session.authProvider);
-      }
-      if (session.googleSubHash) {
-        fields.googleSubHash = encodeStringField(session.googleSubHash);
-      }
-      if (session.googleAudience) {
-        fields.googleAudience = encodeStringField(session.googleAudience);
-      }
-      if (typeof session.googleVerifiedAt === 'number' && Number.isFinite(session.googleVerifiedAt)) {
-        fields.googleVerifiedAt = encodeIntField(session.googleVerifiedAt);
-      }
-      if (session.bindingMac) {
-        fields.bindingMac = encodeStringField(session.bindingMac);
-      }
-      const resp = await patchDoc('sessions', sha256Hex(sessionId), fields);
-      if (!resp.ok) {
-        throw new Error(`Firestore PATCH sessions failed (status ${resp.status})`);
-      }
-    },
-    async deleteSession(sessionId) {
-      await deleteDoc('sessions', sha256Hex(sessionId));
-    },
-    async deleteSessionsForProfile(profileId) {
-      const queryUrl = `${docsBaseUrl}:runQuery`;
-      const resp = await authedFetch(queryUrl, {
-        method: 'POST',
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'sessions' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'profileId' },
-                op: 'EQUAL',
-                value: encodeStringField(profileId),
-              },
-            },
-            select: { fields: [{ fieldPath: '__name__' }] },
-          },
-        }),
-      });
-      if (!resp.ok) {
-        throw new Error(`Firestore runQuery sessions failed (status ${resp.status})`);
-      }
-      const rows = await resp.json();
-      if (!Array.isArray(rows)) return;
-      const writes = rows
-        .map((r) => r?.document?.name)
-        .filter((name) => typeof name === 'string' && name.includes('/sessions/'))
-        .map((name) => ({ delete: name }));
-      if (writes.length === 0) return;
-
-      const commitUrl = `${docsBaseUrl}:commit`;
-      for (let i = 0; i < writes.length; i += 400) {
-        const batch = writes.slice(i, i + 400);
-        const commitResp = await authedFetch(commitUrl, {
-          method: 'POST',
-          body: JSON.stringify({ writes: batch }),
-        });
-        if (!commitResp.ok) {
-          throw new Error(`Firestore batch delete sessions failed (status ${commitResp.status})`);
-        }
-      }
-    },
-    async deleteOtherSessionsForProfile(profileId, keepSessionId) {
-      const keepSuffix = keepSessionId ? `/sessions/${sha256Hex(keepSessionId)}` : null;
-      const queryUrl = `${docsBaseUrl}:runQuery`;
-      const resp = await authedFetch(queryUrl, {
-        method: 'POST',
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: 'sessions' }],
-            where: {
-              fieldFilter: {
-                field: { fieldPath: 'profileId' },
-                op: 'EQUAL',
-                value: encodeStringField(profileId),
-              },
-            },
-            select: { fields: [{ fieldPath: '__name__' }] },
-          },
-        }),
-      });
-      if (!resp.ok) {
-        throw new Error(`Firestore runQuery sessions failed (status ${resp.status})`);
-      }
-      const rows = await resp.json();
-      if (!Array.isArray(rows)) return 0;
-      const writes = rows
-        .map((r) => r?.document?.name)
-        .filter(
-          (name) =>
-            typeof name === 'string' &&
-            name.includes('/sessions/') &&
-            (!keepSuffix || !name.endsWith(keepSuffix)),
-        )
-        .map((name) => ({ delete: name }));
-      if (writes.length === 0) return 0;
-
-      const commitUrl = `${docsBaseUrl}:commit`;
-      for (let i = 0; i < writes.length; i += 400) {
-        const batch = writes.slice(i, i + 400);
-        const commitResp = await authedFetch(commitUrl, {
-          method: 'POST',
-          body: JSON.stringify({ writes: batch }),
-        });
-        if (!commitResp.ok) {
-          throw new Error(`Firestore batch delete sessions failed (status ${commitResp.status})`);
-        }
-      }
-      return writes.length;
-    },
-    async claimPlayId(playerId, profileId) {
-      const docId = sha256Hex(playerId);
-      const commitUrl = `${docsBaseUrl}:commit`;
-      const resp = await authedFetch(commitUrl, {
-        method: 'POST',
-        body: JSON.stringify({
-          writes: [
-            {
-              update: {
-                name: docResourceName('playIdIndex', docId),
-                fields: {
-                  profileId: encodeStringField(profileId),
-                  linkedAt: encodeIntField(nowFn()),
-                },
-              },
-              currentDocument: { exists: false },
-            },
-          ],
-        }),
-      });
-      if (resp.ok) {
-        return { ok: true };
-      }
-      if (resp.status === 400 || resp.status === 409) {
-        const errBody = await resp.json().catch(() => null);
-        const grpcStatus = errBody?.error?.status;
-        if (
-          resp.status === 409 ||
-          grpcStatus === 'FAILED_PRECONDITION' ||
-          grpcStatus === 'ALREADY_EXISTS' ||
-          grpcStatus === 'ABORTED'
-        ) {
-          const existing = await getRawDoc('playIdIndex', docId);
-          const owner = decodeStringField(existing?.fields?.profileId);
-          if (owner === profileId) {
-            return { ok: true };
-          }
-          return { ok: false, conflict: true };
-        }
-      }
-      throw new Error(`Firestore claim playId failed (status ${resp.status})`);
     },
     async releasePlayId(playerId, profileId) {
       const docId = sha256Hex(playerId);

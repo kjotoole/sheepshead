@@ -1,4 +1,3 @@
-import { BOT_CATALOG, createPlayerFromBot } from './bots';
 import { formatCardShort, formatSuitWithSymbol, MASTER_DECK, TRUMP_CARDS_DESC } from './cards';
 import {
   canSeatSeeGoingAlone,
@@ -9,9 +8,11 @@ import {
   getTrickWinningPlay,
 } from './rules';
 import {
+  createDefaultPlayers,
+  makePersonality,
+} from './tableDefaults';
+import {
   AIPersonality,
-  AIPersonalityPreset,
-  BotPlayStyleId,
   CallOption,
   Card,
   CardId,
@@ -19,156 +20,13 @@ import {
   EffectiveSuit,
   FailSuit,
   GameState,
-  PlayerConfig,
   PlayerCount,
 } from './types';
 
-export interface PresetDefinition {
-  id: BotPlayStyleId;
-  name: string;
-  tagline: string;
-  riskAppetite: number;
-  goAloneTendency: number;
-  schmearAggression: number;
-  trumpAggression: number;
-  earlyPassTightness: number;
-}
-
-export const PERSONALITY_PRESETS: readonly PresetDefinition[] = [
-  {
-    id: 'balanced',
-    name: 'Balanced',
-    tagline: 'Disciplined all-around Sheepshead tuned for top long-term EV.',
-    riskAppetite: 52,
-    goAloneTendency: 38,
-    schmearAggression: 58,
-    trumpAggression: 58,
-    earlyPassTightness: 0,
-  },
-  {
-    id: 'aggressive',
-    name: 'Aggressive',
-    tagline: 'Slightly looser picking on marginal blinds, sharper cracking & solos.',
-    riskAppetite: 68,
-    goAloneTendency: 58,
-    schmearAggression: 64,
-    trumpAggression: 66,
-    earlyPassTightness: 0,
-  },
-  {
-    id: 'mauerer',
-    name: 'Mauerer',
-    tagline: 'Tighter in early position to ambush picks from partner or defense.',
-    riskAppetite: 44,
-    goAloneTendency: 30,
-    schmearAggression: 52,
-    trumpAggression: 54,
-    earlyPassTightness: 11,
-  },
-  {
-    id: 'trump-enforcer',
-    name: 'Trump Enforcer',
-    tagline: 'Leads trump earlier to drain defenders and dictate the tempo.',
-    riskAppetite: 56,
-    goAloneTendency: 42,
-    schmearAggression: 56,
-    trumpAggression: 76,
-    earlyPassTightness: 0,
-  },
-  {
-    id: 'schmear-artist',
-    name: 'Schmear Artist',
-    tagline: 'Feeds 10s and Aces slightly more eagerly onto promising ally tricks.',
-    riskAppetite: 50,
-    goAloneTendency: 34,
-    schmearAggression: 76,
-    trumpAggression: 54,
-    earlyPassTightness: 0,
-  },
-  {
-    id: 'partner-first',
-    name: 'Partner-First',
-    tagline: 'Prefers calling a partner on close solos and clean singleton holds.',
-    riskAppetite: 48,
-    goAloneTendency: 18,
-    schmearAggression: 60,
-    trumpAggression: 56,
-    earlyPassTightness: 2,
-  },
-  {
-    id: 'sharp-cracker',
-    name: 'Sharp Cracker',
-    tagline: 'Disciplined picker who cracks hard with strong defensive Queens.',
-    riskAppetite: 62,
-    goAloneTendency: 36,
-    schmearAggression: 56,
-    trumpAggression: 62,
-    earlyPassTightness: 4,
-  },
-];
-
-const LEGACY_PRESET_MAP: Partial<Record<AIPersonalityPreset, BotPlayStyleId>> = {
-  maverick: 'aggressive',
-  bold: 'trump-enforcer',
-  cautious: 'partner-first',
-  rock: 'mauerer',
+export {
+  createDefaultPlayers,
+  makePersonality,
 };
-
-export function normalizePresetId(
-  preset: AIPersonalityPreset | undefined,
-): BotPlayStyleId | 'custom' {
-  if (!preset) return 'balanced';
-  if (preset === 'custom') return 'custom';
-  if (PERSONALITY_PRESETS.some((p) => p.id === preset)) {
-    return preset as BotPlayStyleId;
-  }
-  return LEGACY_PRESET_MAP[preset] ?? 'balanced';
-}
-
-export function makePersonality(
-  preset: Exclude<AIPersonalityPreset, 'custom'>,
-  difficulty: Difficulty = 'hard',
-): AIPersonality {
-  const normalized = normalizePresetId(preset);
-  const def =
-    PERSONALITY_PRESETS.find((p) => p.id === normalized) ?? PERSONALITY_PRESETS[0];
-  return {
-    preset: def.id,
-    difficulty,
-    riskAppetite: def.riskAppetite,
-    goAloneTendency: def.goAloneTendency,
-    schmearAggression: def.schmearAggression,
-    trumpAggression: def.trumpAggression,
-    earlyPassTightness: def.earlyPassTightness,
-  };
-}
-
-export function createDefaultPlayers(
-  playerCount: PlayerCount,
-  difficulty: Difficulty = 'hard',
-): PlayerConfig[] {
-  const seatBotIds = ['karl', 'tim', 'otto', 'klara'] as const;
-  const botProfiles = seatBotIds.map(
-    (id) => BOT_CATALOG.find((b) => b.id === id) ?? BOT_CATALOG[0],
-  );
-
-  const fullRoster: PlayerConfig[] = [
-    {
-      seat: 0,
-      id: 'local-human-0',
-      name: 'You',
-      isHuman: true,
-      seatType: 'local-human',
-      avatar: '★',
-      avatarId: 'human-classic',
-      region: 'WI',
-      connectionStatus: 'connected',
-      personality: makePersonality('balanced', difficulty),
-    },
-    ...botProfiles.map((bot, idx) => createPlayerFromBot(idx + 1, bot, difficulty)),
-  ];
-  return fullRoster.slice(0, playerCount).map((p, idx) => ({ ...p, seat: idx }));
-}
 
 export interface HandEvaluation {
   score: number;
@@ -1016,7 +874,7 @@ export function countUnseenFailCards(
   return count;
 }
 
-export function wasSuitPlayedInPriorTricks(state: GameState, suit: EffectiveSuit): boolean {
+function wasSuitPlayedInPriorTricks(state: GameState, suit: EffectiveSuit): boolean {
   for (let ti = 0; ti < state.completedTricks.length; ti++) {
     const plays = state.completedTricks[ti].plays;
     for (let pi = 0; pi < plays.length; pi++) {
@@ -1241,7 +1099,7 @@ function pickGuaranteedTrumpWinner(winningTrumps: readonly Card[]): Card {
   return sortWinningCards(winningTrumps)[0];
 }
 
-export type SchmearBlockReason =
+type SchmearBlockReason =
   | 'solo-picker-behind'
   | 'picker-behind'
   | 'threat-void-in-suit'

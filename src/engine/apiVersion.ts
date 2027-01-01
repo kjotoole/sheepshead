@@ -1,14 +1,16 @@
 export const CURRENT_API_VERSION = 1;
+/** @public Loaded dynamically by server/authServer.mjs */
 export const SUPPORTED_API_VERSIONS = [1] as const;
 export const API_PREFIX = '/api/v1';
-export const LEGACY_API_PREFIX = '/api';
+/** @public Loaded dynamically by server/authServer.mjs */
 export const DEFAULT_MIN_SUPPORTED_API_VERSION = 1;
+/** @public Loaded dynamically by server/authServer.mjs */
 export const DEFAULT_MIN_SUPPORTED_APP_VERSION = '1.0.0';
-export const ONLINE_PROTOCOL_VERSION = 1;
 
+/** @public Loaded dynamically by server/authServer.mjs */
 export const API_VERSION_HEADER = 'x-sheepshead-api-version';
+/** @public Loaded dynamically by server/authServer.mjs */
 export const APP_VERSION_HEADER = 'x-sheepshead-app-version';
-export const CLIENT_PLATFORM_HEADER = 'x-sheepshead-platform';
 
 export const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=dev.otoole.sheepshead';

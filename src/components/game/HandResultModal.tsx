@@ -51,7 +51,6 @@ interface HandResultModalProps {
   onRequestLeave?: () => void;
   backHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
   reviewSummary?: HandReviewSummary | null;
-  ratingChange?: { before: number; after: number; delta: number } | null;
   viewerSeat?: number;
   kickerSuffix?: string;
   seatReadyMap?: Record<number, boolean>;
@@ -79,7 +78,6 @@ export const HandResultModal = React.memo(function HandResultModal({
   onRequestLeave,
   backHandlerRef,
   reviewSummary = null,
-  ratingChange: _ratingChange = null,
   viewerSeat = 0,
   kickerSuffix,
   seatReadyMap,
@@ -333,8 +331,6 @@ export const HandResultModal = React.memo(function HandResultModal({
     insetBottom: insets.bottom,
     playerCount: state.players.length,
     hasReviewSummary,
-    hasRatingChange: false,
-    hasPromotion: false,
     hasScoreSplit,
     hasBuryCards,
     reasonCount: result ? result.reasons.length : 0,
@@ -722,7 +718,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                             deckStyle={deckStyle}
                             colorMode={colorMode}
                             width={layout.buryCardWidth}
-                            showTrumpBadge
+                            showTrumpBadge={showTrumpBadges}
                             showPointBadge={showPointBadges}
                           />
                         ))}
@@ -739,7 +735,7 @@ export const HandResultModal = React.memo(function HandResultModal({
                             deckStyle={deckStyle}
                             colorMode={colorMode}
                             width={layout.buryCardWidth}
-                            showTrumpBadge
+                            showTrumpBadge={showTrumpBadges}
                             showPointBadge={showPointBadges}
                           />
                         ))}
@@ -1286,82 +1282,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     lineHeight: 20,
     marginTop: 0,
   },
-  ratingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-  },
-  ratingRowCompact: {
-    marginTop: 4,
-  },
-  ratingRowTight: {
-    marginTop: 3,
-  },
-  ratingRowUltra: {
-    marginTop: 2,
-  },
-  ratingLabel: {
-    color: THEME.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '700',
-  },
-  ratingLabelTight: {
-    fontSize: 11,
-    lineHeight: 14,
-  },
-  ratingNum: {
-    color: THEME.textPrimary,
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  ratingNumTight: {
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  deltaChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  deltaChipDense: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-  },
-  deltaPosBg: {
-    backgroundColor: THEME.actionPrimary,
-  },
-  deltaNegBg: {
-    backgroundColor: THEME.dangerAction,
-  },
-  deltaChipText: {
-    color: THEME.textOnAccent,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  promotedText: {
-    color: THEME.gold,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '800',
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  promotedTextCompact: {
-    fontSize: 11,
-    lineHeight: 15,
-    marginTop: 2,
-  },
-  promotedTextTight: {
-    fontSize: 11,
-    lineHeight: 14,
-    marginTop: 1,
-  },
   tabRow: {
     flexDirection: 'row',
     backgroundColor: THEME.bgDeep,
@@ -1834,17 +1754,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   tdDense: {
     fontSize: 12,
     lineHeight: 16,
-  },
-  tdRating: {
-    color: THEME.textMuted,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  tdRatingDense: {
-    fontSize: 10,
-    lineHeight: 14,
   },
   readyTag: {
     color: THEME.accentEmeraldText,

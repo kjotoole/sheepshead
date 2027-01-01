@@ -32,17 +32,8 @@ import {
   Trick,
 } from './types';
 
-export const DEFAULT_HOUSE_RULES: HouseRules = {
-  playerCount: 5,
-  partnerRule: 'called-ace',
-  allPassRule: 'leasters',
-  allowCracking: false,
-  allowCallTen: true,
-  allowUnknown: false,
-  schneiderBonus: true,
-  noTrickerBonus: true,
-  doubleOnTheBump: false,
-};
+import { DEFAULT_HOUSE_RULES } from './tableDefaults';
+export { DEFAULT_HOUSE_RULES };
 
 let logCounter = 1;
 function makeLog(
@@ -61,7 +52,7 @@ function appendLog(
   return next.length > 40 ? next.slice(next.length - 40) : next;
 }
 
-export function nextSeat(seat: number, playerCount: number): number {
+function nextSeat(seat: number, playerCount: number): number {
   return (seat + 1) % playerCount;
 }
 
@@ -118,7 +109,7 @@ export function getTrickWinningPlay(trick: Trick): PlayedCard | null {
   return best ?? trick.plays[0];
 }
 
-export function createEmptyTrick(number: number, leadSeat: number): Trick {
+function createEmptyTrick(number: number, leadSeat: number): Trick {
   return {
     number,
     leadSeat,
@@ -372,7 +363,7 @@ export function getCallableOptions(
   return options;
 }
 
-export type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner' | 'holding-jack-diamonds';
+type BuryGoAloneReason = 'no-fail-cards' | 'no-callable-partner' | 'holding-jack-diamonds';
 
 export interface BuryGoAloneWarning {
   forcesGoAlone: boolean;
@@ -457,85 +448,6 @@ export function analyzePrePickGoAloneWarning(
     forcesGoAlone: true,
     reason: initialFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
     isCertain: false,
-    holdsAllThreeFailAces,
-    hasJackDiamonds: false,
-    canUseUnknownRule,
-    canUseCallTenRule,
-  };
-}
-
-export interface ForcedGoAloneHandAnalysis {
-  forcesGoAlone: boolean;
-  reason: BuryGoAloneReason | null;
-  holdsAllThreeFailAces: boolean;
-  hasJackDiamonds: boolean;
-  canUseUnknownRule: boolean;
-  canUseCallTenRule: boolean;
-}
-
-/**
- * Checks a post-pick (pre-bury) hand in 5-player mode (both Called Ace and Jack of Diamonds)
- * to determine whether the picker is forced to Go It Alone regardless of which 2 cards they bury.
- */
-export function analyzeHandForcedGoAlone(
-  hand: readonly Card[],
-  rules: HouseRules,
-): ForcedGoAloneHandAnalysis {
-  if (rules.playerCount !== 5) {
-    return {
-      forcesGoAlone: false,
-      reason: null,
-      holdsAllThreeFailAces: false,
-      hasJackDiamonds: false,
-      canUseUnknownRule: false,
-      canUseCallTenRule: false,
-    };
-  }
-
-  if (rules.partnerRule === 'jack-of-diamonds') {
-    const hasJD = hand.some((c) => c.id === 'J-diamonds');
-    return {
-      forcesGoAlone: hasJD,
-      reason: hasJD ? 'holding-jack-diamonds' : null,
-      holdsAllThreeFailAces: false,
-      hasJackDiamonds: hasJD,
-      canUseUnknownRule: false,
-      canUseCallTenRule: false,
-    };
-  }
-
-  const initialFailCount = hand.filter((c) => !c.isTrump).length;
-  const holdsAllThreeFailAces = FAIL_SUITS.every((s) =>
-    hand.some((c) => c.id === ACE_CARD_IDS[s]),
-  );
-
-  for (let i = 0; i < hand.length; i++) {
-    for (let j = i + 1; j < hand.length; j++) {
-      const buried = [hand[i], hand[j]];
-      const remaining = hand.filter((_, idx) => idx !== i && idx !== j);
-      if (getCallableOptions(remaining, rules, buried).some((opt) => opt.type !== 'alone')) {
-        return {
-          forcesGoAlone: false,
-          reason: null,
-          holdsAllThreeFailAces,
-          hasJackDiamonds: false,
-          canUseUnknownRule: false,
-          canUseCallTenRule: false,
-        };
-      }
-    }
-  }
-
-  const canUseUnknownRule =
-    !rules.allowUnknown && !holdsAllThreeFailAces && initialFailCount > 0;
-  const canUseCallTenRule =
-    !rules.allowCallTen &&
-    holdsAllThreeFailAces &&
-    FAIL_SUITS.some((s) => !hand.some((c) => c.id === TEN_CARD_IDS[s]));
-
-  return {
-    forcesGoAlone: true,
-    reason: initialFailCount === 0 ? 'no-fail-cards' : 'no-callable-partner',
     holdsAllThreeFailAces,
     hasJackDiamonds: false,
     canUseUnknownRule,
@@ -1057,22 +969,24 @@ function evaluateLegalPlays(
     calledActive && seat === state.partnerSeat && hand.some((c) => c.id === called.cardId);
   const isPickerWithCalled = calledActive && seat === state.pickerSeat;
 
-  const calledShort = called ? formatCardShort(called.cardId) : '';
-  const calledSuitLabel = called ? formatSuitWithSymbol(called.suit) : '';
+  const calledShort = collectReasons && called ? formatCardShort(called.cardId) : '';
+  const calledSuitLabel = collectReasons && called ? formatSuitWithSymbol(called.suit) : '';
 
-  const explainLeadMismatch = (card: Card): string => {
-    if (!leadSuit) return 'This card cannot be played right now.';
-    if (leadSuit === 'trump') {
-      if (leadCard && leadCard.suit !== 'diamonds') {
-        return `Must follow Trump (${formatCardShort(leadCard)} counts as Trump).`;
+  const explainLeadMismatch = collectReasons
+    ? (card: Card): string => {
+        if (!leadSuit) return 'This card cannot be played right now.';
+        if (leadSuit === 'trump') {
+          if (leadCard && leadCard.suit !== 'diamonds') {
+            return `Must follow Trump (${formatCardShort(leadCard)} counts as Trump).`;
+          }
+          return 'Must follow suit — Trump was led.';
+        }
+        if (card.isTrump && card.suit === leadSuit) {
+          return `${formatCardShort(card)} is Trump, not ${SUIT_NAMES[leadSuit]} — must follow ${formatSuitWithSymbol(leadSuit)}.`;
+        }
+        return `Must follow suit — ${formatSuitWithSymbol(leadSuit)} was led.`;
       }
-      return 'Must follow suit — Trump was led.';
-    }
-    if (card.isTrump && card.suit === leadSuit) {
-      return `${formatCardShort(card)} is Trump, not ${SUIT_NAMES[leadSuit]} — must follow ${formatSuitWithSymbol(leadSuit)}.`;
-    }
-    return `Must follow suit — ${formatSuitWithSymbol(leadSuit)} was led.`;
-  };
+    : () => '';
 
   // When Picker has an active face-down Card Under and another suit is led,
   // treat the reserved Card Under as removed from follow-suit matching until
@@ -1229,18 +1143,6 @@ export function getIllegalPlayReasons(
   seat: number,
 ): Partial<Record<CardId, string>> {
   return evaluateLegalPlays(state, seat, true).reasons;
-}
-
-/**
- * Returns the human-readable rule reason why `cardId` cannot currently be played
- * by `seat`, or `null` if it is legal (or not in `seat`'s hand).
- */
-export function getIllegalPlayReason(
-  state: GameState,
-  seat: number,
-  cardId: CardId,
-): string | null {
-  return evaluateLegalPlays(state, seat, true).reasons[cardId] ?? null;
 }
 
 export function applyPlayCard(

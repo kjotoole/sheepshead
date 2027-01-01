@@ -9,7 +9,7 @@ flowchart LR
   Local["1. Local Dev\nnpm run verify:full"] --> Push["2. Git Push\nmain / tag vX.Y.Z"]
   Push --> CI["3. GitHub Actions\n(Parallel Gates)"]
   subgraph CI["3. GitHub Actions Parallel Gates"]
-    Q["quality-and-tests\n(typecheck, lint, unit, server, sim,\nhtml-validate, stylelint)"]
+    Q["quality-and-tests\n(typecheck, lint, check:unused, unit, server, sim,\nhtml-validate, stylelint)"]
     A["android-preflight\n(validate:android, expo export)"]
     W["web-build-and-e2e\n(build:web + HTML/CSS validation\n+ Playwright Chromium & Firefox E2E)"]
     S["security.yml\n(lockfile, OSV, KICS,\nCodeQL SAST, ZAP DAST)"]

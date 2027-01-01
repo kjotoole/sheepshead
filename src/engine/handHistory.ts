@@ -2,7 +2,6 @@ import { formatCardShort, getCard, sortHand } from './cards';
 import { evaluateHumanDecision, summarizeHandReview } from './coachReview';
 import {
   CompletedHandRecord,
-  extractHandHistorySummary,
   formatHandHistoryContract,
   HAND_HISTORY_SCHEMA_VERSION,
   HandHistoryMode,
@@ -73,6 +72,7 @@ export function createInProgressHandTape(
   };
 }
 
+/** @public Loaded dynamically by server/roomService.mjs */
 export function toRecordedHandAction(action: GameAction): RecordedHandAction | null {
   switch (action.type) {
     case 'pick':
@@ -158,7 +158,7 @@ function toHistoryPlayers(players: readonly PlayerConfig[]): HandHistoryPlayer[]
   }));
 }
 
-export function createInitialStateFromTape(params: {
+function createInitialStateFromTape(params: {
   handNumber: number;
   dealerSeat: number;
   doublerMultiplier: number;
@@ -369,15 +369,6 @@ export function replayHandTimeline(record: CompletedHandRecord): HandReplayTimel
       ? consumeReviewEntry(stateBefore.phase, trickNumber)
       : null;
 
-    const suspicion =
-      stateBefore.phase === 'playing' &&
-      record.rules.playerCount === 5 &&
-      record.rules.partnerRule === 'called-ace' &&
-      !record.isLeaster &&
-      !record.goingAlone
-        ? analyzeSuspicionThroughTrick(stateAfter, trickNumber, record.viewerSeat)
-        : null;
-
     frames.push({
       index: frames.length,
       kind: 'action',
@@ -389,7 +380,7 @@ export function replayHandTimeline(record: CompletedHandRecord): HandReplayTimel
       stateAfter,
       isViewerDecision,
       reviewEntry,
-      suspicion,
+      suspicion: null,
       label: formatActionSummaryLabel(recorded, stateBefore.players),
     });
 
@@ -399,12 +390,18 @@ export function replayHandTimeline(record: CompletedHandRecord): HandReplayTimel
       const finishedTrick = curState.currentTrick;
       const winSeat = finishedTrick.winnerSeat ?? finishedTrick.leadSeat;
       const winnerName = curState.players[winSeat]?.name ?? `Seat ${winSeat + 1}`;
+      const stateBeforeAdvance = curState;
+      const stateAfterAdvance = dispatchGameAction(stateBeforeAdvance, { type: 'advance-trick' });
       const trickSuspicion =
         record.rules.playerCount === 5 &&
         record.rules.partnerRule === 'called-ace' &&
         !record.isLeaster &&
         !record.goingAlone
-          ? analyzeSuspicionThroughTrick(curState, finishedTrick.number, record.viewerSeat)
+          ? analyzeSuspicionThroughTrick(
+              stateAfterAdvance,
+              finishedTrick.number,
+              record.viewerSeat,
+            )
           : null;
       frames.push({
         index: frames.length,
@@ -413,15 +410,15 @@ export function replayHandTimeline(record: CompletedHandRecord): HandReplayTimel
         trickNumber: finishedTrick.number,
         actorSeat: winSeat,
         action: null,
-        stateBefore: curState,
-        stateAfter: curState,
+        stateBefore: stateBeforeAdvance,
+        stateAfter: stateBeforeAdvance,
         isViewerDecision: false,
         reviewEntry: null,
         suspicion: trickSuspicion,
         label: `Trick ${finishedTrick.number}: ${winnerName} wins (+${finishedTrick.points} pts)`,
       });
 
-      curState = dispatchGameAction(curState, { type: 'advance-trick' });
+      curState = stateAfterAdvance;
     }
   }
 
@@ -676,5 +673,3 @@ export function buildCompletedHandRecordFromTape(params: {
     review,
   };
 }
-
-export { extractHandHistorySummary };

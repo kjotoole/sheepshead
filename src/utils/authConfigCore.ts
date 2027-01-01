@@ -1,4 +1,4 @@
-export type AuthPlatformOs = 'web' | 'ios' | 'android' | 'windows' | 'macos';
+type AuthPlatformOs = 'web' | 'ios' | 'android' | 'windows' | 'macos';
 
 export interface ResolveAuthApiUrlParams {
   platformOs: AuthPlatformOs;

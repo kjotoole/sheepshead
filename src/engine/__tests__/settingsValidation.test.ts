@@ -149,7 +149,6 @@ test('validatePersistedSettings handles null, schema v1 migration, leaster flag,
   assert.equal(v1.settingsVersion, SETTINGS_SCHEMA_VERSION);
   assert.equal(v1.autoAdvanceTricks, true);
   assert.equal(v1.coachMode, 'challenge');
-  assert.equal(v1.showLeasterRules, false);
   assert.ok(v1.disabledRuleReminders.includes('leaster'));
   assert.deepEqual(v1.completedLessons, ['basics-tricks-and-points']);
   assert.equal(v1.deckStyle, 'jumbo');
@@ -158,7 +157,7 @@ test('validatePersistedSettings handles null, schema v1 migration, leaster flag,
   assert.equal(v1.animationSpeed, 'fast');
   assert.equal(v1.soundVolume, 100);
 
-  // Schema v2 respects explicit autoAdvanceTricks: false
+  // Schema v2 respects explicit autoAdvanceTricks: false and prefers explicit coachMode over legacy showTips
   const v2 = validatePersistedSettings({
     settingsVersion: SETTINGS_SCHEMA_VERSION,
     autoAdvanceTricks: false,
@@ -167,5 +166,5 @@ test('validatePersistedSettings handles null, schema v1 migration, leaster flag,
   });
   assert.ok(v2);
   assert.equal(v2.autoAdvanceTricks, false);
-  assert.equal(v2.showTips, true);
+  assert.equal(v2.coachMode, 'coach');
 });

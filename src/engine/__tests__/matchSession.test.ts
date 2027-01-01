@@ -182,8 +182,6 @@ test('mergeLiveSettingsIntoMatch locks core rules and protects mismatched seat c
     matchRules,
     livePlayers: livePlayers3,
     liveRules: liveRules3,
-    mode: 'solo-bots',
-    localSeats: [0],
   });
 
   assert.equal(mergedMismatch.coreRulesDiffer, true);
@@ -247,8 +245,6 @@ test('doubleOnTheBump shows in summary, merges live, and keeps legacy snapshots 
     matchRules: base.state.rules,
     livePlayers: base.state.players,
     liveRules: { ...base.state.rules, doubleOnTheBump: true },
-    mode: 'solo-bots',
-    localSeats: [0],
   });
   assert.equal(merged.coreRulesDiffer, false);
   assert.equal(merged.rules.doubleOnTheBump, true);
@@ -294,8 +290,6 @@ test('allowUnknown shows in summary, merges live, validates card-under fields, a
     matchRules: base.state.rules,
     livePlayers: base.state.players,
     liveRules: { ...base.state.rules, allowUnknown: true },
-    mode: 'solo-bots',
-    localSeats: [0],
   });
   assert.equal(merged.coreRulesDiffer, false);
   assert.equal(merged.rules.allowUnknown, true);
@@ -786,8 +780,6 @@ test('mergeLiveSettingsIntoMatch preserves randomized bot seats and disambiguate
     matchRules: DEFAULT_HOUSE_RULES,
     livePlayers,
     liveRules: DEFAULT_HOUSE_RULES,
-    mode: 'solo-bots',
-    localSeats: [0],
   });
 
   // Human metadata updated

@@ -2,7 +2,7 @@ import { FORBIDDEN_KEYS, isPlainObject } from './settingsValidation';
 
 export type LogSeverity = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL';
 
-export const LOG_SEVERITIES: readonly LogSeverity[] = [
+const LOG_SEVERITIES: readonly LogSeverity[] = [
   'DEBUG',
   'INFO',
   'WARNING',
@@ -12,13 +12,12 @@ export const LOG_SEVERITIES: readonly LogSeverity[] = [
 
 const VALID_SEVERITY_SET = new Set<string>(LOG_SEVERITIES);
 
-export const MAX_LOG_MESSAGE_LENGTH = 500;
-export const MAX_LOG_STACK_LENGTH = 2000;
-export const MAX_LOG_EVENT_LENGTH = 64;
-export const MAX_LOG_ROUTE_LENGTH = 160;
-export const MAX_LOG_PLATFORM_LENGTH = 32;
-export const MAX_LOG_CONTEXT_KEYS = 16;
-export const MAX_LOG_CONTEXT_VALUE_LENGTH = 200;
+const MAX_LOG_MESSAGE_LENGTH = 500;
+const MAX_LOG_STACK_LENGTH = 2000;
+const MAX_LOG_ROUTE_LENGTH = 160;
+const MAX_LOG_PLATFORM_LENGTH = 32;
+const MAX_LOG_CONTEXT_KEYS = 16;
+const MAX_LOG_CONTEXT_VALUE_LENGTH = 200;
 export const MAX_CLIENT_LOG_BATCH_SIZE = 5;
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
@@ -33,7 +32,7 @@ const QUERY_SECRET_RE =
   /((?:[?&\s]|^)(?:code|state|nonce|id_token|access_token|refresh_token|token|session|code_verifier)=|[?&]t=)[^&#\s]*/gi;
 const JWT_INLINE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 
-export type LogPrimitive = string | number | boolean | null;
+type LogPrimitive = string | number | boolean | null;
 export type LogContext = Record<string, LogPrimitive>;
 
 export interface ClientLogEntry {

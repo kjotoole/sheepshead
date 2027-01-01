@@ -39,6 +39,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npx eslint .
+      - run: npm run check:unused
       - run: npm test
       - run: npm run test:server
       - run: npm run test:ci-scripts

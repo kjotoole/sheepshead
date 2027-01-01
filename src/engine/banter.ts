@@ -24,7 +24,7 @@ export type BotBanterEvent =
   | 'schmear'
   | 'mauerCallout';
 
-export type BanterSpeakerRole = 'picker' | 'partner' | 'defender' | 'neutral';
+type BanterSpeakerRole = 'picker' | 'partner' | 'defender' | 'neutral';
 
 export interface BotBanterContext {
   playerCount?: PlayerCount;
@@ -48,7 +48,7 @@ export interface BanterCandidate {
   context: BotBanterContext;
 }
 
-export function resolvePublicRole(state: GameState, seat: number): BanterSpeakerRole {
+function resolvePublicRole(state: GameState, seat: number): BanterSpeakerRole {
   if (state.isLeaster || state.pickerSeat === null) return 'neutral';
   if (seat === state.pickerSeat) return 'picker';
   if (state.rules.playerCount === 3 || isGoingAlonePublic(state)) return 'defender';

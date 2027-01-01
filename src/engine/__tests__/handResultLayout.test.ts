@@ -11,8 +11,6 @@ const WORST_CASE_SOLO_5P: Omit<HandResultLayoutInput, 'availableHeight' | 'width
   insetBottom: 0,
   playerCount: 5,
   hasReviewSummary: true,
-  hasRatingChange: true,
-  hasPromotion: true,
   hasScoreSplit: true,
   hasBuryCards: true,
   reasonCount: 4,
@@ -26,7 +24,6 @@ test('handResultLayout: picks comfortable on tall desktop when content fits insi
     width: 1280,
     availableHeight: 900,
     hasReviewSummary: false,
-    hasPromotion: false,
     reasonCount: 2,
   });
   assert.equal(layout.density, 'comfortable');
@@ -67,8 +64,6 @@ test('handResultLayout: never picks comfortable on narrow mobile viewports even 
     width: 412,
     availableHeight: 920,
     hasReviewSummary: false,
-    hasRatingChange: false,
-    hasPromotion: false,
   });
   assert.equal(layout.density, 'compact');
   assert.equal(layout.horizontalBury, true);

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Platform, StyleSheet, Text, type TextProps } from 'react-native';
 import { FONT_FAMILY } from '../../theme/typography';
 

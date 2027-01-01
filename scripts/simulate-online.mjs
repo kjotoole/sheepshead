@@ -3,14 +3,16 @@ import crypto from 'node:crypto';
 import { createAuthJsStoreAdapter } from '../server/authAdapter.mjs';
 import { createAuthServer } from '../server/authServer.mjs';
 import { createMemoryStore } from '../server/firestoreStore.mjs';
-import { deriveProfileIdFromGoogleSub } from '../server/oauthValidation.mjs';
+import { sha256Hex } from '../server/oauthValidation.mjs';
+
+const deriveTestProfileId = (sub) => `google_${sha256Hex(`sheepshead-fold:google:v1:${sub}`).slice(0, 24)}`;
 
 const SIM_GOOGLE_CLIENT_ID = 'sim-online.apps.googleusercontent.com';
 const SIM_GOOGLE_CLIENT_SECRET = 'sim-online-google-secret';
 
 async function seedUser(store, _sessionSecret, now, idx, rating = 1200) {
   const googleSub = `simonline-sub-${idx}`;
-  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const profileId = deriveTestProfileId(googleSub);
   const authAdapter = createAuthJsStoreAdapter(store);
   const sessionToken = crypto.randomBytes(32).toString('base64url');
   await authAdapter.createUser({

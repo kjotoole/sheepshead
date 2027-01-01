@@ -9,7 +9,6 @@ export const DARK_THEME = {
   // Surfaces (Warm Obsidian-Slate)
   bgDeep: '#161816',
   bgInset: '#1C201D',
-  bgSurface: '#232824',
   bgCard: '#232824',
   bgCardElevated: '#2C322D',
   backdrop: 'rgba(10, 12, 11, 0.82)',
@@ -95,11 +94,6 @@ export const DARK_THEME = {
   badgeHostBg: '#9A5B13',
   badgePlayBg: '#0E728A',
   badgeDealerBg: '#E6EBE7',
-  brandGoogleBg: '#FFFFFF',
-  brandGoogleLip: '#CBD5E1',
-  brandGoogleBadgeBg: '#F1F5F9',
-  brandGoogleBlue: '#2563EB',
-  brandGoogleText: '#1F2937',
   brandGoogleMarkBlue: '#4285F4',
   brandGoogleMarkGreen: '#34A853',
   brandGoogleMarkYellow: '#FBBC05',
@@ -134,7 +128,6 @@ export const LIGHT_THEME: ThemePalette = {
   // Surfaces (Warm Sunlit Alabaster / Linen)
   bgDeep: '#F4F5F2',
   bgInset: '#E9ECE8',
-  bgSurface: '#FFFFFF',
   bgCard: '#FFFFFF',
   bgCardElevated: '#F7F9F6',
   backdrop: 'rgba(20, 25, 21, 0.56)',
@@ -220,11 +213,6 @@ export const LIGHT_THEME: ThemePalette = {
   badgeHostBg: '#8F5400',
   badgePlayBg: '#0C657A',
   badgeDealerBg: '#2C352E',
-  brandGoogleBg: '#FFFFFF',
-  brandGoogleLip: '#CBD5E1',
-  brandGoogleBadgeBg: '#F1F5F9',
-  brandGoogleBlue: '#2563EB',
-  brandGoogleText: '#1F2937',
   brandGoogleMarkBlue: '#4285F4',
   brandGoogleMarkGreen: '#34A853',
   brandGoogleMarkYellow: '#FBBC05',
@@ -248,9 +236,6 @@ export const LIGHT_THEME: ThemePalette = {
   textMutedOnLight: '#4E5650',
 };
 
-/** Backward-compatible static dark palette alias */
-export const THEME: ThemePalette = DARK_THEME;
-
 export function getThemePalette(resolved: ResolvedTheme): ThemePalette {
   return resolved === 'light' ? LIGHT_THEME : DARK_THEME;
 }
@@ -263,13 +248,13 @@ export type MoveClassStyleMap = Record<
 export function getMoveClassStyle(theme: ThemePalette): MoveClassStyleMap {
   return {
     best: {
-      symbol: '★',
+      symbol: '',
       label: 'Best',
       bg: theme.actionPrimary,
       text: theme.textOnAccent,
     },
     good: {
-      symbol: '✓',
+      symbol: '',
       label: 'Good',
       bg: theme.coachAction,
       text: theme.textOnAccent,

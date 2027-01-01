@@ -301,29 +301,6 @@ export function configureSound(options: { enabled?: boolean; volume?: number }) 
   }
 }
 
-export function getSoundConfig(): { enabled: boolean; volume: number } {
-  return { enabled: soundEnabled, volume: masterVolume };
-}
-
-export function releaseCardSounds() {
-  cancelSoundSequences();
-  for (const pool of nativePools.values()) {
-    for (const entry of pool.entries) {
-      try {
-        if (typeof entry.player.remove === 'function') {
-          entry.player.remove();
-        } else {
-          (entry.player as { release?: () => void }).release?.();
-        }
-      } catch {
-        // ignore already-released native players
-      }
-    }
-  }
-  nativePools.clear();
-  lastVariantBySound.clear();
-}
-
 /** Preloads card audio buffers (all 16 variants) so the very first shuffle/deal has zero lag */
 export function preloadCardSounds() {
   if (!soundEnabled) return;
@@ -401,6 +378,14 @@ export function playSound(
           gain.gain.value = vol;
           source.connect(gain);
           gain.connect(wa.output);
+          source.onended = () => {
+            try {
+              source.disconnect();
+              gain.disconnect();
+            } catch {
+              // ignore already-disconnected nodes
+            }
+          };
           source.start(0);
         } catch {
           // Ignore browser autoplay restrictions before first interaction

@@ -11,8 +11,8 @@ import { SheepsheadIcon } from './SheepsheadIcon';
 import { SuitText } from './SuitText';
 import type { SheepsheadIconName } from '../../utils/sheepsheadIcons';
 
-export type ChessButtonVariant = 'primary' | 'secondary' | 'coach' | 'danger' | 'gold';
-export type ChessButtonSize = 'sm' | 'md' | 'lg';
+type ChessButtonVariant = 'primary' | 'secondary' | 'coach' | 'danger' | 'gold';
+type ChessButtonSize = 'sm' | 'md' | 'lg';
 
 interface ChessButtonProps {
   title: string;
@@ -30,52 +30,57 @@ interface ChessButtonProps {
   testID?: string;
 }
 
-function getVariantStyles(THEME: ThemePalette): Record<
-  ChessButtonVariant,
-  { bg: string; hoverBg: string; border: string; lip: string; text: string; sub: string }
-> {
-  return {
-    primary: {
-      bg: THEME.actionPrimary,
-      hoverBg: THEME.actionPrimaryHover,
-      border: THEME.borderLightHairline,
-      lip: THEME.actionPrimaryLip,
-      text: THEME.textOnAccent,
-      sub: THEME.actionPrimarySub,
-    },
-    secondary: {
-      bg: THEME.secondaryBtn,
-      hoverBg: THEME.bgCardElevated,
-      border: THEME.borderStrong,
-      lip: THEME.secondaryBtnLip,
-      text: THEME.textPrimary,
-      sub: THEME.textSecondary,
-    },
-    coach: {
-      bg: THEME.coachAction,
-      hoverBg: THEME.coachActionLip,
-      border: THEME.borderLightHairline,
-      lip: THEME.coachActionLip,
-      text: THEME.textOnAccent,
-      sub: THEME.coachActionSub,
-    },
-    danger: {
-      bg: THEME.dangerAction,
-      hoverBg: THEME.dangerActionLip,
-      border: THEME.borderLightHairline,
-      lip: THEME.dangerActionLip,
-      text: THEME.textOnAccent,
-      sub: THEME.dangerActionSub,
-    },
-    gold: {
-      bg: THEME.goldAction,
-      hoverBg: THEME.goldLight,
-      border: THEME.borderLightHairline,
-      lip: THEME.goldActionLip,
-      text: THEME.textOnGold,
-      sub: THEME.textOnGold,
-    },
-  };
+function getVariantStyle(
+  variant: ChessButtonVariant,
+  THEME: ThemePalette,
+): { bg: string; hoverBg: string; border: string; lip: string; text: string; sub: string } {
+  switch (variant) {
+    case 'secondary':
+      return {
+        bg: THEME.secondaryBtn,
+        hoverBg: THEME.bgCardElevated,
+        border: THEME.borderStrong,
+        lip: THEME.secondaryBtnLip,
+        text: THEME.textPrimary,
+        sub: THEME.textSecondary,
+      };
+    case 'coach':
+      return {
+        bg: THEME.coachAction,
+        hoverBg: THEME.coachActionLip,
+        border: THEME.borderLightHairline,
+        lip: THEME.coachActionLip,
+        text: THEME.textOnAccent,
+        sub: THEME.coachActionSub,
+      };
+    case 'danger':
+      return {
+        bg: THEME.dangerAction,
+        hoverBg: THEME.dangerActionLip,
+        border: THEME.borderLightHairline,
+        lip: THEME.dangerActionLip,
+        text: THEME.textOnAccent,
+        sub: THEME.dangerActionSub,
+      };
+    case 'gold':
+      return {
+        bg: THEME.goldAction,
+        hoverBg: THEME.goldLight,
+        border: THEME.borderLightHairline,
+        lip: THEME.goldActionLip,
+        text: THEME.textOnGold,
+        sub: THEME.textOnGold,
+      };
+    default:
+      return {
+        bg: THEME.actionPrimary,
+        hoverBg: THEME.actionPrimaryHover,
+        border: THEME.borderLightHairline,
+        lip: THEME.actionPrimaryLip,
+        text: THEME.textOnAccent,
+        sub: THEME.actionPrimarySub,
+      };
+  }
 }
 
 export const ChessButton = React.memo(function ChessButton({
@@ -96,7 +101,7 @@ export const ChessButton = React.memo(function ChessButton({
   const appearance = useOptionalDeckAppearance();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const palette = getVariantStyles(theme)[variant];
+  const palette = getVariantStyle(variant, theme);
   const lipHeight = size === 'sm' ? 2 : 3;
   const titleHasSuit = hasSuitSymbol(title);
   const subtitleHasSuit = hasSuitSymbol(subtitle);

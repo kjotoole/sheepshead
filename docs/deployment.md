@@ -6,7 +6,7 @@ Why Cloud Run:
 
 - **Fits GCP Always Free tier**: Scales down to `0` instances when idle, uses `512Mi` RAM (supporting `firebase-admin` + Auth.js Express server alongside `nginx`), and gives 2M requests/month free in eligible regions (such as `us-central1`).
 - **Instant HTTPS URL for phones**: Works directly in iOS Safari and Android Chrome and supports **Add to Home Screen** as a standalone app.
-- **Full SPA routing & security headers**: `deploy/nginx.conf.template` serves `/play`, `/settings`, `/training`, and `/multiplayer` with SPA fallback to `index.html`, gzip compression, immutable caching for hashed bundles/assets, `/health` (and `/healthz` internally), and the same security headers defined in `public/_headers`.
+- **Full SPA routing & security headers**: `deploy/nginx.conf.template` serves `/play`, `/settings`, `/training`, and `/multiplayer` with SPA fallback to `index.html`, gzip compression, immutable caching for hashed bundles/assets, `/health` (and `/healthz` internally), and the headers in `deploy/security-headers.conf`.
 - **Authoritative Online Multiplayer**: The same container serves the Expo Web SPA via `nginx` and proxies `/api/*` to the loopback Node.js 22+ Express + Auth.js (`@auth/express` + `@auth/firebase-adapter`) Auth & Multiplayer Room API (`server/authServer.mjs` + `server/roomService.mjs`) backed by Firestore Native Mode.
 
 ## Current Live Deployment
@@ -34,9 +34,8 @@ For production Google OAuth & Play Games linking on Cloud Run:
 - Run Cloud Run as a **dedicated least-privilege service account** (`runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`), NOT the default Compute Engine SA, granting `roles/secretmanager.secretAccessor` *only* on those specific secrets.
 - Mount secrets via `--set-secrets="SESSION_SECRET=session-secret-name:latest,GOOGLE_CLIENT_SECRET=google-client-secret-name:latest"`.
 - Serving `/api/*` through `nginx` on the **same origin** eliminates cross-site `*.run.app` cookie issues (since `run.app` is on the Public Suffix List) and keeps `HttpOnly; Secure; SameSite=Lax` cookies and `connect-src 'self'` strict.
-- **Durable persistence (Firestore Native Mode + Auth.js Adapter)**: `server/authAdapter.mjs` initializes `firebase-admin` Firestore via Application Default Credentials (ADC) and wraps the official `@auth/firebase-adapter` `FirestoreAdapter(firestoreDb)` alongside `server/firestoreStore.mjs` for app data. On the initial deploy of Auth.js v2, `server/index.mjs` runs `ensureAuthJsFreshStart(firestoreDb)` (`server/firestoreReset.mjs`) **before** listening: if `systemMeta/authjs_schema_version` does not hold `'authjs-v2-fresh-start'`, it recursively deletes all non-`systemMeta` collections once and writes the marker doc so subsequent boots leave new users untouched. Collections are server-only via IAM `roles/datastore.user` on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`:
+- **Durable persistence (Firestore Native Mode + Auth.js Adapter)**: `server/authAdapter.mjs` initializes `firebase-admin` Firestore via Application Default Credentials (ADC) and wraps the official `@auth/firebase-adapter` `FirestoreAdapter(firestoreDb)` alongside `server/firestoreStore.mjs` for app data. Collections are server-only via IAM `roles/datastore.user` on `runtime-sa@your-gcp-project-id.iam.gserviceaccount.com`:
   - **Auth.js collections** (managed by `@auth/firebase-adapter`): `users`, `accounts`, `sessions`, `verification_tokens`.
-  - **Schema marker**: `systemMeta/authjs_schema_version` (one-time reset gate; operators can also run `node scripts/clear-firestore.mjs --confirm [--force]`).
   - **App collections**: `profiles/{profileId}` (`profileJson`, `displayName`, `syncVersion`, `updatedAt`, `hasActiveMatch`, `settingsJson`, `activeMatchJson`), `playIdIndex/{sha256(playerId)}`, `rooms/{roomCode}`, and `playerBehaviors/{profileId}` (deleted on `DELETE /api/profile`).
 
 ### Current Secret Manager & Runtime Identity Setup

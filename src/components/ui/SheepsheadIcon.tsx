@@ -170,31 +170,6 @@ function renderGlyph(
         </>
       );
 
-    case 'rules':
-      return (
-        <>
-          <Path
-            d="M3.2 6.2C3.2 5.1 4.1 4.2 5.2 4.2H10.5C11.3 4.2 12 4.9 12 5.7V19.2C11.2 18.4 10 18 8.8 18H4.6C3.8 18 3.2 17.4 3.2 16.6V6.2Z"
-            fill={ink}
-            fillOpacity={0.14}
-            stroke={ink}
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
-          <Path
-            d="M20.8 6.2C20.8 5.1 19.9 4.2 18.8 4.2H13.5C12.7 4.2 12 4.9 12 5.7V19.2C12.8 18.4 14 18 15.2 18H19.4C20.2 18 20.8 17.4 20.8 16.6V6.2Z"
-            fill={ink}
-            fillOpacity={0.2}
-            stroke={ink}
-            strokeWidth={sw}
-            strokeLinejoin="round"
-          />
-          <Line x1={6} y1={9} x2={9.4} y2={9} stroke={ink} strokeWidth={1.6} strokeLinecap="round" />
-          <Line x1={6} y1={12.4} x2={9.4} y2={12.4} stroke={ink} strokeWidth={1.6} strokeLinecap="round" />
-          <Polygon points="16.4,8.2 18.5,11 16.4,13.8 14.3,11" fill={ink} />
-        </>
-      );
-
     case 'house-rules':
       return (
         <>
@@ -416,26 +391,6 @@ function renderGlyph(
           <Line x1={12} y1={3.2} x2={12} y2={6} stroke={ink} strokeWidth={sw} strokeLinecap="round" />
           <Line x1={17.2} y1={7.8} x2={19} y2={6} stroke={ink} strokeWidth={sw} strokeLinecap="round" />
           <Path d="M12 9.4V13.4L14.8 15" stroke={ink} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      );
-
-    case 'play-auto':
-      return (
-        <Polygon
-          points="7,5 19.2,12 7,19"
-          fill={ink}
-          fillOpacity={0.92}
-          stroke={ink}
-          strokeWidth={1.6}
-          strokeLinejoin="round"
-        />
-      );
-
-    case 'pause-auto':
-      return (
-        <>
-          <Rect x={6.4} y={5} width={4.1} height={14} rx={1.3} fill={ink} />
-          <Rect x={13.5} y={5} width={4.1} height={14} rx={1.3} fill={ink} />
         </>
       );
 

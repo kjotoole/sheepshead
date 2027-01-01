@@ -5,12 +5,44 @@ import { createEmptyPlayerMemory } from '../playerMemory';
 import {
   createEmptyCareerStats,
   createGuestProfile,
-  createProfileFromGoogleIdentity,
   getProfileStorageKeys,
   GUEST_PROFILE_ID,
   mergeGuestProfileIntoRegistered,
   recordCareerHandResult,
+  UserProfileRecord,
+  validateUserProfile,
 } from '../profiles';
+
+function makeRegisteredProfile(
+  idSuffix: string,
+  displayName: string,
+  email?: string,
+  now: number = 100,
+): UserProfileRecord {
+  const safeId = `google_${idSuffix.replace(/[^a-zA-Z0-9]/g, '').padEnd(16, '0').slice(0, 24)}`;
+  const profile = validateUserProfile({
+    id: safeId,
+    kind: 'registered',
+    displayName,
+    email,
+    linkedAccounts: [
+      {
+        provider: 'google',
+        providerAccountId: idSuffix,
+        email,
+        displayName,
+        linkedAt: now,
+        verified: true,
+      },
+    ],
+    stats: createEmptyCareerStats(),
+    createdAt: now,
+    lastActiveAt: now,
+    syncVersion: 1,
+  });
+  assert.ok(profile, 'fixture profile must be valid');
+  return profile;
+}
 import {
   createSyncBaseline,
   hasMeaningfulSettingsProgress,
@@ -34,7 +66,6 @@ function makeSettings(overrides: Partial<ValidatedSettings> = {}): ValidatedSett
     deckStyleCustomized: false,
     deckColorMode: '4-color',
     themeMode: 'system',
-    showTips: true,
     coachMode: 'coach',
     showBotBanter: true,
     humanRating: 1200,
@@ -46,7 +77,6 @@ function makeSettings(overrides: Partial<ValidatedSettings> = {}): ValidatedSett
     animationSpeed: 'normal',
     autoAdvanceTricks: true,
     confirmSoloBury: true,
-    showLeasterRules: true,
     disabledRuleReminders: [],
     completedLessons: [],
     playerMemory: createEmptyPlayerMemory(),
@@ -60,10 +90,7 @@ test('mergeGuestProfileIntoRegistered preserves server-owned syncVersion to prev
   guestStats = recordCareerHandResult(guestStats, 4, { isPicker: true, trickPoints: 70, playedAt: 200 });
   guestStats = recordCareerHandResult(guestStats, -2, { trickPoints: 25, playedAt: 300 });
 
-  const googleUser = createProfileFromGoogleIdentity(
-    { sub: 'sub-guest-import-1', name: 'Kevin', email: 'kevin@example.com' },
-    150,
-  );
+  const googleUser = makeRegisteredProfile('subguestimport1', 'Kevin', 'kevin@example.com', 150);
   assert.equal(googleUser.syncVersion, 1);
 
   const merged = mergeGuestProfileIntoRegistered(googleUser, { ...guest, stats: guestStats }, 400);
@@ -127,7 +154,7 @@ test('mergeSettingsThreeWay applies rating deltas, unions lessons, and never wip
     completedLessons: ['deck-points'],
     playerMemory: { ...createEmptyPlayerMemory(), handsObserved: 5, picks: 2 },
   });
-  const googleProfile = createProfileFromGoogleIdentity({ sub: 'sub-settings-1', name: 'Klara' }, 100);
+  const googleProfile = makeRegisteredProfile('subsettings1', 'Klara', undefined, 100);
   const baseline = createSyncBaseline({
     profile: googleProfile,
     settings: baseSettings,
@@ -195,7 +222,7 @@ test('mergeActiveMatchThreeWay selects newer savedAt and respects explicit clear
 });
 
 test('shouldPushLocalOverEmptyServer self-heals legacy unsynced clients & validateSyncBaseline blocks pollution', () => {
-  const emptyServer = createProfileFromGoogleIdentity({ sub: 'sub-heal-1', name: 'Fritz' }, 100);
+  const emptyServer = makeRegisteredProfile('subheal1', 'Fritz', undefined, 100);
   const localSettings = makeSettings({ humanRating: 1295, completedLessons: ['deck-points'] });
 
   assert.equal(hasMeaningfulSettingsProgress(makeSettings()), false);

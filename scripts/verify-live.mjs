@@ -1,18 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseEnv } from 'node:util';
 
 function loadLocalDeployEnv() {
   const envPath = path.join(process.cwd(), '.env.deploy.local');
   if (!fs.existsSync(envPath)) return;
-  const text = fs.readFileSync(envPath, 'utf8');
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eqIdx = line.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const val = line.slice(eqIdx + 1).trim();
+  const parsed = parseEnv(fs.readFileSync(envPath, 'utf8'));
+  for (const [key, val] of Object.entries(parsed)) {
     if (key && !(key in process.env)) {
       process.env[key] = val;
     }

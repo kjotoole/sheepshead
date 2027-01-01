@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
 import React, {
   createContext,
   useCallback,
@@ -190,26 +191,7 @@ export function ActiveMatchProvider({ children }: { children: React.ReactNode })
     scheduleCloudSync({ immediate: true });
   }, [scheduleCloudSync]);
 
-  const createMatchId = useCallback(() => {
-    const gCrypto = (
-      globalThis as {
-        crypto?: {
-          randomUUID?: () => string;
-          getRandomValues?: (arr: Uint8Array) => Uint8Array;
-        };
-      }
-    ).crypto;
-    if (gCrypto && typeof gCrypto.randomUUID === 'function') {
-      return `match-${gCrypto.randomUUID()}`;
-    }
-    if (gCrypto && typeof gCrypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(8);
-      gCrypto.getRandomValues(bytes);
-      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      return `match-${Date.now()}-${hex}`;
-    }
-    return `match-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  }, []);
+  const createMatchId = useCallback(() => `match-${Crypto.randomUUID()}`, []);
 
   const value = useMemo<ActiveMatchContextValue>(
     () => ({

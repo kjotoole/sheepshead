@@ -172,7 +172,7 @@ export const PlayerSeatBadge = React.memo(function PlayerSeatBadge({
 
   const avatarId = getPlayerAvatarId(player);
   const seatType = getSeatType(player);
-  const avatarSize = ultraCompact ? 24 : slim ? (showPillsInSlim ? 26 : 26) : compact ? 32 : 40;
+  const avatarSize = ultraCompact ? 24 : slim ? 26 : compact ? 32 : 40;
   const isInteractive = Boolean(canToggleSuspect && onToggleSuspect);
   const avatarConnectionStatus = seatType === 'bot' ? undefined : player.connectionStatus;
 
@@ -898,9 +898,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 4.5,
     paddingVertical: 1,
     borderRadius: 4,
-  },
-  pillDealer: {
-    backgroundColor: THEME.badgeDealerBg,
   },
   pillPicker: {
     backgroundColor: THEME.gold,

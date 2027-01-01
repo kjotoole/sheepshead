@@ -28,7 +28,7 @@ export const ACADEMY_LESSON_SUMMARIES: readonly AcademyLessonSummary[] = [
 ];
 
 export const ACADEMY_LESSON_IDS: readonly string[] = ACADEMY_LESSON_SUMMARIES.map((l) => l.id);
-export const VALID_ACADEMY_LESSON_ID_SET: ReadonlySet<string> = new Set(ACADEMY_LESSON_IDS);
+const VALID_ACADEMY_LESSON_ID_SET: ReadonlySet<string> = new Set(ACADEMY_LESSON_IDS);
 
 export const LEGACY_LESSON_ID_MAP: Readonly<Record<string, string>> = {
   'deck-points': 'basics-tricks-and-points',

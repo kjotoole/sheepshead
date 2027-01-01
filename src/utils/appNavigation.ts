@@ -12,7 +12,7 @@ import {
 
 export type { AppRouteChunkKey, NavigateOptions };
 
-export const appRoutePreloader = createRoutePreloader<AppRouteChunkKey>({
+const appRoutePreloader = createRoutePreloader<AppRouteChunkKey>({
   home: () => import('../app/index'),
   training: () => import('../app/training'),
   history: () => import('../app/history'),
@@ -36,8 +36,6 @@ const appNavigator = createPreloadedNavigator<AppRouteChunkKey>({
       router.push(href as never, { inTransition: true });
     } else if (action === 'dismissTo') {
       router.dismissTo(href as never, { inTransition: true });
-    } else if (action === 'navigate') {
-      router.navigate(href as never, { inTransition: true });
     } else {
       router.replace(href as never, { inTransition: true });
     }
@@ -77,11 +75,7 @@ export function prefetchRoute(href: string): void {
   appNavigator.prefetchHref(href);
 }
 
-export function markRouteLoaded(key: AppRouteChunkKey): void {
-  appRoutePreloader.markChunkLoaded(key);
-}
-
-export function warmRoutesOnIdle(
+function warmRoutesOnIdle(
   activeKeys: readonly AppRouteChunkKey[],
   targetKeys: readonly AppRouteChunkKey[],
 ): () => void {

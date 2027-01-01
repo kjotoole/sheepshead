@@ -4,12 +4,39 @@ import { BOT_CATALOG, FALLBACK_BOT_ALTERNATE_NAMES, getOnlineExpertBotProfiles }
 import { getCard } from '../src/engine/cards';
 import { ONLINE_BOT_DELAY_MS, ONLINE_TRICK_PAUSE_MS } from '../src/engine/online';
 import {
-  PROFILE_STORE_STORAGE_KEY,
+  createEmptyCareerStats,
   createInitialProfileStore,
-  createProfileFromGoogleIdentity,
+  PROFILE_STORE_STORAGE_KEY,
+  validateUserProfile,
 } from '../src/engine/profiles';
 import { startNewHand } from '../src/engine/rules';
 import { CardId, PlayerConfig } from '../src/engine/types';
+
+function makeSeededProfile(sub: string, name: string, email: string) {
+  const safeId = `google_${sub.replace(/[^a-zA-Z0-9]/g, '').padEnd(16, '0').slice(0, 24)}`;
+  const profile = validateUserProfile({
+    id: safeId,
+    kind: 'registered',
+    displayName: name,
+    email,
+    linkedAccounts: [
+      {
+        provider: 'google',
+        providerAccountId: sub,
+        email,
+        displayName: name,
+        linkedAt: Date.now(),
+        verified: true,
+      },
+    ],
+    stats: createEmptyCareerStats(),
+    createdAt: Date.now(),
+    lastActiveAt: Date.now(),
+    syncVersion: 1,
+  });
+  if (!profile) throw new Error(`Invalid fixture profile for ${sub}`);
+  return profile;
+}
 
 test.describe('Lobby, navigation & API health', () => {
   test('lobby renders cleanly with quick controls @smoke', async ({ page }) => {
@@ -293,12 +320,26 @@ test.describe('Lobby, navigation & API health', () => {
   }) => {
     const roomCode = 'ABCDEFGHJK';
     const baseStore = createInitialProfileStore();
-    const profile = createProfileFromGoogleIdentity({
-      sub: 'e2e-back-guard-user',
-      name: 'Host Player',
+    const profile = validateUserProfile({
+      id: 'e2e_back_guard_user',
+      kind: 'registered',
+      displayName: 'Host Player',
       email: 'host@example.com',
-      verified: true,
-    });
+      createdAt: Date.now(),
+      lastActiveAt: Date.now(),
+      linkedAccounts: [
+        {
+          provider: 'google',
+          providerAccountId: 'e2e-back-guard-user',
+          displayName: 'Host Player',
+          email: 'host@example.com',
+          linkedAt: Date.now(),
+          verified: true,
+        },
+      ],
+      stats: createEmptyCareerStats(),
+      syncVersion: 1,
+    })!;
     const seededStore = {
       ...baseStore,
       activeProfileId: profile.id,
@@ -575,12 +616,7 @@ test.describe('Lobby, navigation & API health', () => {
   }) => {
     const roomCode = 'MNPQRSTVWX';
     const baseStore = createInitialProfileStore();
-    const profile = createProfileFromGoogleIdentity({
-      sub: 'e2e-room-leave-user',
-      name: 'Room Host',
-      email: 'roomhost@example.com',
-      verified: true,
-    });
+    const profile = makeSeededProfile('e2e-room-leave-user', 'Room Host', 'roomhost@example.com');
     const seededStore = {
       ...baseStore,
       activeProfileId: profile.id,
@@ -757,12 +793,7 @@ test.describe('Lobby, navigation & API health', () => {
   }) => {
     const roomCode = 'R2P4Y7T8S9';
     const baseStore = createInitialProfileStore();
-    const profile = createProfileFromGoogleIdentity({
-      sub: 'e2e-replay-score-user',
-      name: 'Host Player',
-      email: 'replay@example.com',
-      verified: true,
-    });
+    const profile = makeSeededProfile('e2e-replay-score-user', 'Host Player', 'replay@example.com');
     const seededStore = {
       ...baseStore,
       activeProfileId: profile.id,

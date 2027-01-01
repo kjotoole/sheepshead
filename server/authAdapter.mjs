@@ -1,16 +1,13 @@
-import crypto from 'node:crypto';
 import { FirestoreAdapter } from '@auth/firebase-adapter';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
-import { SCHEMA_DOC_ID, SYSTEM_META_COLLECTION } from './firestoreReset.mjs';
+import { sha256Hex } from './oauthValidation.mjs';
+
+export { sha256Hex };
 
 const FIRESTORE_BATCH_LIMIT = 400;
 
-export function sha256Hex(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
-}
-
-export function sanitizeAccountForStorage(accountInit) {
+function sanitizeAccountForStorage(accountInit) {
   return {
     userId: String(accountInit.userId),
     type: String(accountInit.type || 'oidc'),
@@ -104,7 +101,7 @@ export function createAuthJsFirestoreAdapter(firestoreDb, options = {}) {
   const accountsCol = firestoreDb.collection('accounts');
   const sessionsCol = firestoreDb.collection('sessions');
   const verificationTokensCol = firestoreDb.collection('verificationTokens');
-  const metaDocRef = firestoreDb.collection(SYSTEM_META_COLLECTION).doc(SCHEMA_DOC_ID);
+  const readinessDocRef = sessionsCol.doc('readiness-probe');
 
   return {
     ...baseAdapter,
@@ -286,7 +283,7 @@ export function createAuthJsFirestoreAdapter(firestoreDb, options = {}) {
 
     async checkReady() {
       try {
-        await metaDocRef.get();
+        await readinessDocRef.get();
         return { ok: true, backend: 'firestore' };
       } catch (err) {
         return {

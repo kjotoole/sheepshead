@@ -780,14 +780,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   stepBtnDisabled: {
     opacity: 0.35,
   },
-  stepBtnText: {
-    color: THEME.textPrimary,
-    fontSize: 11,
-    fontWeight: '900',
-  },
-  stepBtnTextDisabled: {
-    color: THEME.textMuted,
-  },
   trickPillsRow: {
     flexDirection: 'row',
     gap: 6,

@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import { useId } from 'react';
 import Svg, {
   Circle,
   Defs,
@@ -12,27 +12,19 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import { DeckColorMode } from '../../engine/types';
+import { CLUB_PATH } from '../cards/SuitIcon';
 
 export const APP_NAME = 'The Sheepshead Fold';
 export const APP_SUBTITLE = 'WISCONSIN TRICK-TAKING';
 
-// Matches CLUB_PATH trefoil geometry from src/components/cards/SvgCard.tsx
-const CLUB_PATH =
-  'M 0 -9.8 A 4.4 4.4 0 1 1 0 -1.0 A 4.4 4.4 0 1 1 0 -9.8 Z ' +
-  'M -5.1 -2.8 A 4.3 4.3 0 1 1 -5.1 5.8 A 4.3 4.3 0 1 1 -5.1 -2.8 Z ' +
-  'M 5.1 -2.8 A 4.3 4.3 0 1 1 5.1 5.8 A 4.3 4.3 0 1 1 5.1 -2.8 Z ' +
-  'M -2.2 1.2 L 2.2 1.2 L 1.2 6.5 C 1.8 8.5 3 9.7 4.4 10.5 L -4.4 10.5 C -3 9.7 -1.8 8.5 -1.2 6.5 Z';
-
 export interface AppLogoProps {
   size?: number;
   colorMode?: DeckColorMode;
-  variant?: 'badge' | 'emblem';
 }
 
 export function AppLogo({
   size = 44,
   colorMode = '4-color',
-  variant = 'badge',
 }: AppLogoProps) {
   const uid = useId().replace(/:/g, '');
   const feltGradId = `logoFelt-${uid}`;
@@ -43,10 +35,7 @@ export function AppLogo({
   const jewelClubColor = isFourColor ? '#15803D' : '#18181B';
   const cornerClubColor = isFourColor ? '#6EE7A8' : '#FAF6EC';
 
-  const sheepTransform =
-    variant === 'badge'
-      ? 'translate(63, 70) scale(0.92)'
-      : 'translate(60, 67) scale(1.06)';
+  const sheepTransform = 'translate(63, 70) scale(0.92)';
 
   return (
     <Svg
@@ -74,9 +63,8 @@ export function AppLogo({
         </LinearGradient>
       </Defs>
 
-      {variant === 'badge' && (
-        <G>
-          {/* Tournament felt crest */}
+      <G>
+        {/* Tournament felt crest */}
           <Rect
             x={2}
             y={2}
@@ -114,7 +102,6 @@ export function AppLogo({
             <Path d={CLUB_PATH} fill={cornerClubColor} />
           </G>
         </G>
-      )}
 
       {/* Cute literal sheep's head wearing the Queen of Clubs crown */}
       <G transform={sheepTransform}>

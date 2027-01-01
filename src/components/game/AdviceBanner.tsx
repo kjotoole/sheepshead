@@ -24,7 +24,6 @@ interface AdviceBannerProps {
   hintRequested?: boolean;
   onRequestHint?: () => void;
   onApply?: () => void;
-  onDisableTips?: () => void;
   compact?: boolean;
   tight?: boolean;
   hideAvatar?: boolean;
@@ -245,8 +244,6 @@ export const CoachPanel = React.memo(function CoachPanel({
 
   return null;
 });
-
-export const AdviceBanner = CoachPanel;
 
 const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   wrap: {

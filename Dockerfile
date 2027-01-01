@@ -24,7 +24,7 @@ RUN npm run build:server
 RUN node -e '\
   const fs = require("node:fs");\
   const path = require("node:path");\
-  const roots = ["@auth/core", "@auth/express", "express", "@auth/firebase-adapter", "firebase-admin"];\
+  const roots = ["@auth/core", "@auth/express", "express", "@auth/firebase-adapter", "firebase-admin", "cookie", "lru-cache"];\
   const seen = new Set();\
   const queue = [...roots];\
   const outRoot = "/app/server-node_modules";\
@@ -81,7 +81,7 @@ ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_CLIENT_ID \
     EXPO_PUBLIC_AUTH_API_URL=$EXPO_PUBLIC_AUTH_API_URL \
     EXPO_PUBLIC_APP_BUILD=$EXPO_PUBLIC_APP_BUILD
 
-RUN npx expo export --platform web && rm -f dist/_headers dist/metadata.json \
+RUN npx expo export --platform web && rm -f dist/metadata.json \
     && if [ -n "$ANDROID_ASSETLINKS_SHA256" ] && [ -f dist/.well-known/assetlinks.json ]; then \
          node -e 'const fs=require("fs");const p="dist/.well-known/assetlinks.json";const fp=process.env.ANDROID_ASSETLINKS_SHA256.trim();if(!/^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(fp)){throw new Error("Invalid ANDROID_ASSETLINKS_SHA256");}const d=JSON.parse(fs.readFileSync(p,"utf8"));d[0].target.sha256_cert_fingerprints=[fp.toUpperCase()];fs.writeFileSync(p,JSON.stringify(d,null,2)+"\n");'; \
        fi
@@ -110,7 +110,7 @@ RUN sed -i 's/\r$//' /app/start.sh && chmod 755 /app/start.sh
 
 # Copy Express + Auth.js API, minimal server node_modules closure & compiled pure TS engine
 COPY package.json /app/package.json
-COPY server/authAdapter.mjs server/authConfig.mjs server/authServer.mjs server/firestoreReset.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/oauthValidation.mjs server/roomService.mjs server/webSecurity.mjs /app/server/
+COPY server/authAdapter.mjs server/authConfig.mjs server/authServer.mjs server/firestoreStore.mjs server/logger.mjs server/index.mjs server/engineLoader.mjs server/oauthValidation.mjs server/roomService.mjs server/webSecurity.mjs /app/server/
 COPY --from=server-builder /app/.server-dist /app/.server-dist
 COPY --from=server-builder /app/server-node_modules /app/node_modules
 RUN chmod -R a+rX /app/package.json /app/server /app/.server-dist /app/node_modules

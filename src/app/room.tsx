@@ -1,5 +1,5 @@
 import { useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -284,7 +284,7 @@ export default function OnlineRoomLobbyScreen() {
     : !validCode
       ? 'Invalid room code.'
       : !isAuthenticated
-        ? 'Sign in with Google to enter this table.'
+        ? 'Sign in to enter this table.'
         : error;
 
   return (

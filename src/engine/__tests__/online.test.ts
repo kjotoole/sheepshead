@@ -57,14 +57,14 @@ function makeDeterministicState(): GameState {
 
 test('reactions catalog, lookup, and validation match exact definitions', () => {
   assert.deepEqual(ONLINE_REACTIONS, [
-    { id: 'nice', emoji: '👏', label: 'Nice!' },
-    { id: 'schmear', emoji: '🍯', label: 'Schmear!' },
-    { id: 'trump', emoji: '👑', label: 'Big trump!' },
-    { id: 'ouch', emoji: '😬', label: 'Ouch!' },
-    { id: 'oops', emoji: '😅', label: 'Oops' },
-    { id: 'cheers', emoji: '🍻', label: 'Cheers' },
-    { id: 'hurry', emoji: '⏳', label: 'Your turn' },
-    { id: 'gg', emoji: '🤝', label: 'Good hand' },
+    { id: 'nice', label: 'Nice!' },
+    { id: 'schmear', label: 'Schmear!' },
+    { id: 'trump', label: 'Big trump!' },
+    { id: 'ouch', label: 'Ouch!' },
+    { id: 'oops', label: 'Oops' },
+    { id: 'cheers', label: 'Cheers' },
+    { id: 'hurry', label: 'Your turn' },
+    { id: 'gg', label: 'Good hand' },
   ]);
 
   for (const r of ONLINE_REACTIONS) {

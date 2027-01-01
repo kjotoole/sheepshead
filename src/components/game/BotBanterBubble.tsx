@@ -1,10 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
-import { getBanterDurationMs, getBanterMinReadableMs } from '../../engine/banterQueue';
 import type { ThemePalette } from '../../theme/colors';
 import { useThemedStyles } from '../../theme/ThemeContext';
-
-export { getBanterDurationMs, getBanterMinReadableMs };
 
 export interface RectLayout {
   x: number;
@@ -30,7 +27,7 @@ const BRIDGE_HEIGHT = 6;
  * Estimates a reasonable single/multi-line bubble width before `onLayout` measures
  * the rendered node, preventing any off-screen flash on the first frame.
  */
-export function estimateBanterBubbleWidth(text: string, maxBubbleWidth: number): number {
+function estimateBanterBubbleWidth(text: string, maxBubbleWidth: number): number {
   const quoteLen = text.length + 2; // surrounding curly quotes
   const roughPx = Math.round(quoteLen * 6.5) + 24;
   return Math.max(Math.min(MIN_BUBBLE_WIDTH, maxBubbleWidth), Math.min(maxBubbleWidth, roughPx));
@@ -40,7 +37,7 @@ export function estimateBanterBubbleWidth(text: string, maxBubbleWidth: number):
  * Clamps a speech bubble horizontally inside the table container and aligns its
  * upward pointer caret directly under the speaking bot's seat badge.
  */
-export function computeBanterBubbleLayout(params: {
+function computeBanterBubbleLayout(params: {
   containerWidth: number;
   horizontalPad: number;
   anchorCenterX: number;

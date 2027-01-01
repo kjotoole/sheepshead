@@ -20,13 +20,13 @@ import {
 import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from './oauthClient';
 import { loadNativeSessionToken } from './secureStorage';
 
-export interface OnlineApiResult<T> {
+interface OnlineApiResult<T> {
   ok: true;
   data: T;
   status: number;
 }
 
-export interface OnlineApiError {
+interface OnlineApiError {
   ok: false;
   error: string;
   status: number;

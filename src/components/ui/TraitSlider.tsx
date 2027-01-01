@@ -1,4 +1,3 @@
-import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ThemePalette } from '../../theme/colors';
 import { useThemedStyles } from '../../theme/ThemeContext';

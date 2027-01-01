@@ -14,7 +14,7 @@ import {
   ConnectionStatus,
 } from './types';
 
-export type OnlineRoomStatus = 'waiting' | 'playing' | 'closed';
+type OnlineRoomStatus = 'waiting' | 'playing' | 'closed';
 export type TurnTimerSeconds = 0 | 30 | 60 | 120;
 
 export const TURN_TIMER_OPTIONS: readonly TurnTimerSeconds[] = [0, 30, 60, 120];
@@ -22,13 +22,18 @@ export const DEFAULT_TURN_TIMER_SECONDS: TurnTimerSeconds = 60;
 export const ONLINE_TRICK_PAUSE_MS = 1600;
 export const ONLINE_BOT_DELAY_MS = 640;
 export const ONLINE_ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+/** @public Loaded dynamically by server/roomService.mjs */
 export const ONLINE_DISCONNECT_BANK_MS = 60_000; // 60s per game per human player
+/** @public Loaded dynamically by server/roomService.mjs */
 export const ONLINE_RECONNECTING_THRESHOLD_MS = 12_000;
+/** @public Loaded dynamically by server/roomService.mjs */
 export const ONLINE_DISCONNECT_THRESHOLD_MS = 18_000;
+/** @public Loaded dynamically by server/roomService.mjs */
 export const ONLINE_LONG_POLL_MAX_MS = 10_000;
 
 // Unambiguous Crockford-inspired uppercase alphabet (no 0/O/1/I/L)
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+/** @public Loaded dynamically by server/roomService.mjs */
 export const ROOM_CODE_LENGTH = 10;
 
 const VALID_CARD_ID_SET = new Set<string>(MASTER_DECK.map((c) => c.id));
@@ -49,19 +54,18 @@ export type OnlineReactionId =
 
 export interface OnlineReactionDef {
   id: OnlineReactionId;
-  emoji: string;
   label: string;
 }
 
 export const ONLINE_REACTIONS: readonly OnlineReactionDef[] = [
-  { id: 'nice', emoji: '👏', label: 'Nice!' },
-  { id: 'schmear', emoji: '🍯', label: 'Schmear!' },
-  { id: 'trump', emoji: '👑', label: 'Big trump!' },
-  { id: 'ouch', emoji: '😬', label: 'Ouch!' },
-  { id: 'oops', emoji: '😅', label: 'Oops' },
-  { id: 'cheers', emoji: '🍻', label: 'Cheers' },
-  { id: 'hurry', emoji: '⏳', label: 'Your turn' },
-  { id: 'gg', emoji: '🤝', label: 'Good hand' },
+  { id: 'nice', label: 'Nice!' },
+  { id: 'schmear', label: 'Schmear!' },
+  { id: 'trump', label: 'Big trump!' },
+  { id: 'ouch', label: 'Ouch!' },
+  { id: 'oops', label: 'Oops' },
+  { id: 'cheers', label: 'Cheers' },
+  { id: 'hurry', label: 'Your turn' },
+  { id: 'gg', label: 'Good hand' },
 ];
 
 const VALID_REACTION_ID_SET = new Set<string>(ONLINE_REACTIONS.map((r) => r.id));
@@ -127,7 +131,7 @@ export interface OnlineActionEvent {
   delayMs: number;
 }
 
-export interface OnlineSeatSummary {
+interface OnlineSeatSummary {
   seat: number;
   occupied: boolean;
   displayName: string;

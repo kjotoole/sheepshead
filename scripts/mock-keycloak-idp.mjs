@@ -9,11 +9,7 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_REALM_PATH = path.resolve(__dirname, '../e2e/keycloak/realm-export.json');
 
 function base64UrlEncode(buf) {
-  return Buffer.from(buf)
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  return Buffer.from(buf).toString('base64url');
 }
 
 function escapeHtml(str) {

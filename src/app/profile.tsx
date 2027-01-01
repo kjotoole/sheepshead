@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import React, { useCallback, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -19,6 +19,7 @@ import { ChessButton } from '../components/ui/ChessButton';
 import { Heading } from '../components/ui/Heading';
 import { SheepsheadIcon } from '../components/ui/SheepsheadIcon';
 import { describeActiveMatch } from '../engine/matchSession';
+import { ACADEMY_LESSON_SUMMARIES } from '../engine/academyMeta';
 import {
   getAuthProviderLabel,
   getLinkedAccount,
@@ -84,7 +85,6 @@ export default function ProfileScreen() {
     pendingGuestImport,
     clearAuthError,
     signInWithProvider,
-    linkGooglePlay,
     unlinkGooglePlay,
     signOut,
     signOutOtherDevices,
@@ -179,16 +179,6 @@ export default function ProfileScreen() {
     }
   };
   const handleGoogleSignIn = () => handleProviderSignIn('google');
-
-  const handleLinkPlay = async () => {
-    triggerLightHaptic();
-    setStatusNotice(null);
-    clearAuthError();
-    const res = await linkGooglePlay('/profile');
-    if (res.ok && !res.redirected) {
-      setStatusNotice('Google Play Games account linked.');
-    }
-  };
 
   const handleUnlinkPlay = async () => {
     triggerLightHaptic();
@@ -622,20 +612,18 @@ export default function ProfileScreen() {
                     </Pressable>
                   </View>
 
-                  {/* Google Play Games Linking */}
-                  <View style={styles.providerRow}>
-                    <View style={[styles.providerIcon, styles.playIconBg]}>
-                      <SheepsheadIcon name="play-games" size={17} color={THEME.textOnAccent} decorative />
-                    </View>
-                    <View style={styles.providerInfo}>
-                      <Text style={styles.providerName}>Google Play Games</Text>
-                      <Text style={styles.providerSub} numberOfLines={2}>
-                        {playAccount
-                          ? `Linked as ${playAccount.gamerTag ?? playAccount.displayName}`
-                          : 'Link your Google Play Games gamer tag to your profile'}
-                      </Text>
-                    </View>
-                    {playAccount ? (
+                  {/* Existing Google Play Games Link (if previously linked) */}
+                  {playAccount ? (
+                    <View style={styles.providerRow}>
+                      <View style={[styles.providerIcon, styles.playIconBg]}>
+                        <SheepsheadIcon name="play-games" size={17} color={THEME.textOnAccent} decorative />
+                      </View>
+                      <View style={styles.providerInfo}>
+                        <Text style={styles.providerName}>Google Play Games</Text>
+                        <Text style={styles.providerSub} numberOfLines={2}>
+                          {`Linked as ${playAccount.gamerTag ?? playAccount.displayName}`}
+                        </Text>
+                      </View>
                       <Pressable
                         onPress={() => setConfirmUnlinkPlay(true)}
                         disabled={authBusy}
@@ -645,27 +633,14 @@ export default function ProfileScreen() {
                       >
                         <Text style={styles.dangerOutlineBtnText}>Unlink</Text>
                       </Pressable>
-                    ) : (
-                      <Pressable
-                        onPress={handleLinkPlay}
-                        disabled={authBusy}
-                        style={[
-                          styles.linkPlayBtn,
-                          authBusy && styles.btnDisabled,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Link Google Play Games"
-                      >
-                        <Text style={styles.linkPlayBtnText}>Link Play</Text>
-                      </Pressable>
-                    )}
-                  </View>
+                    </View>
+                  ) : null}
 
-                  {confirmUnlinkPlay ? (
+                  {playAccount && confirmUnlinkPlay ? (
                     <View style={styles.inlineConfirmBox}>
                       <Text style={styles.inlineConfirmText}>
                         Unlink Google Play from this profile? Your Sheepshead stats and saved games
-                        stay safe with your Google login.
+                        stay safe with your account.
                       </Text>
                       <View style={styles.inlineConfirmActions}>
                         <Pressable
@@ -682,8 +657,7 @@ export default function ProfileScreen() {
                   ) : null}
 
                   <Text style={styles.playNote}>
-                    Your Google account keeps your profile in sync across web, Android, and iOS.
-                    Linking Google Play Games adds your Play Games badge and gamer tag.
+                    Your signed-in account keeps your profile in sync across web, Android, and iOS.
                   </Text>
                 </View>
               )}
@@ -829,7 +803,7 @@ export default function ProfileScreen() {
                     <Text style={styles.subLabel}>Remembered Profiles on This Device</Text>
                     {profiles.map((p) => {
                       const active = p.id === activeProfile.id;
-                      const pGoogle = getLinkedAccount(p, 'google');
+                      const pPrimary = getPrimaryAuthProvider(p);
                       const pPlay = getLinkedAccount(p, 'google-play');
                       return (
                         <Pressable
@@ -846,8 +820,8 @@ export default function ProfileScreen() {
                             <Text style={styles.profileRowMeta}>
                               {p.id === GUEST_PROFILE_ID
                                 ? 'Guest · Local'
-                                : pGoogle?.verified
-                                  ? `Google${pPlay ? ' + Play' : ''}`
+                                : pPrimary
+                                  ? `${getAuthProviderLabel(pPrimary)}${pPlay ? ' + Play' : ''}`
                                   : 'Saved Profile'}
                               {' · '}
                               {p.stats.handsPlayed} hands
@@ -1017,13 +991,10 @@ export default function ProfileScreen() {
             {pendingGuestImport ? (
               <View style={styles.importSummaryBox}>
                 <Text style={styles.importSummaryLine}>
-                  • Rating: {pendingGuestImport.guestRating}
-                </Text>
-                <Text style={styles.importSummaryLine}>
                   • Hands played: {pendingGuestImport.guestHandsPlayed}
                 </Text>
                 <Text style={styles.importSummaryLine}>
-                  • Academy lessons completed: {pendingGuestImport.guestLessonsCount}/5
+                  • Academy lessons completed: {pendingGuestImport.guestLessonsCount}/{ACADEMY_LESSON_SUMMARIES.length}
                 </Text>
                 {pendingGuestImport.guestHasActiveMatch ? (
                   <Text style={styles.importSummaryLine}>• Saved match in progress</Text>
@@ -1421,16 +1392,8 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  googleIconBg: {
-    backgroundColor: THEME.brandGoogleBg,
-  },
   playIconBg: {
     backgroundColor: THEME.brandPlayBg,
-  },
-  playIconText: {
-    color: THEME.textOnAccent,
-    fontSize: 15,
-    fontWeight: '900',
   },
   providerInfo: {
     flex: 1,
@@ -1446,17 +1409,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     color: THEME.textSecondary,
     fontSize: 11.5,
     lineHeight: 15,
-  },
-  linkPlayBtn: {
-    backgroundColor: THEME.brandPlayBg,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  linkPlayBtnText: {
-    color: THEME.textOnAccent,
-    fontSize: 12,
-    fontWeight: '800',
   },
   outlineBtn: {
     backgroundColor: THEME.bgCardElevated,

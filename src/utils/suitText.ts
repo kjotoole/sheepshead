@@ -4,7 +4,7 @@ export type SuitTextSegment =
   | { type: 'text'; text: string }
   | { type: 'suit'; suit: Suit; rank?: string; suitName?: string };
 
-export const SUIT_SYMBOL_PATTERN = /[♣♠♥♦]/;
+const SUIT_SYMBOL_PATTERN = /[♣♠♥♦]/;
 
 const SUIT_BY_SYMBOL: Readonly<Record<string, Suit>> = {
   '♣': 'clubs',
@@ -50,8 +50,13 @@ export function hasSuitSymbol(text: string | null | undefined): boolean {
  * Parses a string into plain text runs and structured suit/card tokens so UI components
  * can render crisp vector SVG suit icons that match the playing cards instead of OS emojis.
  */
+const HAS_SUIT_OR_VS_RE = /[♣♠♥♦\uFE0E\uFE0F]/;
+
 export function parseSuitText(text: string): SuitTextSegment[] {
   if (!text) return [];
+  if (!HAS_SUIT_OR_VS_RE.test(text)) {
+    return [{ type: 'text', text }];
+  }
   const normalized = normalizeSuitVariationSelectors(text);
   if (!SUIT_SYMBOL_PATTERN.test(normalized)) {
     return [{ type: 'text', text: normalized }];

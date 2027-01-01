@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal, Platform, type ModalProps } from 'react-native';
 import { isImeComposingEvent } from '../../utils/webA11y';
 

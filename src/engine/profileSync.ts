@@ -9,7 +9,7 @@ import {
   createEmptyPlayerMemory,
   PlayerStyleMemory,
   sanitizePlayerStyleMemory,
-} from './playerMemory';
+} from './tableDefaults';
 import {
   FORBIDDEN_KEYS,
   isPlainObject,
@@ -18,7 +18,7 @@ import {
   validatePersistedSettings,
 } from './settingsValidation';
 
-export const SYNC_BASELINE_SCHEMA_VERSION = 1 as const;
+const SYNC_BASELINE_SCHEMA_VERSION = 1 as const;
 
 const MEMORY_NUMERIC_KEYS = [
   'handsObserved',
@@ -248,7 +248,7 @@ export function mergeCareerStatsThreeWay(
   });
 }
 
-export function mergePlayerMemoryThreeWay(
+function mergePlayerMemoryThreeWay(
   base: PlayerStyleMemory | null,
   local: PlayerStyleMemory,
   server: PlayerStyleMemory,

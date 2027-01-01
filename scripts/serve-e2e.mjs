@@ -39,7 +39,8 @@ if (!fs.existsSync(INDEX_HTML_PATH)) {
   process.exit(1);
 }
 
-// Build a static allowlist Map once at startup so request handling never passes user input to fs.* APIs.
+// Build a static allowlist Map once at startup (caching buffers in memory so repeated
+// E2E/perf/mutation runs never re-open files from disk).
 const STATIC_FILES = new Map();
 function indexDistFiles(dir, prefix = '') {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -48,11 +49,29 @@ function indexDistFiles(dir, prefix = '') {
     if (entry.isDirectory()) {
       indexDistFiles(fullPath, urlPath);
     } else if (entry.isFile()) {
-      STATIC_FILES.set(urlPath, fullPath);
+      const ext = path.extname(fullPath).toLowerCase();
+      const mime =
+        path.basename(fullPath) === 'manifest.json'
+          ? 'application/manifest+json; charset=utf-8'
+          : MIME_TYPES[ext] || 'application/octet-stream';
+      const cacheControl =
+        ext === '.html'
+          ? 'no-cache'
+          : fullPath.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
+              fullPath.includes(`${path.sep}assets${path.sep}`) ||
+              fullPath.includes(`${path.sep}fonts${path.sep}`)
+            ? 'public, max-age=31536000, immutable'
+            : 'public, max-age=3600';
+      STATIC_FILES.set(urlPath, {
+        body: fs.readFileSync(fullPath),
+        mime,
+        cacheControl,
+      });
     }
   }
 }
 indexDistFiles(DIST_DIR);
+const INDEX_ASSET = STATIC_FILES.get('/index.html');
 
 const silentLogger = {
   emit() {},
@@ -93,38 +112,18 @@ const STATIC_SECURITY_HEADERS = {
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
 
-function sendStaticFile(req, res, filePath, isHtmlFallback = false) {
-  const ext = path.extname(filePath).toLowerCase();
-  const mime =
-    path.basename(filePath) === 'manifest.json'
-      ? 'application/manifest+json; charset=utf-8'
-      : MIME_TYPES[ext] || 'application/octet-stream';
-  const cacheControl =
-    isHtmlFallback || ext === '.html'
-      ? 'no-cache'
-      : filePath.includes(`${path.sep}_expo${path.sep}static${path.sep}`) ||
-          filePath.includes(`${path.sep}assets${path.sep}`) ||
-          filePath.includes(`${path.sep}fonts${path.sep}`)
-        ? 'public, max-age=31536000, immutable'
-        : 'public, max-age=3600';
-
+function sendStaticAsset(req, res, asset, isHtmlFallback = false) {
   res.writeHead(200, {
     ...STATIC_SECURITY_HEADERS,
-    'Content-Type': mime,
-    'Cache-Control': cacheControl,
+    'Content-Type': asset.mime,
+    'Content-Length': asset.body.byteLength,
+    'Cache-Control': isHtmlFallback ? 'no-cache' : asset.cacheControl,
   });
   if (req.method === 'HEAD') {
     res.end();
     return;
   }
-  const stream = fs.createReadStream(filePath);
-  stream.on('error', () => {
-    if (!res.headersSent) {
-      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-    }
-    res.end();
-  });
-  stream.pipe(res);
+  res.end(asset.body);
 }
 
 const server = http.createServer((req, res) => {
@@ -150,7 +149,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/' || pathname === '') {
-    sendStaticFile(req, res, INDEX_HTML_PATH, true);
+    sendStaticAsset(req, res, INDEX_ASSET, true);
     return;
   }
 
@@ -169,9 +168,9 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const staticPath = STATIC_FILES.get(normalized);
-  if (staticPath) {
-    sendStaticFile(req, res, staticPath, false);
+  const staticAsset = STATIC_FILES.get(normalized);
+  if (staticAsset) {
+    sendStaticAsset(req, res, staticAsset, false);
     return;
   }
 
@@ -184,7 +183,7 @@ const server = http.createServer((req, res) => {
   }
 
   // SPA fallback matching deploy/nginx.conf.template
-  sendStaticFile(req, res, INDEX_HTML_PATH, true);
+  sendStaticAsset(req, res, INDEX_ASSET, true);
 });
 
 server.listen(PORT, HOST, () => {

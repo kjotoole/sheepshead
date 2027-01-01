@@ -9,7 +9,7 @@ import {
 import { comparePlayAgainstBest, getTrickWinningPlay } from './rules';
 import { Card, CardId, GameState, Trick } from './types';
 
-export type SuspicionLevel =
+type SuspicionLevel =
   | 'picker'
   | 'revealed'
   | 'high'
@@ -18,9 +18,9 @@ export type SuspicionLevel =
   | 'none'
   | 'cleared';
 
-export type SuspicionTellPolarity = 'suspicious' | 'unlikely' | 'cleared';
+type SuspicionTellPolarity = 'suspicious' | 'unlikely' | 'cleared';
 
-export type SuspicionTellKind =
+type SuspicionTellKind =
   | 'schmear-big-offsuit-to-picker'
   | 'schmear-trump-pointer-to-picker'
   | 'schmear-big-onsuit-to-picker'

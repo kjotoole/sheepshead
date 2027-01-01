@@ -159,10 +159,6 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function isHeadedInvocation(argv = process.argv, env = process.env) {
-  return argv.includes('--headed') || Boolean(env.PWDEBUG);
-}
-
 /**
  * Best-effort recursive removal with short retries on Windows file-lock codes
  * (EBUSY, EPERM, ENOTEMPTY) so Firefox teardown races do not leave stale profiles.
@@ -221,6 +217,16 @@ export function sweepStalePlaywrightTempDirs(
  * Builds the launch environment passed directly to `firefox.exe` via Playwright's
  * `launchOptions.env`. Keeps Playwright's browser discovery untouched (resolution
  * happens in the Node host before `launchOptions.env` is applied).
+ *
+ * @param {object} [options]
+ * @param {NodeJS.ProcessEnv} [options.baseEnv]
+ * @param {string} [options.tmpDir]
+ * @param {string} [options.appDataDir]
+ * @param {string} [options.localAppDataDir]
+ * @param {boolean} [options.headed]
+ * @param {NodeJS.Platform} [options.platform]
+ * @param {string} [options.targetBaseURL]
+ * @returns {Record<string, string | undefined>}
  */
 export function buildFirefoxLaunchEnv({
   baseEnv = process.env,

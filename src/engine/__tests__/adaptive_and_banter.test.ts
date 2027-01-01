@@ -24,7 +24,6 @@ import {
 import { getCard } from '../cards';
 import {
   adaptOnlineBotPersonality,
-  adaptPersonalityToPlayer,
   analyzePlayerStyle,
   commitHandToPlayerMemory,
   createEmptyHandObservation,
@@ -313,7 +312,7 @@ test('unified 7-bot catalog serves both solo and online play at hard difficulty'
   const usedIds = new Set<string>();
   const usedNames = new Set<string>();
   for (let seat = 0; seat < 4; seat++) {
-    const bot = pickOnlineExpertBot(seat, usedIds, usedNames, 'ROOM123456');
+    const bot = pickOnlineExpertBot(seat, 'ROOM123456');
     const displayName = resolveBotDisplayName(bot, usedNames);
     usedIds.add(bot.id);
     usedNames.add(displayName.toLowerCase());
@@ -380,9 +379,6 @@ test('legacy playerMemory and sanitizePlayerStyleMemory remain valid for server 
   const { next, highlight } = commitHandToPlayerMemory(createEmptyPlayerMemory(), obs, endState);
   assert.equal(highlight, 'mauer-partner-win');
   assert.equal(analyzePlayerStyle(next).primary, 'mauerer');
-
-  const adapted = adaptPersonalityToPlayer(makePersonality('balanced', 'hard'), next, { isAdaptive: true });
-  assert.ok(adapted.goAloneTendency < makePersonality('balanced', 'hard').goAloneTendency);
 
   const onlineAdapted = adaptOnlineBotPersonality(
     makePersonality('balanced', 'hard'),

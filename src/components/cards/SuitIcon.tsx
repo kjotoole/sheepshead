@@ -5,14 +5,14 @@ import { getSuitColors, getSurfaceSuitColors, SUIT_NAMES } from '../../engine/ca
 import type { DeckColorMode, DeckStyleId, Suit } from '../../engine/types';
 import { useTheme } from '../../theme/ThemeContext';
 
-export const DIAMOND_GEO_PATH = 'M 0 -10 L 8.2 0 L 0 10 L -8.2 0 Z';
-export const DIAMOND_CLASSIC_PATH =
+const DIAMOND_GEO_PATH = 'M 0 -10 L 8.2 0 L 0 10 L -8.2 0 Z';
+const DIAMOND_CLASSIC_PATH =
   'M 0 -10.5 Q 3.5 -3.5 8.5 0 Q 3.5 3.5 0 10.5 Q -3.5 3.5 -8.5 0 Q -3.5 -3.5 0 -10.5 Z';
-export const HEART_GEO_PATH =
+const HEART_GEO_PATH =
   'M 0 9.5 L -8.8 0.5 A 4.8 4.8 0 0 1 0 -5.2 A 4.8 4.8 0 0 1 8.8 0.5 Z';
-export const HEART_CLASSIC_PATH =
+const HEART_CLASSIC_PATH =
   'M 0 10 C -1.5 7.5 -9.5 3 -9.5 -2.8 C -9.5 -7.2 -6 -9.8 -2.8 -9.8 C -1 -9.8 0 -8.4 0 -7.2 C 0 -8.4 1 -9.8 2.8 -9.8 C 6 -9.8 9.5 -7.2 9.5 -2.8 C 9.5 3 1.5 7.5 0 10 Z';
-export const SPADE_PATH =
+const SPADE_PATH =
   'M 0 -10.5 C 2.2 -6.5 9.2 -2 9.2 2.8 C 9.2 6.2 6.5 7.8 4 7.8 C 2.2 7.8 1.2 6.8 0.6 5.8 C 1 8 2.4 9.5 4.2 10.5 L -4.2 10.5 C -2.4 9.5 -1 8 -0.6 5.8 C -1.2 6.8 -2.2 7.8 -4 7.8 C -6.5 7.8 -9.2 6.2 -9.2 2.8 C -9.2 -2 -2.2 -6.5 0 -10.5 Z';
 // Single-path compound club trefoil + flared stem (replaces 3 Circles + 1 Path -> 75% fewer SVG nodes)
 export const CLUB_PATH =

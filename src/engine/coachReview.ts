@@ -407,7 +407,6 @@ function buildBuryComparisonComment(
 
 function buildPickComparisonComment(
   stateBefore: GameState,
-  seat: number,
   actionPick: boolean,
   evalRes: ReturnType<typeof evaluateHandStrength>,
   classification: MoveClassification,
@@ -1023,7 +1022,7 @@ export function evaluateHumanDecision(
         bestActionLabel,
         classification: 'best',
         accuracyScore: 100,
-        coachComment: buildPickComparisonComment(stateBefore, seat, action.pick, evalRes, 'best'),
+        coachComment: buildPickComparisonComment(stateBefore, action.pick, evalRes, 'best'),
       };
     }
     const threshold = getPickThreshold(stateBefore, {
@@ -1049,7 +1048,6 @@ export function evaluateHumanDecision(
       accuracyScore: classification === 'good' ? 84 : classification === 'mistake' ? 45 : 15,
       coachComment: buildPickComparisonComment(
         stateBefore,
-        seat,
         action.pick,
         evalRes,
         classification,
@@ -2024,7 +2022,7 @@ export function summarizeHandReview(
   };
 }
 
-export interface TrickReviewPlayItem {
+interface TrickReviewPlayItem {
   orderIndex: number;
   seat: number;
   playerName: string;
@@ -2040,7 +2038,7 @@ export interface TrickReviewPlayItem {
   suspicionBeforeTrick: SeatSuspicionSummary | null;
 }
 
-export interface TrickReviewHandCard {
+interface TrickReviewHandCard {
   card: Card;
   isPlayed: boolean;
   isBest: boolean;

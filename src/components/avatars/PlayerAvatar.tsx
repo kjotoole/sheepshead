@@ -20,14 +20,13 @@ interface PortraitSpec {
   shirt: string;
   skin: string;
   hair: string;
-  hairStyle: 'short' | 'bob' | 'crown' | 'cap' | 'bald' | 'parted' | 'bun' | 'slick';
+  hairStyle: 'short' | 'bob' | 'bald' | 'parted' | 'bun' | 'slick';
   glasses?: boolean;
   sunglasses?: boolean;
   beard?: boolean;
   mustache?: boolean;
   hat?: 'cap' | 'crown' | 'visor' | 'headset' | 'beret';
   hatColor?: string;
-  suitSymbol?: 'clubs' | 'diamonds' | 'hearts' | 'spades';
 }
 
 const PORTRAITS: Record<AvatarId, PortraitSpec> = {

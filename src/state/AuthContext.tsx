@@ -50,15 +50,11 @@ import {
   type OpenAuthSheetOptions,
   shouldShowAuthSheetGuestOption,
 } from '../utils/authSheet';
-import {
-  clearLocalHandHistoryForProfile,
-  copyGuestHandHistoryToProfile,
-} from '../utils/handHistoryStore';
 import { logger } from '../utils/logger';
 import {
   AuthProvidersAvailability,
-  completeGoogleOAuthCallback,
   deleteAccountOnBackend,
+  exchangeNativeAuthTicket,
   fetchBackendAuthConfig,
   fetchBackendProfileWithStatus,
   fetchBackendSession,
@@ -67,7 +63,6 @@ import {
   OAuthCallbackResult,
   pushBackendProfile,
   startAuthJsSignIn,
-  startGoogleOAuthFlow,
   unlinkGooglePlayOnBackend,
 } from '../utils/oauthClient';
 
@@ -84,7 +79,6 @@ export interface PendingGuestImport {
   targetProfileId: string;
   targetProfileName: string;
   targetHandsPlayed: number;
-  guestRating: number;
   guestHandsPlayed: number;
   guestLessonsCount: number;
   guestHasActiveMatch: boolean;
@@ -138,7 +132,6 @@ interface AuthContextValue {
     provider: PrimaryAuthProvider,
     returnTo?: string,
   ) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
-  signInWithGoogle: (returnTo?: string) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   completeOAuthCallback: (params: {
     code?: string;
     state?: string;
@@ -146,11 +139,9 @@ interface AuthContextValue {
     ticket?: string;
     returnTo?: string;
   }) => Promise<OAuthCallbackResult>;
-  linkGooglePlay: (returnTo?: string) => Promise<{ ok: boolean; error?: string; redirected?: boolean }>;
   unlinkGooglePlay: () => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<void>;
   signOutOtherDevices: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
-  continueAsGuest: () => void;
   switchToProfile: (profileId: string) => void;
   updateProfileDisplayName: (name: string) => void;
   recordProfileHandResult: (seatDelta: number, meta?: CareerHandMeta) => void;
@@ -218,7 +209,6 @@ async function readLocalProfileState(profileId: string): Promise<{
 }
 
 async function readGuestProgressSummary(store: ProfileStoreSnapshot): Promise<{
-  guestRating: number;
   guestHandsPlayed: number;
   guestLessonsCount: number;
   guestHasActiveMatch: boolean;
@@ -246,7 +236,6 @@ async function readGuestProgressSummary(store: ProfileStoreSnapshot): Promise<{
       })
     ) {
       return {
-        guestRating: parsedSettings?.humanRating ?? 1200,
         guestHandsPlayed: guestProfile.stats.handsPlayed,
         guestLessonsCount: parsedSettings?.completedLessons.length ?? 0,
         guestHasActiveMatch: parsedMatch,
@@ -1159,7 +1148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         result.profile.stats.handsPlayed === 0 &&
         !result.settings &&
         !result.activeMatch;
-      if (result.intent === 'sign-in' && serverIsEmpty && outcome === 'applied') {
+      if (serverIsEmpty && outcome === 'applied') {
         const refreshedTarget =
           storeRef.current.profiles.find((p) => p.id === result.profile.id) ?? result.profile;
         await maybeOfferGuestImport(refreshedTarget);
@@ -1198,11 +1187,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [handleSuccessfulOAuth],
   );
 
-  const signInWithGoogle = useCallback(
-    async (returnTo?: string) => signInWithProvider('google', returnTo),
-    [signInWithProvider],
-  );
-
   const completeOAuthCallback = useCallback(
     async (params: {
       code?: string;
@@ -1214,7 +1198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthBusy(true);
       setAuthError(null);
       try {
-        const res = await completeGoogleOAuthCallback(params);
+        const res = await exchangeNativeAuthTicket(params);
         if (!res.ok) {
           logger.warn('oauth_callback_failed', res.error, {
             context: { code: res.code ?? 'unknown' },
@@ -1229,37 +1213,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [handleSuccessfulOAuth],
-  );
-
-  const linkGooglePlay = useCallback(
-    async (returnTo?: string) => {
-      if (isGuest) {
-        const msg = 'Sign in with Google before linking a Google Play account.';
-        setAuthError(msg);
-        return { ok: false, error: msg };
-      }
-      setAuthBusy(true);
-      setAuthError(null);
-      try {
-        const res = await startGoogleOAuthFlow({
-          intent: 'link-google-play',
-          returnTo: returnTo ?? '/profile',
-          loginHint: activeProfile.email,
-        });
-        if (res.ok && 'redirected' in res) {
-          return { ok: true, redirected: true };
-        }
-        if (!res.ok) {
-          setAuthError(res.error);
-          return { ok: false, error: res.error };
-        }
-        await handleSuccessfulOAuth(res);
-        return { ok: true };
-      } finally {
-        setAuthBusy(false);
-      }
-    },
-    [activeProfile.email, handleSuccessfulOAuth, isGuest],
   );
 
   const unlinkGooglePlay = useCallback(async () => {
@@ -1311,7 +1264,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.removeItem(keys.settingsKey).catch(() => {}),
           AsyncStorage.removeItem(keys.activeMatchKey).catch(() => {}),
           AsyncStorage.removeItem(keys.syncMetaKey).catch(() => {}),
-          clearLocalHandHistoryForProfile(signedOutProfileId).catch(() => {}),
+          import('../utils/handHistoryStore')
+            .then(({ clearLocalHandHistoryForProfile }) =>
+              clearLocalHandHistoryForProfile(signedOutProfileId),
+            )
+            .catch(() => {}),
         ]);
         baselineByProfileRef.current.delete(signedOutProfileId);
         persistStore((prev) => removeProfileFromStore(prev, signedOutProfileId));
@@ -1340,17 +1297,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthBusy(false);
     }
   }, [activeProfile.id, isGuest]);
-
-  const continueAsGuest = useCallback(() => {
-    cancelPendingSync();
-    backendSessionActiveRef.current = false;
-    setSyncStatus(authConfig.isBackendConfigured ? 'idle' : 'local-only');
-    setAuthError(null);
-    setPendingGuestImport(null);
-    setCanImportGuest(false);
-    setHasUnsyncedChanges(false);
-    persistStore((prev) => ({ ...prev, activeProfileId: GUEST_PROFILE_ID }));
-  }, [authConfig.isBackendConfigured, cancelPendingSync, persistStore]);
 
   const switchToProfile = useCallback(
     (profileId: string) => {
@@ -1480,7 +1426,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         let mergedProfile: UserProfileRecord | null = null;
-        await copyGuestHandHistoryToProfile(pending.targetProfileId).catch(() => {});
+        await import('../utils/handHistoryStore')
+          .then(({ copyGuestHandHistoryToProfile }) =>
+            copyGuestHandHistoryToProfile(pending.targetProfileId),
+          )
+          .catch(() => {});
         localProfileRevRef.current += 1;
         persistStore((prev) => {
           const guest = prev.profiles.find((p) => p.id === GUEST_PROFILE_ID);
@@ -1542,7 +1492,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         AsyncStorage.removeItem(keys.settingsKey).catch(() => {}),
         AsyncStorage.removeItem(keys.activeMatchKey).catch(() => {}),
         AsyncStorage.removeItem(keys.syncMetaKey).catch(() => {}),
-        clearLocalHandHistoryForProfile(targetId).catch(() => {}),
+        import('../utils/handHistoryStore')
+          .then(({ clearLocalHandHistoryForProfile }) =>
+            clearLocalHandHistoryForProfile(targetId),
+          )
+          .catch(() => {}),
       ]);
       baselineByProfileRef.current.delete(targetId);
       backendSessionActiveRef.current = false;
@@ -1582,13 +1536,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       pendingGuestImport,
       clearAuthError,
       signInWithProvider,
-      signInWithGoogle,
       completeOAuthCallback,
-      linkGooglePlay,
       unlinkGooglePlay,
       signOut,
       signOutOtherDevices,
-      continueAsGuest,
       switchToProfile,
       updateProfileDisplayName,
       recordProfileHandResult,
@@ -1625,13 +1576,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       pendingGuestImport,
       clearAuthError,
       signInWithProvider,
-      signInWithGoogle,
       completeOAuthCallback,
-      linkGooglePlay,
       unlinkGooglePlay,
       signOut,
       signOutOtherDevices,
-      continueAsGuest,
       switchToProfile,
       updateProfileDisplayName,
       recordProfileHandResult,

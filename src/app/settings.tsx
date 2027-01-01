@@ -1022,19 +1022,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  ratingBadge: {
-    backgroundColor: THEME.bgInset,
-    borderWidth: 1,
-    borderColor: THEME.borderGold,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  ratingBadgeText: {
-    color: THEME.gold,
-    fontSize: 11.5,
-    fontWeight: '900',
-  },
   rankSubline: {
     color: THEME.textSecondary,
     fontSize: 11.5,
@@ -1117,28 +1104,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     minWidth: 120,
-  },
-  diffGroup: {
-    flexDirection: 'row',
-    gap: 5,
-  },
-  miniPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 7,
-    backgroundColor: THEME.bgInset,
-  },
-  miniPillActive: {
-    backgroundColor: THEME.actionPrimary,
-  },
-  miniPillText: {
-    color: THEME.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  miniPillTextActive: {
-    color: THEME.textOnAccent,
-    fontWeight: '900',
   },
   deckHeader: {
     flexDirection: 'row',

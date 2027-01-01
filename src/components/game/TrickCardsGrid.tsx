@@ -23,7 +23,7 @@ import { RoleBadge } from './RoleBadge';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 
-export const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
+const AnimatedTrickCard = React.memo(function AnimatedTrickCard({
   card,
   deckStyle,
   colorMode,
@@ -228,7 +228,7 @@ export interface TrickCardsGridProps {
   players: PlayerConfig[];
   state: GameState;
   viewerSeat: number;
-  viewerSuspectSeats: Set<number>;
+  viewerSuspectSeats: ReadonlySet<number>;
   deckStyle: DeckStyleId;
   colorMode: DeckColorMode;
   showTrumpBadges: boolean;

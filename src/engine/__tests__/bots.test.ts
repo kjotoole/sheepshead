@@ -108,11 +108,10 @@ test('createRandomSoloPlayers samples with replacement and assigns alternate nam
 });
 
 test('pickOnlineExpertBot samples with replacement via rng and deterministic seed fallback', () => {
-  const usedIds = new Set<string>(['karl']);
   const usedNames = new Set<string>(['karl']);
 
   // With rng returning 0, Balanced (Karl) can still be picked even though it is in usedIds/usedNames
-  const repeated = pickOnlineExpertBot(1, usedIds, usedNames, 'ROOM123456', () => 0);
+  const repeated = pickOnlineExpertBot(1, 'ROOM123456', () => 0);
   assert.equal(repeated.id, 'karl');
   const displayName = resolveBotDisplayName(repeated, usedNames);
   assert.equal(displayName, 'Kurt');
@@ -121,12 +120,12 @@ test('pickOnlineExpertBot samples with replacement via rng and deterministic see
   assert.equal(cfg.playStyleLabel, 'Balanced');
 
   // Out-of-bounds / NaN rng safely clamps to catalog bounds
-  assert.equal(pickOnlineExpertBot(0, new Set(), new Set(), 'SEED', () => Number.NaN).id, BOT_CATALOG[0].id);
-  assert.equal(pickOnlineExpertBot(0, new Set(), new Set(), 'SEED', () => 2).id, BOT_CATALOG[6].id);
+  assert.equal(pickOnlineExpertBot(0, 'SEED', () => Number.NaN).id, BOT_CATALOG[0].id);
+  assert.equal(pickOnlineExpertBot(0, 'SEED', () => 2).id, BOT_CATALOG[6].id);
 
   // Deterministic seed fallback without rng produces stable valid catalog entries
-  const detA = pickOnlineExpertBot(2, new Set(), new Set(), 'SEED-A');
-  const detB = pickOnlineExpertBot(2, new Set(), new Set(), 'SEED-A');
+  const detA = pickOnlineExpertBot(2, 'SEED-A');
+  const detB = pickOnlineExpertBot(2, 'SEED-A');
   assert.equal(detA.id, detB.id);
   assert.ok(BOT_CATALOG.some((b) => b.id === detA.id));
 });

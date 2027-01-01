@@ -32,7 +32,7 @@ import type {
   HouseRules,
 } from './types';
 
-export type BotSearchProfile = 'solo' | 'server' | 'fast';
+type BotSearchProfile = 'solo' | 'server' | 'fast';
 
 export interface BotSearchOptions {
   profile?: BotSearchProfile;
@@ -47,7 +47,7 @@ export interface DoubleDummyResult {
   nodesSearched: number;
 }
 
-export interface WeightedDeterminization {
+interface WeightedDeterminization {
   hands: Card[][];
   buried: Card[];
   partnerSeat: number | null;
@@ -215,7 +215,7 @@ export function getLegalMask(
  * Collapses strictly equivalent legal cards (same effective suit, same point value,
  * no unplayed cards strictly between them in rank, and not an unrevealed partner card).
  */
-export function pruneEquivalentMoves(
+function pruneEquivalentMoves(
   legalMask: number,
   unplayedMask: number,
   partnerRevealed: boolean,
@@ -434,8 +434,9 @@ export function solveDoubleDummy(
   let nodesSearched = 0;
   let exact = true;
 
-  const tt = new Map<number, { value: number; flag: 0 | 1 | 2 }>();
+  const tt = new Map<number, number>();
   const TT_MAX = 16384;
+  const TT_VAL_OFFSET = 1_048_576;
 
   function makeTtKey(
     unplayed: number,
@@ -502,12 +503,14 @@ export function solveDoubleDummy(
       if (loVal >= beta) return loVal;
 
       ttKey = makeTtKey(unplayed, seat, pickerPts, pickerTricks > 0, defTricks > 0, calledLed);
-      const hit = tt.get(ttKey);
-      if (hit) {
-        if (hit.flag === 0) return hit.value;
-        if (hit.flag === 1 && hit.value > alpha) alpha = hit.value;
-        else if (hit.flag === 2 && hit.value < beta) beta = hit.value;
-        if (alpha >= beta) return hit.value;
+      const packed = tt.get(ttKey);
+      if (packed !== undefined) {
+        const hitFlag = packed & 3;
+        const hitVal = Math.floor(packed / 4) - TT_VAL_OFFSET;
+        if (hitFlag === 0) return hitVal;
+        if (hitFlag === 1 && hitVal > alpha) alpha = hitVal;
+        else if (hitFlag === 2 && hitVal < beta) beta = hitVal;
+        if (alpha >= beta) return hitVal;
       }
     }
 
@@ -626,8 +629,8 @@ export function solveDoubleDummy(
     }
 
     if (isLeading && exact && tt.size < TT_MAX) {
-      const flag: 0 | 1 | 2 = bestVal <= origAlpha ? 2 : bestVal >= origBeta ? 1 : 0;
-      tt.set(ttKey, { value: bestVal, flag });
+      const flag = bestVal <= origAlpha ? 2 : bestVal >= origBeta ? 1 : 0;
+      tt.set(ttKey, (bestVal + TT_VAL_OFFSET) * 4 + flag);
     }
     return bestVal;
   }
@@ -744,35 +747,24 @@ export function solveDoubleDummy(
 // ---------------------------------------------------------------------------
 
 function countDealtTrumps(
-  state: GameState,
   detHands: readonly Card[][],
   seat: number,
-): { queens: number; jacks: number; trumps: number } {
-  let queens = 0;
-  let jacks = 0;
-  let trumps = 0;
-  const check = (c: Card) => {
-    if (!c.isTrump) return;
+  playedQueens: ArrayLike<number>,
+  playedTrumps: ArrayLike<number>,
+): { queens: number; trumps: number } {
+  let queens = playedQueens[seat] ?? 0;
+  let trumps = playedTrumps[seat] ?? 0;
+  const hand = detHands[seat] ?? [];
+  for (let i = 0; i < hand.length; i++) {
+    const c = hand[i];
+    if (!c.isTrump) continue;
     trumps++;
     if (c.rank === 'Q') queens++;
-    else if (c.rank === 'J') jacks++;
-  };
-  const hand = detHands[seat] ?? [];
-  for (let i = 0; i < hand.length; i++) check(hand[i]);
-  for (let ti = 0; ti < state.completedTricks.length; ti++) {
-    const plays = state.completedTricks[ti].plays;
-    for (let pi = 0; pi < plays.length; pi++) {
-      if (plays[pi].seat === seat) check(plays[pi].card);
-    }
   }
-  for (let pi = 0; pi < state.currentTrick.plays.length; pi++) {
-    const pl = state.currentTrick.plays[pi];
-    if (pl.seat === seat) check(pl.card);
-  }
-  return { queens, jacks, trumps };
+  return { queens, trumps };
 }
 
-export function sampleWeightedDeterminizations(
+function sampleWeightedDeterminizations(
   state: GameState,
   viewerSeat: number,
   count: number,
@@ -780,6 +772,25 @@ export function sampleWeightedDeterminizations(
 ): WeightedDeterminization[] {
   const viewerKnowsBuried = viewerSeat === state.pickerSeat;
   const viewerSeesAlone = canSeatSeeGoingAlone(state, viewerSeat);
+  const seatCount = state.rules.playerCount;
+  const playedQueens = new Int8Array(seatCount);
+  const playedTrumps = new Int8Array(seatCount);
+  for (let ti = 0; ti < state.completedTricks.length; ti++) {
+    const plays = state.completedTricks[ti].plays;
+    for (let pi = 0; pi < plays.length; pi++) {
+      const c = plays[pi].card;
+      if (!c.isTrump) continue;
+      const ps = plays[pi].seat;
+      playedTrumps[ps]++;
+      if (c.rank === 'Q') playedQueens[ps]++;
+    }
+  }
+  for (let pi = 0; pi < state.currentTrick.plays.length; pi++) {
+    const pl = state.currentTrick.plays[pi];
+    if (!pl.card.isTrump) continue;
+    playedTrumps[pl.seat]++;
+    if (pl.card.rank === 'Q') playedQueens[pl.seat]++;
+  }
   const checkSuspicion =
     !state.isLeaster &&
     !state.goingAlone &&
@@ -830,7 +841,7 @@ export function sampleWeightedDeterminizations(
       }
       logW += failBuryPts * 0.1;
 
-      const pickerDealt = countDealtTrumps(state, det.hands, state.pickerSeat);
+      const pickerDealt = countDealtTrumps(det.hands, state.pickerSeat, playedQueens, playedTrumps);
       if (pickerDealt.trumps < 3) logW -= 1.2;
       if (viewerSeesAlone || state.recracked) {
         if (pickerDealt.queens >= 2 && pickerDealt.trumps >= 5) logW += 1.5;
@@ -840,7 +851,7 @@ export function sampleWeightedDeterminizations(
 
     // 2. Cracker signal
     if (state.crackedBySeat !== null && state.crackedBySeat !== viewerSeat) {
-      const cd = countDealtTrumps(state, det.hands, state.crackedBySeat);
+      const cd = countDealtTrumps(det.hands, state.crackedBySeat, playedQueens, playedTrumps);
       if (cd.queens >= 2 && cd.trumps >= 4) logW += 1.6;
       else if (cd.queens < 2) logW -= 2.2;
     }
@@ -854,7 +865,7 @@ export function sampleWeightedDeterminizations(
     for (let p = 0; p < Math.min(2, state.passedSeats.length); p++) {
       const ps = state.passedSeats[p];
       if (ps === viewerSeat || ps === state.pickerSeat) continue;
-      const pd = countDealtTrumps(state, det.hands, ps);
+      const pd = countDealtTrumps(det.hands, ps, playedQueens, playedTrumps);
       if (pd.queens >= 3 && pd.trumps >= 5) logW -= 0.5;
     }
 
@@ -1219,13 +1230,16 @@ export function chooseBotPlayCard(
   if (personality.difficulty === 'easy') return heurId;
 
   // Deduplicate strictly equivalent legal cards using only public info + own hand
-  const unplayedSet = new Set<CardId>();
-  for (let i = 0; i < state.completedTricks.length; i++) {
-    for (const pl of state.completedTricks[i].plays) unplayedSet.add(pl.card.id);
-  }
-  for (const pl of state.currentTrick.plays) unplayedSet.add(pl.card.id);
   let playedMask = 0;
-  for (const cid of unplayedSet) playedMask |= 1 << CARD_ID_TO_IDX[cid];
+  for (let i = 0; i < state.completedTricks.length; i++) {
+    const plays = state.completedTricks[i].plays;
+    for (let pi = 0; pi < plays.length; pi++) {
+      playedMask |= 1 << CARD_ID_TO_IDX[plays[pi].card.id];
+    }
+  }
+  for (let pi = 0; pi < state.currentTrick.plays.length; pi++) {
+    playedMask |= 1 << CARD_ID_TO_IDX[state.currentTrick.plays[pi].card.id];
+  }
   const unplayedMask = ~playedMask & ~0;
   const legalMask = cardsToMask(legal);
   const partnerCardIdx =

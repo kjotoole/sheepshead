@@ -1,3 +1,4 @@
+/** @public Loaded via require() in soloBackGuard.test.ts */
 export const SOLO_GUARD_KEY = 'sheepshead-solo-guard';
 
 // Gentle retry schedule (~10s total) so armSoloBackGuard stays resilient on slow
@@ -241,7 +242,7 @@ export function armSoloBackGuard(targetPath?: string): void {
  * Temporarily suspends interception while `PlayTable` is unfocused on a child route
  * (e.g. `/settings?from=play`) without disarming the session guard.
  */
-export function suspendSoloBackGuard(): void {
+function suspendSoloBackGuard(): void {
   if (isWebBrowser() && isAtSoloTableUrl()) {
     const tokenOnEntry = readHistoryState()[SOLO_GUARD_KEY];
     if (typeof tokenOnEntry === 'string' && tokenOnEntry) {

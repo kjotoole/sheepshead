@@ -1,4 +1,4 @@
-import { Platform, type TextStyle } from 'react-native';
+import { Platform } from 'react-native';
 
 /**
  * Modern 2026 font pairing:
@@ -24,71 +24,3 @@ export const FONT_FAMILY = {
     default: 'monospace',
   }) as string,
 } as const;
-
-export const TYPOGRAPHY: Record<string, TextStyle> = {
-  display: {
-    fontFamily: FONT_FAMILY.display,
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 28,
-    letterSpacing: -0.35,
-  },
-  h1: {
-    fontFamily: FONT_FAMILY.display,
-    fontSize: 20,
-    fontWeight: '800',
-    lineHeight: 26,
-    letterSpacing: -0.25,
-  },
-  h2: {
-    fontFamily: FONT_FAMILY.display,
-    fontSize: 17,
-    fontWeight: '700',
-    lineHeight: 22,
-    letterSpacing: -0.15,
-  },
-  h3: {
-    fontFamily: FONT_FAMILY.display,
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 20,
-  },
-  kicker: {
-    fontFamily: FONT_FAMILY.sans,
-    fontSize: 11.5,
-    fontWeight: '800',
-    lineHeight: 15,
-    letterSpacing: 0.9,
-  },
-  body: {
-    fontFamily: FONT_FAMILY.sans,
-    fontSize: 14,
-    fontWeight: '500',
-    lineHeight: 20,
-  },
-  bodySmall: {
-    fontFamily: FONT_FAMILY.sans,
-    fontSize: 13.5,
-    fontWeight: '500',
-    lineHeight: 19,
-  },
-  label: {
-    fontFamily: FONT_FAMILY.sans,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 17,
-  },
-  caption: {
-    fontFamily: FONT_FAMILY.sans,
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 16,
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
-  monoCode: {
-    fontFamily: FONT_FAMILY.mono,
-    fontVariant: ['tabular-nums'],
-  },
-};

@@ -4,14 +4,16 @@ import test from 'node:test';
 import { createAuthJsStoreAdapter } from '../authAdapter.mjs';
 import { createAuthServer } from '../authServer.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
-import { deriveProfileIdFromGoogleSub } from '../oauthValidation.mjs';
+import { sha256Hex } from '../oauthValidation.mjs';
+
+const deriveTestProfileId = (sub) => `google_${sha256Hex(`sheepshead-fold:google:v1:${sub}`).slice(0, 24)}`;
 
 const TEST_GOOGLE_CLIENT_ID = 'test-lat.apps.googleusercontent.com';
 const TEST_GOOGLE_CLIENT_SECRET = 'test-lat-google-secret';
 
 async function seedUser(store, _sessionSecret, now, opts) {
   const googleSub = `sub-${opts.profileId}`;
-  const profileId = deriveProfileIdFromGoogleSub(googleSub);
+  const profileId = deriveTestProfileId(googleSub);
   const authAdapter = createAuthJsStoreAdapter(store);
   const sessionToken = crypto.randomBytes(32).toString('base64url');
   await authAdapter.createUser({

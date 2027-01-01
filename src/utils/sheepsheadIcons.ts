@@ -11,7 +11,6 @@ export const SHEEPSHEAD_ICON_NAMES = [
   'deck',
   'suit-colors',
   'seats',
-  'rules',
   'house-rules',
   'settings',
   'more-menu',
@@ -29,8 +28,6 @@ export const SHEEPSHEAD_ICON_NAMES = [
   // Playback & Progression
   'auto-advance',
   'pace-timer',
-  'play-auto',
-  'pause-auto',
   'replay',
   'history',
   'eye',
@@ -110,7 +107,6 @@ export const SHEEPSHEAD_ICON_METADATA: Readonly<
   deck: { category: 'navigation', defaultLabel: 'Card deck' },
   'suit-colors': { category: 'navigation', defaultLabel: 'Suit colors' },
   seats: { category: 'navigation', defaultLabel: 'Table seats' },
-  rules: { category: 'navigation', defaultLabel: 'Rules' },
   'house-rules': { category: 'navigation', defaultLabel: 'House rules' },
   settings: { category: 'navigation', defaultLabel: 'Settings' },
   'more-menu': { category: 'navigation', defaultLabel: 'More options' },
@@ -125,8 +121,6 @@ export const SHEEPSHEAD_ICON_METADATA: Readonly<
   'theme-dark': { category: 'theme', defaultLabel: 'Dark theme' },
   'auto-advance': { category: 'playback', defaultLabel: 'Auto-advance tricks' },
   'pace-timer': { category: 'playback', defaultLabel: 'Table pace' },
-  'play-auto': { category: 'playback', defaultLabel: 'Start auto-play' },
-  'pause-auto': { category: 'playback', defaultLabel: 'Pause auto-play' },
   replay: { category: 'playback', defaultLabel: 'Replay' },
   history: { category: 'navigation', defaultLabel: 'Game history' },
   eye: { category: 'navigation', defaultLabel: 'Show all hands' },
@@ -157,8 +151,6 @@ export const SHEEPSHEAD_ICON_METADATA: Readonly<
   'reaction-hurry': { category: 'reaction', defaultLabel: 'Your turn' },
   'reaction-gg': { category: 'reaction', defaultLabel: 'Good hand' },
 };
-
-const ICON_NAME_SET = new Set<string>(SHEEPSHEAD_ICON_NAMES);
 
 const REACTION_ICON_MAP: Readonly<Record<OnlineReactionId, SheepsheadIconName>> = {
   nice: 'reaction-nice',
@@ -210,8 +202,4 @@ export function getReactionIconName(id: OnlineReactionId): SheepsheadIconName {
 
 export function getReactionIconTone(id: OnlineReactionId): IconTone {
   return REACTION_TONE_MAP[id];
-}
-
-export function isSheepsheadIconName(raw: unknown): raw is SheepsheadIconName {
-  return typeof raw === 'string' && ICON_NAME_SET.has(raw);
 }

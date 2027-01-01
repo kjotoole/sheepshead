@@ -51,7 +51,6 @@ import {
 } from '../utils/sheepsheadIcons';
 import { playSound, preloadCardSounds } from '../utils/sounds';
 import { usePageTitle } from '../utils/usePageTitle';
-import { loadLocalHandHistorySummaries } from '../utils/handHistoryStore';
 
 const HERO_QUEENS = [
   getCard('Q-clubs'),
@@ -91,7 +90,10 @@ export default function HomeScreen() {
       if (isAuthenticated) {
         refreshProfile().catch(() => {});
       }
-      loadLocalHandHistorySummaries(activeProfile.id)
+      import('../utils/handHistoryStore')
+        .then(({ loadLocalHandHistorySummaries }) =>
+          loadLocalHandHistorySummaries(activeProfile.id),
+        )
         .then((items) => {
           const scored = items.filter((i) => i.accuracy !== null && i.decisionCount > 0);
           const avg =
@@ -103,7 +105,7 @@ export default function HomeScreen() {
         .catch(() => {});
     }, [activeProfile.id, isAuthenticated, refreshProfile]),
   );
-  const [abandonIntent, setAbandonIntent] = useState<'start-new' | 'abandon-only' | null>(null);
+  const [showAbandonModal, setShowAbandonModal] = useState(false);
   const activeSummary = activeMatch ? describeActiveMatch(activeMatch) : null;
   const suitColors = getSuitColors(settings.deckColorMode);
   const { width } = useWindowDimensions();
@@ -287,7 +289,7 @@ export default function HomeScreen() {
                   <Pressable
                     onPress={() => {
                       triggerLightHaptic();
-                      setAbandonIntent('abandon-only');
+                      setShowAbandonModal(true);
                     }}
                     style={({ pressed }) => [
                       styles.abandonBtn,
@@ -625,14 +627,14 @@ export default function HomeScreen() {
       />
 
       <AbandonMatchModal
-        visible={abandonIntent !== null && activeSummary !== null}
-        intent={abandonIntent ?? 'abandon-only'}
+        visible={showAbandonModal && activeSummary !== null}
+        intent="abandon-only"
         newMatchLabel="Solo vs. Bots"
         summary={activeSummary}
-        onCancel={() => setAbandonIntent(null)}
+        onCancel={() => setShowAbandonModal(false)}
         onResumeSaved={() => {
           if (!activeMatch) return;
-          setAbandonIntent(null);
+          setShowAbandonModal(false);
           preloadCardSounds();
           const target = `/play?mode=${activeMatch.mode}&resume=1`;
           pushRoute(target, {
@@ -643,16 +645,8 @@ export default function HomeScreen() {
           });
         }}
         onConfirmAbandon={() => {
-          const intent = abandonIntent;
-          setAbandonIntent(null);
+          setShowAbandonModal(false);
           clearActiveMatch();
-          if (intent === 'start-new') {
-            preloadCardSounds();
-            const target = `/play?mode=solo-bots&fresh=1&nonce=${Date.now()}`;
-            pushRoute(target, {
-              onAfterNavigate: () => armSoloBackGuard(target),
-            });
-          }
         }}
       />
     </SafeAreaView>
@@ -761,12 +755,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
-  profileRatingCompact: {
-    color: THEME.gold,
-    fontSize: 12,
-    fontWeight: '900',
-    fontVariant: ['tabular-nums'],
-  },
   heroCard: {
     width: '100%',
     backgroundColor: THEME.bgCard,
@@ -811,15 +799,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     paddingVertical: 3,
     gap: 4,
   },
-  legendDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-  },
-  legendDotOutline: {
-    borderWidth: 1,
-    borderColor: THEME.neutralTintBorder,
-  },
   legendText: {
     color: THEME.textSecondary,
     fontSize: 12.5,
@@ -827,27 +806,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   legendTextTiny: {
     fontSize: 11.5,
-  },
-  lineupBar: {
-    padding: 16,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 14,
-  },
-  lineupBarWide: {
-    paddingHorizontal: 20,
-  },
-  heroCtaGroup: {
-    width: '100%',
-    gap: 10,
-  },
-  heroCtaGroupWide: {
-    width: 'auto',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   quickBar: {
     flexDirection: 'row',
@@ -913,19 +871,12 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  onlineNavCard: {
-    borderColor: THEME.accentEmerald,
-  },
   navCardTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 10,
     gap: 8,
-  },
-  navIconGroup: {
-    flexDirection: 'row',
-    gap: 5,
   },
   progressBadge: {
     backgroundColor: THEME.bgInset,
@@ -937,15 +888,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
   },
   progressBadgeText: {
     color: THEME.goldLight,
-    fontSize: 11.5,
-    fontWeight: '800',
-  },
-  badgeGreen: {
-    backgroundColor: THEME.accentEmeraldSubtle,
-    borderColor: THEME.accentEmerald,
-  },
-  badgeGreenText: {
-    color: THEME.accentEmeraldText,
     fontSize: 11.5,
     fontWeight: '800',
   },

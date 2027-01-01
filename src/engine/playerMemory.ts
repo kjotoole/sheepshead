@@ -6,70 +6,28 @@ import {
   GameState,
 } from './types';
 
-export type PlayerArchetype =
-  | 'mauerer'
-  | 'loose-picker'
-  | 'rock'
-  | 'solo-daredevil'
-  | 'cracker'
-  | 'schmearer'
-  | 'trump-bleeder'
-  | 'balanced';
+import {
+  commitHandToPlayerMemory,
+  createEmptyPlayerMemory,
+  type HandStyleObservation,
+  type PlayerArchetype,
+  type PlayerHandHighlight,
+  type PlayerStyleMemory,
+  sanitizePlayerStyleMemory,
+} from './tableDefaults';
 
-export type PlayerHandHighlight =
-  | 'mauer-partner-win'
-  | 'mauer-defender-win'
-  | 'mauer-loss'
-  | 'thin-pick-win'
-  | 'thin-pick-loss'
-  | 'solo-win'
-  | 'solo-loss'
-  | 'crack-win'
-  | 'crack-loss'
-  | 'heavy-schmear'
-  | 'trump-bleed'
-  | 'rock-pass';
+export {
+  commitHandToPlayerMemory,
+  createEmptyPlayerMemory,
+  sanitizePlayerStyleMemory,
+};
+export type {
+  HandStyleObservation,
+  PlayerHandHighlight,
+  PlayerStyleMemory,
+};
 
-export interface PlayerStyleMemory {
-  handsObserved: number;
-  pickOpportunities: number;
-  picks: number;
-  thinPicks: number;
-  thinPickWins: number;
-  passStrongCount: number;
-  mauerWinsAsPartner: number;
-  mauerWinsAsDefender: number;
-  mauerLosses: number;
-  aloneCalls: number;
-  aloneWins: number;
-  crackOpportunities: number;
-  cracks: number;
-  crackWins: number;
-  schmearPlays: number;
-  earlyTrumpLeads: number;
-  highBuryCount: number;
-  trumpBuryCount: number;
-  lastHandHighlight: PlayerHandHighlight | null;
-}
-
-export interface HandStyleObservation {
-  seat: number;
-  hadPickOpportunity: boolean;
-  picked: boolean;
-  evalScoreAtPick: number | null;
-  queenCountAtPick: number;
-  trumpCountAtPick: number;
-  failAceCountAtPick: number;
-  passedStrongHand: boolean;
-  hadCrackOpportunity: boolean;
-  cracked: boolean;
-  schmearPlays: number;
-  earlyTrumpLeads: number;
-  buriedPoints: number;
-  buriedTrumpCount: number;
-}
-
-export interface DetectedArchetype {
+interface DetectedArchetype {
   id: PlayerArchetype;
   label: string;
   confidence: number; // 0..100
@@ -87,30 +45,6 @@ export interface PlayerAdaptationSummary {
     goAloneTendency: number;
     schmearAggression: number;
     trumpAggression: number;
-  };
-}
-
-export function createEmptyPlayerMemory(): PlayerStyleMemory {
-  return {
-    handsObserved: 0,
-    pickOpportunities: 0,
-    picks: 0,
-    thinPicks: 0,
-    thinPickWins: 0,
-    passStrongCount: 0,
-    mauerWinsAsPartner: 0,
-    mauerWinsAsDefender: 0,
-    mauerLosses: 0,
-    aloneCalls: 0,
-    aloneWins: 0,
-    crackOpportunities: 0,
-    cracks: 0,
-    crackWins: 0,
-    schmearPlays: 0,
-    earlyTrumpLeads: 0,
-    highBuryCount: 0,
-    trumpBuryCount: 0,
-    lastHandHighlight: null,
   };
 }
 
@@ -260,91 +194,6 @@ export function recordPlayObservation(
 }
 
 /**
- * Commits a completed hand's observation and result into the persistent PlayerStyleMemory.
- * Returns both the updated memory and any immediate highlight event for bot banter!
- */
-export function commitHandToPlayerMemory(
-  prev: PlayerStyleMemory,
-  obs: HandStyleObservation,
-  endState: GameState,
-): { next: PlayerStyleMemory; highlight: PlayerHandHighlight | null } {
-  const res = endState.lastHandResult;
-  if (!res || res.isDoublerRedeal) {
-    return { next: prev, highlight: null };
-  }
-
-  const s = obs.seat;
-  const isPicker = endState.pickerSeat === s;
-  const isPartner = !endState.goingAlone && endState.partnerSeat === s;
-  const isSolo = isPicker && endState.goingAlone && endState.rules.playerCount === 5;
-  const wonAsPickerSide = !res.isLeaster && res.pickerWon;
-  const wonAsDefender = !res.isLeaster && !res.pickerWon;
-  const isThinPick =
-    isPicker && obs.evalScoreAtPick !== null && obs.evalScoreAtPick < (endState.rules.playerCount === 3 ? 52 : 49);
-
-  let mauerWinsAsPartner = prev.mauerWinsAsPartner;
-  let mauerWinsAsDefender = prev.mauerWinsAsDefender;
-  let mauerLosses = prev.mauerLosses;
-  let passStrongCount = prev.passStrongCount;
-  let highlight: PlayerHandHighlight | null = null;
-
-  if (obs.passedStrongHand && !res.isLeaster && !isPicker) {
-    passStrongCount++;
-    if (isPartner && wonAsPickerSide) {
-      mauerWinsAsPartner++;
-      highlight = 'mauer-partner-win';
-    } else if (!isPartner && wonAsDefender) {
-      mauerWinsAsDefender++;
-      highlight = 'mauer-defender-win';
-    } else {
-      mauerLosses++;
-      highlight = 'mauer-loss';
-    }
-  } else if (isSolo) {
-    highlight = wonAsPickerSide ? 'solo-win' : 'solo-loss';
-  } else if (obs.cracked && !res.isLeaster) {
-    const crackWon = isPicker ? wonAsPickerSide : wonAsDefender;
-    highlight = crackWon ? 'crack-win' : 'crack-loss';
-  } else if (isThinPick && !res.isLeaster) {
-    highlight = wonAsPickerSide ? 'thin-pick-win' : 'thin-pick-loss';
-  } else if (obs.schmearPlays >= 1) {
-    highlight = 'heavy-schmear';
-  } else if (obs.earlyTrumpLeads >= 1) {
-    highlight = 'trump-bleed';
-  } else if (obs.hadPickOpportunity && !obs.picked && (obs.evalScoreAtPick ?? 0) >= 50) {
-    highlight = 'rock-pass';
-  }
-
-  const next: PlayerStyleMemory = {
-    handsObserved: Math.min(99999, prev.handsObserved + 1),
-    pickOpportunities: Math.min(99999, prev.pickOpportunities + (obs.hadPickOpportunity ? 1 : 0)),
-    picks: Math.min(99999, prev.picks + (obs.picked ? 1 : 0)),
-    thinPicks: Math.min(99999, prev.thinPicks + (isThinPick ? 1 : 0)),
-    thinPickWins: Math.min(99999, prev.thinPickWins + (isThinPick && wonAsPickerSide ? 1 : 0)),
-    passStrongCount: Math.min(99999, passStrongCount),
-    mauerWinsAsPartner: Math.min(99999, mauerWinsAsPartner),
-    mauerWinsAsDefender: Math.min(99999, mauerWinsAsDefender),
-    mauerLosses: Math.min(99999, mauerLosses),
-    aloneCalls: Math.min(99999, prev.aloneCalls + (isSolo ? 1 : 0)),
-    aloneWins: Math.min(99999, prev.aloneWins + (isSolo && wonAsPickerSide ? 1 : 0)),
-    crackOpportunities: Math.min(99999, prev.crackOpportunities + (obs.hadCrackOpportunity ? 1 : 0)),
-    cracks: Math.min(99999, prev.cracks + (obs.cracked ? 1 : 0)),
-    crackWins: Math.min(
-      99999,
-      prev.crackWins +
-        (obs.cracked && !res.isLeaster && (isPicker ? wonAsPickerSide : wonAsDefender) ? 1 : 0),
-    ),
-    schmearPlays: Math.min(99999, prev.schmearPlays + obs.schmearPlays),
-    earlyTrumpLeads: Math.min(99999, prev.earlyTrumpLeads + obs.earlyTrumpLeads),
-    highBuryCount: Math.min(99999, prev.highBuryCount + (obs.buriedPoints >= 14 ? 1 : 0)),
-    trumpBuryCount: Math.min(99999, prev.trumpBuryCount + (obs.buriedTrumpCount > 0 ? 1 : 0)),
-    lastHandHighlight: highlight ?? prev.lastHandHighlight,
-  };
-
-  return { next, highlight };
-}
-
-/**
  * Analyzes tracked memory to classify player archetypes and compute bot adaptation deltas.
  */
 export function analyzePlayerStyle(memory: PlayerStyleMemory): PlayerAdaptationSummary {
@@ -487,39 +336,6 @@ export function analyzePlayerStyle(memory: PlayerStyleMemory): PlayerAdaptationS
   };
 }
 
-function clampTrait(v: number): number {
-  return Math.max(0, Math.min(100, Math.round(v)));
-}
-
-/**
- * Adapts a bot's live personality traits based on its skill tier and tracked memory of the human player.
- * Adaptive bots (`isAdaptive`) adapt at full strength (1.0), scaling down by difficulty otherwise.
- */
-export function adaptPersonalityToPlayer(
-  base: AIPersonality,
-  memory: PlayerStyleMemory | undefined,
-  options?: { isAdaptive?: boolean },
-): AIPersonality {
-  if (!memory || memory.handsObserved === 0) return base;
-  const isAdaptive = Boolean(options?.isAdaptive);
-  const strength = isAdaptive
-    ? 1.0
-    : base.difficulty === 'hard'
-      ? 0.65
-      : base.difficulty === 'medium'
-        ? 0.38
-        : 0.15;
-
-  const { deltas } = analyzePlayerStyle(memory);
-  return {
-    ...base,
-    riskAppetite: clampTrait(base.riskAppetite + deltas.riskAppetite * strength),
-    goAloneTendency: clampTrait(base.goAloneTendency + deltas.goAloneTendency * strength),
-    schmearAggression: clampTrait(base.schmearAggression + deltas.schmearAggression * strength),
-    trumpAggression: clampTrait(base.trumpAggression + deltas.trumpAggression * strength),
-  };
-}
-
 function clampExpertTrait(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(v)));
 }
@@ -640,60 +456,5 @@ export function adaptOnlineBotPersonality(
     goAloneTendency: clampExpertTrait(expertBase.goAloneTendency + avgAlone, 18, 82),
     schmearAggression: clampExpertTrait(expertBase.schmearAggression + avgSchmear, 35, 86),
     trumpAggression: clampExpertTrait(expertBase.trumpAggression + avgTrump, 38, 88),
-  };
-}
-
-/**
- * Strict runtime sanitizer for persisted PlayerStyleMemory loaded from AsyncStorage.
- */
-export function sanitizePlayerStyleMemory(raw: unknown): PlayerStyleMemory {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return createEmptyPlayerMemory();
-  }
-  const obj = raw as Record<string, unknown>;
-  const c = (key: string): number => {
-    const v = obj[key];
-    return typeof v === 'number' && Number.isFinite(v) && v >= 0
-      ? Math.min(99999, Math.floor(v))
-      : 0;
-  };
-  const validHighlights = new Set<PlayerHandHighlight>([
-    'mauer-partner-win',
-    'mauer-defender-win',
-    'mauer-loss',
-    'thin-pick-win',
-    'thin-pick-loss',
-    'solo-win',
-    'solo-loss',
-    'crack-win',
-    'crack-loss',
-    'heavy-schmear',
-    'trump-bleed',
-    'rock-pass',
-  ]);
-  const hl = obj.lastHandHighlight;
-  return {
-    handsObserved: c('handsObserved'),
-    pickOpportunities: c('pickOpportunities'),
-    picks: c('picks'),
-    thinPicks: c('thinPicks'),
-    thinPickWins: c('thinPickWins'),
-    passStrongCount: c('passStrongCount'),
-    mauerWinsAsPartner: c('mauerWinsAsPartner'),
-    mauerWinsAsDefender: c('mauerWinsAsDefender'),
-    mauerLosses: c('mauerLosses'),
-    aloneCalls: c('aloneCalls'),
-    aloneWins: c('aloneWins'),
-    crackOpportunities: c('crackOpportunities'),
-    cracks: c('cracks'),
-    crackWins: c('crackWins'),
-    schmearPlays: c('schmearPlays'),
-    earlyTrumpLeads: c('earlyTrumpLeads'),
-    highBuryCount: c('highBuryCount'),
-    trumpBuryCount: c('trumpBuryCount'),
-    lastHandHighlight:
-      typeof hl === 'string' && validHighlights.has(hl as PlayerHandHighlight)
-        ? (hl as PlayerHandHighlight)
-        : null,
   };
 }

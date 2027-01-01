@@ -1,6 +1,6 @@
-export type HandResultDensity = 'comfortable' | 'compact' | 'tight' | 'ultra';
+type HandResultDensity = 'comfortable' | 'compact' | 'tight' | 'ultra';
 
-export type HandResultAccuracyDisplay = 'full' | 'strip' | 'hidden';
+type HandResultAccuracyDisplay = 'full' | 'strip' | 'hidden';
 
 export interface HandResultLayoutInput {
   availableHeight: number;
@@ -9,8 +9,6 @@ export interface HandResultLayoutInput {
   insetBottom: number;
   playerCount: number;
   hasReviewSummary: boolean;
-  hasRatingChange: boolean;
-  hasPromotion: boolean;
   hasScoreSplit: boolean;
   hasBuryCards: boolean;
   reasonCount: number;
@@ -70,8 +68,6 @@ function buildMetricsForDensity(
     insetBottom,
     playerCount,
     hasReviewSummary,
-    hasRatingChange,
-    hasPromotion,
     hasScoreSplit,
     hasBuryCards,
     reasonCount,
@@ -97,8 +93,6 @@ function buildMetricsForDensity(
       27 +
       14 +
       30 +
-      (hasRatingChange ? 28 : 0) +
-      (hasPromotion ? 20 : 0) +
       (hasReviewSummary ? 48 : 0);
     const scroll =
       32 +
@@ -147,8 +141,6 @@ function buildMetricsForDensity(
       17 +
       13 +
       25 +
-      (hasRatingChange ? 24 : 0) +
-      (hasPromotion ? 17 : 0) +
       (hasReviewSummary ? 39 : 0);
     const scroll =
       18 +
@@ -196,8 +188,6 @@ function buildMetricsForDensity(
       14 +
       12 +
       23 +
-      (hasRatingChange ? 21 : 0) +
-      (hasPromotion ? 16 : 0) +
       (hasReviewSummary ? 38 : 0);
     const scroll =
       14 +
@@ -246,8 +236,6 @@ function buildMetricsForDensity(
     10 +
     12 +
     20 +
-    (hasRatingChange ? 19 : 0) +
-    (hasPromotion ? 15 : 0) +
     (hasReviewSummary ? 37 : 0);
   const scroll =
     10 +

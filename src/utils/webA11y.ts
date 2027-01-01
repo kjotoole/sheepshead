@@ -1,8 +1,8 @@
-export interface FocusableTabElement {
+interface FocusableTabElement {
   focus: () => void;
 }
 
-export interface TabContainerElement {
+interface TabContainerElement {
   querySelectorAll?: (selector: string) => ArrayLike<FocusableTabElement>;
 }
 

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  AUTHJS_HOST_CSRF_COOKIE_NAME,
   AUTHJS_SECURE_SESSION_COOKIE_NAME,
   AUTHJS_SESSION_COOKIE_NAME,
   buildBaseSecurityHeaders,
@@ -16,9 +15,9 @@ import {
   HOST_SESSION_COOKIE_NAME,
   isFetchMetadataAllowed,
   NATIVE_HANDOFF_COOKIE_NAME,
+  parseCookieHeader,
   resolveAuthJsSessionToken,
   resolveNativeHandoffCookieToken,
-  resolveSessionCookieToken,
   SESSION_COOKIE_NAME,
 } from '../webSecurity.mjs';
 
@@ -27,7 +26,6 @@ test('constants expose safe cookie names, clear-site-data without storage, and p
   assert.equal(HOST_SESSION_COOKIE_NAME, '__Host-sheepshead_session');
   assert.equal(AUTHJS_SESSION_COOKIE_NAME, 'authjs.session-token');
   assert.equal(AUTHJS_SECURE_SESSION_COOKIE_NAME, '__Secure-authjs.session-token');
-  assert.equal(AUTHJS_HOST_CSRF_COOKIE_NAME, '__Host-authjs.csrf-token');
   assert.equal(CLEAR_SITE_DATA_HEADER_VALUE, '"cookies", "cache"');
   assert.ok(!CLEAR_SITE_DATA_HEADER_VALUE.includes('storage'));
   assert.ok(FETCH_METADATA_PUBLIC_NAV_PATHS.has('/health'));
@@ -46,7 +44,7 @@ test('buildSessionCookie uses __Host- and Secure only when secureCookie is true 
   const secure = buildSessionCookie('tok123', 60.9, true);
   assert.equal(
     secure,
-    '__Host-sheepshead_session=tok123; Max-Age=60; Path=/; HttpOnly; SameSite=Lax; Secure',
+    '__Host-sheepshead_session=tok123; Max-Age=60; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
   assert.ok(!/Domain=/i.test(secure));
 
@@ -60,7 +58,7 @@ test('buildSessionCookie uses __Host- and Secure only when secureCookie is true 
   const explicit = buildSessionCookie('abc', 0, true, SESSION_COOKIE_NAME);
   assert.equal(
     explicit,
-    'sheepshead_session=abc; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    'sheepshead_session=abc; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
 
   const exactZero = buildSessionCookie('z', 0.1, false);
@@ -76,19 +74,19 @@ test('buildClearSessionCookies clears Auth.js and legacy cookies', () => {
   assert.equal(secureCleared.length, 4);
   assert.equal(
     secureCleared[0],
-    '__Secure-authjs.session-token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    '__Secure-authjs.session-token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
   assert.equal(
     secureCleared[1],
-    'authjs.session-token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    'authjs.session-token=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
   assert.equal(
     secureCleared[2],
-    '__Host-sheepshead_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    '__Host-sheepshead_session=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
   assert.equal(
     secureCleared[3],
-    'sheepshead_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    'sheepshead_session=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
 
   const insecureCleared = buildClearSessionCookies(false);
@@ -104,9 +102,18 @@ test('buildClearSessionCookies clears Auth.js and legacy cookies', () => {
   );
 });
 
-test('resolveSessionCookieToken prefers Auth.js secure cookie then Auth.js plain then legacy', () => {
+test('parseCookieHeader strips prototype-pollution names and resolveAuthJsSessionToken reads Auth.js cookies only', () => {
+  const parsed = parseCookieHeader('a=1; __proto__=bad; constructor=evil; prototype=bad; authjs.session-token=tok%201');
+  assert.equal(parsed.get('a'), '1');
+  assert.equal(parsed.get('__proto__'), undefined);
+  assert.equal(parsed.get('constructor'), undefined);
+  assert.equal(parsed.get('prototype'), undefined);
+  assert.equal(parsed.get(AUTHJS_SESSION_COOKIE_NAME), 'tok 1');
+  assert.equal(parseCookieHeader('').size, 0);
+  assert.equal(parseCookieHeader(null).size, 0);
+
   assert.equal(
-    resolveSessionCookieToken(
+    resolveAuthJsSessionToken(
       new Map([
         [SESSION_COOKIE_NAME, 'legacy'],
         [HOST_SESSION_COOKIE_NAME, 'host'],
@@ -117,11 +124,11 @@ test('resolveSessionCookieToken prefers Auth.js secure cookie then Auth.js plain
     'authjs-secure',
   );
   assert.equal(
-    resolveSessionCookieToken(new Map([[AUTHJS_SECURE_SESSION_COOKIE_NAME, 'only-secure']])),
+    resolveAuthJsSessionToken(new Map([[AUTHJS_SECURE_SESSION_COOKIE_NAME, 'only-secure']])),
     'only-secure',
   );
   assert.equal(
-    resolveSessionCookieToken(new Map([[AUTHJS_SESSION_COOKIE_NAME, 'only-plain']])),
+    resolveAuthJsSessionToken(new Map([[AUTHJS_SESSION_COOKIE_NAME, 'only-plain']])),
     'only-plain',
   );
   assert.equal(
@@ -129,15 +136,14 @@ test('resolveSessionCookieToken prefers Auth.js secure cookie then Auth.js plain
     null,
   );
   assert.equal(
-    resolveSessionCookieToken(new Map([[SESSION_COOKIE_NAME, 'legacy']])),
-    'legacy',
+    resolveAuthJsSessionToken(new Map([[AUTHJS_SECURE_SESSION_COOKIE_NAME, '   ']])),
+    null,
   );
   assert.equal(
-    resolveSessionCookieToken(new Map([[HOST_SESSION_COOKIE_NAME, 'host']])),
-    'host',
+    resolveAuthJsSessionToken(new Map([[AUTHJS_SESSION_COOKIE_NAME, '']])),
+    null,
   );
-  assert.equal(resolveSessionCookieToken(new Map([[HOST_SESSION_COOKIE_NAME, '']])), null);
-  assert.equal(resolveSessionCookieToken(new Map()), null);
+  assert.equal(resolveAuthJsSessionToken(new Map()), null);
 });
 
 test('isFetchMetadataAllowed enforces Fetch Metadata resource isolation accurately', () => {
@@ -407,15 +413,15 @@ test('native handoff cookies and Fetch Metadata gate /api/auth/native-complete a
 
   assert.equal(
     buildNativeHandoffCookie('h123', 300, true),
-    '__Host-sheepshead_native_handoff=h123; Max-Age=300; Path=/; HttpOnly; SameSite=Lax; Secure',
+    '__Host-sheepshead_native_handoff=h123; Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Lax',
   );
   assert.equal(
     buildNativeHandoffCookie('h456', 300, false),
     'sheepshead_native_handoff=h456; Max-Age=300; Path=/; HttpOnly; SameSite=Lax',
   );
   assert.deepEqual(buildClearNativeHandoffCookies(true), [
-    '__Host-sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
-    'sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure',
+    '__Host-sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
+    'sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Lax',
   ]);
   assert.deepEqual(buildClearNativeHandoffCookies(false), [
     'sheepshead_native_handoff=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax',
@@ -588,6 +594,20 @@ test('native handoff cookies and Fetch Metadata gate /api/auth/native-complete a
         'sec-fetch-mode': 'navigate',
         'sec-fetch-dest': 'embed',
         cookie: 'sheepshead_native_handoff=active-handoff',
+      },
+      '/api/auth/native-complete',
+      'GET',
+      allowed,
+    ),
+    false,
+  );
+  assert.equal(
+    isFetchMetadataAllowed(
+      {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'navigate',
+        'sec-fetch-dest': 'document',
+        cookie: 'sheepshead_native_handoff=   ',
       },
       '/api/auth/native-complete',
       'GET',

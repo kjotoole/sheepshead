@@ -46,7 +46,6 @@ test('structured logger emits single-line Cloud Logging JSON with redaction and 
     'fetch_metadata_rejected',
     'host_rejected',
     'missing_auth_secret',
-    'db_fresh_start_failed',
     'room_created',
     'firestore_project_unresolved',
     'server_shutdown',

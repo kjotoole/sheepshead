@@ -220,23 +220,6 @@ paths:
         '401':
           $ref: '#/components/responses/OkJson'
   /api/v1/profile/link/google-play:
-    post:
-      summary: Link Google Play Games identity
-      parameters:
-        - $ref: '#/components/parameters/CsrfHeader'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                code:
-                  type: string
-                  example: invalid_code
-      responses:
-        '401':
-          $ref: '#/components/responses/OkJson'
     delete:
       summary: Unlink Google Play Games identity
       parameters:

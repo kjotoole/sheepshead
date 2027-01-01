@@ -1,12 +1,14 @@
+import { parseCookie, stringifySetCookie } from 'cookie';
+
 export const SESSION_COOKIE_NAME = 'sheepshead_session';
 export const HOST_SESSION_COOKIE_NAME = '__Host-sheepshead_session';
 export const AUTHJS_SESSION_COOKIE_NAME = 'authjs.session-token';
 export const AUTHJS_SECURE_SESSION_COOKIE_NAME = '__Secure-authjs.session-token';
-export const AUTHJS_CSRF_COOKIE_NAME = 'authjs.csrf-token';
-export const AUTHJS_HOST_CSRF_COOKIE_NAME = '__Host-authjs.csrf-token';
 export const NATIVE_HANDOFF_COOKIE_NAME = 'sheepshead_native_handoff';
 export const HOST_NATIVE_HANDOFF_COOKIE_NAME = '__Host-sheepshead_native_handoff';
 export const CLEAR_SITE_DATA_HEADER_VALUE = '"cookies", "cache"';
+
+const FORBIDDEN_COOKIE_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const FETCH_METADATA_PUBLIC_NAV_PATHS = new Set([
   '/health',
@@ -29,7 +31,23 @@ const AUTHJS_NAV_PREFIXES = [
 const APPLE_ORIGIN = 'https://appleid.apple.com';
 
 /**
- * Formats a hardened HttpOnly session cookie header value.
+ * Parses an HTTP `Cookie` header using RFC 6265-compliant `cookie.parseCookie`,
+ * dropping prototype-pollution cookie names into a clean `Map`.
+ */
+export function parseCookieHeader(cookieHeader, options) {
+  const out = new Map();
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  const parsed = parseCookie(cookieHeader, options);
+  for (const [name, val] of Object.entries(parsed)) {
+    if (name && !FORBIDDEN_COOKIE_NAMES.has(name) && typeof val === 'string') {
+      out.set(name, val);
+    }
+  }
+  return out;
+}
+
+/**
+ * Formats a hardened HttpOnly session cookie header value via RFC 6265 `cookie.stringifySetCookie`.
  * Uses the `__Host-` prefix when `secureCookie` is enabled and no explicit `cookieName` is given.
  */
 export function buildSessionCookie(
@@ -38,17 +56,15 @@ export function buildSessionCookie(
   secureCookie,
   cookieName = secureCookie ? HOST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME,
 ) {
-  const parts = [
-    `${cookieName}=${token}`,
-    `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-  ];
-  if (secureCookie) {
-    parts.push('Secure');
-  }
-  return parts.join('; ');
+  return stringifySetCookie({
+    name: cookieName,
+    value: token,
+    maxAge: Math.max(0, Math.floor(maxAgeSec)),
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: Boolean(secureCookie),
+  });
 }
 
 /**
@@ -70,28 +86,14 @@ export function buildClearSessionCookies(secureCookie) {
 }
 
 /**
- * Reads the active session token from a parsed cookie Map, preferring Auth.js
- * secure cookies over plain Auth.js and legacy names.
- */
-export function resolveSessionCookieToken(cookies) {
-  return (
-    cookies.get(AUTHJS_SECURE_SESSION_COOKIE_NAME) ||
-    cookies.get(AUTHJS_SESSION_COOKIE_NAME) ||
-    cookies.get(HOST_SESSION_COOKIE_NAME) ||
-    cookies.get(SESSION_COOKIE_NAME) ||
-    null
-  );
-}
-
-/**
  * Reads only the Auth.js session token from a parsed cookie Map.
  */
 export function resolveAuthJsSessionToken(cookies) {
-  return (
-    cookies.get(AUTHJS_SECURE_SESSION_COOKIE_NAME) ||
-    cookies.get(AUTHJS_SESSION_COOKIE_NAME) ||
-    null
-  );
+  const secure = cookies.get(AUTHJS_SECURE_SESSION_COOKIE_NAME);
+  if (typeof secure === 'string' && secure.trim().length > 0) return secure.trim();
+  const plain = cookies.get(AUTHJS_SESSION_COOKIE_NAME);
+  if (typeof plain === 'string' && plain.trim().length > 0) return plain.trim();
+  return null;
 }
 
 /**
@@ -132,20 +134,9 @@ export function resolveNativeHandoffCookieToken(cookies) {
 }
 
 function hasNativeHandoffCookieHeader(cookieHeader) {
-  if (typeof cookieHeader !== 'string' || !cookieHeader) return false;
-  for (const part of cookieHeader.split(';')) {
-    const eqIdx = part.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const name = part.slice(0, eqIdx).trim();
-    const val = part.slice(eqIdx + 1).trim();
-    if (
-      (name === HOST_NATIVE_HANDOFF_COOKIE_NAME || name === NATIVE_HANDOFF_COOKIE_NAME) &&
-      val.length > 0
-    ) {
-      return true;
-    }
-  }
-  return false;
+  const parsed = parseCookieHeader(cookieHeader);
+  const val = resolveNativeHandoffCookieToken(parsed);
+  return typeof val === 'string' && val.trim().length > 0;
 }
 
 /**

@@ -274,12 +274,6 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     backgroundColor: THEME.actionPrimary,
     borderColor: THEME.accentEmerald,
   },
-  checkboxMark: {
-    color: THEME.textOnAccent,
-    fontSize: 13,
-    fontWeight: '900',
-    lineHeight: 15,
-  },
   checkboxTextCol: {
     flex: 1,
     gap: 1,

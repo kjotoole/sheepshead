@@ -592,3 +592,37 @@ test('canCreateHandTape and validators thoroughly reject every malformed boundar
   assert.equal(validateRecordedHandAction({ type: 'unknown', seat: 0 }, 5), null);
   assert.deepEqual(validateRecordedHandAction({ type: 'play-card', seat: 4, cardId: 'Q-clubs' }, 5), { type: 'play-card', seat: 4, cardId: 'Q-clubs' });
 });
+
+test('replayHandTimeline populates non-null suspicion on trick-over frames for 5P Called-Ace hands', () => {
+  let foundCalledAce = false;
+  for (let seed = 100; seed < 140; seed++) {
+    const sim = playFullSimulatedHand({
+      rules: { ...DEFAULT_HOUSE_RULES, playerCount: 5, partnerRule: 'called-ace' },
+      seed,
+      viewerSeat: 0,
+    });
+    const record = buildCompletedHandRecordFromTape({
+      id: `solo_susp_${seed}_h1`,
+      mode: 'solo-bots',
+      matchId: `solo_susp_${seed}`,
+      tape: sim.tape,
+      finalState: sim.finalState,
+      viewerSeat: 0,
+      existingReviewEntries: sim.reviewEntries,
+      completedAt: 1_700_000_000_000,
+    });
+    if (record.isLeaster || record.goingAlone || record.isDoublerRedeal) continue;
+    const timeline = replayHandTimeline(record);
+    const trickOverFrames = timeline.frames.filter((f) => f.kind === 'trick-over');
+    assert.equal(trickOverFrames.length, 6);
+    for (const f of trickOverFrames) {
+      assert.ok(f.suspicion !== null, `Expected suspicion on trick-over frame ${f.trickNumber} (seed ${seed})`);
+      assert.equal(f.suspicion.trickNumber, f.trickNumber);
+    }
+    const actionFrames = timeline.frames.filter((f) => f.kind === 'action');
+    assert.ok(actionFrames.every((f) => f.suspicion === null));
+    foundCalledAce = true;
+    break;
+  }
+  assert.ok(foundCalledAce, 'Should find a 5P Called-Ace non-solo hand in sample seeds');
+});

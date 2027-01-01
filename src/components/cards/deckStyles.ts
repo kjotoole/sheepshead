@@ -4,10 +4,8 @@ export interface DeckStyleMeta {
   id: DeckStyleId;
   name: string;
   subtitle: string;
-  license: string;
   stockColor: string;
   borderColor: string;
-  accentColor: string;
   backPrimary: string;
   backSecondary: string;
   backPatternColor: string;
@@ -18,10 +16,8 @@ export const DECK_STYLES: readonly DeckStyleMeta[] = [
     id: 'classic',
     name: 'Classic',
     subtitle: 'Traditional card layout with ornate royal courts',
-    license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#FFFFFF',
     borderColor: '#CBD5E1',
-    accentColor: '#B45309',
     backPrimary: '#1E3A5F',
     backSecondary: '#152A45',
     backPatternColor: '#93C5FD',
@@ -30,10 +26,8 @@ export const DECK_STYLES: readonly DeckStyleMeta[] = [
     id: 'heritage',
     name: 'Bavarian Heritage',
     subtitle: 'Warm parchment stock with gilded Schafkopf-inspired filigree',
-    license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#FBF5E6',
     borderColor: '#C8A96E',
-    accentColor: '#9A6B22',
     backPrimary: '#144530',
     backSecondary: '#0D2F20',
     backPatternColor: '#E8C574',
@@ -42,10 +36,8 @@ export const DECK_STYLES: readonly DeckStyleMeta[] = [
     id: 'modern',
     name: 'Modern Minimal',
     subtitle: 'Clean, modern design with color-coded edges for fast reads',
-    license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#F8FAFC',
     borderColor: '#CBD5E1',
-    accentColor: '#334155',
     backPrimary: '#18181B',
     backSecondary: '#27272A',
     backPatternColor: '#38BDF8',
@@ -54,10 +46,8 @@ export const DECK_STYLES: readonly DeckStyleMeta[] = [
     id: 'jumbo',
     name: 'Jumbo High-Contrast',
     subtitle: 'Large corner numbers & vivid suit colors made for easy reading',
-    license: 'Open Source Vector SVG (CC0 / MIT)',
     stockColor: '#FFFFFF',
     borderColor: '#475569',
-    accentColor: '#0F172A',
     backPrimary: '#312E81',
     backSecondary: '#1E1B4B',
     backPatternColor: '#FDE047',

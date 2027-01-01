@@ -1,10 +1,9 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 
-export type RoleBadgeKind = 'picker' | 'partner' | 'suspect';
+type RoleBadgeKind = 'picker' | 'partner' | 'suspect';
 
 interface RoleIconProps {
   role: RoleBadgeKind;
@@ -134,7 +133,7 @@ export const RoleBadge = React.memo(function RoleBadge({
   );
 });
 
-const createStyles = (THEME: ThemePalette) => StyleSheet.create({
+const createStyles = () => StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

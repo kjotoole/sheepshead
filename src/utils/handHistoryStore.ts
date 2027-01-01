@@ -55,7 +55,7 @@ async function persistLocalSummaries(
   await AsyncStorage.setItem(handHistoryKey, JSON.stringify(summaries)).catch(() => {});
 }
 
-export async function loadLocalHandDetail(
+async function loadLocalHandDetail(
   profileId: string,
   handId: string,
 ): Promise<CompletedHandRecord | null> {

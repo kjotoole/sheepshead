@@ -8,21 +8,15 @@ import {
   verbForCount,
 } from './grammar';
 import { canSeatSeeGoingAlone } from './rules';
+import {
+  RULE_REMINDER_IDS,
+  type RuleReminderId,
+  sanitizeRuleReminderIds,
+} from './tableDefaults';
 import { GameState } from './types';
 
-export const RULE_REMINDER_IDS = [
-  'leaster',
-  'doubler',
-  'crack',
-  'recrack',
-  'going-alone',
-  'call-ten',
-  'call-unknown',
-] as const;
-
-export type RuleReminderId = (typeof RULE_REMINDER_IDS)[number];
-
-export const VALID_RULE_REMINDER_ID_SET = new Set<string>(RULE_REMINDER_IDS);
+export { RULE_REMINDER_IDS, sanitizeRuleReminderIds };
+export type { RuleReminderId };
 
 export interface RuleReminderMeta {
   id: RuleReminderId;
@@ -68,7 +62,7 @@ export const RULE_REMINDER_CATALOG: readonly RuleReminderMeta[] = [
   },
 ];
 
-export interface RuleReminderRule {
+interface RuleReminderRule {
   label: string;
   text: string;
 }
@@ -81,22 +75,6 @@ export interface RuleReminderContent {
   rules: RuleReminderRule[];
   tip: string;
   ctaLabel: string;
-}
-
-export function sanitizeRuleReminderIds(raw: unknown): RuleReminderId[] {
-  if (!Array.isArray(raw)) return [];
-  const out: RuleReminderId[] = [];
-  const seen = new Set<RuleReminderId>();
-  for (const item of raw) {
-    if (typeof item === 'string' && VALID_RULE_REMINDER_ID_SET.has(item)) {
-      const id = item as RuleReminderId;
-      if (!seen.has(id)) {
-        seen.add(id);
-        out.push(id);
-      }
-    }
-  }
-  return out;
 }
 
 export function makeHandReminderKey(handNumber: number, id: RuleReminderId): string {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Platform, StyleProp, StyleSheet, Text, TextStyle } from 'react-native';
 import { getSuitColors, getSurfaceSuitColors } from '../../engine/cards';
 import { DeckColorMode, DeckStyleId } from '../../engine/types';
@@ -43,7 +43,7 @@ export const SuitText = React.memo(function SuitText({
   const inheritColor =
     typeof flatStyle?.color === 'string' ? flatStyle.color : theme.textPrimary;
 
-  const segments = parseSuitText(text);
+  const segments = useMemo(() => parseSuitText(text), [text]);
 
   return (
     <Text style={style} numberOfLines={numberOfLines}>

@@ -1,5 +1,5 @@
 import { useIsFocused, usePreventRemove } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -1268,7 +1268,7 @@ export function OnlineTableView({ roomCode: rawRoomCode }: OnlineTableViewProps)
   const derivedFatal = !validCode
     ? 'Invalid room code.'
     : !isAuthenticated
-      ? 'Sign in with Google to enter this online table.'
+      ? 'Sign in to enter this online table.'
       : fatalError;
 
   if (loading && !derivedFatal) {

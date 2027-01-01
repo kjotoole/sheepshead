@@ -1,0 +1,32 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "scripts/*.mjs",
+    "perf/*.{mjs,ts}",
+    "e2e/*.{ts,mjs}",
+    "playwright*.ts",
+    "src/app/**/*.{ts,tsx}",
+    "src/**/__tests__/*.test.{ts,tsx}",
+    "server/__tests__/*.test.mjs",
+    "scripts/__tests__/*.test.mjs",
+    "perf/__tests__/*.test.mjs"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "server/**/*.mjs",
+    "scripts/**/*.mjs",
+    "perf/**/*.{mjs,ts}",
+    "e2e/**/*.{ts,mjs}",
+    "*.{js,ts,mjs}"
+  ],
+  "tags": [
+    "-public"
+  ],
+  "ignoreDependencies": [
+    "@stryker-mutator/api",
+    "expo-system-ui"
+  ],
+  "ignoreBinaries": [
+    "java"
+  ]
+}

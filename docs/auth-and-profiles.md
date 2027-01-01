@@ -20,7 +20,7 @@ The client UI displays the **unaltered official Google and Apple brand logos** i
    - Hardened cookies: `__Secure-authjs.session-token` (`HttpOnly; Secure; SameSite=Lax`) and `__Host-authjs.csrf-token` on HTTPS.
    - Fetch Metadata isolation (`Sec-Fetch-Site`) allows cross-site top-level `POST` navigation strictly on `/api/auth/callback/apple` from `https://appleid.apple.com` (required by Apple's `form_post` mode) while blocking cross-site API mutations everywhere else.
    - On Web, sign-in fetches `GET /api/auth/csrf`, then POSTs to `/api/auth/signin/:provider` with `X-Auth-Return-Redirect: 1` and navigates via `window.location.assign(url)` to stay compatible with strict `form-action 'self'` CSP.
-   - On Native (iOS / Android), `expo-web-browser` opens `/api/auth/native-start?provider=...&returnTo=...&code_challenge=...&code_challenge_method=S256` (setting a single-use `HttpOnly` `__Host-sheepshead_native_handoff` cookie), completes through Auth.js and `/api/auth/native-complete`, and issues a 60-second single-use CSPRNG handoff ticket bound to the S256 PKCE challenge—redeemed via `POST /api/auth/native-exchange` (`{ ticket, codeVerifier }`) for an isolated Auth.js database session token stored in `expo-secure-store`.
+   - On Native (iOS / Android), `expo-web-browser` opens `/api/auth/native-start?provider=...&returnTo=...&code_challenge=...&code_challenge_method=S256` using `expo-crypto` CSPRNG & SHA-256 (setting a single-use `HttpOnly` `__Host-sheepshead_native_handoff` cookie), completes through Auth.js and `/api/auth/native-complete`, and issues a 60-second single-use CSPRNG handoff ticket bound to the S256 PKCE challenge—redeemed via `POST /api/auth/native-exchange` (`{ ticket, codeVerifier }`) for an isolated Auth.js database session token stored in `expo-secure-store`.
 2. **Auth.js Database Adapter (`server/authAdapter.mjs`)**:
    - **Production (Firestore Native Mode)**: Wraps **`FirestoreAdapter(firestoreDb)`** from **`@auth/firebase-adapter`** with `firebase-admin` ADC (`applicationDefault()` — zero JSON private keys), stripping third-party OAuth tokens (`access_token`, `refresh_token`, `id_token`) on `linkAccount` and hashing session & verification tokens with SHA-256 (`sessionTokenHash`, `tokenHash`) plus native Firestore TTL `expireAt` timestamps. Standard Auth.js collections:
      - `users`
@@ -29,11 +29,7 @@ The client UI displays the **unaltered official Google and Apple brand logos** i
      - `verificationTokens` (SHA-256 hashed tokens + `expireAt` TTL `Timestamp`)
    - **Local Dev / Unit Tests / E2E**: Uses `createAuthJsStoreAdapter(store)` implementing the complete `@auth/core/adapters` interface inside `createMemoryStore()` and `createFileStore()`.
    - Game-domain collections (`profiles`, `rooms`, `playerBehaviors`, `handHistory`, `playIdIndex`) continue using `server/firestoreStore.mjs`, synced automatically on Auth.js `events.signIn`.
-3. **One-Time Initial Fresh-Start Reset (`server/firestoreReset.mjs`, `scripts/clear-firestore.mjs`)**:
-   - On the first boot of the Auth.js Cloud Run revision (before serving traffic), `ensureAuthJsFreshStart(firestoreDb)` checks `systemMeta/authjs_schema_version`.
-   - When the marker does not match `'authjs-v2-fresh-start'`, it lists all top-level Firestore collections except `systemMeta`, recursively deletes them (including nested `handHistory` subcollections), and writes the marker document so subsequent boots skip the wipe cleanly.
-   - Operators can also run `node scripts/clear-firestore.mjs --confirm [--force]` manually with ADC credentials.
-4. **Endpoints**:
+3. **Endpoints**:
    - `GET /api/auth/config` — Public Auth.js engine & provider availability (`{ google, apple, keycloak }`).
    - `GET /api/auth/providers`, `GET /api/auth/csrf`, `GET /api/auth/session`, `POST /api/auth/signin/:provider`, `GET|POST /api/auth/callback/:provider`, `GET /api/auth/error` — Handled by `@auth/express`.
    - `GET /api/auth/me` (supports `?includeState=1`) — Returns authenticated Auth.js session + hydrated Sheepshead profile, settings, and active match.
@@ -41,7 +37,7 @@ The client UI displays the **unaltered official Google and Apple brand logos** i
    - `POST /api/auth/logout` — Revokes the current Auth.js session, clears Auth.js + legacy cookies, emits `Clear-Site-Data: "cookies", "cache"`.
    - `POST /api/auth/logout-others` — Revokes all other Auth.js database sessions for the signed-in user.
    - `GET|PUT|DELETE /api/profile`, `GET|POST /api/history`, `GET|DELETE /api/history/:handId`, `/api/rooms/*`, `POST /api/logs`.
-5. **Pure Domain & Client Sync (`src/engine/profiles.ts`, `src/engine/profileSync.ts`, `src/state/AuthContext.tsx`, `src/components/ui/AuthSheetModal.tsx`)**:
+4. **Pure Domain & Client Sync (`src/engine/profiles.ts`, `src/engine/profileSync.ts`, `src/state/AuthContext.tsx`, `src/components/ui/AuthSheetModal.tsx`)**:
    - Supports `google`, `apple`, and `keycloak` (plus optional `google-play` badge metadata).
    - Preserves isolated per-profile storage keys (`getProfileStorageKeys`), 3-way conflict reconciliation on `409 Conflict`, stats regression protection, guest progress import, and two-step permanent account deletion.
 

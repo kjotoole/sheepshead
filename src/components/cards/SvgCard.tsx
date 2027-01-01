@@ -13,7 +13,7 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 import { getSuitColors } from '../../engine/cards';
-import { Card, CardId, DeckColorMode, DeckStyleId, Rank, Suit } from '../../engine/types';
+import { Card, CardId, DeckColorMode, DeckStyleId, Suit } from '../../engine/types';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { getDeckStyleMeta } from './deckStyles';
@@ -616,7 +616,7 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
       {!isJumbo && (
         <G transform="rotate(180 50 70)">
           <SvgText
-            x={isModern ? 14 : 14}
+            x={14}
             y={23}
             textAnchor="middle"
             fontSize={card.rank === '10' ? 14.5 : 17}
@@ -808,10 +808,6 @@ const CardFaceSvg = React.memo(function CardFaceSvg({
 
 function isClassicOrHeritage(style: DeckStyleId): boolean {
   return style === 'classic' || style === 'heritage';
-}
-
-export function getRankDisplay(rank: Rank): string {
-  return rank;
 }
 
 const createStyles = (THEME: ThemePalette) => StyleSheet.create({

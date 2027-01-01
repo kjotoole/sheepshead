@@ -2,7 +2,7 @@ import { canSeatSeeGoingAlone } from './rules';
 import { GameState } from './types';
 
 export type SeatRoleIndicator = 'picker' | 'partner' | 'suspect' | null;
-export type SeatActStatus = 'acted' | 'current' | 'upcoming';
+type SeatActStatus = 'acted' | 'current' | 'upcoming';
 
 export interface SeatActOrder {
   position: number;

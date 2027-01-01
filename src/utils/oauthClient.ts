@@ -1,3 +1,4 @@
+import * as Crypto from 'expo-crypto';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
@@ -5,7 +6,6 @@ import {
   generateOAuthRequestParams,
   getSafeReturnRoute,
   mapAuthJsErrorCodeToMessage,
-  OAuthIntent,
   PlayerCareerStats,
   PrimaryAuthProvider,
   sanitizeAuthErrorForUi,
@@ -43,9 +43,8 @@ export interface BackendAuthConfigResponse {
   providers: AuthProvidersAvailability;
 }
 
-export interface BackendAuthExchangeResult {
+interface BackendAuthExchangeResult {
   ok: true;
-  intent: OAuthIntent;
   returnTo: string;
   profile: UserProfileRecord;
   settings: unknown;
@@ -54,7 +53,7 @@ export interface BackendAuthExchangeResult {
   sessionExpiresAt?: number;
 }
 
-export interface BackendAuthError {
+interface BackendAuthError {
   ok: false;
   error: string;
   code?: 'not-configured' | 'cancelled' | 'csrf' | 'expired' | 'network' | 'server';
@@ -255,7 +254,15 @@ export async function startAuthJsSignIn(options: {
 
   // Native iOS/Android OS browser session via Auth.js bridge (S256 PKCE + single-use handoff cookie)
   try {
-    const pkce = await generateOAuthRequestParams();
+    const pkce = await generateOAuthRequestParams({
+      getRandomBytes: (size) => Crypto.getRandomBytes(size),
+      sha256: async (bytes) => {
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const buf = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, copy);
+        return new Uint8Array(buf);
+      },
+    });
     await saveOAuthPendingRaw(
       JSON.stringify({
         codeVerifier: pkce.codeVerifier,
@@ -384,7 +391,6 @@ export async function exchangeNativeAuthTicket(params: {
     }
     return {
       ok: true,
-      intent: 'sign-in',
       returnTo: getSafeReturnRoute(data.returnTo ?? params.returnTo, '/profile'),
       profile,
       settings: data.settings ?? null,
@@ -399,35 +405,6 @@ export async function exchangeNativeAuthTicket(params: {
       error: 'Could not connect to sign in. Check your internet connection, or keep playing as a Guest.',
     };
   }
-}
-
-export async function startGoogleOAuthFlow(options: {
-  intent: OAuthIntent;
-  returnTo?: string;
-  loginHint?: string;
-}): Promise<{ ok: true; redirected: true } | OAuthCallbackResult> {
-  return startAuthJsSignIn({ provider: 'google', returnTo: options.returnTo });
-}
-
-export async function completeGoogleOAuthCallback(params: {
-  code?: string;
-  state?: string;
-  error?: string;
-  ticket?: string;
-  returnTo?: string;
-}): Promise<OAuthCallbackResult> {
-  if (params.ticket || params.error) {
-    return exchangeNativeAuthTicket({
-      ticket: params.ticket,
-      error: params.error,
-      returnTo: params.returnTo,
-    });
-  }
-  return {
-    ok: false,
-    code: 'expired',
-    error: 'Your sign-in session could not be completed. Please try signing in again.',
-  };
 }
 
 export async function fetchBackendSession(opts?: {
@@ -513,11 +490,6 @@ export async function fetchBackendProfileWithStatus(): Promise<BackendProfileFet
   } catch {
     return { ok: false, status: 0, unauthorized: false };
   }
-}
-
-export async function fetchBackendProfile(): Promise<BackendProfileSnapshot | null> {
-  const res = await fetchBackendProfileWithStatus();
-  return res.ok ? res.snapshot : null;
 }
 
 export async function pushBackendProfile(

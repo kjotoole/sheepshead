@@ -1,37 +1,18 @@
 import { FORBIDDEN_KEYS, isPlainObject, sanitizePlayerName } from './settingsValidation';
 
-export const PROFILE_STORE_SCHEMA_VERSION = 1 as const;
+const PROFILE_STORE_SCHEMA_VERSION = 1 as const;
 export const GUEST_PROFILE_ID = 'guest';
-export const MAX_SAVED_PROFILES = 12;
-export const OAUTH_PENDING_TTL_MS = 10 * 60 * 1000; // 10 minutes
-export const ID_TOKEN_CLOCK_SKEW_SECONDS = 60;
+const MAX_SAVED_PROFILES = 12;
 
+// NOTE: These keys are actively used as the live AsyncStorage keys for Guest profiles
+// (do NOT rename without a data migration, or existing Guest progress will be lost).
 export const LEGACY_SETTINGS_STORAGE_KEY = 'sheepshead_club_settings_v1';
 export const LEGACY_ACTIVE_MATCH_STORAGE_KEY = 'sheepshead_club_active_match_v1';
-export const LEGACY_HAND_HISTORY_STORAGE_KEY = 'sheepshead_club_hand_history_v1';
+const LEGACY_HAND_HISTORY_STORAGE_KEY = 'sheepshead_club_hand_history_v1';
 export const PROFILE_STORE_STORAGE_KEY = 'sheepshead_club_profiles_v1';
 
 export type PrimaryAuthProvider = 'google' | 'apple' | 'keycloak';
 export type AuthProviderId = PrimaryAuthProvider | 'google-play';
-export type OAuthIntent = 'sign-in' | 'link-google-play';
-export type AuthStatus = 'guest' | 'authenticating' | 'authenticated' | 'error';
-
-export const GOOGLE_OAUTH_ENDPOINTS = {
-  authorization: 'https://accounts.google.com/o/oauth2/v2/auth',
-  token: 'https://oauth2.googleapis.com/token',
-  jwks: 'https://www.googleapis.com/oauth2/v3/certs',
-  playGamesPlayerMe: 'https://games.googleapis.com/games/v1/players/me',
-} as const;
-
-export const GOOGLE_OAUTH_SCOPES = {
-  identity: ['openid', 'email', 'profile'] as const,
-  playGames: ['openid', 'profile', 'https://www.googleapis.com/auth/games_lite'] as const,
-} as const;
-
-export const ALLOWED_GOOGLE_ISSUERS = new Set<string>([
-  'https://accounts.google.com',
-  'accounts.google.com',
-]);
 
 const ALLOWED_AVATAR_HOST_SUFFIXES = [
   '.googleusercontent.com',
@@ -120,49 +101,6 @@ export interface ProfileStoreSnapshot {
   profiles: UserProfileRecord[];
 }
 
-export interface OAuthPendingRequest {
-  state: string;
-  nonce: string;
-  codeVerifier: string;
-  provider: AuthProviderId;
-  intent: OAuthIntent;
-  redirectUri: string;
-  returnTo: string;
-  createdAt: number;
-}
-
-export interface ValidatedGoogleIdTokenClaims {
-  sub: string;
-  iss: string;
-  aud: string;
-  exp: number;
-  iat?: number;
-  nonce?: string;
-  email?: string;
-  emailVerified?: boolean;
-  name?: string;
-  picture?: string;
-}
-
-export interface GoogleIdentityInput {
-  sub: string;
-  name?: string;
-  email?: string;
-  emailVerified?: boolean;
-  avatarUrl?: string;
-  verified?: boolean;
-  scopes?: string[];
-}
-
-export interface GooglePlayIdentityInput {
-  playerId: string;
-  displayName: string;
-  gamerTag?: string;
-  avatarUrl?: string;
-  verified?: boolean;
-  scopes?: string[];
-}
-
 export interface CareerHandMeta {
   isPicker?: boolean;
   isSolo?: boolean;
@@ -179,7 +117,7 @@ export interface ProfileStorageKeys {
 }
 
 // ---------------------------------------------------------------------------
-// Base64URL & UTF-8 helpers (pure JS — works in Node, Hermes, Web)
+// Base64URL & PKCE helpers (pure JS/WebCrypto — works in Node, Hermes, Web)
 // ---------------------------------------------------------------------------
 
 const BASE64_ALPHABET =
@@ -200,200 +138,18 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
   return out.replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-export function base64UrlToBytes(input: string): Uint8Array | null {
-  if (typeof input !== 'string' || !/^[A-Za-z0-9_-]*$/.test(input)) {
-    return null;
-  }
-  const rem = input.length % 4;
-  if (rem === 1) return null;
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + (rem === 0 ? '' : '='.repeat(4 - rem));
-  const outLen = Math.floor((input.length * 3) / 4);
-  const out = new Uint8Array(outLen);
-  let outIdx = 0;
-
-  for (let i = 0; i < padded.length; i += 4) {
-    const c0 = BASE64_ALPHABET.indexOf(padded[i]);
-    const c1 = BASE64_ALPHABET.indexOf(padded[i + 1]);
-    const c2 = padded[i + 2] === '=' ? -1 : BASE64_ALPHABET.indexOf(padded[i + 2]);
-    const c3 = padded[i + 3] === '=' ? -1 : BASE64_ALPHABET.indexOf(padded[i + 3]);
-    if (c0 < 0 || c1 < 0 || (padded[i + 2] !== '=' && c2 < 0) || (padded[i + 3] !== '=' && c3 < 0)) {
-      return null;
-    }
-    const triple = (c0 << 18) | (c1 << 12) | ((c2 < 0 ? 0 : c2) << 6) | (c3 < 0 ? 0 : c3);
-    if (outIdx < outLen) out[outIdx++] = (triple >> 16) & 0xff;
-    if (c2 >= 0 && outIdx < outLen) out[outIdx++] = (triple >> 8) & 0xff;
-    if (c3 >= 0 && outIdx < outLen) out[outIdx++] = triple & 0xff;
-  }
-  return out;
-}
-
 export function utf8ToBytes(str: string): Uint8Array {
-  if (typeof TextEncoder !== 'undefined') {
-    return new TextEncoder().encode(str);
-  }
-  const bytes: number[] = [];
-  for (let i = 0; i < str.length; i++) {
-    let code = str.charCodeAt(i);
-    if (code < 0x80) {
-      bytes.push(code);
-    } else if (code < 0x800) {
-      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
-      const next = str.charCodeAt(++i);
-      code = 0x10000 + (((code & 0x3ff) << 10) | (next & 0x3ff));
-      bytes.push(
-        0xf0 | (code >> 18),
-        0x80 | ((code >> 12) & 0x3f),
-        0x80 | ((code >> 6) & 0x3f),
-        0x80 | (code & 0x3f),
-      );
-    } else {
-      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
-    }
-  }
-  return new Uint8Array(bytes);
+  return new TextEncoder().encode(str);
 }
 
-export function bytesToUtf8(bytes: Uint8Array): string {
-  if (typeof TextDecoder !== 'undefined') {
-    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  }
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    const b0 = bytes[i];
-    if (b0 < 0x80) {
-      out += String.fromCharCode(b0);
-    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
-      out += String.fromCharCode(((b0 & 0x1f) << 6) | (bytes[++i] & 0x3f));
-    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
-      out += String.fromCharCode(
-        ((b0 & 0x0f) << 12) | ((bytes[++i] & 0x3f) << 6) | (bytes[++i] & 0x3f),
-      );
-    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length) {
-      const cp =
-        ((b0 & 0x07) << 18) |
-        ((bytes[++i] & 0x3f) << 12) |
-        ((bytes[++i] & 0x3f) << 6) |
-        (bytes[++i] & 0x3f);
-      const adj = cp - 0x10000;
-      out += String.fromCharCode(0xd800 + (adj >> 10), 0xdc00 + (adj & 0x3ff));
-    }
-  }
-  return out;
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    out += bytes[i].toString(16).padStart(2, '0');
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
-// FIPS 180-4 SHA-256 pure TS implementation (fallback when crypto.subtle absent)
-// ---------------------------------------------------------------------------
-
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
-function rotr(x: number, n: number): number {
-  return (x >>> n) | (x << (32 - n));
-}
-
-export function sha256Pure(input: Uint8Array): Uint8Array {
-  let h0 = 0x6a09e667;
-  let h1 = 0xbb67ae85;
-  let h2 = 0x3c6ef372;
-  let h3 = 0xa54ff53a;
-  let h4 = 0x510e527f;
-  let h5 = 0x9b05688c;
-  let h6 = 0x1f83d9ab;
-  let h7 = 0x5be0cd19;
-
-  const bitLen = input.length * 8;
-  const paddedLen = Math.ceil((input.length + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(input);
-  padded[input.length] = 0x80;
-  const view = new DataView(padded.buffer);
-  const highBits = Math.floor(bitLen / 0x100000000);
-  const lowBits = bitLen >>> 0;
-  view.setUint32(paddedLen - 8, highBits, false);
-  view.setUint32(paddedLen - 4, lowBits, false);
-
-  const w = new Uint32Array(64);
-
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i++) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-    for (let i = 16; i < 64; i++) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
-  }
-
-  const out = new Uint8Array(32);
-  const outView = new DataView(out.buffer);
-  outView.setUint32(0, h0, false);
-  outView.setUint32(4, h1, false);
-  outView.setUint32(8, h2, false);
-  outView.setUint32(12, h3, false);
-  outView.setUint32(16, h4, false);
-  outView.setUint32(20, h5, false);
-  outView.setUint32(24, h6, false);
-  outView.setUint32(28, h7, false);
-  return out;
-}
-
-export async function sha256Bytes(input: string | Uint8Array): Promise<Uint8Array> {
+export async function sha256Bytes(
+  input: string | Uint8Array,
+  sha256Impl?: (bytes: Uint8Array) => Promise<Uint8Array>,
+): Promise<Uint8Array> {
   const bytes = typeof input === 'string' ? utf8ToBytes(input) : input;
+  if (sha256Impl) {
+    return sha256Impl(bytes);
+  }
   const gCrypto = (
     globalThis as {
       crypto?: {
@@ -410,23 +166,7 @@ export async function sha256Bytes(input: string | Uint8Array): Promise<Uint8Arra
     const digest = await gCrypto.subtle.digest('SHA-256', copy.buffer);
     return new Uint8Array(digest);
   }
-  return sha256Pure(bytes);
-}
-
-// ---------------------------------------------------------------------------
-// OAuth 2.0 + PKCE Security Primitives
-// ---------------------------------------------------------------------------
-
-export function verifyConstantTimeEqual(a: string, b: string): boolean {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const aBytes = utf8ToBytes(a);
-  const bBytes = utf8ToBytes(b);
-  const maxLen = Math.max(aBytes.length, bBytes.length);
-  let diff = aBytes.length ^ bBytes.length;
-  for (let i = 0; i < maxLen; i++) {
-    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
-  }
-  return diff === 0;
+  throw new Error('WebCrypto SHA-256 unavailable; provide a platform sha256 digest implementation.');
 }
 
 /**
@@ -454,17 +194,17 @@ export function getSecureRandomBytes(
   throw new Error('Secure random generator unavailable; refusing insecure OAuth flow.');
 }
 
-export async function computeCodeChallengeS256(codeVerifier: string): Promise<string> {
-  const digest = await sha256Bytes(codeVerifier);
+export async function computeCodeChallengeS256(
+  codeVerifier: string,
+  sha256Impl?: (bytes: Uint8Array) => Promise<Uint8Array>,
+): Promise<string> {
+  const digest = await sha256Bytes(codeVerifier, sha256Impl);
   return bytesToBase64Url(digest);
-}
-
-export function computeCodeChallengeS256Sync(codeVerifier: string): string {
-  return bytesToBase64Url(sha256Pure(utf8ToBytes(codeVerifier)));
 }
 
 export async function generateOAuthRequestParams(opts?: {
   getRandomBytes?: (size: number) => Uint8Array;
+  sha256?: (bytes: Uint8Array) => Promise<Uint8Array>;
   now?: number;
 }): Promise<{
   state: string;
@@ -479,7 +219,7 @@ export async function generateOAuthRequestParams(opts?: {
   const nonce = bytesToBase64Url(getSecureRandomBytes(32, rng));
   // 64 random bytes -> 86-char base64url verifier (within RFC 7636 43..128 bounds)
   const codeVerifier = bytesToBase64Url(getSecureRandomBytes(64, rng));
-  const codeChallenge = await computeCodeChallengeS256(codeVerifier);
+  const codeChallenge = await computeCodeChallengeS256(codeVerifier, opts?.sha256);
   return {
     state,
     nonce,
@@ -490,172 +230,11 @@ export async function generateOAuthRequestParams(opts?: {
   };
 }
 
-export function isOAuthPendingRequestFresh(
-  req: OAuthPendingRequest | null | undefined,
-  nowMs: number = Date.now(),
-): req is OAuthPendingRequest {
-  if (!req) return false;
-  if (
-    typeof req.state !== 'string' ||
-    req.state.length < 16 ||
-    typeof req.nonce !== 'string' ||
-    req.nonce.length < 16 ||
-    typeof req.codeVerifier !== 'string' ||
-    req.codeVerifier.length < 43 ||
-    req.codeVerifier.length > 128
-  ) {
-    return false;
-  }
-  if (req.provider !== 'google' && req.provider !== 'google-play') return false;
-  if (req.intent !== 'sign-in' && req.intent !== 'link-google-play') return false;
-  if (typeof req.createdAt !== 'number' || !Number.isFinite(req.createdAt)) return false;
-  if (req.createdAt > nowMs + 60_000) return false;
-  return nowMs - req.createdAt <= OAUTH_PENDING_TTL_MS;
-}
-
-export function buildGoogleAuthorizationUrl(params: {
-  clientId: string;
-  redirectUri: string;
-  state: string;
-  nonce: string;
-  codeChallenge: string;
-  intent: OAuthIntent;
-  loginHint?: string;
-}): string {
-  const scopes =
-    params.intent === 'link-google-play'
-      ? GOOGLE_OAUTH_SCOPES.playGames
-      : GOOGLE_OAUTH_SCOPES.identity;
-
-  const qs = new URLSearchParams({
-    client_id: params.clientId.trim(),
-    redirect_uri: params.redirectUri,
-    response_type: 'code',
-    scope: scopes.join(' '),
-    state: params.state,
-    nonce: params.nonce,
-    code_challenge: params.codeChallenge,
-    code_challenge_method: 'S256',
-    include_granted_scopes: 'true',
-    prompt: 'select_account',
-    access_type: 'online',
-  });
-
-  if (params.loginHint) {
-    const cleanEmail = sanitizeEmail(params.loginHint);
-    if (cleanEmail) qs.set('login_hint', cleanEmail);
-  }
-
-  return `${GOOGLE_OAUTH_ENDPOINTS.authorization}?${qs.toString()}`;
-}
-
-/**
- * Safely parses and validates Google ID Token JWT claims on the client.
- * NOTE: Cryptographic RS256 signature verification against Google JWKS MUST be performed
- * on the backend server (see server/authServer.mjs). Client decoding is for UX validation only.
- */
-export function decodeAndValidateIdTokenClaims(
-  jwt: string,
-  opts?: {
-    expectedClientId?: string;
-    expectedNonce?: string;
-    nowSeconds?: number;
-  },
-): { ok: true; claims: ValidatedGoogleIdTokenClaims } | { ok: false; reason: string } {
-  if (typeof jwt !== 'string') return { ok: false, reason: 'Token must be a string' };
-  const parts = jwt.split('.');
-  if (parts.length !== 3 || parts.some((p) => p.length === 0)) {
-    return { ok: false, reason: 'Malformed JWT structure' };
-  }
-
-  const headerBytes = base64UrlToBytes(parts[0]);
-  const payloadBytes = base64UrlToBytes(parts[1]);
-  if (!headerBytes || !payloadBytes) {
-    return { ok: false, reason: 'Invalid base64url encoding in JWT' };
-  }
-
-  let header: unknown;
-  let payload: unknown;
-  try {
-    header = JSON.parse(bytesToUtf8(headerBytes));
-    payload = JSON.parse(bytesToUtf8(payloadBytes));
-  } catch {
-    return { ok: false, reason: 'Invalid JSON in JWT' };
-  }
-
-  if (!isPlainObject(header) || header.alg !== 'RS256') {
-    return { ok: false, reason: 'Unsupported JWT algorithm' };
-  }
-  if (!isPlainObject(payload)) {
-    return { ok: false, reason: 'Invalid JWT payload' };
-  }
-
-  const iss = typeof payload.iss === 'string' ? payload.iss : '';
-  if (!ALLOWED_GOOGLE_ISSUERS.has(iss)) {
-    return { ok: false, reason: 'Invalid token issuer' };
-  }
-
-  const aud = typeof payload.aud === 'string' ? payload.aud : '';
-  if (!aud) return { ok: false, reason: 'Missing audience claim' };
-  if (opts?.expectedClientId && !verifyConstantTimeEqual(aud, opts.expectedClientId)) {
-    return { ok: false, reason: 'Audience mismatch' };
-  }
-
-  const sub = sanitizeProviderAccountId(payload.sub);
-  if (!sub) return { ok: false, reason: 'Invalid subject identifier' };
-
-  const exp = typeof payload.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp : 0;
-  const nowSec = opts?.nowSeconds ?? Math.floor(Date.now() / 1000);
-  if (exp <= nowSec - ID_TOKEN_CLOCK_SKEW_SECONDS) {
-    return { ok: false, reason: 'Token expired' };
-  }
-
-  const iat =
-    typeof payload.iat === 'number' && Number.isFinite(payload.iat) ? payload.iat : undefined;
-  if (iat !== undefined && iat > nowSec + ID_TOKEN_CLOCK_SKEW_SECONDS) {
-    return { ok: false, reason: 'Token issued in the future' };
-  }
-
-  const nonce = typeof payload.nonce === 'string' ? payload.nonce : undefined;
-  if (opts?.expectedNonce) {
-    if (!nonce || !verifyConstantTimeEqual(nonce, opts.expectedNonce)) {
-      return { ok: false, reason: 'Nonce mismatch' };
-    }
-  }
-
-  const email = payload.email !== undefined ? sanitizeEmail(payload.email) : undefined;
-  const emailVerified = payload.email_verified === true;
-  if (email && payload.email_verified !== true) {
-    return { ok: false, reason: 'Email address is not verified' };
-  }
-
-  const name =
-    typeof payload.name === 'string' ? sanitizePlayerName(payload.name, 'Player') : undefined;
-  const picture =
-    payload.picture !== undefined ? sanitizeGoogleAvatarUrl(payload.picture) : undefined;
-
-  return {
-    ok: true,
-    claims: {
-      sub,
-      iss,
-      aud,
-      exp,
-      iat,
-      nonce,
-      email,
-      emailVerified,
-      name,
-      picture,
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Sanitizers & Open-Redirect Guard
 // ---------------------------------------------------------------------------
 
-export function sanitizeProviderAccountId(raw: unknown): string | undefined {
+function sanitizeProviderAccountId(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!SAFE_PROVIDER_ACCOUNT_ID_RE.test(trimmed)) return undefined;
@@ -708,7 +287,7 @@ export function sanitizeGoogleAvatarUrl(raw: unknown): string | undefined {
   return parsed.toString();
 }
 
-export function sanitizeScopes(raw: unknown): string[] | undefined {
+function sanitizeScopes(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const clean = Array.from(
     new Set(
@@ -725,28 +304,6 @@ export function sanitizeProfileIdForKey(id: string): string {
   if (id === GUEST_PROFILE_ID) return GUEST_PROFILE_ID;
   if (SAFE_PROFILE_ID_RE.test(id)) return id;
   return GUEST_PROFILE_ID;
-}
-
-/**
- * Computes deterministic, safe opaque profile ID from a Google subject ID.
- * Raw `sub` values are never used directly as storage keys.
- */
-export function deriveProfileIdFromGoogleSubSync(sub: string): string {
-  const clean = sanitizeProviderAccountId(sub);
-  if (!clean) {
-    throw new Error('Invalid Google subject identifier');
-  }
-  const digest = sha256Pure(utf8ToBytes(`sheepshead-fold:google:v1:${clean}`));
-  return `google_${bytesToHex(digest).slice(0, 24)}`;
-}
-
-export async function deriveProfileIdFromGoogleSub(sub: string): Promise<string> {
-  const clean = sanitizeProviderAccountId(sub);
-  if (!clean) {
-    throw new Error('Invalid Google subject identifier');
-  }
-  const digest = await sha256Bytes(`sheepshead-fold:google:v1:${clean}`);
-  return `google_${bytesToHex(digest).slice(0, 24)}`;
 }
 
 /**
@@ -788,7 +345,7 @@ export function getSafeReturnRoute(raw: unknown, fallback: string = '/profile'):
   const pathname = trimmed.split(/[?#]/)[0];
   if (!ALLOWED_INTERNAL_ROUTES.has(pathname)) return fallback;
 
-  // Preserve strictly validated room invite params across Google OAuth redirects
+  // Preserve strictly validated room invite params across Auth.js redirects
   if (pathname === '/join' || pathname === '/room') {
     if (qIdx < 0) return fallback;
     const rawQuery = hIdx >= 0 ? trimmed.slice(qIdx + 1, hIdx) : trimmed.slice(qIdx + 1);
@@ -807,11 +364,6 @@ export function getSafeReturnRoute(raw: unknown, fallback: string = '/profile'):
   }
 
   return pathname;
-}
-
-/** Explicit invariant: guests can always play bots without creating an account. */
-export function canStartGuestPlay(): true {
-  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -936,84 +488,6 @@ export function createGuestProfile(now: number = Date.now()): UserProfileRecord 
   };
 }
 
-export function createProfileFromGoogleIdentity(
-  identity: GoogleIdentityInput,
-  now: number = Date.now(),
-): UserProfileRecord {
-  const cleanSub = sanitizeProviderAccountId(identity.sub);
-  if (!cleanSub) {
-    throw new Error('Invalid Google account identifier');
-  }
-  const id = deriveProfileIdFromGoogleSubSync(cleanSub);
-  const displayName = sanitizePlayerName(identity.name, 'Player');
-  const email = sanitizeEmail(identity.email);
-  const avatarUrl = sanitizeGoogleAvatarUrl(identity.avatarUrl);
-  const scopes = sanitizeScopes(identity.scopes);
-
-  const googleAccount: LinkedAccount = {
-    provider: 'google',
-    providerAccountId: cleanSub,
-    displayName,
-    ...(email ? { email } : {}),
-    ...(avatarUrl ? { avatarUrl } : {}),
-    linkedAt: now,
-    verified: identity.verified !== false,
-    ...(scopes ? { scopes } : {}),
-  };
-
-  return {
-    id,
-    kind: 'registered',
-    displayName,
-    ...(email ? { email } : {}),
-    ...(avatarUrl ? { avatarUrl } : {}),
-    createdAt: now,
-    lastActiveAt: now,
-    linkedAccounts: [googleAccount],
-    stats: createEmptyCareerStats(),
-    syncVersion: 1,
-  };
-}
-
-export function linkGooglePlayAccount(
-  profile: UserProfileRecord,
-  playIdentity: GooglePlayIdentityInput,
-  now: number = Date.now(),
-): UserProfileRecord {
-  if (profile.kind !== 'registered') {
-    throw new Error('Sign in with Google before linking Google Play.');
-  }
-  const cleanPlayerId = sanitizeProviderAccountId(playIdentity.playerId);
-  if (!cleanPlayerId) {
-    throw new Error('Invalid Google Play player identifier');
-  }
-  const displayName = sanitizePlayerName(playIdentity.displayName, profile.displayName);
-  const gamerTag = playIdentity.gamerTag
-    ? sanitizePlayerName(playIdentity.gamerTag, displayName)
-    : displayName;
-  const avatarUrl = sanitizeGoogleAvatarUrl(playIdentity.avatarUrl);
-  const scopes = sanitizeScopes(playIdentity.scopes);
-
-  const linkedPlay: LinkedAccount = {
-    provider: 'google-play',
-    providerAccountId: cleanPlayerId,
-    displayName,
-    gamerTag,
-    ...(avatarUrl ? { avatarUrl } : {}),
-    linkedAt: now,
-    verified: playIdentity.verified !== false,
-    ...(scopes ? { scopes } : {}),
-  };
-
-  const withoutExisting = profile.linkedAccounts.filter((a) => a.provider !== 'google-play');
-  return {
-    ...profile,
-    lastActiveAt: now,
-    linkedAccounts: [...withoutExisting, linkedPlay],
-    syncVersion: profile.syncVersion + 1,
-  };
-}
-
 export function unlinkProviderFromProfile(
   profile: UserProfileRecord,
   provider: AuthProviderId,
@@ -1086,7 +560,7 @@ export function mapAuthJsErrorCodeToMessage(code: string | undefined): string {
   }
 }
 
-export function mergeCareerStats(
+function mergeCareerStats(
   primary: PlayerCareerStats,
   guest: PlayerCareerStats,
 ): PlayerCareerStats {
@@ -1156,7 +630,7 @@ export function hasMeaningfulGuestProgress(input: {
 // Strict Runtime Validation for Persisted Profile Store
 // ---------------------------------------------------------------------------
 
-export function validateLinkedAccount(raw: unknown): LinkedAccount | null {
+function validateLinkedAccount(raw: unknown): LinkedAccount | null {
   if (!isPlainObject(raw)) return null;
   for (const key of Object.keys(raw)) {
     if (FORBIDDEN_KEYS.has(key)) return null;
@@ -1336,53 +810,6 @@ export function removeProfileFromStore(
     activeProfileId: nextActive,
     profiles: nextProfiles.length > 0 ? nextProfiles : [createGuestProfile()],
   };
-}
-
-// ---------------------------------------------------------------------------
-// Native OAuth HTTPS Callback Relay Helpers
-// ---------------------------------------------------------------------------
-
-export const NATIVE_OAUTH_STATE_PREFIX = 'native.';
-
-const NATIVE_OAUTH_STATE_RE = /^native\.[A-Za-z0-9_-]{16,128}$/;
-const NATIVE_OAUTH_CODE_RE = /^[A-Za-z0-9_./~+-]{1,2048}$/;
-const NATIVE_OAUTH_ERROR_RE = /^[A-Za-z0-9_.-]{1,128}$/;
-
-export function isNativeOAuthState(state: string | undefined): state is string {
-  return typeof state === 'string' && NATIVE_OAUTH_STATE_RE.test(state);
-}
-
-/**
- * Builds the validated `sheepshead://auth/callback?...` relay URI for native OAuth flows
- * returning via the verified HTTPS callback endpoint.
- */
-export function buildNativeOAuthCallbackUrl(params: {
-  code?: string;
-  state?: string;
-  error?: string;
-}): string | null {
-  if (!isNativeOAuthState(params.state)) {
-    return null;
-  }
-  const hasCode = params.code !== undefined && params.code !== '';
-  const hasError = params.error !== undefined && params.error !== '';
-  if (!hasCode && !hasError) {
-    return null;
-  }
-  if (hasCode && !NATIVE_OAUTH_CODE_RE.test(params.code!)) {
-    return null;
-  }
-  if (hasError && !NATIVE_OAUTH_ERROR_RE.test(params.error!)) {
-    return null;
-  }
-  const qs = new URLSearchParams();
-  if (hasCode) {
-    qs.set('code', params.code!);
-  } else {
-    qs.set('error', params.error!);
-  }
-  qs.set('state', params.state);
-  return `sheepshead://auth/callback?${qs.toString()}`;
 }
 
 const TECHNICAL_AUTH_ERROR_RE =

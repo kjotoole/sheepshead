@@ -1,13 +1,10 @@
 import crypto from 'node:crypto';
 import { loadEngine } from './engineLoader.mjs';
+import { sha256Hex } from './oauthValidation.mjs';
 
 const HEARTBEAT_WRITE_THROTTLE_MS = 6_000;
 const MAX_CONCURRENCY_RETRIES = 4;
 const MAX_PROCESSED_ACTION_IDS = 24;
-
-function sha256Hex(value) {
-  return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
-}
 
 function timingSafeEqualHex(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -116,7 +113,7 @@ function buildPublicSeatIdentity(userRecord, validHumanAvatarIds = FALLBACK_HUMA
 }
 
 function pickRandomExpertBotForSeat(botsModule, seatIndex, usedNames, roomSeed, rng = csprngFloat) {
-  const bot = botsModule.pickOnlineExpertBot(seatIndex, new Set(), usedNames, roomSeed, rng);
+  const bot = botsModule.pickOnlineExpertBot(seatIndex, roomSeed, rng);
   const displayName = botsModule.resolveBotDisplayName(bot, usedNames);
   usedNames.add(displayName.trim().toLowerCase());
   return { bot, displayName };
@@ -518,17 +515,19 @@ export function createRoomService({
   async function flushPendingHandHistory(entries, roomCode) {
     if (!Array.isArray(entries) || entries.length === 0) return;
     if (typeof store.putHandHistory !== 'function') return;
-    for (const entry of entries) {
-      try {
-        await store.putHandHistory(entry.profileId, entry.record);
-      } catch (err) {
-        if (logger) {
-          logger.warn('room_hand_history_persist_failed', err?.message || 'Failed to persist hand history', {
-            context: { roomCode, handId: entry.record?.id },
-          });
+    await Promise.all(
+      entries.map(async (entry) => {
+        try {
+          await store.putHandHistory(entry.profileId, entry.record);
+        } catch (err) {
+          if (logger) {
+            logger.warn('room_hand_history_persist_failed', err?.message || 'Failed to persist hand history', {
+              context: { roomCode, handId: entry.record?.id },
+            });
+          }
         }
-      }
-    }
+      }),
+    );
   }
 
   function recordHumanBehaviorInPlace(room, seat, action, stateBefore, stateAfter) {
@@ -587,17 +586,19 @@ export function createRoomService({
   async function flushPendingBehaviorUpdates(updates, roomCode) {
     if (!Array.isArray(updates) || updates.length === 0) return;
     if (typeof store.putPlayerBehavior !== 'function') return;
-    for (const u of updates) {
-      try {
-        await store.putPlayerBehavior(u.profileId, u.memory);
-      } catch (err) {
-        if (logger) {
-          logger.warn('room_behavior_persist_failed', err?.message || 'Failed to persist player behavior', {
-            context: { roomCode },
-          });
+    await Promise.all(
+      updates.map(async (u) => {
+        try {
+          await store.putPlayerBehavior(u.profileId, u.memory);
+        } catch (err) {
+          if (logger) {
+            logger.warn('room_behavior_persist_failed', err?.message || 'Failed to persist player behavior', {
+              context: { roomCode },
+            });
+          }
         }
-      }
-    }
+      }),
+    );
   }
 
   async function loadPlayerBehaviorMemory(profileId) {

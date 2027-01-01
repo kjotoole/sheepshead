@@ -11,7 +11,6 @@ import {
   getThemeIconName,
   ICON_TONE_TOKEN_MAP,
   type IconTone,
-  isSheepsheadIconName,
   resolveIconToneColor,
   SHEEPSHEAD_ICON_METADATA,
   SHEEPSHEAD_ICON_NAMES,
@@ -31,45 +30,39 @@ test('icon registry has unique names and complete metadata', () => {
   for (const name of SHEEPSHEAD_ICON_NAMES) {
     assert.equal(seen.has(name), false, `duplicate icon name: ${name}`);
     seen.add(name);
-    assert.equal(isSheepsheadIconName(name), true);
     const meta = SHEEPSHEAD_ICON_METADATA[name];
     assert.ok(meta, `missing metadata for ${name}`);
     assert.equal(VALID_CATEGORIES.has(meta.category), true, `invalid category for ${name}`);
     assert.ok(meta.defaultLabel.trim().length > 0, `empty defaultLabel for ${name}`);
   }
   assert.equal(Object.keys(SHEEPSHEAD_ICON_METADATA).length, SHEEPSHEAD_ICON_NAMES.length);
-  assert.equal(SHEEPSHEAD_ICON_NAMES.length, 53);
-  assert.equal(isSheepsheadIconName('provider-google'), true);
-  assert.equal(isSheepsheadIconName('provider-apple'), true);
-  assert.equal(isSheepsheadIconName('provider-keycloak'), true);
-  assert.equal(isSheepsheadIconName('close'), true);
-  assert.equal(isSheepsheadIconName('home'), true);
-  assert.equal(isSheepsheadIconName('chevron-down'), true);
-  assert.equal(isSheepsheadIconName('play-cards'), true);
-  assert.equal(isSheepsheadIconName('check'), true);
-  assert.equal(isSheepsheadIconName('history'), true);
-  assert.equal(isSheepsheadIconName('eye'), true);
-  assert.equal(isSheepsheadIconName('eye-off'), true);
-  assert.equal(isSheepsheadIconName('target'), true);
-  assert.equal(isSheepsheadIconName('trash'), true);
-});
-
-test('isSheepsheadIconName rejects invalid inputs', () => {
-  assert.equal(isSheepsheadIconName(''), false);
-  assert.equal(isSheepsheadIconName('unknown-icon'), false);
-  assert.equal(isSheepsheadIconName('__proto__'), false);
-  assert.equal(isSheepsheadIconName(null), false);
-  assert.equal(isSheepsheadIconName(undefined), false);
-  assert.equal(isSheepsheadIconName(42), false);
+  assert.equal(SHEEPSHEAD_ICON_NAMES.length, 50);
+  assert.equal(seen.has('provider-google'), true);
+  assert.equal(seen.has('provider-apple'), true);
+  assert.equal(seen.has('provider-keycloak'), true);
+  assert.equal(seen.has('close'), true);
+  assert.equal(seen.has('home'), true);
+  assert.equal(seen.has('chevron-down'), true);
+  assert.equal(seen.has('play-cards'), true);
+  assert.equal(seen.has('check'), true);
+  assert.equal(seen.has('history'), true);
+  assert.equal(seen.has('eye'), true);
+  assert.equal(seen.has('eye-off'), true);
+  assert.equal(seen.has('target'), true);
+  assert.equal(seen.has('trash'), true);
+  assert.equal(seen.has('rules'), false);
+  assert.equal(seen.has('play-auto'), false);
+  assert.equal(seen.has('pause-auto'), false);
 });
 
 test('every online reaction maps to a unique valid icon and tone', () => {
+  const validNames = new Set<string>(SHEEPSHEAD_ICON_NAMES);
   const usedIcons = new Set<string>();
   const validTones = new Set(Object.keys(ICON_TONE_TOKEN_MAP));
 
   for (const rx of ONLINE_REACTIONS) {
     const icon = getReactionIconName(rx.id);
-    assert.equal(isSheepsheadIconName(icon), true, `invalid reaction icon for ${rx.id}`);
+    assert.equal(validNames.has(icon), true, `invalid reaction icon for ${rx.id}`);
     assert.equal(usedIcons.has(icon), false, `duplicate reaction icon ${icon}`);
     usedIcons.add(icon);
     assert.equal(SHEEPSHEAD_ICON_METADATA[icon].category, 'reaction');

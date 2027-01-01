@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
-import { validateMergedAndroidManifest } from '../validate-aab.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import {
+  dumpBundleForSecrets,
+  listZipEntries,
+  validateMergedAndroidManifest,
+} from '../validate-aab.mjs';
 import { validateAndroidProjectConfig } from '../validate-android.mjs';
 import { evaluateCommitChecks, parseGitHubRepoFromRemote } from '../verify-gh.mjs';
 
@@ -191,6 +199,76 @@ describe('evaluateCommitChecks', () => {
     assert.equal(res.done, false);
     assert.equal(res.ok, false);
     assert.equal(res.pending.length, 1);
+  });
+});
+
+describe('pure Node ZIP/AAB reader', () => {
+  function buildTestZip(files) {
+    const localParts = [];
+    const cdParts = [];
+    let offset = 0;
+
+    for (const { name, content, deflate = false } of files) {
+      const nameBuf = Buffer.from(name, 'utf8');
+      const rawBuf = Buffer.from(content, 'latin1');
+      const compBuf = deflate ? zlib.deflateRawSync(rawBuf) : rawBuf;
+      const method = deflate ? 8 : 0;
+
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(20, 4);
+      lfh.writeUInt16LE(method, 8);
+      lfh.writeUInt32LE(compBuf.length, 18);
+      lfh.writeUInt32LE(rawBuf.length, 22);
+      lfh.writeUInt16LE(nameBuf.length, 26);
+
+      localParts.push(lfh, nameBuf, compBuf);
+
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(method, 10);
+      cd.writeUInt32LE(compBuf.length, 20);
+      cd.writeUInt32LE(rawBuf.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt32LE(offset, 42);
+
+      cdParts.push(cd, nameBuf);
+      offset += lfh.length + nameBuf.length + compBuf.length;
+    }
+
+    const cdSize = cdParts.reduce((s, b) => s + b.length, 0);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(files.length, 8);
+    eocd.writeUInt16LE(files.length, 10);
+    eocd.writeUInt32LE(cdSize, 12);
+    eocd.writeUInt32LE(offset, 16);
+
+    return Buffer.concat([...localParts, ...cdParts, eocd]);
+  }
+
+  it('lists entries and inflates stored and deflated entries without external unzip/python3', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheepshead-zip-test-'));
+    try {
+      const zipPath = path.join(tmpDir, 'sample.aab');
+      const buf = buildTestZip([
+        { name: 'base/manifest/AndroidManifest.xml', content: '<manifest/>', deflate: false },
+        { name: 'base/assets/index.android.bundle', content: 'console.log("clean bundle")', deflate: true },
+      ]);
+      fs.writeFileSync(zipPath, buf);
+
+      assert.deepEqual(listZipEntries(zipPath), [
+        'base/manifest/AndroidManifest.xml',
+        'base/assets/index.android.bundle',
+      ]);
+      assert.equal(dumpBundleForSecrets(zipPath, 'base/manifest/AndroidManifest.xml'), '<manifest/>');
+      assert.equal(dumpBundleForSecrets(zipPath, 'base/assets/index.android.bundle'), 'console.log("clean bundle")');
+      assert.equal(dumpBundleForSecrets(zipPath, 'base/missing.txt'), null);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

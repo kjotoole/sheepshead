@@ -15,9 +15,9 @@ const JWT_INLINE_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{
 const SAFE_EVENT_RE = /^[a-z0-9_.:-]{1,64}$/i;
 const TRACE_HEADER_RE = /^([a-f0-9]{32})(?:\/([0-9]+))?(?:;o=[01])?$/i;
 
-export const MAX_CLIENT_LOG_BATCH_SIZE = 5;
+const MAX_CLIENT_LOG_BATCH_SIZE = 5;
 
-export function sanitizeLogText(raw, maxLength = 500, { allowNewlines = false } = {}) {
+function sanitizeLogText(raw, maxLength = 500, { allowNewlines = false } = {}) {
   if (typeof raw !== 'string') return '';
   let cleaned = raw.replace(CONTROL_CHARS_RE, '');
   cleaned = allowNewlines ? cleaned.replace(/\r\n?/g, '\n') : cleaned.replace(/[\r\n]+/g, ' ');
@@ -39,7 +39,7 @@ export function sanitizePathForLog(raw) {
   return sanitizeLogText(withoutQuery, 200) || '/';
 }
 
-export function sanitizeContext(raw, maxKeys = 16, maxValueLen = 200) {
+function sanitizeContext(raw, maxKeys = 16, maxValueLen = 200) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const entries = new Map();
   for (const key of Object.keys(raw)) {
@@ -89,11 +89,10 @@ export function extractCloudTrace(req, projectId) {
 }
 
 const VALID_CLIENT_SEVERITIES = new Set(['DEBUG', 'INFO', 'WARNING', 'ERROR']);
-export const RESERVED_SERVER_EVENTS = new Set([
+const RESERVED_SERVER_EVENTS = new Set([
   'http_request',
   'server_started',
   'server_shutdown',
-  'missing_session_secret',
   'missing_auth_secret',
   'degraded_auth_mode',
   'uncaught_exception',
@@ -106,19 +105,13 @@ export const RESERVED_SERVER_EVENTS = new Set([
   'profile_scope_mismatch',
   'readiness_check_failed',
   'auth_session_active',
-  'oauth_exchange_failed',
-  'id_token_verify_failed',
   'profile_synced',
-  'profile_sync_unauthorized',
   'stats_regression_blocked',
-  'db_fresh_start_completed',
-  'db_fresh_start_failed',
   'firestore_project_unresolved',
 ]);
 
 const RESERVED_SERVER_EVENT_PREFIXES = [
   'authjs_',
-  'db_fresh_start_',
   'room_',
   'firestore_',
   'server_',
@@ -134,7 +127,7 @@ export function isReservedServerEvent(event) {
   );
 }
 
-export function validateClientLogEntry(raw) {
+function validateClientLogEntry(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   for (const key of Object.keys(raw)) {
     if (FORBIDDEN_KEYS.has(key)) return null;

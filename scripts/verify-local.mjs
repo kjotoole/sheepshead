@@ -33,6 +33,7 @@ function runStep(label, cmd, args) {
 try {
   runStep('TypeScript typecheck', npmBin, ['run', 'typecheck']);
   runStep('ESLint', npxBin, ['eslint', '.']);
+  runStep('Unused code & dependencies (knip)', npmBin, ['run', 'check:unused']);
   runStep('Engine unit tests', npmBin, ['test']);
   runStep('Server & API compatibility tests', npmBin, ['run', 'test:server']);
   runStep('Security helper unit tests', npmBin, ['run', 'test:security']);

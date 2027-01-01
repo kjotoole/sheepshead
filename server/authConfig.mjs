@@ -4,7 +4,6 @@ import Google from '@auth/core/providers/google';
 import Keycloak from '@auth/core/providers/keycloak';
 
 export const ALLOWED_AUTH_PROVIDERS = new Set(['google', 'apple', 'keycloak']);
-export const SAFE_AUTH_USER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/;
 
 const SAFE_INTERNAL_ROUTES = new Set([
   '/',
@@ -34,11 +33,7 @@ const ALLOWED_AVATAR_HOSTS = new Set([
 ]);
 
 function base64UrlEncode(input) {
-  return Buffer.from(input)
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  return Buffer.from(input).toString('base64url');
 }
 
 /**

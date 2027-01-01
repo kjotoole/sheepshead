@@ -20,9 +20,11 @@ import {
 
 export const HAND_HISTORY_SCHEMA_VERSION = 1 as const;
 export const MAX_LOCAL_HAND_HISTORY = 150;
+/** @public Loaded dynamically by server/firestoreStore.mjs */
 export const MAX_SERVER_HAND_HISTORY = 200;
+/** @public Loaded dynamically by server/authServer.mjs */
 export const MAX_HISTORY_LIST_LIMIT = 100;
-export const SAFE_HAND_HISTORY_ID_RE = /^[A-Za-z0-9_-]{6,96}$/;
+const SAFE_HAND_HISTORY_ID_RE = /^[A-Za-z0-9_-]{6,96}$/;
 
 const SAFE_MATCH_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const SAFE_ROOM_CODE_RE = /^[A-Z0-9]{4,16}$/;

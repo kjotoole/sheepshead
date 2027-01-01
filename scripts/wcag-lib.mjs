@@ -187,7 +187,7 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
   };
 
   // 1. All dark-surface text inks across all dark surfaces (>= 4.5:1)
-  const darkSurfaces = ['bgDeep', 'bgInset', 'bgSurface', 'bgCard', 'bgCardElevated', 'bgFelt', 'bgFeltLight'];
+  const darkSurfaces = ['bgDeep', 'bgInset', 'bgCard', 'bgCardElevated', 'bgFelt', 'bgFeltLight'];
   const darkInks = [
     'textPrimary',
     'textSecondary',
@@ -234,8 +234,6 @@ export function buildDesignSystemContrastAudit(T, darkSuits = {}) {
     ['textOnAccent on badgePlayBg', T.textOnAccent, T.badgePlayBg, 4.5],
     ['textOnGold on badgeDealerBg', T.textOnGold, T.badgeDealerBg, 4.5],
     ['textOnAccent on brandPlayBg', T.textOnAccent, T.brandPlayBg, 4.5],
-    ['brandGoogleText on brandGoogleBg', T.brandGoogleText, T.brandGoogleBg, 4.5],
-    ['brandGoogleBlue on brandGoogleBadgeBg', T.brandGoogleBlue, T.brandGoogleBadgeBg, 4.5],
     ['authSheetPillText on authSheetPillBg', T.authSheetPillText, T.authSheetPillBg, 4.5],
     ['textPrimary on authSheetBg', T.textPrimary, T.authSheetBg, 4.5],
     ['textSecondary on authSheetBg', T.textSecondary, T.authSheetBg, 4.5],

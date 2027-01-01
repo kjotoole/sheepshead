@@ -52,20 +52,6 @@ function runCommand(command, args, env = {}) {
   });
 }
 
-function runNpmScript(scriptName, env = {}) {
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  return new Promise((resolve) => {
-    const child = spawn(npmCmd, ['run', scriptName], {
-      cwd: ROOT_DIR,
-      stdio: 'inherit',
-      env: { ...process.env, ...env },
-      shell: process.platform === 'win32',
-    });
-    child.on('close', (code) => resolve(code ?? 1));
-    child.on('error', () => resolve(1));
-  });
-}
-
 function runTsc(projectFile) {
   const tscBin = require.resolve('typescript/bin/tsc');
   return runCommand(process.execPath, [tscBin, '-p', projectFile]);
@@ -346,9 +332,6 @@ async function main() {
     );
     await execSuite('web-live', 'web-live.json', () => runWebSuite(opts));
   }
-
-  // Keep helper unused warning clear if npm scripts are invoked later
-  void runNpmScript;
 
   const { summary, markdown } = buildSummary(suiteResults, opts);
   const summaryJsonPath = path.join(REPORTS_DIR, 'summary.json');

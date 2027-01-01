@@ -2,8 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { Auth } from '@auth/core';
-import { ExpressAuth, getSession } from '@auth/express';
+import { ExpressAuth } from '@auth/express';
+import { stringifyCookie } from 'cookie';
 import express from 'express';
+import { LRUCache } from 'lru-cache';
 import { createAuthJsStoreAdapter } from './authAdapter.mjs';
 import {
   ALLOWED_AUTH_PROVIDERS,
@@ -29,32 +31,17 @@ import {
 } from './oauthValidation.mjs';
 import { createRoomService } from './roomService.mjs';
 import {
-  AUTHJS_SECURE_SESSION_COOKIE_NAME,
-  AUTHJS_SESSION_COOKIE_NAME,
   buildBaseSecurityHeaders,
   buildClearNativeHandoffCookies,
   buildClearSessionCookies,
   buildCorsHeaders,
   buildNativeHandoffCookie,
   CLEAR_SITE_DATA_HEADER_VALUE,
-  HOST_NATIVE_HANDOFF_COOKIE_NAME,
-  HOST_SESSION_COOKIE_NAME,
   isFetchMetadataAllowed,
-  NATIVE_HANDOFF_COOKIE_NAME,
+  parseCookieHeader,
   resolveAuthJsSessionToken,
   resolveNativeHandoffCookieToken,
-  SESSION_COOKIE_NAME,
 } from './webSecurity.mjs';
-
-export {
-  AUTHJS_SECURE_SESSION_COOKIE_NAME,
-  AUTHJS_SESSION_COOKIE_NAME,
-  HOST_NATIVE_HANDOFF_COOKIE_NAME,
-  HOST_SESSION_COOKIE_NAME,
-  NATIVE_HANDOFF_COOKIE_NAME,
-  PROFILE_ID_HEADER_NAME,
-  SESSION_COOKIE_NAME,
-};
 
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'SheepsheadFold';
@@ -109,21 +96,6 @@ function isOnlineHandInActiveRoom(hand, activeRoomCodes) {
   return Boolean(rawCode) && activeRoomCodes.has(rawCode.trim().toUpperCase());
 }
 
-function parseCookies(cookieHeader) {
-  const out = new Map();
-  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
-  for (const part of cookieHeader.split(';')) {
-    const eqIdx = part.indexOf('=');
-    if (eqIdx <= 0) continue;
-    const name = part.slice(0, eqIdx).trim();
-    const val = part.slice(eqIdx + 1).trim();
-    if (name && !FORBIDDEN_KEYS.has(name)) {
-      out.set(name, val);
-    }
-  }
-  return out;
-}
-
 function sanitizeCareerStats(raw) {
   const empty = {
     handsPlayed: 0,
@@ -173,17 +145,18 @@ function sanitizeCareerStats(raw) {
 }
 
 function mergeCookieHeader(existingCookie, setCookieHeaders) {
-  const map = parseCookies(existingCookie);
+  const map = parseCookieHeader(existingCookie, { decode: (v) => v });
   for (const sc of setCookieHeaders) {
     const firstPart = String(sc).split(';')[0];
     const eqIdx = firstPart.indexOf('=');
     if (eqIdx > 0) {
-      map.set(firstPart.slice(0, eqIdx).trim(), firstPart.slice(eqIdx + 1).trim());
+      const name = firstPart.slice(0, eqIdx).trim();
+      if (name && !FORBIDDEN_KEYS.has(name)) {
+        map.set(name, firstPart.slice(eqIdx + 1).trim());
+      }
     }
   }
-  return Array.from(map.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
+  return stringifyCookie(Object.fromEntries(map), { encode: (v) => v });
 }
 
 function isLoopbackHostname(hostname) {
@@ -365,21 +338,6 @@ export function createAuthServer(config = {}) {
     longPollCheckIntervalMs: config.longPollCheckIntervalMs,
   });
 
-  const rateBuckets = new Map();
-  const profileRateBuckets = new Map();
-  const logRateBuckets = new Map();
-  const roomPollRateBuckets = new Map();
-  const roomActionRateBuckets = new Map();
-  const nativeTickets = new Map();
-  const nativeHandoffs = new Map();
-  const activeLongPollsByUser = new Map();
-  const allRateBuckets = [
-    rateBuckets,
-    profileRateBuckets,
-    logRateBuckets,
-    roomPollRateBuckets,
-    roomActionRateBuckets,
-  ];
   const profileRateLimitMax = config.profileRateLimitMax ?? Math.max(rateLimitMax, 120);
   const roomPollRateLimitMax = config.roomPollRateLimitMax ?? 240;
   const roomActionRateLimitMax = config.roomActionRateLimitMax ?? 90;
@@ -391,21 +349,43 @@ export function createAuthServer(config = {}) {
   const rawTrustHops = config.trustedProxyHops ?? Number(process.env.TRUST_PROXY_HOPS ?? 0);
   const trustedProxyHops = Number.isInteger(rawTrustHops) && rawTrustHops > 0 ? rawTrustHops : 0;
 
-  const ratePruneTimer = setInterval(() => {
-    const now = nowFn();
-    for (const map of allRateBuckets) {
-      for (const [k, v] of map.entries()) {
-        if (v.resetAt <= now) map.delete(k);
+  const lruPerf = { now: nowFn };
+  const makeRateCache = () =>
+    new LRUCache({ max: maxRateBuckets, ttl: rateLimitWindowMs, perf: lruPerf });
+  const rateBuckets = makeRateCache();
+  const profileRateBuckets = makeRateCache();
+  const logRateBuckets = makeRateCache();
+  const roomPollRateBuckets = makeRateCache();
+  const roomActionRateBuckets = makeRateCache();
+  const nativeTickets = new LRUCache({
+    max: MAX_NATIVE_TICKETS,
+    ttl: NATIVE_TICKET_TTL_MS,
+    perf: lruPerf,
+  });
+  const nativeHandoffs = new LRUCache({
+    max: MAX_NATIVE_HANDOFFS,
+    ttl: NATIVE_HANDOFF_TTL_MS,
+    perf: lruPerf,
+  });
+  const sessionCache = new LRUCache({
+    max: 2_000,
+    ttl: 2_000,
+    perf: lruPerf,
+  });
+  const activeLongPollsByUser = new Map();
+
+  function invalidateCachedSession(token) {
+    if (token) sessionCache.delete(token);
+  }
+
+  function invalidateCachedSessionsForUser(userId) {
+    if (!userId) return;
+    for (const [tok, entry] of sessionCache.entries()) {
+      if (entry?.user?.id === userId) {
+        sessionCache.delete(tok);
       }
     }
-    for (const [k, v] of nativeTickets.entries()) {
-      if (v.expiresAt <= now) nativeTickets.delete(k);
-    }
-    for (const [k, v] of nativeHandoffs.entries()) {
-      if (v.expiresAt <= now) nativeHandoffs.delete(k);
-    }
-  }, Math.max(10_000, rateLimitWindowMs));
-  ratePruneTimer.unref?.();
+  }
 
   async function syncProfileForAuthUser({ user, account, profile: oidcProfile } = {}) {
     if (!user?.id) return null;
@@ -646,10 +626,6 @@ export function createAuthServer(config = {}) {
     const now = nowFn();
     let bucket = buckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
-      if (!bucket && buckets.size >= maxRateBuckets) {
-        const oldestKey = buckets.keys().next().value;
-        if (oldestKey !== undefined) buckets.delete(oldestKey);
-      }
       bucket = { count: 0, resetAt: now + rateLimitWindowMs };
       buckets.set(key, bucket);
     }
@@ -732,13 +708,14 @@ export function createAuthServer(config = {}) {
   }
 
   function assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath) {
+    const authProfileId = auth.profileId ?? auth.userRecord?.profile?.id;
     const candidates = [
       req.headers[PROFILE_ID_HEADER_NAME],
       body?.expectedProfileId,
       body?.profileId,
     ];
     for (const candidate of candidates) {
-      const check = verifyProfileScopeMatch(candidate, auth.userRecord.profile.id);
+      const check = verifyProfileScopeMatch(candidate, authProfileId);
       if (!check.ok) {
         log.warn('profile_scope_mismatch', 'Rejected cross-profile access attempt', {
           ...traceMeta,
@@ -766,61 +743,88 @@ export function createAuthServer(config = {}) {
     return userRecord;
   }
 
-  async function authenticateRequest(req) {
+  const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+  const SESSION_UPDATE_AGE_MS = 24 * 60 * 60 * 1000;
+
+  async function authenticateRequest(req, opts = {}) {
+    const includeProfile = opts.includeProfile !== false;
     const now = nowFn();
     const authHeader = req.headers.authorization;
     const hasBearerHeader = typeof authHeader === 'string' && authHeader.startsWith('Bearer ');
+    let authMethod = 'session';
+    let token = null;
 
     if (hasBearerHeader) {
       const rawToken = authHeader.slice(7).trim();
       if (!rawToken) return null;
-      const result = await authAdapter.getSessionAndUser(rawToken);
-      if (!result?.session || !result?.user?.id) return null;
+      authMethod = 'bearer';
+      token = rawToken;
+    } else {
+      const cookies = parseCookieHeader(req.headers.cookie);
+      const cookieToken = resolveAuthJsSessionToken(cookies);
+      if (!cookieToken) return null;
+      token = cookieToken;
+    }
+
+    let result = sessionCache.get(token);
+    if (!result) {
+      result = await authAdapter.getSessionAndUser(token);
+      if (!result?.session || !result?.user?.id) {
+        return null;
+      }
       const expiresMs =
         result.session.expires instanceof Date
           ? result.session.expires.getTime()
           : new Date(result.session.expires).getTime();
       if (!Number.isFinite(expiresMs) || expiresMs <= now) {
-        await authAdapter.deleteSession(rawToken).catch(() => {});
+        await authAdapter.deleteSession(token).catch(() => {});
         return null;
       }
-      const userRecord = await resolveUserRecord(result.user);
-      if (!userRecord) return null;
-      return {
-        authMethod: 'bearer',
-        sessionToken: rawToken,
-        sessionExpiresAt: expiresMs,
+      // Preserve Auth.js rolling database session updateAge behavior
+      if (
+        expiresMs - now < SESSION_MAX_AGE_MS - SESSION_UPDATE_AGE_MS &&
+        typeof authAdapter.updateSession === 'function'
+      ) {
+        const nextExpires = new Date(now + SESSION_MAX_AGE_MS);
+        authAdapter.updateSession({ sessionToken: token, expires: nextExpires }).catch(() => {});
+        result = { ...result, session: { ...result.session, expires: nextExpires } };
+      }
+      sessionCache.set(token, {
+        sessionExpiresAt:
+          result.session.expires instanceof Date
+            ? result.session.expires.getTime()
+            : new Date(result.session.expires).getTime(),
         user: result.user,
-        userRecord,
-      };
+      });
+      result = sessionCache.get(token);
     }
 
-    const cookies = parseCookies(req.headers.cookie);
-    const cookieToken = resolveAuthJsSessionToken(cookies);
-    if (!cookieToken) return null;
-
-    // Cross-check with official `@auth/express` `getSession` and the Auth.js database adapter
-    const session = await getSession(req, authConfig).catch(() => null);
-    if (!session?.user?.id) return null;
-
-    const adapterResult = await authAdapter.getSessionAndUser(cookieToken);
-    if (!adapterResult?.session || !adapterResult?.user?.id) return null;
-    const expiresMs =
-      adapterResult.session.expires instanceof Date
-        ? adapterResult.session.expires.getTime()
-        : new Date(adapterResult.session.expires).getTime();
-    if (!Number.isFinite(expiresMs) || expiresMs <= now) {
-      await authAdapter.deleteSession(cookieToken).catch(() => {});
+    if (!result || !Number.isFinite(result.sessionExpiresAt) || result.sessionExpiresAt <= now) {
+      sessionCache.delete(token);
+      await authAdapter.deleteSession(token).catch(() => {});
       return null;
     }
 
-    const userRecord = await resolveUserRecord(adapterResult.user);
+    const profileId = String(result.user.id);
+    if (!includeProfile) {
+      return {
+        authMethod,
+        sessionToken: token,
+        sessionExpiresAt: result.sessionExpiresAt,
+        profileId,
+        user: result.user,
+        userRecord: null,
+      };
+    }
+
+    const userRecord = await resolveUserRecord(result.user);
     if (!userRecord) return null;
     return {
-      authMethod: 'session',
-      sessionToken: cookieToken,
-      sessionExpiresAt: expiresMs,
-      user: adapterResult.user,
+      authMethod,
+      sessionToken: token,
+      sessionExpiresAt: result.sessionExpiresAt,
+      profileId: userRecord.profile.id,
+      user: result.user,
       userRecord,
     };
   }
@@ -1262,10 +1266,6 @@ export function createAuthServer(config = {}) {
       }
 
       const now = nowFn();
-      if (nativeHandoffs.size >= MAX_NATIVE_HANDOFFS) {
-        const oldest = nativeHandoffs.keys().next().value;
-        if (oldest !== undefined) nativeHandoffs.delete(oldest);
-      }
       nativeHandoffs.set(handoffId, {
         handoffNonce,
         codeChallenge,
@@ -1303,7 +1303,7 @@ export function createAuthServer(config = {}) {
         return;
       }
 
-      const cookies = parseCookies(req.headers.cookie);
+      const cookies = parseCookieHeader(req.headers.cookie);
       const handoffId = resolveNativeHandoffCookieToken(cookies);
       const handoffParam = String(urlObj.searchParams.get('handoff') || '').trim();
       const handoffRecord =
@@ -1351,10 +1351,6 @@ export function createAuthServer(config = {}) {
       }
 
       const ticket = crypto.randomBytes(32).toString('base64url');
-      if (nativeTickets.size >= MAX_NATIVE_TICKETS) {
-        const oldest = nativeTickets.keys().next().value;
-        if (oldest !== undefined) nativeTickets.delete(oldest);
-      }
       nativeTickets.set(ticket, {
         userId: auth.userRecord.profile.id,
         handoffSessionToken: auth.sessionToken,
@@ -1476,6 +1472,7 @@ export function createAuthServer(config = {}) {
         userId: String(sessionData.user.id),
         expires: expiresDate,
       });
+      invalidateCachedSession(record.handoffSessionToken);
       await authAdapter.deleteSession(record.handoffSessionToken).catch(() => {});
 
       sendJson(
@@ -1506,12 +1503,14 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (auth?.sessionToken) {
+        invalidateCachedSession(auth.sessionToken);
         await authAdapter.deleteSession(auth.sessionToken).catch(() => {});
       } else {
-        const cookieToken = resolveAuthJsSessionToken(parseCookies(req.headers.cookie));
+        const cookieToken = resolveAuthJsSessionToken(parseCookieHeader(req.headers.cookie));
         if (cookieToken) {
+          invalidateCachedSession(cookieToken);
           await authAdapter.deleteSession(cookieToken).catch(() => {});
         }
       }
@@ -1538,7 +1537,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -1546,10 +1545,11 @@ export function createAuthServer(config = {}) {
       if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
         return;
       }
+      invalidateCachedSessionsForUser(auth.profileId);
       const revokedCount =
         typeof authAdapter.deleteOtherSessionsForUser === 'function'
           ? await authAdapter.deleteOtherSessionsForUser(
-              auth.userRecord.profile.id,
+              auth.profileId,
               auth.sessionToken,
             )
           : 0;
@@ -1595,6 +1595,10 @@ export function createAuthServer(config = {}) {
       }
       return origWriteHead(statusCode, statusMessageOrHeaders);
     };
+    if (pathname === '/api/auth/signout') {
+      const cookieToken = resolveAuthJsSessionToken(parseCookieHeader(req.headers.cookie));
+      invalidateCachedSession(cookieToken);
+    }
     return authJsHandler(req, res, next);
   });
 
@@ -1903,6 +1907,7 @@ export function createAuthServer(config = {}) {
         await store.deleteHandHistoryForProfile(profileId);
       }
       await store.deleteUser(profileId);
+      invalidateCachedSessionsForUser(profileId);
       if (typeof authAdapter.deleteUser === 'function') {
         await authAdapter.deleteUser(profileId).catch(() => {});
       } else {
@@ -1932,7 +1937,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -1947,7 +1952,7 @@ export function createAuthServer(config = {}) {
           : 50;
       const rawBefore = urlObj.searchParams.get('before');
       const before = rawBefore && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
-      const profileId = auth.userRecord.profile.id;
+      const profileId = auth.profileId;
       const activeRoomCodes =
         typeof roomService.getActivePlayingRoomCodes === 'function'
           ? await roomService.getActivePlayingRoomCodes(profileId)
@@ -2005,7 +2010,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -2020,7 +2025,7 @@ export function createAuthServer(config = {}) {
         return;
       }
       delete validated.syncedToServer;
-      const summary = await store.putHandHistory(auth.userRecord.profile.id, validated);
+      const summary = await store.putHandHistory(auth.profileId, validated);
       sendJson(res, 201, { ok: true, id: validated.id, summary }, corsHeaders);
     } catch (err) {
       next(err);
@@ -2035,7 +2040,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -2047,23 +2052,25 @@ export function createAuthServer(config = {}) {
         sendJson(res, 400, { error: 'Invalid hand ID' }, corsHeaders);
         return;
       }
-      const hand = await store.getHandHistory(auth.userRecord.profile.id, handId);
+      const hand = await store.getHandHistory(auth.profileId, handId);
       if (!hand) {
         sendJson(res, 404, { error: 'Hand not found' }, corsHeaders);
         return;
       }
-      const activeRoomCodes =
-        typeof roomService.getActivePlayingRoomCodes === 'function'
-          ? await roomService.getActivePlayingRoomCodes(auth.userRecord.profile.id)
-          : new Set();
-      if (isOnlineHandInActiveRoom(hand, activeRoomCodes)) {
-        sendJson(
-          res,
-          403,
-          { error: 'Hand review is unavailable while this online game is still in progress.' },
-          corsHeaders,
-        );
-        return;
+      if (hand.mode === 'online-multiplayer') {
+        const activeRoomCodes =
+          typeof roomService.getActivePlayingRoomCodes === 'function'
+            ? await roomService.getActivePlayingRoomCodes(auth.profileId)
+            : new Set();
+        if (isOnlineHandInActiveRoom(hand, activeRoomCodes)) {
+          sendJson(
+            res,
+            403,
+            { error: 'Hand review is unavailable while this online game is still in progress.' },
+            corsHeaders,
+          );
+          return;
+        }
       }
       sendJson(res, 200, { hand }, corsHeaders);
     } catch (err) {
@@ -2079,7 +2086,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -2091,7 +2098,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 400, { error: 'Invalid hand ID' }, corsHeaders);
         return;
       }
-      await store.deleteHandHistory(auth.userRecord.profile.id, handId);
+      await store.deleteHandHistory(auth.profileId, handId);
       sendJson(res, 200, { ok: true, deleted: true }, corsHeaders);
     } catch (err) {
       next(err);
@@ -2133,7 +2140,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -2141,7 +2148,7 @@ export function createAuthServer(config = {}) {
       if (!assertProfileScopeMatch(req, res, auth, null, corsHeaders, traceMeta, safePath)) {
         return;
       }
-      const rooms = await roomService.listMyRooms(auth.userRecord.profile.id);
+      const rooms = await roomService.listMyRooms(auth.profileId);
       sendJson(res, 200, { rooms }, corsHeaders);
     } catch (err) {
       next(err);
@@ -2155,7 +2162,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Sign in to view this table' }, corsHeaders);
         return;
@@ -2167,7 +2174,7 @@ export function createAuthServer(config = {}) {
       const result = await roomService.previewRoom(
         req.params.code,
         token,
-        auth.userRecord.profile.id,
+        auth.profileId,
       );
       if (!result.ok) {
         sendJson(res, result.status, { error: result.error }, corsHeaders);
@@ -2186,7 +2193,7 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const auth = await authenticateRequest(req, { includeProfile: false });
       if (!auth) {
         sendJson(res, 401, { error: 'Authentication required' }, corsHeaders);
         return;
@@ -2200,7 +2207,7 @@ export function createAuthServer(config = {}) {
       const waitParam = urlObj.searchParams.get('waitMs');
       const waitMs = waitParam !== null && /^\d+$/.test(waitParam) ? Number(waitParam) : 0;
       const isLongPoll = waitMs > 0 && typeof sinceVersion === 'number';
-      const profileId = auth.userRecord.profile.id;
+      const profileId = auth.profileId;
       let userPolls = null;
       if (isLongPoll) {
         userPolls = activeLongPollsByUser.get(profileId);
@@ -2255,7 +2262,8 @@ export function createAuthServer(config = {}) {
         sendJson(res, 429, { error: 'Too many room requests' }, corsHeaders);
         return;
       }
-      const auth = await authenticateRequest(req);
+      const sub = req.params.sub;
+      const auth = await authenticateRequest(req, { includeProfile: sub === 'join' });
       if (!auth) {
         sendJson(res, 401, { error: 'Sign in to join or play online' }, corsHeaders);
         return;
@@ -2264,9 +2272,8 @@ export function createAuthServer(config = {}) {
       if (!assertProfileScopeMatch(req, res, auth, body, corsHeaders, traceMeta, safePath)) {
         return;
       }
-      const profileId = auth.userRecord.profile.id;
+      const profileId = auth.profileId;
       const roomCode = req.params.code;
-      const sub = req.params.sub;
 
       let result;
       if (sub === 'join') {
@@ -2338,8 +2345,5 @@ export function createAuthServer(config = {}) {
   });
 
   const server = http.createServer(app);
-  server.on('close', () => {
-    clearInterval(ratePruneTimer);
-  });
   return server;
 }

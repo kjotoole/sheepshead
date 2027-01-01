@@ -4,7 +4,6 @@ import { createDefaultPlayers } from '../ai';
 import { getCard } from '../cards';
 import {
   adaptOnlineBotPersonality,
-  adaptPersonalityToPlayer,
   analyzePlayerStyle,
   commitHandToPlayerMemory,
   createEmptyHandObservation,
@@ -142,7 +141,7 @@ test('commitHandToPlayerMemory handles doubler redeal, mauer wins/losses, solo, 
   );
 });
 
-test('analyzePlayerStyle, adaptPersonalityToPlayer, adaptOnlineBotPersonality, and sanitizePlayerStyleMemory cover all archetypes', () => {
+test('analyzePlayerStyle, adaptOnlineBotPersonality, and sanitizePlayerStyleMemory cover all archetypes', () => {
   const empty = createEmptyPlayerMemory();
   assert.equal(analyzePlayerStyle(empty).primary, 'balanced');
   assert.ok(/No hands recorded/.test(analyzePlayerStyle(empty).summaryLine));
@@ -182,14 +181,6 @@ test('analyzePlayerStyle, adaptPersonalityToPlayer, adaptOnlineBotPersonality, a
   for (const id of ['solo-daredevil', 'cracker', 'schmearer', 'trump-bleeder']) {
     assert.ok(multi.archetypes.some((a) => a.id === id), `Expected archetype ${id}`);
   }
-
-  // adaptPersonalityToPlayer scales by difficulty and isAdaptive
-  const baseP = createDefaultPlayers(5, 'easy')[1].personality;
-  assert.equal(adaptPersonalityToPlayer(baseP, undefined), baseP);
-  assert.equal(adaptPersonalityToPlayer(baseP, empty), baseP);
-  const adaptedEasy = adaptPersonalityToPlayer(baseP, { ...empty, handsObserved: 6, passStrongCount: 2 }, { isAdaptive: false });
-  const adaptedFull = adaptPersonalityToPlayer(baseP, { ...empty, handsObserved: 6, passStrongCount: 2 }, { isAdaptive: true });
-  assert.ok(adaptedFull.riskAppetite <= adaptedEasy.riskAppetite);
 
   // adaptOnlineBotPersonality across phases
   const players = createDefaultPlayers(5, 'hard');

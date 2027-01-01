@@ -317,15 +317,6 @@ export interface CfrLookupResult {
   samples: number;
 }
 
-export const CFR_META = {
-  seed: ${SEED},
-  totalDeals: ${totalDeals},
-  generatedAt: '${new Date().toISOString().slice(0, 10)}',
-  pickEntries: ${Object.keys(pickTable).length},
-  soloEntries: ${Object.keys(soloTable).length},
-  crackEntries: ${Object.keys(crackTable).length},
-} as const;
-
 export const CFR_PICK_EV: Readonly<Record<string, CfrTuple>> = ${JSON.stringify(pickTable)};
 
 export const CFR_SOLO_EV: Readonly<Record<string, CfrTuple>> = ${JSON.stringify(soloTable)};

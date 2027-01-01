@@ -205,64 +205,21 @@ test('Firestore REST store handles profile CRUD, optimistic concurrency, hashed 
   assert.equal(stale.conflict, true);
   assert.equal(stale.current.profile.syncVersion, 2);
 
-  // Session ID is hashed before hitting Firestore (raw token never appears in URLs/keys)
-  // and all Google OAuth binding metadata round-trips cleanly.
-  const rawSessionId = 'super-secret-raw-session-token-123456';
-  const expectedHash = crypto.createHash('sha256').update(rawSessionId).digest('hex');
-  const expectedSubHash = crypto.createHash('sha256').update('google-sub-123').digest('hex');
-  await store.putSession(rawSessionId, {
-    profileId: rec1.profile.id,
-    authProvider: 'google',
-    googleSubHash: expectedSubHash,
-    googleAudience: 'client-123.apps.googleusercontent.com',
-    googleVerifiedAt: now,
-    bindingMac: 'mac-abc-123',
-    createdAt: now,
-    expiresAt: now + 60_000,
-  });
-  assert.ok(!mock.seenUrls.some((u) => u.includes(rawSessionId)));
-  assert.ok(mock.seenUrls.some((u) => u.includes(expectedHash)));
-  assert.deepEqual(await store.getSession(rawSessionId), {
-    profileId: rec1.profile.id,
-    authProvider: 'google',
-    googleSubHash: expectedSubHash,
-    googleAudience: 'client-123.apps.googleusercontent.com',
-    googleVerifiedAt: now,
-    bindingMac: 'mac-abc-123',
-    createdAt: now,
-    expiresAt: now + 60_000,
-  });
-
-  // Atomic Play ID claim & conflict prevention
-  assert.equal((await store.claimPlayId('play_999', rec1.profile.id)).ok, true);
-  assert.equal((await store.claimPlayId('play_999', rec1.profile.id)).ok, true); // idempotent for owner
-  const steal = await store.claimPlayId('play_999', 'google_other_user_id_00000000');
-  assert.equal(steal.ok, false);
-  assert.equal(steal.conflict, true);
-
-  // Release only works for owner
-  await store.releasePlayId('play_999', 'google_other_user_id_00000000');
-  assert.equal((await store.claimPlayId('play_999', 'google_other_user_id_00000000')).ok, false);
-  await store.releasePlayId('play_999', rec1.profile.id);
-  assert.equal((await store.claimPlayId('play_999', 'google_other_user_id_00000000')).ok, true);
-
-  // Revoke other sessions while preserving the active session
-  const secondSessionId = 'second-active-session-token-789012';
-  await store.putSession(secondSessionId, {
-    profileId: rec1.profile.id,
-    createdAt: now,
-    expiresAt: now + 60_000,
-  });
-  const revoked = await store.deleteOtherSessionsForProfile(rec1.profile.id, secondSessionId);
-  assert.equal(revoked, 1);
-  assert.equal(await store.getSession(rawSessionId), null);
-  assert.equal((await store.getSession(secondSessionId)).profileId, rec1.profile.id);
-
-  // Delete all sessions for profile & delete user
-  await store.deleteSessionsForProfile(rec1.profile.id);
-  assert.equal(await store.getSession(secondSessionId), null);
+  // Delete user
   await store.deleteUser(rec1.profile.id);
   assert.equal(await store.getUser(rec1.profile.id), null);
+
+  // Release playId when owned vs not owned
+  const playHash = crypto.createHash('sha256').update('play_999').digest('hex');
+  mock.docs.set(`projects/the-sheepshead-fold/databases/(default)/documents/playIdIndex/${playHash}`, {
+    name: `projects/the-sheepshead-fold/databases/(default)/documents/playIdIndex/${playHash}`,
+    fields: { profileId: { stringValue: rec1.profile.id } },
+    updateTime: '2026-12-23T00:00:00.000000Z',
+  });
+  await store.releasePlayId('play_999', 'google_other_user_id_00000000');
+  assert.ok(mock.docs.has(`projects/the-sheepshead-fold/databases/(default)/documents/playIdIndex/${playHash}`));
+  await store.releasePlayId('play_999', rec1.profile.id);
+  assert.equal(mock.docs.has(`projects/the-sheepshead-fold/databases/(default)/documents/playIdIndex/${playHash}`), false);
 
   // Metadata token refreshes after TTL expires
   now += 4000 * 1000;
@@ -303,31 +260,6 @@ test('memory and file stores satisfy the same async contract and isolate hashed 
       );
       assert.equal(conflict.ok, false);
       assert.equal(conflict.conflict, true);
-
-      const subHash = crypto.createHash('sha256').update('google-sub-klara').digest('hex');
-      const fullSess = {
-        profileId: id,
-        authProvider: 'google',
-        googleSubHash: subHash,
-        googleAudience: 'client-123.apps.googleusercontent.com',
-        googleVerifiedAt: 1,
-        bindingMac: 'mac-klara',
-        createdAt: 1,
-        expiresAt: 999999,
-      };
-      await store.putSession('sid-1', fullSess);
-      await store.putSession('sid-2', { ...fullSess, createdAt: 2 });
-      assert.deepEqual(await store.getSession('sid-1'), fullSess);
-      assert.equal(await store.deleteOtherSessionsForProfile(id, 'sid-2'), 1);
-      assert.equal(await store.getSession('sid-1'), null);
-      assert.equal((await store.getSession('sid-2')).profileId, id);
-      await store.deleteSessionsForProfile(id);
-      assert.equal(await store.getSession('sid-2'), null);
-
-      assert.equal((await store.claimPlayId('pid-1', id)).ok, true);
-      assert.equal((await store.claimPlayId('pid-1', 'other')).conflict, true);
-      await store.releasePlayId('pid-1', id);
-      assert.equal((await store.claimPlayId('pid-1', 'other')).ok, true);
 
       // Player behavior persistence contract
       assert.equal(await store.getPlayerBehavior(id), null);

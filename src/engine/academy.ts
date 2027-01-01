@@ -2,8 +2,6 @@ import {
   ACADEMY_CHAPTERS,
   ACADEMY_LESSON_CATALOG,
   type AcademyChapterId,
-  type AcademyChapterMeta,
-  type AcademyLessonCatalogEntry,
   type AcademyLevelLabel,
   getAcademyCatalogByChapter,
   getAcademyCatalogEntry,
@@ -11,11 +9,8 @@ import {
 import {
   ACADEMY_LESSON_IDS,
   ACADEMY_LESSON_SUMMARIES,
-  type AcademyLessonSummary,
-  getFirstUncompletedLessonSummary,
   LEGACY_LESSON_ID_MAP,
   normalizeCompletedLessonIds,
-  VALID_ACADEMY_LESSON_ID_SET,
 } from './academyMeta';
 import { getEquivalentLegalPlays } from './advisor';
 import { createDefaultPlayers } from './ai';
@@ -37,34 +32,27 @@ export {
   ACADEMY_LESSON_CATALOG,
   ACADEMY_LESSON_IDS,
   ACADEMY_LESSON_SUMMARIES,
-  type AcademyChapterId,
-  type AcademyChapterMeta,
-  type AcademyLessonCatalogEntry,
-  type AcademyLessonSummary,
-  type AcademyLevelLabel,
   getAcademyCatalogByChapter,
   getAcademyCatalogEntry,
-  getFirstUncompletedLessonSummary,
   LEGACY_LESSON_ID_MAP,
   normalizeCompletedLessonIds,
-  VALID_ACADEMY_LESSON_ID_SET,
 };
 
-export type AcademyVisualAid =
+type AcademyVisualAid =
   | 'points-and-suits'
   | 'trump-order'
   | 'scoring-tiers'
   | 'leaster-summary'
   | 'house-rules-summary';
 
-export interface AcademyCheckpointMatch {
+interface AcademyCheckpointMatch {
   phase: GamePhase;
   trickNumber?: number;
   playsCount?: number;
   passedCount?: number;
 }
 
-export type AcademyExpectedAction =
+type AcademyExpectedAction =
   | { type: 'pick'; pick: boolean }
   | { type: 'bury'; cardIds: [CardId, CardId] }
   | {
@@ -77,7 +65,7 @@ export type AcademyExpectedAction =
   | { type: 'crack'; crack: boolean }
   | { type: 'play-card'; cardId: CardId; acceptedCardIds?: CardId[] };
 
-export interface AcademyWrongMoveRule {
+interface AcademyWrongMoveRule {
   matchCardId?: CardId;
   matchPick?: boolean;
   matchCrack?: boolean;
@@ -99,7 +87,7 @@ export interface AcademyCheckpoint {
   wrongMoveRules?: AcademyWrongMoveRule[];
 }
 
-export interface AcademyScriptedBotStep {
+interface AcademyScriptedBotStep {
   phase: GamePhase;
   trickNumber?: number;
   playsCount?: number;
@@ -108,7 +96,7 @@ export interface AcademyScriptedBotStep {
   action: GameAction;
 }
 
-export interface AcademyPostTrickNote {
+interface AcademyPostTrickNote {
   trickNumber: number;
   text: string;
 }

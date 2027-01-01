@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   ACADEMY_CHAPTERS,
@@ -28,7 +28,10 @@ export const AcademyCurriculumList = React.memo(function AcademyCurriculumList({
 }: AcademyCurriculumListProps) {
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
-  const doneSet = new Set(normalizeCompletedLessonIds(completedLessonIds));
+  const doneSet = useMemo(
+    () => new Set(normalizeCompletedLessonIds(completedLessonIds)),
+    [completedLessonIds],
+  );
 
   return (
     <View style={styles.listRoot}>

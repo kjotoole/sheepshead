@@ -1,5 +1,5 @@
 import { useIsFocused, useLocalSearchParams, usePreventRemove } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   LayoutChangeEvent,
@@ -260,8 +260,8 @@ export default function PlayScreen() {
   const isAcademy = params.mode === 'academy';
   usePageTitle(isAcademy ? 'Academy | The Sheepshead Fold' : 'Play | The Sheepshead Fold');
   useWarmRoutes(
-    isAcademy ? ['play'] : ['play'],
-    isAcademy ? ['settings', 'home', 'academy-bundle'] : ['settings', 'home', 'academy-bundle'],
+    ['play'],
+    isAcademy ? ['settings', 'home', 'academy-bundle'] : ['settings', 'home'],
   );
 
   if (!settingsHydrated || !matchHydrated) {
@@ -485,11 +485,9 @@ function PlayTable({
       matchRules: cur.rules,
       livePlayers: activePlayers,
       liveRules: settings.rules,
-      mode,
-      localSeats,
     });
     transport.syncConfig(merged.players, merged.rules);
-  }, [transport, activePlayers, settings.rules, mode, localSeats]);
+  }, [transport, activePlayers, settings.rules]);
 
   useEffect(() => {
     handReviewEntriesRef.current = handReviewEntries;
@@ -2680,7 +2678,6 @@ function PlayTable({
         onRequestLeave={handleOpenLeaveModal}
         backHandlerRef={handResultBackRef}
         reviewSummary={reviewSummary}
-        ratingChange={null}
         viewerSeat={viewerSeat}
       />
 
