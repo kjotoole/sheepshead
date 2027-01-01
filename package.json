@@ -1,6 +1,6 @@
 {
   "name": "the-sheepshead-fold",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "Unlicense",
   "main": "expo-router/entry",
   "engines": {
@@ -94,7 +94,7 @@
     "perf:web": "node scripts/run-perf.mjs --suite=web",
     "perf:live": "node scripts/run-perf.mjs --suite=live",
     "test:perf": "node --test perf/__tests__/*.test.mjs",
-    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs scripts/__tests__/playwright-env.test.mjs scripts/__tests__/mutation-runner.test.mjs scripts/__tests__/custom-domain.test.mjs",
+    "test:ci-scripts": "node --test scripts/__tests__/ci-validators.test.mjs scripts/__tests__/release-version.test.mjs scripts/__tests__/playwright-env.test.mjs scripts/__tests__/mutation-runner.test.mjs scripts/__tests__/custom-domain.test.mjs",
     "test:wcag:unit": "node --test scripts/__tests__/wcag-lib.test.mjs",
     "test:wcag:tokens": "node scripts/validate-wcag-tokens.mjs",
     "test:wcag:web": "node scripts/run-wcag.mjs --web-only",
@@ -104,6 +104,7 @@
     "validate:markup": "node scripts/validate-markup.mjs",
     "validate:markup:web": "node scripts/run-e2e.mjs e2e/markup.spec.ts --project=chromium",
     "test:markup": "node --test scripts/__tests__/markup-validator.test.mjs",
+    "release:bump": "node scripts/release-version.mjs",
     "validate:android": "node scripts/validate-android.mjs",
     "validate:aab": "node scripts/validate-aab.mjs",
     "verify": "node scripts/verify-local.mjs",

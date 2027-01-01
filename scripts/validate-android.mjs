@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseSemver } from './release-version.mjs';
 
 const EXPECTED_PACKAGE = 'dev.otoole.sheepshead';
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_FINGERPRINT_RE = /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
@@ -17,23 +17,36 @@ const REQUIRED_BLOCKED_PERMISSIONS = [
 
 /**
  * Pure validation helper for Android config consistency across
- * package.json, app.json, eas.json, and Digital Asset Links.
+ * package.json, package-lock.json, app.json, eas.json, and Digital Asset Links.
  */
-export function validateAndroidProjectConfig({ pkg, appJson, easJson, assetLinks, env = {} }) {
+export function validateAndroidProjectConfig({ pkg, pkgLock, appJson, easJson, assetLinks, env = {} }) {
   const errors = [];
   const expo = appJson?.expo ?? {};
   const android = expo.android ?? {};
 
-  if (!pkg?.version || !SEMVER_RE.test(pkg.version)) {
-    errors.push(`package.json version must be valid SemVer (got "${pkg?.version ?? ''}")`);
+  if (!pkg?.version || !parseSemver(pkg.version)) {
+    errors.push(`package.json version must be strict SemVer MAJOR.MINOR.PATCH (got "${pkg?.version ?? ''}")`);
   }
-  if (!expo.version || !SEMVER_RE.test(expo.version)) {
-    errors.push(`app.json expo.version must be valid SemVer (got "${expo.version ?? ''}")`);
+  if (!expo.version || !parseSemver(expo.version)) {
+    errors.push(`app.json expo.version must be strict SemVer MAJOR.MINOR.PATCH (got "${expo.version ?? ''}")`);
   }
   if (pkg?.version && expo.version && pkg.version !== expo.version) {
     errors.push(
       `Version mismatch: package.json (${pkg.version}) !== app.json expo.version (${expo.version})`,
     );
+  }
+  if (pkgLock && pkg?.version) {
+    if (pkgLock.version !== pkg.version) {
+      errors.push(
+        `Version mismatch: package-lock.json (${pkgLock.version ?? ''}) !== package.json (${pkg.version})`,
+      );
+    }
+    const lockRootVersion = pkgLock.packages?.['']?.version;
+    if (lockRootVersion !== pkg.version) {
+      errors.push(
+        `Version mismatch: package-lock.json packages[''].version (${lockRootVersion ?? ''}) !== package.json (${pkg.version})`,
+      );
+    }
   }
 
   if (android.package !== EXPECTED_PACKAGE) {
@@ -129,12 +142,14 @@ function readJson(filePath) {
 function main() {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const pkg = readJson(path.join(rootDir, 'package.json'));
+  const pkgLock = readJson(path.join(rootDir, 'package-lock.json'));
   const appJson = readJson(path.join(rootDir, 'app.json'));
   const easJson = readJson(path.join(rootDir, 'eas.json'));
   const assetLinks = readJson(path.join(rootDir, 'public', '.well-known', 'assetlinks.json'));
 
   const result = validateAndroidProjectConfig({
     pkg,
+    pkgLock,
     appJson,
     easJson,
     assetLinks,

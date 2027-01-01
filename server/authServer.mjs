@@ -313,7 +313,10 @@ export function createAuthServer(config = {}) {
     ).trim() || apiVersion.DEFAULT_MIN_SUPPORTED_APP_VERSION;
   const latestAppVersion =
     String(
-      config.latestAppVersion ?? process.env.LATEST_APP_VERSION ?? minSupportedAppVersion,
+      config.latestAppVersion ??
+        process.env.LATEST_APP_VERSION ??
+        packageJsonVersion ??
+        minSupportedAppVersion,
     ).trim() || minSupportedAppVersion;
   const serverVersion =
     String(

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { createAuthServer } from '../authServer.mjs';
 import { createMemoryStore } from '../firestoreStore.mjs';
+
+const pkgVersion = JSON.parse(
+  fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+).version;
 
 const silentLogger = {
   emit() {},
@@ -93,7 +98,8 @@ describe('API versioning & backward compatibility contract', () => {
     assert.deepEqual(verJson.supportedApiVersions, [1]);
     assert.equal(verJson.minSupportedApiVersion, 1);
     assert.equal(verJson.minSupportedAppVersion, '1.0.0');
-    assert.equal(verJson.serverVersion, '1.0.0');
+    assert.equal(verJson.latestAppVersion, pkgVersion);
+    assert.equal(verJson.serverVersion, pkgVersion);
     assert.match(verJson.storeUrls.android, /dev\.otoole\.sheepshead/);
 
     const strictVer = await fetch(`${strictBaseUrl}/api/v1/version`);

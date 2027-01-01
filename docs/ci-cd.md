@@ -17,7 +17,7 @@ flowchart LR
     WC["wcag.yml\n(token contrast, color drift,\naxe-core WCAG 2.2 AA)"]
   end
   CI --> CR["4. deploy-cloud-run\n(Buildx + 0%-traffic candidate\n-> /api/ready & live validation\n-> promote 100% + rollback)"]
-  CR --> Rel{"Release trigger?\n(tag v* / app.json bump\n/ manual dispatch)"}
+  CR --> Rel{"Release trigger?\n(app.json minor/major bump\n/ manual dispatch)"}
   Rel -- Yes --> EAS["5. EAS Build (1 credit)\nSigned Production AAB"]
   EAS --> Val["6. GitHub Actions (Free)\nvalidate-aab + bundletool\nuniversal APK -> KVM Emulator\nMaestro E2E"]
   Val --> Play["7. eas submit\nGoogle Play Internal Track"]
@@ -98,6 +98,24 @@ For local deploys and live verification (`npm run deploy:cloudrun`, `npm run ver
 2. Create a Google Play service account JSON key with release permissions for `dev.otoole.sheepshead`.
 3. Upload it to Expo/EAS Credentials (`npx eas-cli@latest credentials --platform android`) so GitHub Actions' `eas submit` step can submit to the `internal` track unattended.
 
+## Semantic Versioning & Minimum-Minor-Bump Policy
+
+This project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) (`MAJOR.MINOR.PATCH`) with one additional repository rule:
+
+- **Every Android Play Store release must increment at least the `MINOR` version** and reset `PATCH` to `0`:
+  - Standard feature/fix release: `1.0.0` → `1.1.0` → `1.2.0`
+  - Breaking change / major milestone: `1.x.0` → `2.0.0`
+  - Patch-only increments (e.g. `1.0.0` → `1.0.1`), downgrades, and non-zero patch resets (`1.0.0` → `1.1.1`) are **rejected**.
+- **Single source of truth across files**: `package.json` (`version`), `package-lock.json` (root `version` and `packages[''].version`), and `app.json` (`expo.version`) must always match exactly. Use `npm run release:bump` (or `npm run release:bump -- major`) to update all three atomically.
+- **Automated enforcement**:
+  - `scripts/release-version.mjs` refuses unsupported bump types (such as `patch`) and validates transitions with `--check-against <prevVersion>`.
+  - `scripts/validate-android.mjs` requires strict `MAJOR.MINOR.PATCH` SemVer and verifies `package.json`, `package-lock.json`, and `app.json` agree.
+  - `.github/workflows/ci-cd.yml` runs `node scripts/release-version.mjs --check-against "$PREV_VER"` inside `detect-release` whenever `app.json` changes on `main`, and verifies any `v*` Git tag pointing at `HEAD` matches `app.json`.
+- **Android `versionCode` & Expo `runtimeVersion`**:
+  - EAS manages Play Store `versionCode` automatically (`appVersionSource: "remote"` and `build.production.autoIncrement: true` in `eas.json`).
+  - `app.json` sets `runtimeVersion.policy: "appVersion"`, keeping Expo runtime compatibility tied to each `MAJOR.MINOR.0` release.
+- **Release history**: Document every release in [`CHANGELOG.md`](../CHANGELOG.md) (Keep a Changelog format).
+
 ## Day-to-Day Release Runbook
 
 1. Make changes locally and run full validation:
@@ -106,15 +124,20 @@ For local deploys and live verification (`npm run deploy:cloudrun`, `npm run ver
    ```
 2. **Routine web/API change**: Commit using Conventional Commits and push to `main`. **Only after all parallel GitHub checks pass**, GitHub Actions runs `deploy-cloud-run`, deploys the new revision at **0% traffic** with tag `candidate`, runs deep pre-traffic readiness and security validation (`GET /api/ready`, `/api/v1/ready`, build SHA match, Firestore probe, built JS bundle, dotfile block, CORS, Fetch Metadata, auth & room guards) directly against the candidate URL, and **switches 100% of live traffic only after validation passes** (removing the `candidate` tag on pass or failure, plus post-promotion live verification with automatic rollback to the previous active revision).
 3. **Manual redeploy (only after GH checks pass)**: Run `npm run deploy:cloudrun` after committing/pushing to `origin/main` and verifying all GitHub checks pass. It enforces a clean working tree and passing GitHub checks for `HEAD` (pass `--wait-gh` to wait for in-progress checks; `--skip-gh-checks` is emergency break-glass only) and performs the same 0%-traffic candidate → validate → promote → post-promote `@smoke` flow.
-3. **Android Play Store release**:
-   - Bump `version` identically in both `package.json` and `app.json` (e.g. `1.0.1`).
-   - Run `npm run verify:full` locally.
-   - Commit, tag `v1.0.1`, and push with tags:
+4. **Android Play Store release**:
+   - Bump the version atomically in `package.json`, `package-lock.json`, and `app.json` (increments `MINOR` by default; pass `-- major` for a major release):
      ```bash
-     git commit -am "chore(release): bump version to 1.0.1"
-     git tag v1.0.1
-     git push origin main --tags
+     npm run release:bump
      ```
+   - Update `CHANGELOG.md` with the new `[X.Y.0]` section and release notes.
+   - Run `npm run verify:full` locally.
+   - Commit with Conventional Commits, create an annotated tag `vX.Y.0`, and push branch + tag together:
+     ```bash
+     git commit -am "chore(release): bump version to X.Y.0"
+     git tag -a vX.Y.0 -m "Release vX.Y.0"
+     git push origin main --follow-tags
+     ```
+   - *(CI deduplication: `ci-cd.yml` triggers only on `push` to `main`, not separately on `refs/tags/v*`, so `git push origin main --follow-tags` starts exactly **one** workflow run, verifies the `v*` tag on `HEAD` matches `app.json`, validates the minimum-minor increment, deploys Cloud Run, and consumes **one** EAS build credit.)*
    - GitHub Actions verifies everything, deploys Cloud Run, builds the signed production `.aab` on EAS (1 build credit), downloads it, validates it with `scripts/validate-aab.mjs` + `bundletool`, runs Maestro E2E against a universal APK extracted from that **exact** `.aab` on a free KVM Android emulator, and runs `eas submit` to the Google Play Internal Testing track.
    - *(Note: `.eas/workflows/` was removed because Expo's GitHub App attempts to create workflow runs on every push even for `workflow_dispatch: {}` files, and `type: maestro` requires a paid Expo plan. All Android release and Maestro E2E orchestration lives in `.github/workflows/ci-cd.yml`.)*
 

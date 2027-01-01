@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from './fixtures';
 import { makePersonality } from '../src/engine/ai';
 import { BOT_CATALOG, FALLBACK_BOT_ALTERNATE_NAMES, getOnlineExpertBotProfiles } from '../src/engine/bots';
@@ -11,6 +13,10 @@ import {
 } from '../src/engine/profiles';
 import { startNewHand } from '../src/engine/rules';
 import { CardId, PlayerConfig } from '../src/engine/types';
+
+const APP_VERSION = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
+).version as string;
 
 function makeSeededProfile(sub: string, name: string, email: string) {
   const safeId = `google_${sub.replace(/[^a-zA-Z0-9]/g, '').padEnd(16, '0').slice(0, 24)}`;
@@ -55,8 +61,8 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByRole('switch', { name: /Table talk/i })).toBeVisible();
     const versionFooter = page.getByTestId('lobby-version-footer');
     await expect(versionFooter).toBeVisible();
-    await expect(versionFooter).toContainText('Client v1.0.0');
-    await expect(versionFooter).toContainText('Server v1.0.0');
+    await expect(versionFooter).toContainText(`Client v${APP_VERSION}`);
+    await expect(versionFooter).toContainText(`Server v${APP_VERSION}`);
     await expect(page.getByText('ACTIVE BOT TABLE')).toHaveCount(0);
   });
 
@@ -200,8 +206,8 @@ test.describe('Lobby, navigation & API health', () => {
     await expect(page.getByText(/Auto-Advance|Leasters|Doublers/i).first()).toBeVisible();
 
     await expect(page.getByTestId('version-info-card')).toBeVisible();
-    await expect(page.getByTestId('client-version-value')).toContainText('v1.0.0');
-    await expect(page.getByTestId('server-version-value')).toContainText('v1.0.0');
+    await expect(page.getByTestId('client-version-value')).toContainText(`v${APP_VERSION}`);
+    await expect(page.getByTestId('server-version-value')).toContainText(`v${APP_VERSION}`);
 
     await page.goto('/training');
     await expect(page.getByText(/Academy|Lesson/i).first()).toBeVisible();
@@ -255,7 +261,7 @@ test.describe('Lobby, navigation & API health', () => {
       return { status: r.status, body: await r.json().catch(() => null) };
     });
     expect(versionRes.status).toBe(200);
-    expect(versionRes.body).toMatchObject({ ok: true, apiVersion: 1, serverVersion: '1.0.0' });
+    expect(versionRes.body).toMatchObject({ ok: true, apiVersion: 1, serverVersion: APP_VERSION });
     expect(authConfig.status).toBe(200);
     expect(authConfig.body).toMatchObject({ ok: true, authEngine: 'authjs' });
 

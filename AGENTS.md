@@ -87,7 +87,8 @@ npm run validate:css        # validate CSS & inline <style> blocks with stylelin
 npm run validate:markup     # validate source & built HTML/CSS (html-validate + stylelint)
 npm run validate:markup:web # Playwright runtime DOM HTML & injected <style> CSS audit (e2e/markup.spec.ts)
 npm run test:markup         # unit tests for scripts/validate-markup.mjs
-npm run validate:android    # validate package.json, app.json, eas.json & assetlinks.json consistency
+npm run release:bump        # atomically bump package.json, package-lock.json & app.json (>= minor SemVer)
+npm run validate:android    # validate package.json, package-lock.json, app.json, eas.json & assetlinks.json consistency
 npm run validate:aab        # validate signed Android .aab structure, secrets & merged manifest
 npm run verify              # run standard local pre-push validation suite
 npm run verify:full         # run full local validation (adds E2E, perf:quick, Android JS bundle export)

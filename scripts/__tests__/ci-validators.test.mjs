@@ -98,6 +98,25 @@ describe('validateAndroidProjectConfig', () => {
     assert.equal(res.ok, false);
     assert.equal(res.errors.length >= 3, true);
   });
+
+  it('catches package-lock.json version mismatches and non-strict SemVer', () => {
+    const cfg = validConfig();
+    cfg.pkgLock = {
+      version: '0.9.0',
+      packages: { '': { version: '0.8.0' } },
+    };
+    const res = validateAndroidProjectConfig(cfg);
+    assert.equal(res.ok, false);
+    assert.equal(res.errors.some((e) => e.includes('package-lock.json (0.9.0)')), true);
+    assert.equal(res.errors.some((e) => e.includes("packages[''].version (0.8.0)")), true);
+
+    const prereleaseCfg = validConfig();
+    prereleaseCfg.pkg.version = '1.1.0-rc.1';
+    prereleaseCfg.appJson.expo.version = '1.1.0-rc.1';
+    const preRes = validateAndroidProjectConfig(prereleaseCfg);
+    assert.equal(preRes.ok, false);
+    assert.equal(preRes.errors.length, 2);
+  });
 });
 
 describe('validateMergedAndroidManifest', () => {
