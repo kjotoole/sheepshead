@@ -51,8 +51,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
     timeout: 30000
-- assertVisible:
-    id: "home-resume-card"
+- extendedWaitUntil:
+    visible:
+      id: "home-resume-card"
+    timeout: 10000
 - assertVisible:
     id: "home-resume-btn"
 

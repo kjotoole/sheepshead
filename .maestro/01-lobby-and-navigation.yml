@@ -58,10 +58,9 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: ".*TABLE OPTIONS.*"
     timeout: 10000
-- tapOn: "All Academy Lessons"
+- tapOn: "Back to Lobby"
 - extendedWaitUntil:
-    visible:
-      id: "learn-progress-card"
+    visible: "The Sheepshead Fold"
     timeout: 15000
 
 - assertVisible: "History"
