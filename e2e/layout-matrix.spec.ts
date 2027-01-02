@@ -1284,6 +1284,110 @@ test.describe('Visual & layout verification matrix', () => {
     }
   });
 
+  test('picking phase displays dealer-relative turn order badges and prominent accessible callout', async ({
+    page,
+  }) => {
+    const players = createDefaultPlayers(5, 'medium');
+    const rules = {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 5 as const,
+      partnerRule: 'called-ace' as const,
+      allowCracking: true,
+    };
+    const hands: CardId[][] = [
+      ['Q-clubs', 'A-diamonds', '8-diamonds', '10-clubs', '7-clubs', 'A-hearts'],
+      ['Q-hearts', 'J-spades', 'K-clubs', '9-clubs', '8-clubs', 'A-clubs'],
+      ['Q-diamonds', 'J-diamonds', '10-hearts', 'K-hearts', '9-hearts', '8-hearts'],
+      ['J-hearts', '10-diamonds', 'K-diamonds', 'A-spades', '10-spades', 'K-spades'],
+      ['Q-spades', 'J-clubs', '9-diamonds', '7-diamonds', '9-spades', '8-spades'],
+    ];
+    let state = startNewHand({
+      players,
+      rules,
+      dealerSeat: 2, // forehand=3 -> 3=1, 4=2, 0=3, 1=4, 2=5
+      handNumber: 2,
+      customDeal: {
+        hands: hands.map((h) => h.map(getCard)),
+        blind: (['7-hearts', '7-spades'] as CardId[]).map(getCard),
+      },
+    });
+    // Seats 3 and 4 pass -> turn reaches viewer seat 0 during picking (3rd of 5)
+    state = applyPickDecision(state, 3, false);
+    state = applyPickDecision(state, 4, false);
+    expect(state.phase).toBe('picking');
+    expect(state.turnSeat).toBe(0);
+
+    const snapshot: ActiveMatchSnapshot = {
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId: 'e2e_picking_order_1',
+      mode: 'solo-bots',
+      localSeats: [0],
+      viewerSeat: 0,
+      state,
+      handReviewEntries: [],
+      lastMoveReview: null,
+      suspectsState: { handNumber: 2, byViewer: {} },
+      ratingChange: null,
+      savedAt: Date.now(),
+    };
+    expect(isValidActiveMatchSnapshot(snapshot)).toBe(true);
+
+    const settingsSeed = {
+      settingsVersion: 2,
+      rules,
+      players,
+      themeMode: 'dark',
+      showTips: false,
+      showBotBanter: false,
+    };
+
+    await page.addInitScript(
+      ({ matchKey, matchValue, settingsValue }) => {
+        localStorage.setItem(matchKey, matchValue);
+        localStorage.setItem('sheepshead_club_settings_v1', settingsValue);
+      },
+      {
+        matchKey: 'sheepshead_club_active_match_v1',
+        matchValue: JSON.stringify(snapshot),
+        settingsValue: JSON.stringify(settingsSeed),
+      },
+    );
+
+    for (const vp of [
+      { width: 360, height: 640 },
+      { width: 384, height: 735 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/play?mode=solo-bots&resume=1');
+      await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+
+      // Dealer-relative picking order badges: dealer=2 -> 3=1, 4=2, 0=3, 1=4, 2=5
+      const expectedOrders: [number, string][] = [
+        [3, '1'],
+        [4, '2'],
+        [0, '3'],
+        [1, '4'],
+        [2, '5'],
+      ];
+      for (const [seat, text] of expectedOrders) {
+        const orderEl = page.getByTestId(`act-order-${seat}`);
+        await expect(orderEl).toBeVisible();
+        await expect(orderEl).toHaveText(text);
+      }
+
+      // Prominent accessible callout in center felt prompt
+      const callout = page.getByTestId('picking-order-callout');
+      await expect(callout).toBeVisible();
+      await expect(callout).toHaveAttribute('role', 'status');
+      await expect(callout).toContainText('Your picking order: 3rd of 5');
+      const ariaLabel = await callout.getAttribute('aria-label');
+      expect(ariaLabel).toContain('Your picking order: 3rd of 5');
+    }
+  });
+
   test('Game Review and Trick Inspector never truncate suspicion pills or context lines', async ({
     page,
   }) => {

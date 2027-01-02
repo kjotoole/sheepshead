@@ -10,7 +10,7 @@ export interface SeatActOrder {
   status: SeatActStatus;
 }
 
-export interface CrackingOrderCallout {
+export interface PickingOrderCallout {
   position: number;
   total: number;
   promptLabel: string;
@@ -217,14 +217,14 @@ export function formatSeatActOrderLabel(order: SeatActOrder): string {
 
 /**
  * Builds a prominent, accessible picking-order callout for the active decision
- * seat during the `cracking` phase. Returns `null` outside `cracking` or for
- * invalid seats.
+ * seat during the `picking` and `cracking` phases. Returns `null` for all other
+ * phases, invalid seats, or empty player arrays.
  */
-export function getCrackingOrderCallout(
+export function getPickingOrderCallout(
   state: GameState,
   seat: number,
-): CrackingOrderCallout | null {
-  if (state.phase !== 'cracking') return null;
+): PickingOrderCallout | null {
+  if (state.phase !== 'picking' && state.phase !== 'cracking') return null;
   const order = getSeatActOrder(state, seat);
   if (!order) return null;
 

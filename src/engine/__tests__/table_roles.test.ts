@@ -18,7 +18,7 @@ import {
   canMarkSeatAsSuspect,
   canUsePartnerSuspects,
   formatSeatActOrderLabel,
-  getCrackingOrderCallout,
+  getPickingOrderCallout,
   getSeatActOrder,
   getSeatRoleIndicator,
   isSeatKnownNotPartner,
@@ -949,22 +949,62 @@ test('formatSeatActOrderLabel formats ordinals and statuses cleanly', () => {
   );
 });
 
-test('getCrackingOrderCallout returns null outside cracking and for invalid seats', () => {
+test('getPickingOrderCallout returns null outside picking/cracking and for invalid seats', () => {
   const players = createDefaultPlayers(5, 'medium');
   const pickingState = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, dealerSeat: 4 });
-  assert.equal(getCrackingOrderCallout(pickingState, 0), null);
+  assert.equal(getPickingOrderCallout(pickingState, -1), null);
+  assert.equal(getPickingOrderCallout(pickingState, 5), null);
+  assert.equal(getPickingOrderCallout({ ...pickingState, players: [] }, 0), null);
 
   const playingState = makeCalledAcePlayingState({ pickerSeat: 0 });
-  assert.equal(getCrackingOrderCallout(playingState, 0), null);
+  assert.equal(getPickingOrderCallout({ ...playingState, phase: 'burying' }, 0), null);
+  assert.equal(getPickingOrderCallout({ ...playingState, phase: 'calling' }, 0), null);
+  assert.equal(getPickingOrderCallout(playingState, 0), null);
+  assert.equal(getPickingOrderCallout({ ...playingState, phase: 'trick-over' }, 0), null);
+  assert.equal(getPickingOrderCallout({ ...playingState, phase: 'hand-over' }, 0), null);
 
   const crackingState: GameState = { ...playingState, phase: 'cracking', dealerSeat: 4 };
-  assert.equal(getCrackingOrderCallout(crackingState, -1), null);
-  assert.equal(getCrackingOrderCallout(crackingState, 5), null);
-  assert.equal(getCrackingOrderCallout({ ...crackingState, players: [] }, 0), null);
+  assert.equal(getPickingOrderCallout(crackingState, -1), null);
+  assert.equal(getPickingOrderCallout(crackingState, 5), null);
+  assert.equal(getPickingOrderCallout({ ...crackingState, players: [] }, 0), null);
 });
 
-test('getCrackingOrderCallout formats Lead, middle, and Dealer positions for 5P and 3P with Label in Name', () => {
+test('getPickingOrderCallout formats Lead, middle, and Dealer positions for picking and cracking (5P and 3P) with Label in Name', () => {
   const players5 = createDefaultPlayers(5, 'medium');
+  const picking5 = startNewHand({
+    players: players5,
+    rules: DEFAULT_HOUSE_RULES,
+    dealerSeat: 4, // forehand=0 (1st), 1 (2nd), 2 (3rd), 3 (4th), 4 (5th/Dealer)
+  });
+
+  const pickLead5 = getPickingOrderCallout(picking5, 0)!;
+  assert.equal(pickLead5.position, 1);
+  assert.equal(pickLead5.total, 5);
+  assert.equal(pickLead5.promptLabel, 'Your picking order: 1st of 5 (Lead)');
+  assert.equal(
+    pickLead5.accessibilityLabel,
+    'Your picking order: 1st of 5 (Lead). You lead the first trick.',
+  );
+  assert.ok(pickLead5.accessibilityLabel.startsWith(pickLead5.promptLabel));
+
+  const pickMid5 = getPickingOrderCallout(picking5, 2)!;
+  assert.equal(pickMid5.promptLabel, 'Your picking order: 3rd of 5');
+  assert.equal(
+    pickMid5.accessibilityLabel,
+    'Your picking order: 3rd of 5. Same order applies to the first trick.',
+  );
+  assert.ok(pickMid5.accessibilityLabel.startsWith(pickMid5.promptLabel));
+
+  const pickDealer5 = getPickingOrderCallout(picking5, 4)!;
+  assert.equal(pickDealer5.position, 5);
+  assert.equal(pickDealer5.total, 5);
+  assert.equal(pickDealer5.promptLabel, 'Your picking order: 5th of 5 (Dealer)');
+  assert.equal(
+    pickDealer5.accessibilityLabel,
+    'Your picking order: 5th of 5 (Dealer). You act last on the first trick.',
+  );
+  assert.ok(pickDealer5.accessibilityLabel.startsWith(pickDealer5.promptLabel));
+
   const base5 = makeCalledAcePlayingState({ pickerSeat: 1 });
   const cracking5: GameState = {
     ...base5,
@@ -973,7 +1013,7 @@ test('getCrackingOrderCallout formats Lead, middle, and Dealer positions for 5P 
     dealerSeat: 4, // forehand=0 (1st), 1 (2nd), 2 (3rd), 3 (4th), 4 (5th/Dealer)
   };
 
-  const lead5 = getCrackingOrderCallout(cracking5, 0)!;
+  const lead5 = getPickingOrderCallout(cracking5, 0)!;
   assert.equal(lead5.position, 1);
   assert.equal(lead5.total, 5);
   assert.equal(lead5.promptLabel, 'Your picking order: 1st of 5 (Lead)');
@@ -983,7 +1023,7 @@ test('getCrackingOrderCallout formats Lead, middle, and Dealer positions for 5P 
   );
   assert.ok(lead5.accessibilityLabel.startsWith(lead5.promptLabel));
 
-  const mid2 = getCrackingOrderCallout(cracking5, 1)!;
+  const mid2 = getPickingOrderCallout(cracking5, 1)!;
   assert.equal(mid2.promptLabel, 'Your picking order: 2nd of 5');
   assert.equal(
     mid2.accessibilityLabel,
@@ -991,15 +1031,15 @@ test('getCrackingOrderCallout formats Lead, middle, and Dealer positions for 5P 
   );
   assert.ok(mid2.accessibilityLabel.startsWith(mid2.promptLabel));
 
-  const mid3 = getCrackingOrderCallout(cracking5, 2)!;
+  const mid3 = getPickingOrderCallout(cracking5, 2)!;
   assert.equal(mid3.promptLabel, 'Your picking order: 3rd of 5');
   assert.ok(mid3.accessibilityLabel.startsWith(mid3.promptLabel));
 
-  const mid4 = getCrackingOrderCallout(cracking5, 3)!;
+  const mid4 = getPickingOrderCallout(cracking5, 3)!;
   assert.equal(mid4.promptLabel, 'Your picking order: 4th of 5');
   assert.ok(mid4.accessibilityLabel.startsWith(mid4.promptLabel));
 
-  const dealer5 = getCrackingOrderCallout(cracking5, 4)!;
+  const dealer5 = getPickingOrderCallout(cracking5, 4)!;
   assert.equal(dealer5.position, 5);
   assert.equal(dealer5.total, 5);
   assert.equal(dealer5.promptLabel, 'Your picking order: 5th of 5 (Dealer)');
@@ -1009,17 +1049,22 @@ test('getCrackingOrderCallout formats Lead, middle, and Dealer positions for 5P 
   );
   assert.ok(dealer5.accessibilityLabel.startsWith(dealer5.promptLabel));
 
-  // 3-player table
+  // 3-player table (picking and cracking)
   const players3 = createDefaultPlayers(3, 'medium');
   let state3 = startNewHand({
     players: players3,
     rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: true },
     dealerSeat: 0, // 1=Lead, 2=2nd, 0=Dealer
   });
+  assert.equal(state3.phase, 'picking');
+  assert.equal(getPickingOrderCallout(state3, 1)?.promptLabel, 'Your picking order: 1st of 3 (Lead)');
+  assert.equal(getPickingOrderCallout(state3, 2)?.promptLabel, 'Your picking order: 2nd of 3');
+  assert.equal(getPickingOrderCallout(state3, 0)?.promptLabel, 'Your picking order: 3rd of 3 (Dealer)');
+
   state3 = applyPickDecision(state3, 1, true);
   state3 = applyBury(state3, 1, [state3.hands[1][0].id, state3.hands[1][1].id]);
   assert.equal(state3.phase, 'cracking');
-  assert.equal(getCrackingOrderCallout(state3, 1)?.promptLabel, 'Your picking order: 1st of 3 (Lead)');
-  assert.equal(getCrackingOrderCallout(state3, 2)?.promptLabel, 'Your picking order: 2nd of 3');
-  assert.equal(getCrackingOrderCallout(state3, 0)?.promptLabel, 'Your picking order: 3rd of 3 (Dealer)');
+  assert.equal(getPickingOrderCallout(state3, 1)?.promptLabel, 'Your picking order: 1st of 3 (Lead)');
+  assert.equal(getPickingOrderCallout(state3, 2)?.promptLabel, 'Your picking order: 2nd of 3');
+  assert.equal(getPickingOrderCallout(state3, 0)?.promptLabel, 'Your picking order: 3rd of 3 (Dealer)');
 });

@@ -11,7 +11,7 @@ import {
   formatBlitzDisplayName,
   formatBlitzPairLabel,
 } from '../../engine/rules';
-import { getCrackingOrderCallout } from '../../engine/tableRoles';
+import { getPickingOrderCallout } from '../../engine/tableRoles';
 import type {
   BlitzType,
   CallOption,
@@ -67,6 +67,10 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
   const { theme: THEME } = useTheme();
   const styles = useThemedStyles(createStyles);
   const activeSeat = waitingSeat ?? state.turnSeat;
+  const pickingOrder =
+    (phase === 'picking' || phase === 'cracking') && isMyTurn
+      ? getPickingOrderCallout(state, activeSeat)
+      : null;
 
   if (phase === 'picking') {
     return (
@@ -76,6 +80,32 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
           <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
           <SvgCard faceDown deckStyle={deckStyle} width={trickCardWidth} />
         </View>
+        {pickingOrder && (
+          <View
+            testID="picking-order-callout"
+            role="status"
+            accessibilityLiveRegion="polite"
+            accessibilityLabel={pickingOrder.accessibilityLabel}
+            style={styles.pickingOrderPill}
+          >
+            <View
+              aria-hidden
+              accessible={false}
+              style={styles.pickingOrderNumBadge}
+            >
+              <Text
+                aria-hidden
+                accessible={false}
+                style={styles.pickingOrderNumText}
+              >
+                {pickingOrder.position}
+              </Text>
+            </View>
+            <Text style={styles.pickingOrderText}>
+              {pickingOrder.promptLabel}
+            </Text>
+          </View>
+        )}
         <SuitText
           text={
             isMyTurn
@@ -96,11 +126,6 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
     return null;
   }
 
-  const crackingOrder =
-    phase === 'cracking' && isMyTurn
-      ? getCrackingOrderCallout(state, activeSeat)
-      : null;
-
   return (
     <View style={styles.blindBox}>
       <Text style={styles.feltLabel}>
@@ -110,29 +135,29 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
             ? 'PARTNER CALL'
             : 'CRACKING STAKES'}
       </Text>
-      {crackingOrder && (
+      {pickingOrder && (
         <View
           testID="cracking-order-callout"
           role="status"
           accessibilityLiveRegion="polite"
-          accessibilityLabel={crackingOrder.accessibilityLabel}
-          style={styles.crackingOrderPill}
+          accessibilityLabel={pickingOrder.accessibilityLabel}
+          style={styles.pickingOrderPill}
         >
           <View
             aria-hidden
             accessible={false}
-            style={styles.crackingOrderNumBadge}
+            style={styles.pickingOrderNumBadge}
           >
             <Text
               aria-hidden
               accessible={false}
-              style={styles.crackingOrderNumText}
+              style={styles.pickingOrderNumText}
             >
-              {crackingOrder.position}
+              {pickingOrder.position}
             </Text>
           </View>
-          <Text style={styles.crackingOrderText}>
-            {crackingOrder.promptLabel}
+          <Text style={styles.pickingOrderText}>
+            {pickingOrder.promptLabel}
           </Text>
         </View>
       )}
@@ -429,7 +454,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 1.0,
   },
-  crackingOrderPill: {
+  pickingOrderPill: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -442,7 +467,7 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     borderRadius: 999,
     maxWidth: '100%',
   },
-  crackingOrderNumBadge: {
+  pickingOrderNumBadge: {
     minWidth: 20,
     height: 20,
     paddingHorizontal: 4,
@@ -453,14 +478,14 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  crackingOrderNumText: {
+  pickingOrderNumText: {
     color: THEME.turnActiveText,
     fontSize: 11.5,
     lineHeight: 14,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
-  crackingOrderText: {
+  pickingOrderText: {
     color: THEME.turnActiveText,
     fontSize: 13,
     lineHeight: 18,
