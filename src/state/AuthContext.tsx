@@ -65,6 +65,11 @@ import {
   startAuthJsSignIn,
   unlinkGooglePlayOnBackend,
 } from '../utils/oauthClient';
+import {
+  OAUTH_POPUP_CHANNEL_NAME,
+  OAUTH_POPUP_STORAGE_KEY,
+  parseWebAuthPopupResult,
+} from '../utils/webAuthPopup';
 
 export type CloudSyncStatus =
   | 'local-only'
@@ -1015,7 +1020,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authConfig.isBackendConfigured, reconcileOrApplyServerSnapshot, refreshGuestImportAvailability]);
 
-  // Cross-tab sync (web) + pull-on-focus / foreground resume (web & native)
+  // Cross-tab sync (web) + popup auth recovery + pull-on-focus / foreground resume (web & native)
   useEffect(() => {
     if (!authConfig.isBackendConfigured) return;
 
@@ -1037,6 +1042,44 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         document.removeEventListener('visibilitychange', onVisibilityChange);
       });
 
+      const handlePopupAuthRecovery = (raw: unknown) => {
+        const parsed = parseWebAuthPopupResult(raw);
+        if (!parsed || !parsed.ok) return;
+        if (storeRef.current.activeProfileId !== GUEST_PROFILE_ID && backendSessionActiveRef.current) {
+          return;
+        }
+        fetchBackendSession({ includeState: true })
+          .then((session) => {
+            if (!session?.authenticated || !session.profile) return;
+            return reconcileOrApplyServerSnapshot(
+              {
+                profile: session.profile,
+                settings: session.settings ?? null,
+                activeMatch: session.activeMatch ?? null,
+                updatedAt: session.updatedAt ?? session.profile.lastActiveAt,
+              },
+              {
+                switchActiveProfile: true,
+                applyToMountedContext: true,
+              },
+            ).then(() => {
+              lastPullAtRef.current = Date.now();
+              setAuthError(null);
+              setAuthSheetVisible(false);
+              return refreshGuestImportAvailability(storeRef.current);
+            });
+          })
+          .catch(() => {});
+      };
+
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === OAUTH_POPUP_STORAGE_KEY && event.newValue) {
+          handlePopupAuthRecovery(event.newValue);
+        }
+      };
+      window.addEventListener('storage', onStorage);
+      cleanups.push(() => window.removeEventListener('storage', onStorage));
+
       if (typeof BroadcastChannel !== 'undefined') {
         try {
           if (!tabIdRef.current) {
@@ -1056,8 +1099,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
             pullLatestFromServer({ force: true }).catch(() => {});
           };
+          const authPopupChannel = new BroadcastChannel(OAUTH_POPUP_CHANNEL_NAME);
+          authPopupChannel.onmessage = (event: MessageEvent<unknown>) => {
+            handlePopupAuthRecovery(event.data);
+          };
           cleanups.push(() => {
             ch.close();
+            authPopupChannel.close();
             if (syncChannelRef.current === ch) syncChannelRef.current = null;
           });
         } catch {
@@ -1076,7 +1124,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       for (const fn of cleanups) fn();
     };
-  }, [authConfig.isBackendConfigured, pullLatestFromServer]);
+  }, [
+    authConfig.isBackendConfigured,
+    pullLatestFromServer,
+    reconcileOrApplyServerSnapshot,
+    refreshGuestImportAvailability,
+  ]);
 
   const activeProfile = useMemo(() => {
     const found = store.profiles.find((p) => p.id === store.activeProfileId);

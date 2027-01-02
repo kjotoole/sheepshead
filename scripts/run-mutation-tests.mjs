@@ -13,6 +13,8 @@ export const DEFAULT_TEST_GROUPS = [
       '.test-dist/utils/__tests__/routePreload.test.js',
       '.test-dist/utils/__tests__/authConfigCore.test.js',
       '.test-dist/utils/__tests__/authSheet.test.js',
+      '.test-dist/utils/__tests__/authBackGuard.test.js',
+      '.test-dist/utils/__tests__/webAuthPopup.test.js',
       '.test-dist/utils/__tests__/nativeTicketDedupe.test.js',
       '.test-dist/utils/__tests__/modalLayout.test.js',
       '.test-dist/engine/__tests__/academy.test.js',

@@ -117,6 +117,44 @@ test('resolveSafeAuthRedirect blocks open redirects and validates invite params'
     resolveSafeAuthRedirect(`/api/auth/native-complete?returnTo=/play&provider=google&handoff=${'h'.repeat(31)}!`, base),
     `${base}/api/auth/native-complete?returnTo=%2Fplay&provider=google`,
   );
+
+  // /auth/callback popup & error sanitization
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=1&nonce=abcDEF12_34-xy&returnTo=/multiplayer', base),
+    `${base}/auth/callback?popup=1&nonce=abcDEF12_34-xy&returnTo=%2Fmultiplayer`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=1&nonce=short&returnTo=/settings&extra=drop', base),
+    `${base}/auth/callback?popup=1&returnTo=%2Fsettings`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=0&nonce=abcDEF123456&returnTo=https://evil.example.com/phish', base),
+    `${base}/auth/callback?nonce=abcDEF123456&returnTo=%2Fprofile`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=1&returnTo=//evil.example.com/x', base),
+    `${base}/auth/callback?popup=1&returnTo=%2Fprofile`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=1&returnTo=/auth/callback?popup=1', base),
+    `${base}/auth/callback?popup=1&returnTo=%2Fprofile`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=1&returnTo=/api/auth/native-complete', base),
+    `${base}/auth/callback?popup=1&returnTo=%2Fprofile`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?popup=1&error=AccessDenied', base),
+    `${base}/auth/callback?popup=1&error=AccessDenied`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback?error=bad!error', base),
+    `${base}/auth/callback`,
+  );
+  assert.equal(
+    resolveSafeAuthRedirect('/auth/callback', base),
+    `${base}/auth/callback`,
+  );
 });
 
 test('sanitizers strip unsafe characters and disallow untrusted avatar hosts', () => {

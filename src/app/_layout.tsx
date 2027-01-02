@@ -20,6 +20,7 @@ import {
   logger,
 } from '../utils/logger';
 import '../utils/soloBackGuard';
+import { setAuthBackRedirectHandler } from '../utils/authBackGuard';
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const chunkError = isChunkLoadError(error);
@@ -116,6 +117,10 @@ function ThemedRootShell() {
 export default function RootLayout() {
   useEffect(() => {
     installGlobalErrorHandlers();
+    setAuthBackRedirectHandler(() => replaceRoute('/'));
+    return () => {
+      setAuthBackRedirectHandler(null);
+    };
   }, []);
 
   return (

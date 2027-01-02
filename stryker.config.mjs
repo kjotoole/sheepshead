@@ -35,6 +35,8 @@ export default {
     'src/utils/newGamePreset.ts',
     'src/utils/routePreload.ts',
     'src/utils/authSheet.ts',
+    'src/utils/authBackGuard.ts',
+    'src/utils/webAuthPopup.ts',
     'src/utils/nativeTicketDedupe.ts',
     'src/utils/modalLayout.ts',
   ],

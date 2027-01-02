@@ -30,22 +30,31 @@ test.describe('Auth.js + Keycloak E2E authentication flow', () => {
     await expect(sheet.getByTestId('auth-provider-apple')).toBeVisible();
     await expect(sheet.getByTestId('auth-provider-keycloak')).toBeVisible();
 
-    // 2. Initiate Auth.js Keycloak OIDC flow
+    // 2. Initiate Auth.js Keycloak OIDC flow inside a same-origin popup
+    const historyLengthBefore = await page.evaluate(() => window.history.length);
+    const popupPromise = page.waitForEvent('popup');
     await sheet.getByTestId('auth-provider-keycloak').click();
-    await page.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
+    const popup = await popupPromise;
+    await popup.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
 
-    // 3. Submit Keycloak login form using official Auth.js guide selectors
-    await page.locator('#username').fill(KEYCLOAK_USER);
-    await page.locator('#password').fill(KEYCLOAK_PASS);
-    await page.locator('#kc-login').click();
+    // 3. Submit Keycloak login form inside popup using official Auth.js guide selectors
+    await popup.locator('#username').fill(KEYCLOAK_USER);
+    await popup.locator('#password').fill(KEYCLOAK_PASS);
+    await popup.locator('#kc-login').click();
 
-    // 4. Verify redirect back to app & authenticated Auth.js database session
+    // 4. Verify popup closes automatically and main page authenticates without ever leaving the app
+    await expect.poll(() => popup.isClosed(), { timeout: 15_000 }).toBe(true);
     await expect(page).not.toHaveURL(/\/realms\//, { timeout: 15_000 });
     await page.waitForFunction(async () => {
       const r = await fetch('/api/auth/me', { credentials: 'include' });
       const data = await r.json();
       return data?.authenticated === true;
     });
+    await expect(sheet).toBeHidden({ timeout: 10_000 });
+
+    // Popup sign-in must NOT pollute the main window's history stack with the IdP page
+    const historyLengthAfter = await page.evaluate(() => window.history.length);
+    expect(historyLengthAfter).toBe(historyLengthBefore);
 
     const sessionData = await page.evaluate(async () => {
       const r = await fetch('/api/auth/session', { credentials: 'include' });
@@ -98,6 +107,43 @@ test.describe('Auth.js + Keycloak E2E authentication flow', () => {
     expect(leakedEmailInStorage).toBe(false);
   });
 
+  test('popup-blocked redirect fallback guards browser Back from returning to IdP', async ({
+    page,
+    request,
+  }) => {
+    const cfgResp = await request.get('/api/auth/config');
+    const cfg = (await cfgResp.json()) as { providers?: { keycloak?: boolean } };
+    test.skip(!cfg.providers?.keycloak, 'Keycloak test provider is disabled in this environment');
+
+    // Simulate iOS standalone / popup-blocked browser so top-level redirect fallback runs
+    await page.addInitScript(() => {
+      window.open = () => null;
+    });
+
+    await page.goto('/profile');
+    await expect(page.getByTestId('profile-provider-keycloak')).toBeVisible();
+    await page.getByTestId('profile-provider-keycloak').click();
+    await page.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
+
+    await page.locator('#username').fill(KEYCLOAK_USER);
+    await page.locator('#password').fill(KEYCLOAK_PASS);
+    await page.locator('#kc-login').click();
+
+    await expect(page).not.toHaveURL(/\/realms\//, { timeout: 15_000 });
+    await expect(page).not.toHaveURL(/authReturn=/);
+    await page.waitForFunction(async () => {
+      const r = await fetch('/api/auth/me', { credentials: 'include' });
+      const data = await r.json();
+      return data?.authenticated === true;
+    });
+    await expect(page.getByText('KEYCLOAK VERIFIED')).toBeVisible();
+
+    // Pressing Back from /profile after redirect sign-in must land on Lobby ('/'), never IdP
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/realms\//);
+    await expect(page).toHaveURL(/\/$/);
+  });
+
   test('secondary user can delete their account permanently across Auth.js and game tables', async ({
     page,
     request,
@@ -108,13 +154,16 @@ test.describe('Auth.js + Keycloak E2E authentication flow', () => {
 
     await page.goto('/profile');
     await expect(page.getByTestId('profile-provider-keycloak')).toBeVisible();
+    const popupPromise = page.waitForEvent('popup');
     await page.getByTestId('profile-provider-keycloak').click();
-    await page.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
+    const popup = await popupPromise;
+    await popup.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
 
-    await page.locator('#username').fill('alice');
-    await page.locator('#password').fill('sheepshead-test-pass');
-    await page.locator('#kc-login').click();
+    await popup.locator('#username').fill('alice');
+    await popup.locator('#password').fill('sheepshead-test-pass');
+    await popup.locator('#kc-login').click();
 
+    await expect.poll(() => popup.isClosed(), { timeout: 15_000 }).toBe(true);
     await page.waitForFunction(async () => {
       const r = await fetch('/api/auth/me', { credentials: 'include' });
       const data = await r.json();

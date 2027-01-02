@@ -14,6 +14,11 @@ import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { replaceRoute } from '../../utils/appNavigation';
 import { usePageTitle } from '../../utils/usePageTitle';
+import {
+  clearPendingPopupSessionNonce,
+  publishWebAuthPopupResult,
+  readPendingPopupSessionNonce,
+} from '../../utils/webAuthPopup';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -25,19 +30,33 @@ export default function OAuthCallbackScreen() {
     ticket?: string;
     returnTo?: string;
     error?: string;
+    popup?: string;
+    nonce?: string;
   }>();
   const { completeOAuthCallback } = useAuth();
   const handledRef = useRef(false);
   const ticket = typeof params.ticket === 'string' ? params.ticket : undefined;
   const returnTo = typeof params.returnTo === 'string' ? params.returnTo : undefined;
   const authError = typeof params.error === 'string' ? params.error : undefined;
+  const popupParam = typeof params.popup === 'string' ? params.popup : undefined;
+  const nonceParam = typeof params.nonce === 'string' ? params.nonce : undefined;
+  const safeReturnTo = getSafeReturnRoute(returnTo, '/profile');
 
-  const [phase, setPhase] = useState<'verifying' | 'error'>(() =>
-    authError || (!ticket && Platform.OS === 'web') ? 'error' : 'verifying',
+  const [isWebPopupMode] = useState<boolean>(
+    () =>
+      Platform.OS === 'web' &&
+      (popupParam === '1' || Boolean(readPendingPopupSessionNonce())),
   );
+
+  const [phase, setPhase] = useState<'verifying' | 'popup-done' | 'error'>(() => {
+    if (authError) return 'error';
+    if (isWebPopupMode) return 'verifying';
+    if (!ticket && Platform.OS === 'web') return 'error';
+    return 'verifying';
+  });
   const [errorMessage, setErrorMessage] = useState<string>(() => {
     if (authError) return mapAuthJsErrorCodeToMessage(authError);
-    if (!ticket && Platform.OS === 'web') {
+    if (!isWebPopupMode && !ticket && Platform.OS === 'web') {
       return 'Your sign-in session could not be completed. Please try again.';
     }
     return '';
@@ -47,9 +66,38 @@ export default function OAuthCallbackScreen() {
     if (handledRef.current) return;
     handledRef.current = true;
 
+    const effectivePopupNonce = isWebPopupMode
+      ? nonceParam || readPendingPopupSessionNonce() || ''
+      : '';
+
     // Immediately scrub any auth query parameters from the browser address bar & history
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    if (isWebPopupMode) {
+      clearPendingPopupSessionNonce();
+      publishWebAuthPopupResult({
+        nonce: effectivePopupNonce,
+        ok: !authError,
+        error: authError,
+        returnTo: safeReturnTo,
+      });
+      if (typeof window !== 'undefined') {
+        try {
+          window.close();
+        } catch {
+          // Ignore close errors if browser blocks self-close
+        }
+      }
+      const timer = setTimeout(() => {
+        if (!authError) {
+          setPhase('popup-done');
+        }
+      }, 300);
+      return () => {
+        clearTimeout(timer);
+      };
     }
 
     if (authError || !ticket) {
@@ -75,7 +123,7 @@ export default function OAuthCallbackScreen() {
     return () => {
       active = false;
     };
-  }, [authError, completeOAuthCallback, returnTo, ticket]);
+  }, [authError, completeOAuthCallback, isWebPopupMode, nonceParam, returnTo, safeReturnTo, ticket]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
@@ -88,6 +136,22 @@ export default function OAuthCallbackScreen() {
               Confirming your account and loading your saved profile.
             </Text>
           </>
+        ) : phase === 'popup-done' ? (
+          <>
+            <Text style={styles.kickerSuccess}>SIGNED IN</Text>
+            <Heading level={1} style={styles.title}>Sign-In Complete</Heading>
+            <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={styles.body}>
+              Your account is ready. You can close this window or continue in the app.
+            </Text>
+            <View style={styles.actions}>
+              <ChessButton
+                title="Continue to App"
+                variant="primary"
+                size="md"
+                onPress={() => replaceRoute(safeReturnTo)}
+              />
+            </View>
+          </>
         ) : (
           <>
             <Text style={styles.kicker}>SIGN-IN NOT COMPLETED</Text>
@@ -96,18 +160,38 @@ export default function OAuthCallbackScreen() {
               {errorMessage}
             </Text>
             <View style={styles.actions}>
-              <ChessButton
-                title="Back to Account"
-                variant="primary"
-                size="md"
-                onPress={() => replaceRoute('/profile')}
-              />
-              <ChessButton
-                title="Play Bots as Guest"
-                variant="secondary"
-                size="md"
-                onPress={() => replaceRoute('/play?mode=solo-bots')}
-              />
+              {isWebPopupMode ? (
+                <ChessButton
+                  title="Close Window"
+                  variant="primary"
+                  size="md"
+                  onPress={() => {
+                    if (typeof window !== 'undefined') {
+                      try {
+                        window.close();
+                      } catch {
+                        // Fall through to profile
+                      }
+                    }
+                    replaceRoute('/profile');
+                  }}
+                />
+              ) : (
+                <>
+                  <ChessButton
+                    title="Back to Account"
+                    variant="primary"
+                    size="md"
+                    onPress={() => replaceRoute('/profile')}
+                  />
+                  <ChessButton
+                    title="Play Bots as Guest"
+                    variant="secondary"
+                    size="md"
+                    onPress={() => replaceRoute('/play?mode=solo-bots')}
+                  />
+                </>
+              )}
             </View>
           </>
         )}
@@ -138,6 +222,12 @@ const createStyles = (THEME: ThemePalette) =>
     },
     kicker: {
       color: THEME.dangerText,
+      fontSize: 10.5,
+      fontWeight: '900',
+      letterSpacing: 1.0,
+    },
+    kickerSuccess: {
+      color: THEME.accentEmeraldText,
       fontSize: 10.5,
       fontWeight: '900',
       letterSpacing: 1.0,

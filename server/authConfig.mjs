@@ -15,8 +15,12 @@ const SAFE_INTERNAL_ROUTES = new Set([
   '/history',
   '/join',
   '/room',
+  '/auth/callback',
   '/api/auth/native-complete',
 ]);
+
+const SAFE_POPUP_NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const SAFE_AUTH_ERROR_CODE_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const SAFE_ROOM_CODE_RE = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{10}$/;
 const SAFE_INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -214,6 +218,36 @@ export function resolveSafeAuthRedirect(url, baseUrl) {
       }
     }
     return `${base.origin}${pathname}?${out.toString()}`;
+  }
+
+  if (pathname === '/auth/callback') {
+    const out = new URLSearchParams();
+    if (parsed.searchParams.get('popup') === '1') {
+      out.set('popup', '1');
+    }
+    const nonce = (parsed.searchParams.get('nonce') || '').trim();
+    if (nonce && SAFE_POPUP_NONCE_RE.test(nonce)) {
+      out.set('nonce', nonce);
+    }
+    const rawReturnTo = parsed.searchParams.get('returnTo');
+    if (rawReturnTo !== null) {
+      const safeReturn = resolveSafeAuthRedirect(rawReturnTo, base.origin);
+      let relReturn = '/profile';
+      if (safeReturn.startsWith(base.origin)) {
+        const candidateRel = safeReturn.slice(base.origin.length);
+        const candidatePath = candidateRel.split('?')[0];
+        if (candidatePath !== '/auth/callback' && candidatePath !== '/api/auth/native-complete') {
+          relReturn = candidateRel || '/profile';
+        }
+      }
+      out.set('returnTo', relReturn);
+    }
+    const errorCode = (parsed.searchParams.get('error') || '').trim();
+    if (errorCode && SAFE_AUTH_ERROR_CODE_RE.test(errorCode)) {
+      out.set('error', errorCode);
+    }
+    const qs = out.toString();
+    return `${base.origin}/auth/callback${qs ? `?${qs}` : ''}`;
   }
 
   if (pathname === '/api/auth/native-complete') {
