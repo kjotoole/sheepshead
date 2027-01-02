@@ -453,7 +453,7 @@ export function cancelSoundSequences() {
 export function playShuffleAndDeal(cardsToDeal = 6) {
   if (!soundEnabled) return;
   cancelSoundSequences();
-  playSound('shuffle', { volumeScale: 1.0 });
+  playSound('shuffle', { volumeScale: 1.0, pitchJitter: 0.018 });
 
   for (const step of buildShuffleDealSchedule(cardsToDeal)) {
     scheduleSound(step.delayMs, () => {

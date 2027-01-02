@@ -39,6 +39,7 @@ export default {
     'src/utils/webAuthPopup.ts',
     'src/utils/nativeTicketDedupe.ts',
     'src/utils/modalLayout.ts',
+    'src/utils/soundLogic.ts',
   ],
   reporters: ['clear-text', 'progress', 'json'],
   jsonReporter: {

@@ -28,7 +28,7 @@ export const MAX_NATURAL_PITCH_JITTER = 0.038;
 const PERCEPTUAL_GAIN_EXPONENT = 1.35;
 
 /** Default shuffle duration alignment before the first dealt card slides out (ms). */
-export const SHUFFLE_TO_DEAL_DELAY_MS = 700;
+export const SHUFFLE_TO_DEAL_DELAY_MS = 860;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -86,7 +86,7 @@ export function computePlaybackRate(
 
 /**
  * Builds an organically timed card-dealing cascade aligned right after `shuffle.wav`
- * finishes its final deck square-up tap (~700 ms).
+ * finishes its final deck square-up tap (~860 ms).
  */
 export function buildShuffleDealSchedule(
   cardsToDeal = 6,
@@ -105,8 +105,8 @@ export function buildShuffleDealSchedule(
       volumeScale,
       pitchJitter: 0.028,
     });
-    // Humanized 66..74 ms spacing between cards
-    cursorMs += 66 + rStep * 8;
+    // Humanized 78..92 ms spacing between cards matching 110 ms card glides
+    cursorMs += 78 + rStep * 14;
   }
 
   return steps;

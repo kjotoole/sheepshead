@@ -17,6 +17,7 @@ export const DEFAULT_TEST_GROUPS = [
       '.test-dist/utils/__tests__/webAuthPopup.test.js',
       '.test-dist/utils/__tests__/nativeTicketDedupe.test.js',
       '.test-dist/utils/__tests__/modalLayout.test.js',
+      '.test-dist/utils/__tests__/soundLogic.test.js',
       '.test-dist/engine/__tests__/academy.test.js',
       '.test-dist/engine/__tests__/online.test.js',
       '.test-dist/engine/__tests__/handHistory.test.js',
