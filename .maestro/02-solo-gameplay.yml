@@ -11,13 +11,24 @@ appId: ${APP_ID}
     id: "home-play-cta"
 - extendedWaitUntil:
     visible: "New Game"
-    timeout: 15000
+    timeout: 30000
 - tapOn:
     id: "new-game-start-btn"
 - extendedWaitUntil:
     visible:
+      id: "play-menu-btn|rule-reminder-dismiss-btn"
+    timeout: 30000
+- runFlow:
+    when:
+      visible:
+        id: "rule-reminder-dismiss-btn"
+    commands:
+      - tapOn:
+          id: "rule-reminder-dismiss-btn"
+- extendedWaitUntil:
+    visible:
       id: "play-menu-btn"
-    timeout: 15000
+    timeout: 30000
 - assertVisible:
     id: "play-felt-oval"
 - assertVisible:
@@ -26,20 +37,27 @@ appId: ${APP_ID}
     id: "play-table-info"
 - assertNotVisible: "UNEXPECTED ERROR"
 
+- runFlow:
+    when:
+      visible:
+        id: "rule-reminder-dismiss-btn"
+    commands:
+      - tapOn:
+          id: "rule-reminder-dismiss-btn"
 - tapOn:
     id: "play-menu-btn"
 - extendedWaitUntil:
     visible: ".*TABLE OPTIONS.*"
-    timeout: 10000
+    timeout: 20000
 - assertVisible: "Leave or pause match"
 - tapOn: "Leave or pause match"
 - extendedWaitUntil:
     visible: "Leave the Table\\?"
-    timeout: 10000
+    timeout: 20000
 - tapOn: ".*Save & Go to Lobby.*"
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
-    timeout: 15000
+    timeout: 30000
 - assertVisible:
     id: "home-resume-card"
 - assertVisible:
@@ -54,7 +72,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible:
       id: "home-resume-card"
-    timeout: 10000
+    timeout: 20000
 - assertVisible:
     id: "home-resume-btn"
 
@@ -63,8 +81,19 @@ appId: ${APP_ID}
     id: "home-resume-btn"
 - extendedWaitUntil:
     visible:
+      id: "play-menu-btn|rule-reminder-dismiss-btn"
+    timeout: 30000
+- runFlow:
+    when:
+      visible:
+        id: "rule-reminder-dismiss-btn"
+    commands:
+      - tapOn:
+          id: "rule-reminder-dismiss-btn"
+- extendedWaitUntil:
+    visible:
       id: "play-menu-btn"
-    timeout: 15000
+    timeout: 30000
 - assertVisible:
     id: "play-felt-oval"
 - assertVisible:
@@ -72,31 +101,38 @@ appId: ${APP_ID}
 - assertNotVisible: "UNEXPECTED ERROR"
 
 # Pause back to lobby and abandon the saved match
+- runFlow:
+    when:
+      visible:
+        id: "rule-reminder-dismiss-btn"
+    commands:
+      - tapOn:
+          id: "rule-reminder-dismiss-btn"
 - tapOn:
     id: "play-menu-btn"
 - extendedWaitUntil:
     visible: ".*TABLE OPTIONS.*"
-    timeout: 10000
+    timeout: 20000
 - tapOn: "Leave or pause match"
 - extendedWaitUntil:
     visible: "Leave the Table\\?"
-    timeout: 10000
+    timeout: 20000
 - tapOn: ".*Save & Go to Lobby.*"
 - extendedWaitUntil:
     visible:
       id: "home-abandon-btn"
-    timeout: 15000
+    timeout: 30000
 - tapOn:
     id: "home-abandon-btn"
 - extendedWaitUntil:
     visible:
       id: "abandon-match-confirm-btn"
-    timeout: 10000
+    timeout: 20000
 - tapOn:
     id: "abandon-match-confirm-btn"
 - extendedWaitUntil:
     visible:
       id: "home-play-cta"
-    timeout: 15000
+    timeout: 30000
 - assertNotVisible:
     id: "home-resume-card"

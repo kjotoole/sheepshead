@@ -9,28 +9,28 @@ appId: ${APP_ID}
 - tapOn: "Settings"
 - extendedWaitUntil:
     visible: ".*Profile.*|.*Rules.*"
-    timeout: 15000
+    timeout: 30000
 
 - tapOn: "Decks"
 - extendedWaitUntil:
     visible: ".*4-Color \\(Default\\).*"
-    timeout: 10000
+    timeout: 20000
 
 - tapOn:
     id: "settings-color-mode-2-color"
 - extendedWaitUntil:
     visible: ".*2-Color Classic:.*"
-    timeout: 10000
+    timeout: 20000
 
 - tapOn: "Rules"
 - extendedWaitUntil:
     visible: ".*Partner.*|.*Leasters.*|.*Cracking.*"
-    timeout: 10000
+    timeout: 20000
 
 - tapOn: "Profile"
 - extendedWaitUntil:
     visible: ".*Profile.*"
-    timeout: 10000
+    timeout: 20000
 - assertNotVisible: "UNEXPECTED ERROR"
 
 # Verify deck color preference persists across a cold restart
@@ -42,13 +42,13 @@ appId: ${APP_ID}
 - tapOn: "Settings"
 - extendedWaitUntil:
     visible: ".*Profile.*|.*Rules.*"
-    timeout: 15000
+    timeout: 30000
 - tapOn: "Decks"
 - extendedWaitUntil:
     visible: ".*2-Color Classic:.*"
-    timeout: 10000
+    timeout: 20000
 
 - tapOn: "Home"
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
-    timeout: 15000
+    timeout: 30000

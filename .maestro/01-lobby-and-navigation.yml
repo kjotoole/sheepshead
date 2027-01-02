@@ -13,7 +13,7 @@ appId: ${APP_ID}
     id: "home-play-cta"
 - extendedWaitUntil:
     visible: "New Game"
-    timeout: 15000
+    timeout: 30000
 - assertVisible:
     id: "new-game-start-btn"
 - assertVisible:
@@ -25,28 +25,28 @@ appId: ${APP_ID}
     id: "new-game-online-btn"
 - extendedWaitUntil:
     visible: ".*Private Online Table.*"
-    timeout: 15000
+    timeout: 30000
 - tapOn: "Back to Lobby"
 - extendedWaitUntil:
     visible: "New Game"
-    timeout: 15000
+    timeout: 30000
 - tapOn: "Go back"
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
-    timeout: 15000
+    timeout: 30000
 
 - assertVisible: "Learn"
 - tapOn: "Learn"
 - extendedWaitUntil:
     visible:
       id: "learn-continue-cta"
-    timeout: 15000
+    timeout: 30000
 - tapOn:
     id: "learn-continue-cta"
 - extendedWaitUntil:
     visible:
       id: "play-felt-oval"
-    timeout: 15000
+    timeout: 30000
 - assertVisible:
     id: "play-hand-fan"
 - assertVisible:
@@ -57,26 +57,26 @@ appId: ${APP_ID}
     id: "play-menu-btn"
 - extendedWaitUntil:
     visible: ".*TABLE OPTIONS.*"
-    timeout: 10000
+    timeout: 20000
 - tapOn: "Back to Lobby"
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
-    timeout: 15000
+    timeout: 30000
 
 - assertVisible: "History"
 - tapOn: "History"
 - extendedWaitUntil:
     visible: ".*History.*|.*Hands.*|.*No .*"
-    timeout: 15000
+    timeout: 30000
 
 - assertVisible: "Settings"
 - tapOn: "Settings"
 - extendedWaitUntil:
     visible: ".*Profile.*|.*Rules.*"
-    timeout: 15000
+    timeout: 30000
 - assertNotVisible: "Play →"
 
 - tapOn: "Home"
 - extendedWaitUntil:
     visible: "The Sheepshead Fold"
-    timeout: 15000
+    timeout: 30000

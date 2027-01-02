@@ -141,6 +141,7 @@ export const RuleReminderModal = React.memo(function RuleReminderModal({
 
             <View style={styles.actionsRow}>
               <ChessButton
+                testID="rule-reminder-dismiss-btn"
                 title={reminder.ctaLabel}
                 variant="gold"
                 onPress={() => onDismiss(dontShowAgain)}
