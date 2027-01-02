@@ -13,6 +13,7 @@ import { useAuth } from '../../state/AuthContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
 import { replaceRoute } from '../../utils/appNavigation';
+import { armAuthBackGuard } from '../../utils/authBackGuard';
 import { usePageTitle } from '../../utils/usePageTitle';
 import {
   clearPendingPopupSessionNonce,
@@ -148,7 +149,10 @@ export default function OAuthCallbackScreen() {
                 title="Continue to App"
                 variant="primary"
                 size="md"
-                onPress={() => replaceRoute(safeReturnTo)}
+                onPress={() => {
+                  armAuthBackGuard();
+                  replaceRoute(safeReturnTo);
+                }}
               />
             </View>
           </>

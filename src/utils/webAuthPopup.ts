@@ -1,6 +1,7 @@
 import {
   getSafeReturnRoute,
   mapAuthJsErrorCodeToMessage,
+  type PrimaryAuthProvider,
   type UserProfileRecord,
 } from '../engine/profiles';
 
@@ -69,6 +70,7 @@ export interface BrowserEnvLike {
     maxTouchPoints?: number;
     standalone?: boolean;
   };
+  location?: { origin?: string };
   matchMedia?: (query: string) => { matches: boolean };
   open?: (url: string, target: string, features: string) => PopupWindowLike | null;
 }
@@ -105,11 +107,25 @@ export function isIosStandalonePwa(env?: BrowserEnvLike | null): boolean {
 
 /**
  * Returns true when same-origin popup OAuth (`window.open`) should be attempted.
+ * Requires the API origin (when supplied) to match `window.location.origin` because
+ * BroadcastChannel and localStorage completion signals are same-origin only.
  */
-export function shouldUseWebAuthPopup(env?: BrowserEnvLike | null): boolean {
+export function shouldUseWebAuthPopup(
+  env?: BrowserEnvLike | null,
+  apiOrigin?: string,
+): boolean {
   const target = env === undefined ? getDefaultBrowserEnv() : env;
   if (!target || typeof target.open !== 'function') return false;
-  return !isIosStandalonePwa(target);
+  if (isIosStandalonePwa(target)) return false;
+  if (apiOrigin && target.location?.origin) {
+    try {
+      const resolved = new URL(apiOrigin, target.location.origin).origin;
+      if (resolved !== target.location.origin) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -148,37 +164,41 @@ export function buildWebAuthPopupCallbackUrl(
 }
 
 /**
- * Synchronously opens a blank same-origin popup shell inside a user click handler
- * so popup blockers allow it and `window.close()` works after the OAuth round-trip.
+ * Builds the direct same-origin `/api/auth/web-start` URL opened synchronously in a
+ * popup so browsers and PWAs (especially Firefox mobile) never open `about:blank`.
+ */
+export function buildWebAuthPopupStartUrl(
+  apiOrigin: string,
+  provider: PrimaryAuthProvider,
+  returnTo: string,
+  nonce: string,
+): string {
+  const safeOrigin = apiOrigin.replace(/\/+$/, '');
+  const safeReturn = getSafeReturnRoute(returnTo, '/profile');
+  return `${safeOrigin}/api/auth/web-start?provider=${encodeURIComponent(
+    provider,
+  )}&returnTo=${encodeURIComponent(safeReturn)}&nonce=${encodeURIComponent(nonce)}`;
+}
+
+/**
+ * Synchronously opens a same-origin popup directly at `startUrl` inside a user click
+ * handler so popup blockers allow it and the popup never lands on `about:blank`.
  */
 export function openWebAuthPopupWindow(
-  nonce: string,
+  startUrl: string,
   win?: BrowserEnvLike | null,
 ): PopupWindowLike | null {
+  const trimmedUrl = typeof startUrl === 'string' ? startUrl.trim() : '';
+  if (!trimmedUrl || trimmedUrl.toLowerCase() === 'about:blank') return null;
+
   const target = win === undefined ? getDefaultBrowserEnv() : win;
   if (!target || typeof target.open !== 'function') return null;
 
-  let popup: PopupWindowLike | null = null;
   try {
-    popup = target.open('', OAUTH_POPUP_WINDOW_NAME, 'popup=yes,width=520,height=680');
+    return target.open(trimmedUrl, OAUTH_POPUP_WINDOW_NAME, 'popup=yes,width=520,height=680') ?? null;
   } catch {
     return null;
   }
-  if (!popup) return null;
-
-  try {
-    popup.sessionStorage?.setItem(OAUTH_POPUP_SESSION_KEY, nonce);
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
-  try {
-    if (popup.document) {
-      popup.document.title = 'Signing in…';
-    }
-  } catch {
-    // Ignore cross-origin/document access errors
-  }
-  return popup;
 }
 
 /**
@@ -505,6 +525,22 @@ export function waitForWebAuthPopup(options: {
       return visible && focused;
     };
 
+    const tryReadCachedResult = (): boolean => {
+      try {
+        const cached = host?.localStorage?.getItem(OAUTH_POPUP_STORAGE_KEY);
+        if (cached) {
+          const parsed = parseWebAuthPopupResult(cached);
+          if (parsed && parsed.nonce === nonce) {
+            handleMessage(parsed);
+            return true;
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return false;
+    };
+
     const checkClosedWithGrace = () => {
       if (settled || closeCheckTimer !== null) return;
       if (!isPopupReportedClosed()) return;
@@ -516,18 +552,7 @@ export function waitForWebAuthPopup(options: {
         closeCheckTimer = null;
         if (settled) return;
         // Double-check localStorage in case a storage event was coalesced
-        try {
-          const cached = host?.localStorage?.getItem(OAUTH_POPUP_STORAGE_KEY);
-          if (cached) {
-            const parsed = parseWebAuthPopupResult(cached);
-            if (parsed && parsed.nonce === nonce) {
-              handleMessage(parsed);
-              return;
-            }
-          }
-        } catch {
-          // Ignore storage errors
-        }
+        if (tryReadCachedResult()) return;
         verifyAuthenticated(fallbackReturnTo, () => ({
           ok: false,
           code: 'cancelled',
@@ -537,6 +562,7 @@ export function waitForWebAuthPopup(options: {
     };
 
     const onFocusOrVisible = () => {
+      if (tryReadCachedResult()) return;
       checkClosedWithGrace();
     };
 

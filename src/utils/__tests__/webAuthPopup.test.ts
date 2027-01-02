@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildWebAuthPopupCallbackUrl,
+  buildWebAuthPopupStartUrl,
   clearPendingPopupSessionNonce,
   createWebAuthPopupNonce,
   isIosStandalonePwa,
@@ -264,9 +265,19 @@ test('isIosStandalonePwa and shouldUseWebAuthPopup detect standalone iOS correct
   };
   assert.equal(isIosStandalonePwa(throwingMedia), false);
   assert.equal(shouldUseWebAuthPopup(throwingMedia), true);
+
+  // Same-origin vs cross-origin API check
+  const withOrigin = {
+    navigator: { userAgent: 'Firefox' },
+    location: { origin: 'https://sheepshead.me' },
+    open: () => makePopup(),
+  };
+  assert.equal(shouldUseWebAuthPopup(withOrigin, 'https://sheepshead.me'), true);
+  assert.equal(shouldUseWebAuthPopup(withOrigin, 'https://api.other.example'), false);
+  assert.equal(shouldUseWebAuthPopup(withOrigin, 'http://[::invalid'), false);
 });
 
-test('createWebAuthPopupNonce and buildWebAuthPopupCallbackUrl sanitize outputs', () => {
+test('createWebAuthPopupNonce, buildWebAuthPopupCallbackUrl, and buildWebAuthPopupStartUrl sanitize outputs', () => {
   const n1 = createWebAuthPopupNonce();
   const n2 = createWebAuthPopupNonce();
   assert.ok(/^[A-Za-z0-9_-]{24}$/.test(n1));
@@ -280,25 +291,50 @@ test('createWebAuthPopupNonce and buildWebAuthPopupCallbackUrl sanitize outputs'
     buildWebAuthPopupCallbackUrl('https://sheepshead.me', 'https://evil.example.com', n1),
     `https://sheepshead.me/auth/callback?popup=1&nonce=${encodeURIComponent(n1)}&returnTo=%2Fprofile`,
   );
+
+  assert.equal(
+    buildWebAuthPopupStartUrl('https://sheepshead.me///', 'google', '/multiplayer', n1),
+    `https://sheepshead.me/api/auth/web-start?provider=google&returnTo=%2Fmultiplayer&nonce=${encodeURIComponent(n1)}`,
+  );
+  assert.equal(
+    buildWebAuthPopupStartUrl('https://sheepshead.me', 'apple', 'https://evil.example.com', n1),
+    `https://sheepshead.me/api/auth/web-start?provider=apple&returnTo=%2Fprofile&nonce=${encodeURIComponent(n1)}`,
+  );
 });
 
-test('openWebAuthPopupWindow opens named popup synchronously and tags nonce', () => {
+test('openWebAuthPopupWindow opens direct URL synchronously and refuses blank or about:blank', () => {
   let calledArgs: [string, string, string] | null = null;
   const popup = makePopup();
-  const opened = openWebAuthPopupWindow('nonce_123456', {
+  const startUrl = 'https://sheepshead.me/api/auth/web-start?provider=google&returnTo=%2Fprofile&nonce=nonce_123456';
+  const opened = openWebAuthPopupWindow(startUrl, {
     open: (url, target, features) => {
       calledArgs = [url, target, features];
       return popup;
     },
   });
   assert.equal(opened, popup);
-  assert.deepEqual(calledArgs, ['', OAUTH_POPUP_WINDOW_NAME, 'popup=yes,width=520,height=680']);
-  assert.equal(popup.store.get(OAUTH_POPUP_SESSION_KEY), 'nonce_123456');
-  assert.equal(popup.document?.title, 'Signing in…');
+  assert.deepEqual(calledArgs, [
+    startUrl,
+    OAUTH_POPUP_WINDOW_NAME,
+    'popup=yes,width=520,height=680',
+  ]);
 
-  assert.equal(openWebAuthPopupWindow('nonce_123456', { open: () => null }), null);
+  let blankOpenCalls = 0;
+  const spyEnv = {
+    open: () => {
+      blankOpenCalls += 1;
+      return popup;
+    },
+  };
+  assert.equal(openWebAuthPopupWindow('', spyEnv), null);
+  assert.equal(openWebAuthPopupWindow('   ', spyEnv), null);
+  assert.equal(openWebAuthPopupWindow('about:blank', spyEnv), null);
+  assert.equal(openWebAuthPopupWindow('ABOUT:BLANK', spyEnv), null);
+  assert.equal(blankOpenCalls, 0);
+
+  assert.equal(openWebAuthPopupWindow(startUrl, { open: () => null }), null);
   assert.equal(
-    openWebAuthPopupWindow('nonce_123456', {
+    openWebAuthPopupWindow(startUrl, {
       open: () => {
         throw new Error('blocked');
       },
@@ -518,6 +554,108 @@ test('waitForWebAuthPopup guards against COOP false popup.closed while user is o
     assert.equal(outcome.returnTo, '/settings');
     assert.equal(outcome.profile.id, 'u_coop');
   }
+});
+
+test('waitForWebAuthPopup recovers cached localStorage result on focus even when popup.closed is false', async () => {
+  const env = makeWaitHost();
+  const popup = makePopup(false);
+  const promise = waitForWebAuthPopup({
+    popup,
+    nonce: 'nonce_focus_123',
+    returnTo: '/profile',
+    win: env.host,
+    pollMs: 50,
+    fetchSession: async () => ({
+      authenticated: true,
+      profile: makeProfile('u_focus'),
+      syncVersion: 7,
+    }),
+  });
+
+  // Wrong-nonce cached entry must be ignored on focus
+  env.store.set(
+    OAUTH_POPUP_STORAGE_KEY,
+    JSON.stringify({
+      type: 'auth-popup-result',
+      nonce: 'nonce_wrong_999',
+      ok: true,
+      returnTo: '/settings',
+      ts: Date.now(),
+    }),
+  );
+  env.emitFocus();
+  await new Promise((r) => setTimeout(r, 20));
+
+  env.store.set(
+    OAUTH_POPUP_STORAGE_KEY,
+    JSON.stringify({
+      type: 'auth-popup-result',
+      nonce: 'nonce_focus_123',
+      ok: true,
+      returnTo: '/history',
+      ts: Date.now(),
+    }),
+  );
+  env.emitFocus();
+
+  const outcome = await promise;
+  assert.equal(outcome.ok, true);
+  if (outcome.ok) {
+    assert.equal(outcome.returnTo, '/history');
+    assert.equal(outcome.profile.id, 'u_focus');
+    assert.equal(outcome.syncVersion, 7);
+  }
+});
+
+test('waitForWebAuthPopup does not cancel when only visible or only focused', async () => {
+  const env = makeWaitHost();
+  const popup = makePopup(true);
+  let now = 1000;
+  env.setVisible('visible');
+  env.setFocused(false);
+
+  const promise = waitForWebAuthPopup({
+    popup,
+    nonce: 'nonce_vis_only',
+    returnTo: '/profile',
+    win: env.host,
+    nowFn: () => now,
+    pollMs: 20,
+    graceMs: 20,
+    coopFocusMinElapsedMs: 100,
+    fetchSession: async () => ({
+      authenticated: true,
+      profile: makeProfile('u_vis'),
+      syncVersion: 1,
+    }),
+  });
+
+  now = 2000;
+  env.emitVisibility();
+  await new Promise((r) => setTimeout(r, 60));
+
+  env.setVisible('hidden');
+  env.setFocused(true);
+  env.emitFocus();
+  await new Promise((r) => setTimeout(r, 60));
+
+  // Complete cleanly once user actually returns with cached result
+  env.setVisible('visible');
+  env.setFocused(true);
+  env.store.set(
+    OAUTH_POPUP_STORAGE_KEY,
+    JSON.stringify({
+      type: 'auth-popup-result',
+      nonce: 'nonce_vis_only',
+      ok: true,
+      returnTo: '/profile',
+      ts: now,
+    }),
+  );
+  env.emitFocus();
+
+  const outcome = await promise;
+  assert.equal(outcome.ok, true);
 });
 
 test('waitForWebAuthPopup cancels cleanly when popup closes unauthenticated after grace period', async () => {

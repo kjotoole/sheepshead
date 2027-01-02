@@ -184,3 +184,74 @@ test.describe('Auth.js + Keycloak E2E authentication flow', () => {
     expect(statusAfterDelete.status()).toBe(401);
   });
 });
+
+test.describe('Web popup OAuth start URL regression', () => {
+  test('Google and Apple sign-in open /api/auth/web-start directly instead of about:blank', async ({
+    page,
+    request,
+  }) => {
+    const cfgResp = await request.get('/api/auth/config');
+    expect(cfgResp.status()).toBe(200);
+    const cfg = (await cfgResp.json()) as {
+      providers?: { google?: boolean; apple?: boolean; keycloak?: boolean };
+    };
+    test.skip(
+      !cfg.providers?.google && !cfg.providers?.apple && !cfg.providers?.keycloak,
+      'No OAuth provider configured in this environment',
+    );
+
+    await page.addInitScript(() => {
+      const openedUrls: string[] = [];
+      (window as unknown as { __openedAuthUrls: string[] }).__openedAuthUrls = openedUrls;
+      window.open = ((url?: string | URL) => {
+        openedUrls.push(String(url ?? ''));
+        const fakePopup = {
+          closed: false,
+          close() {
+            fakePopup.closed = true;
+          },
+          location: { replace() {} },
+        };
+        return fakePopup as unknown as Window;
+      }) as typeof window.open;
+    });
+
+    await page.goto('/profile');
+
+    const providersToCheck: { key: 'google' | 'apple' | 'keycloak'; testId: string }[] = [];
+    if (cfg.providers?.google) {
+      providersToCheck.push({ key: 'google', testId: 'profile-provider-google' });
+    }
+    if (cfg.providers?.apple) {
+      providersToCheck.push({ key: 'apple', testId: 'profile-provider-apple' });
+    }
+    if (cfg.providers?.keycloak) {
+      providersToCheck.push({ key: 'keycloak', testId: 'profile-provider-keycloak' });
+    }
+
+    for (const provider of providersToCheck) {
+      await page.reload();
+      await expect(page.getByTestId(provider.testId)).toBeVisible();
+      await page.getByTestId(provider.testId).click();
+
+      await page.waitForFunction(
+        () => ((window as unknown as { __openedAuthUrls?: string[] }).__openedAuthUrls?.length ?? 0) > 0,
+      );
+      const openedUrls = await page.evaluate(
+        () => (window as unknown as { __openedAuthUrls: string[] }).__openedAuthUrls,
+      );
+      expect(openedUrls.length).toBeGreaterThan(0);
+      const startUrl = openedUrls[0];
+      expect(startUrl).not.toBe('');
+      expect(startUrl.toLowerCase()).not.toBe('about:blank');
+      expect(startUrl).toContain(`/api/auth/web-start?provider=${provider.key}`);
+
+      if (provider.key === 'keycloak') {
+        const startResp = await page.request.get(startUrl, { maxRedirects: 0 });
+        expect(startResp.status()).toBe(302);
+        expect(startResp.headers()['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
+        expect(startResp.headers().location).toMatch(/\/realms\/.*\/protocol\/openid-connect\/auth/);
+      }
+    }
+  });
+});

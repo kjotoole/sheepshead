@@ -31,7 +31,7 @@ import {
   saveOAuthPendingRaw,
 } from './secureStorage';
 import {
-  buildWebAuthPopupCallbackUrl,
+  buildWebAuthPopupStartUrl,
   createWebAuthPopupNonce,
   openWebAuthPopupWindow,
   shouldUseWebAuthPopup,
@@ -198,12 +198,30 @@ export async function startAuthJsSignIn(options: {
   const returnTo = getSafeReturnRoute(options.returnTo, '/profile');
 
   if (Platform.OS === 'web') {
-    const canPopup = shouldUseWebAuthPopup();
-    const popupNonce = canPopup ? createWebAuthPopupNonce() : '';
-    // Open the popup synchronously inside the user click handler before any await
-    // so popup blockers permit it and window.close() works after the OAuth round-trip.
-    const popup = canPopup ? openWebAuthPopupWindow(popupNonce) : null;
+    const canPopup = shouldUseWebAuthPopup(undefined, config.authApiUrl);
+    if (canPopup) {
+      const popupNonce = createWebAuthPopupNonce();
+      const startUrl = buildWebAuthPopupStartUrl(
+        config.authApiUrl,
+        options.provider,
+        returnTo,
+        popupNonce,
+      );
+      // Open a direct same-origin server redirect URL synchronously inside the user click
+      // handler so popup blockers allow it and mobile browsers (e.g. Firefox Android) never
+      // stay stuck on about:blank while awaiting network calls.
+      const popup = openWebAuthPopupWindow(startUrl);
+      if (popup) {
+        return await waitForWebAuthPopup({
+          popup,
+          nonce: popupNonce,
+          returnTo,
+          fetchSession: () => fetchBackendSession({ includeState: true }),
+        });
+      }
+    }
 
+    // Fallback for iOS standalone PWAs, cross-origin API setups, and popup-blocked browsers
     try {
       const csrfResp = await fetchWithTimeout(`${config.authApiUrl}/api/auth/csrf`, {
         method: 'GET',
@@ -211,11 +229,6 @@ export async function startAuthJsSignIn(options: {
         referrerPolicy: 'no-referrer',
       });
       if (!csrfResp.ok) {
-        try {
-          popup?.close();
-        } catch {
-          // Ignore close errors
-        }
         return {
           ok: false,
           code: 'server',
@@ -224,11 +237,6 @@ export async function startAuthJsSignIn(options: {
       }
       const csrfData = (await csrfResp.json()) as { csrfToken?: string };
       if (!csrfData?.csrfToken) {
-        try {
-          popup?.close();
-        } catch {
-          // Ignore close errors
-        }
         return {
           ok: false,
           code: 'csrf',
@@ -236,10 +244,7 @@ export async function startAuthJsSignIn(options: {
         };
       }
 
-      const callbackUrl = popup
-        ? buildWebAuthPopupCallbackUrl(config.authApiUrl, returnTo, popupNonce)
-        : `${config.authApiUrl}${appendAuthReturnParam(returnTo)}`;
-
+      const callbackUrl = `${config.authApiUrl}${appendAuthReturnParam(returnTo)}`;
       const signInResp = await fetchWithTimeout(
         `${config.authApiUrl}/api/auth/signin/${encodeURIComponent(options.provider)}`,
         {
@@ -259,11 +264,6 @@ export async function startAuthJsSignIn(options: {
 
       const signInData = (await signInResp.json().catch(() => null)) as { url?: string } | null;
       if (!signInResp.ok || !signInData?.url) {
-        try {
-          popup?.close();
-        } catch {
-          // Ignore close errors
-        }
         return {
           ok: false,
           code: 'server',
@@ -271,35 +271,6 @@ export async function startAuthJsSignIn(options: {
         };
       }
 
-      if (popup) {
-        try {
-          popup.location.replace(signInData.url);
-        } catch {
-          try {
-            popup.close();
-          } catch {
-            // Ignore close errors
-          }
-          markPendingAuthRedirect(returnTo);
-          if (typeof window !== 'undefined' && window.location) {
-            window.location.assign(signInData.url);
-            return { ok: true, redirected: true };
-          }
-          return {
-            ok: false,
-            code: 'network',
-            error: 'Could not open sign-in right now. Please try again.',
-          };
-        }
-        return await waitForWebAuthPopup({
-          popup,
-          nonce: popupNonce,
-          returnTo,
-          fetchSession: () => fetchBackendSession({ includeState: true }),
-        });
-      }
-
-      // Fallback for iOS standalone PWAs and popup-blocked browsers
       if (typeof window !== 'undefined' && window.location) {
         markPendingAuthRedirect(returnTo);
         window.location.assign(signInData.url);
@@ -311,11 +282,6 @@ export async function startAuthJsSignIn(options: {
         error: 'Could not open sign-in right now. Please try again.',
       };
     } catch {
-      try {
-        popup?.close();
-      } catch {
-        // Ignore close errors
-      }
       return {
         ok: false,
         code: 'network',

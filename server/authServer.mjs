@@ -55,6 +55,7 @@ const SAFE_TICKET_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const SAFE_HANDOFF_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const SAFE_PKCE_CHALLENGE_RE = /^[A-Za-z0-9_-]{43,128}$/;
 const SAFE_PKCE_VERIFIER_RE = /^[A-Za-z0-9_-]{43,128}$/;
+const SAFE_POPUP_NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/;
 const SAFE_HOST_HEADER_RE =
   /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(?::(\d{1,5}))?$/;
 
@@ -850,6 +851,7 @@ export function createAuthServer(config = {}) {
       pathname === '/api/auth/signin' ||
       pathname.startsWith('/api/auth/signin/') ||
       pathname.startsWith('/api/auth/callback/') ||
+      pathname === '/api/auth/web-start' ||
       pathname === '/api/auth/native-start' ||
       pathname === '/api/auth/native-complete'
     );
@@ -1028,6 +1030,7 @@ export function createAuthServer(config = {}) {
       pathname === '/api/ready' ||
       pathname === '/api/version' ||
       pathname === '/api/auth/config' ||
+      pathname === '/api/auth/web-start' ||
       pathname === '/api/auth/native-start' ||
       pathname === '/api/auth/native-complete' ||
       pathname === '/api/auth/native-callback' ||
@@ -1182,6 +1185,118 @@ export function createAuthServer(config = {}) {
         },
         corsHeaders,
       );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Web popup Auth.js OAuth starter: single same-origin navigation so window.open never starts on about:blank
+  app.get('/api/auth/web-start', async (req, res, next) => {
+    try {
+      const { corsHeaders, urlObj, origin } = req.sheepsheadCtx;
+      if (!checkRateLimit(req)) {
+        sendJson(res, 429, { error: 'Too many authentication attempts' }, corsHeaders);
+        return;
+      }
+
+      const nonce = String(urlObj.searchParams.get('nonce') || '').trim();
+      if (!SAFE_POPUP_NONCE_RE.test(nonce)) {
+        sendJson(res, 400, { error: 'Valid popup nonce is required' }, corsHeaders);
+        return;
+      }
+
+      const rawReturnTo = urlObj.searchParams.get('returnTo') || '/profile';
+      const safeAbsReturn = resolveSafeAuthRedirect(rawReturnTo, origin);
+      let relReturnTo = '/profile';
+      if (safeAbsReturn.startsWith(origin)) {
+        const candidateRel = safeAbsReturn.slice(origin.length);
+        const candidatePath = candidateRel.split('?')[0];
+        if (candidatePath !== '/auth/callback' && candidatePath !== '/api/auth/native-complete') {
+          relReturnTo = candidateRel || '/profile';
+        }
+      }
+
+      const popupHeaders = (location) =>
+        buildBaseSecurityHeaders({
+          Location: location,
+          'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+        });
+
+      const redirectPopupError = (errorCode) => {
+        const errUrl = `${origin}/auth/callback?popup=1&nonce=${encodeURIComponent(nonce)}&returnTo=${encodeURIComponent(relReturnTo)}&error=${encodeURIComponent(errorCode)}`;
+        res.writeHead(302, popupHeaders(errUrl));
+        res.end();
+      };
+
+      const provider = String(urlObj.searchParams.get('provider') || '').trim().toLowerCase();
+      if (!ALLOWED_AUTH_PROVIDERS.has(provider) || !providersConfig.availability[provider]) {
+        redirectPopupError('Configuration');
+        return;
+      }
+
+      const callbackUrl = `${origin}/auth/callback?popup=1&nonce=${encodeURIComponent(nonce)}&returnTo=${encodeURIComponent(relReturnTo)}`;
+
+      const csrfResp = await Auth(
+        new Request(`${origin}/api/auth/csrf`, {
+          method: 'GET',
+          headers: {
+            host: new URL(origin).host,
+            'x-forwarded-proto': new URL(origin).protocol.replace(':', ''),
+            ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+          },
+        }),
+        authConfig,
+      );
+      if (!csrfResp.ok) {
+        redirectPopupError('OAuthSignin');
+        return;
+      }
+      const csrfJson = await csrfResp.json().catch(() => null);
+      if (!csrfJson?.csrfToken) {
+        redirectPopupError('OAuthSignin');
+        return;
+      }
+      const csrfCookies = csrfResp.headers.getSetCookie?.() ?? [];
+      const mergedCookie = mergeCookieHeader(req.headers.cookie, csrfCookies);
+
+      const signInResp = await Auth(
+        new Request(`${origin}/api/auth/signin/${provider}`, {
+          method: 'POST',
+          headers: {
+            host: new URL(origin).host,
+            'x-forwarded-proto': new URL(origin).protocol.replace(':', ''),
+            'content-type': 'application/x-www-form-urlencoded',
+            'x-auth-return-redirect': '1',
+            cookie: mergedCookie,
+          },
+          body: new URLSearchParams({
+            csrfToken: csrfJson.csrfToken,
+            callbackUrl,
+          }).toString(),
+        }),
+        authConfig,
+      );
+      const signInCookies = signInResp.headers.getSetCookie?.() ?? [];
+      const signInBody = await signInResp.json().catch(() => null);
+      const targetUrl = typeof signInBody?.url === 'string' ? signInBody.url : '';
+      if (!signInResp.ok || !targetUrl || targetUrl.startsWith(`${origin}/auth/callback`)) {
+        redirectPopupError('OAuthSignin');
+        return;
+      }
+
+      const cookieByName = new Map();
+      for (const sc of [...csrfCookies, ...signInCookies]) {
+        const name = String(sc).split('=')[0].trim();
+        if (name) cookieByName.set(name, sc);
+      }
+      const allCookies = Array.from(cookieByName.values());
+      if (allCookies.length > 0) {
+        res.setHeader('Set-Cookie', allCookies);
+      }
+      res.writeHead(302, popupHeaders(targetUrl));
+      res.end();
     } catch (err) {
       next(err);
     }

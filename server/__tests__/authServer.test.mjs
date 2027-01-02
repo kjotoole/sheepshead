@@ -726,3 +726,116 @@ test('createAuthServer supports dual-secret overlap (previousAuthSecret) for zer
     await idp.close();
   }
 });
+
+test('GET /api/auth/web-start redirects directly to provider with COOP and enforces security guards', async () => {
+  const idp = await startMockKeycloakIdp({ host: '127.0.0.1', port: 0 });
+  const store = createMemoryStore();
+  const authAdapter = createAuthJsStoreAdapter(store);
+  const server = createAuthServer({
+    store,
+    authAdapter,
+    authSecret: 'web-start-test-secret-0123456789abcdef0123456789abcdef',
+    keycloak: {
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+      issuer: idp.issuer,
+    },
+    allowKeycloakTestProvider: true,
+    secureCookie: false,
+    logger: silentLogger,
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // Missing or invalid nonce -> 400
+    const missingNonce = await fetch(`${baseUrl}/api/auth/web-start?provider=keycloak`, {
+      redirect: 'manual',
+    });
+    assert.equal(missingNonce.status, 400);
+
+    const shortNonce = await fetch(`${baseUrl}/api/auth/web-start?provider=keycloak&nonce=short`, {
+      redirect: 'manual',
+    });
+    assert.equal(shortNonce.status, 400);
+
+    // Valid Keycloak OIDC request -> 302 directly to provider authorization URL with COOP + cookies
+    const validNonce = 'popupNonce_12345678';
+    const kcResp = await fetch(
+      `${baseUrl}/api/auth/web-start?provider=keycloak&returnTo=/multiplayer&nonce=${validNonce}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(kcResp.status, 302);
+    assert.equal(kcResp.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
+    const kcLoc = kcResp.headers.get('location') || '';
+    assert.ok(
+      kcLoc.startsWith(`${idp.issuer}/protocol/openid-connect/auth`),
+      `Expected Keycloak OIDC redirect, got: ${kcLoc}`,
+    );
+    const kcCookies = kcResp.headers.getSetCookie();
+    assert.ok(kcCookies.length > 0, 'Expected Auth.js CSRF/callback cookies');
+    const callbackCookies = kcCookies.filter((c) => c.includes('authjs.callback-url='));
+    assert.equal(callbackCookies.length, 1, 'Expected single deduplicated authjs.callback-url cookie');
+    const decodedCbCookie = decodeURIComponent(callbackCookies[0]);
+    assert.ok(decodedCbCookie.includes('/auth/callback?popup=1'));
+    assert.ok(decodedCbCookie.includes(`nonce=${validNonce}`));
+    assert.ok(decodedCbCookie.includes('returnTo=%2Fmultiplayer'));
+
+    // Open-redirect and /auth/callback loop targets sanitize to /profile
+    const evilResp = await fetch(
+      `${baseUrl}/api/auth/web-start?provider=keycloak&returnTo=${encodeURIComponent('https://evil.example.com')}&nonce=${validNonce}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(evilResp.status, 302);
+    const evilCbCookie = decodeURIComponent(
+      evilResp.headers.getSetCookie().findLast((c) => c.includes('authjs.callback-url=')) || '',
+    );
+    assert.ok(evilCbCookie.includes('returnTo=%2Fprofile'));
+    assert.equal(evilCbCookie.includes('evil.example.com'), false);
+
+    const loopResp = await fetch(
+      `${baseUrl}/api/auth/web-start?provider=keycloak&returnTo=${encodeURIComponent('/auth/callback?popup=1')}&nonce=${validNonce}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(loopResp.status, 302);
+    const loopCbCookie = decodeURIComponent(
+      loopResp.headers.getSetCookie().findLast((c) => c.includes('authjs.callback-url=')) || '',
+    );
+    assert.ok(loopCbCookie.includes('returnTo=%2Fprofile'));
+
+    // Disabled / unknown provider -> 302 to /auth/callback?popup=1&nonce=...&error=Configuration
+    for (const disabledProvider of ['apple', 'nope']) {
+      const badProvider = await fetch(
+        `${baseUrl}/api/auth/web-start?provider=${disabledProvider}&returnTo=/profile&nonce=${validNonce}`,
+        { redirect: 'manual' },
+      );
+      assert.equal(badProvider.status, 302);
+      assert.equal(badProvider.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
+      assert.equal(
+        badProvider.headers.get('location'),
+        `${baseUrl}/auth/callback?popup=1&nonce=${validNonce}&returnTo=%2Fprofile&error=Configuration`,
+      );
+    }
+
+    // Cross-site Fetch Metadata blocked with 403
+    const crossSite = await rawHttpGet(
+      `${baseUrl}/api/auth/web-start?provider=keycloak&nonce=${validNonce}`,
+      {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      },
+    );
+    assert.equal(crossSite.status, 403);
+
+    // Untrusted Host rejected with 400
+    const untrustedHost = await rawHttpGet(
+      `${baseUrl}/api/auth/web-start?provider=keycloak&nonce=${validNonce}`,
+      { Host: 'evil.example.com' },
+    );
+    assert.equal(untrustedHost.status, 400);
+  } finally {
+    server.close();
+    await idp.close();
+  }
+});
