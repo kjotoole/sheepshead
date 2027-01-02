@@ -242,7 +242,7 @@ jobs:
             adb shell settings put secure anr_show_background 0 || true
             adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
             adb logcat -c
-            sh -c 'set +e; "$HOME/.cache/maestro-cli-2.14.0/maestro/bin/maestro" test -e APP_ID="$APP_ID" .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml .maestro/03-settings-and-persistence.yml > /tmp/maestro-out.log 2>&1; RC=$?; cat /tmp/maestro-out.log; if [ "$RC" -ne 0 ]; then SUMMARY="$(tail -n 12 /tmp/maestro-out.log | tr "\r\n" " " | cut -c1-900)"; echo "::error title=Maestro Android Failure::${SUMMARY}"; echo "::group::Maestro failure diagnostics (UI dump)"; adb shell uiautomator dump /sdcard/window_dump.xml || true; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|Expo|Hermes|SoLoader|UnsatisfiedLinkError" | tail -n 150 || true; echo "::endgroup::"; fi; if [ "${AVD_CACHE_HIT:-}" != "true" ]; then adb uninstall "$APP_ID" || true; fi; END_TS="$(date +%s)"; echo "Maestro Android script finished in $((END_TS - START_TS))s (rc=$RC)"; exit "$RC"'
+            sh -c 'set +e; "$HOME/.cache/maestro-cli-2.14.0/maestro/bin/maestro" test -e APP_ID="$APP_ID" .maestro/01-lobby-and-navigation.yml .maestro/02-solo-gameplay.yml .maestro/03-settings-and-persistence.yml > /tmp/maestro-out.log 2>&1; RC=$?; cat /tmp/maestro-out.log; if [ "$RC" -ne 0 ]; then FAIL_LINES="$(grep -iE "FAILED|Assertion|Element not found|Timed out|Exception|Unable to|not visible|01-|02-|03-" /tmp/maestro-out.log | tail -n 20 | tr "\r\n" " " | cut -c1-1200)"; echo "::error title=Maestro Android Failure::${FAIL_LINES}"; adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true; UI_TXT="$(adb shell cat /sdcard/window_dump.xml 2>/dev/null | grep -oE "(text|content-desc|resource-id)=\"[^\"]+\"" | head -n 60 | tr "\r\n" " " | cut -c1-1200 || true)"; if [ -n "$UI_TXT" ]; then echo "::error title=Android UI Dump::${UI_TXT}"; fi; LOG_TXT="$(adb logcat -d -v time 2>/dev/null | grep -E "ReactNativeJS|AndroidRuntime|FATAL|UnsatisfiedLinkError|NoSuchMethod|Could not|ANR in" | tail -n 20 | tr "\r\n" " " | cut -c1-1200 || true)"; if [ -n "$LOG_TXT" ]; then echo "::error title=Android Logcat::${LOG_TXT}"; fi; echo "::group::Maestro failure diagnostics (UI dump)"; adb shell cat /sdcard/window_dump.xml | head -c 16000 || true; echo ""; echo "::endgroup::"; echo "::group::Maestro failure diagnostics (adb logcat)"; adb logcat -d -v time | grep -E "ReactNativeJS|AndroidRuntime|FATAL|Expo|Hermes|SoLoader|UnsatisfiedLinkError|ANR in" | tail -n 150 || true; echo "::endgroup::"; fi; if [ "${AVD_CACHE_HIT:-}" != "true" ]; then adb uninstall "$APP_ID" || true; fi; END_TS="$(date +%s)"; echo "Maestro Android script finished in $((END_TS - START_TS))s (rc=$RC)"; exit "$RC"'
       - name: Upload Maestro diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -424,8 +424,19 @@ jobs:
           set -e
           cat /tmp/maestro-out.log
           if [ "$RC" -ne 0 ]; then
-            SUMMARY="$(tail -n 12 /tmp/maestro-out.log | tr '\r\n' ' ' | cut -c1-900)"
-            echo "::error title=Maestro iOS Failure::${SUMMARY}"
+            FAIL_LINES="$(grep -iE "FAILED|Assertion|Element not found|Timed out|Exception|Unable to|not visible|01-|02-|03-" /tmp/maestro-out.log | tail -n 20 | tr '\r\n' ' ' | cut -c1-1200)"
+            echo "::error title=Maestro iOS Failure::${FAIL_LINES}"
+            DETAIL="$(node -e "
+              const fs=require('fs'), path=require('path');
+              const root=path.join(process.env.HOME,'.maestro','tests');
+              const out=[];
+              function walk(d){ if(!fs.existsSync(d)) return; for(const e of fs.readdirSync(d,{withFileTypes:true})){ const p=path.join(d,e.name); if(e.isDirectory()) walk(p); else if(e.name.startsWith('commands-')&&e.name.endsWith('.json')){ try{ const arr=JSON.parse(fs.readFileSync(p,'utf8')); const failed=(Array.isArray(arr)?arr:[]).filter(x=>x&&x.metadata&&x.metadata.status==='FAILED').slice(0,2); if(failed.length) out.push(path.basename(p)+': '+failed.map(x=>JSON.stringify({cmd:x.command,err:x.metadata.error&&x.metadata.error.message})).join(' | ')); }catch{} } } }
+              walk(root);
+              process.stdout.write(out.slice(-3).join(' || ').replace(/[\r\n]+/g,' ').slice(0,1200));
+            " 2>/dev/null || true)"
+            if [ -n "$DETAIL" ]; then
+              echo "::error title=Maestro iOS Detail::${DETAIL}"
+            fi
             exit "$RC"
           fi
           END_TS="$(date +%s)"
