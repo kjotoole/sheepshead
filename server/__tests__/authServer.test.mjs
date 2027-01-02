@@ -114,7 +114,9 @@ test('Auth.js Express server supports providers, csrf, full Keycloak OIDC PKCE f
     const { csrfToken } = await csrfResp.json();
     assert.ok(csrfToken);
 
-    const unauthSess = await (await fetch(`${baseUrl}/api/auth/session`)).json();
+    const unauthSessResp = await fetch(`${baseUrl}/api/auth/session`);
+    assert.equal(unauthSessResp.headers.get('cross-origin-opener-policy'), 'same-origin');
+    const unauthSess = await unauthSessResp.json();
     assert.equal(unauthSess, null);
     const unauthMe = await (await fetch(`${baseUrl}/api/auth/me`)).json();
     assert.deepEqual(unauthMe, { authenticated: false });
@@ -133,6 +135,7 @@ test('Auth.js Express server supports providers, csrf, full Keycloak OIDC PKCE f
       }).toString(),
     });
     assert.equal(signInResp.status, 200);
+    assert.equal(signInResp.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
     mergeSetCookies(jar, signInResp.headers.getSetCookie());
     const signInData = await signInResp.json();
     assert.ok(signInData.url.startsWith(`${idp.issuer}/protocol/openid-connect/auth`));
@@ -161,6 +164,7 @@ test('Auth.js Express server supports providers, csrf, full Keycloak OIDC PKCE f
       headers: { Cookie: cookieHeader(jar) },
     });
     assert.equal(cbResp.status, 302);
+    assert.equal(cbResp.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
     mergeSetCookies(jar, cbResp.headers.getSetCookie());
     assert.equal(cbResp.headers.get('location'), `${baseUrl}/profile`);
 
@@ -335,6 +339,7 @@ test('Auth.js native-start -> native-complete -> native-exchange single-use PKCE
       headers: { Cookie: cookieHeader(jar) },
     });
     assert.equal(cbResp.status, 302);
+    assert.equal(cbResp.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
     mergeSetCookies(jar, cbResp.headers.getSetCookie());
     const browserHandoffSessionToken = jar.get('authjs.session-token');
     assert.ok(browserHandoffSessionToken);

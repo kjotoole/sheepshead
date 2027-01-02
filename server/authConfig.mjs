@@ -217,6 +217,9 @@ export function resolveSafeAuthRedirect(url, baseUrl) {
         out.set('t', token);
       }
     }
+    if (parsed.searchParams.get('authReturn') === '1') {
+      out.set('authReturn', '1');
+    }
     return `${base.origin}${pathname}?${out.toString()}`;
   }
 

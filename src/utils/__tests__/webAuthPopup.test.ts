@@ -6,6 +6,7 @@ import {
   clearPendingPopupSessionNonce,
   createWebAuthPopupNonce,
   isIosStandalonePwa,
+  isMobileOrStandaloneWebEnv,
   OAUTH_POPUP_CHANNEL_NAME,
   OAUTH_POPUP_SESSION_KEY,
   OAUTH_POPUP_STORAGE_KEY,
@@ -219,14 +220,35 @@ test('isIosStandalonePwa and shouldUseWebAuthPopup detect standalone iOS correct
   assert.equal(isIosStandalonePwa(iosStandalone), true);
   assert.equal(shouldUseWebAuthPopup(iosStandalone), false);
 
-  // Desktop macOS in standalone mode (maxTouchPoints <= 1) is NOT iOS
+  // Desktop macOS in browser mode (maxTouchPoints <= 1, not standalone) uses popup
+  const macDesktop = {
+    navigator: { platform: 'MacIntel', maxTouchPoints: 1, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15' },
+    matchMedia: () => ({ matches: false }),
+    open: () => makePopup(),
+  };
+  assert.equal(isIosStandalonePwa(macDesktop), false);
+  assert.equal(isMobileOrStandaloneWebEnv(macDesktop), false);
+  assert.equal(shouldUseWebAuthPopup(macDesktop), true);
+
+  // Desktop macOS in standalone PWA mode uses redirect (NOT popup)
   const macStandalone = {
     navigator: { platform: 'MacIntel', maxTouchPoints: 1, userAgent: 'Macintosh' },
-    matchMedia: () => ({ matches: true }),
+    matchMedia: (q: string) => ({ matches: q === '(display-mode: standalone)' }),
     open: () => makePopup(),
   };
   assert.equal(isIosStandalonePwa(macStandalone), false);
-  assert.equal(shouldUseWebAuthPopup(macStandalone), true);
+  assert.equal(isMobileOrStandaloneWebEnv(macStandalone), true);
+  assert.equal(shouldUseWebAuthPopup(macStandalone), false);
+
+  // iPadOS desktop-mode UA + touch (maxTouchPoints > 1) uses redirect even outside standalone
+  const ipadDesktopUa = {
+    navigator: { platform: 'MacIntel', maxTouchPoints: 2, userAgent: 'Macintosh' },
+    matchMedia: () => ({ matches: false }),
+    open: () => makePopup(),
+  };
+  assert.equal(isIosStandalonePwa(ipadDesktopUa), false);
+  assert.equal(isMobileOrStandaloneWebEnv(ipadDesktopUa), true);
+  assert.equal(shouldUseWebAuthPopup(ipadDesktopUa), false);
 
   // iPadOS desktop-mode UA + display-mode: standalone (maxTouchPoints > 1)
   const ipadStandalone = {
@@ -237,23 +259,80 @@ test('isIosStandalonePwa and shouldUseWebAuthPopup detect standalone iOS correct
   assert.equal(isIosStandalonePwa(ipadStandalone), true);
   assert.equal(shouldUseWebAuthPopup(ipadStandalone), false);
 
-  // iOS Safari browser (NOT standalone) can use popup
+  // iOS Safari browser (NOT standalone) ALSO uses redirect (no unclosable mobile tab)
   const iosSafari = {
     navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)' },
     matchMedia: () => ({ matches: false }),
     open: () => makePopup(),
   };
   assert.equal(isIosStandalonePwa(iosSafari), false);
-  assert.equal(shouldUseWebAuthPopup(iosSafari), true);
+  assert.equal(isMobileOrStandaloneWebEnv(iosSafari), true);
+  assert.equal(shouldUseWebAuthPopup(iosSafari), false);
 
-  // Android Chrome PWA (standalone, NOT iOS) uses popup
+  // Firefox Mobile (Android browser & PWA) uses redirect (never Custom Tab /auth/callback)
+  const firefoxMobile = {
+    navigator: { userAgent: 'Mozilla/5.0 (Android 15; Mobile; rv:149.0) Gecko/149.0 Firefox/149.0' },
+    matchMedia: () => ({ matches: false }),
+    open: () => makePopup(),
+  };
+  assert.equal(isMobileOrStandaloneWebEnv(firefoxMobile), true);
+  assert.equal(shouldUseWebAuthPopup(firefoxMobile), false);
+
+  // Firefox Mobile with "Desktop site" enabled (coarse-only pointer, no fine pointer)
+  const firefoxMobileDesktopSite = {
+    navigator: {
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:149.0) Gecko/20100101 Firefox/149.0',
+      maxTouchPoints: 5,
+    },
+    matchMedia: (q: string) => ({ matches: q === '(pointer: coarse)' }),
+    open: () => makePopup(),
+  };
+  assert.equal(isMobileOrStandaloneWebEnv(firefoxMobileDesktopSite), true);
+  assert.equal(shouldUseWebAuthPopup(firefoxMobileDesktopSite), false);
+
+  // Windows touch laptop (has BOTH coarse touch and fine trackpad/mouse) stays desktop popup
+  const windowsTouchLaptop = {
+    navigator: {
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/135.0.0.0 Safari/537.36',
+      maxTouchPoints: 10,
+    },
+    matchMedia: (q: string) => ({
+      matches: q === '(pointer: coarse)' || q === '(any-pointer: fine)',
+    }),
+    open: () => makePopup(),
+  };
+  assert.equal(isMobileOrStandaloneWebEnv(windowsTouchLaptop), false);
+  assert.equal(shouldUseWebAuthPopup(windowsTouchLaptop), true);
+
+  // userAgentData.mobile === true uses redirect
+  const uaDataMobile = {
+    navigator: { userAgent: 'Mozilla/5.0 Chrome/135.0', userAgentData: { mobile: true } },
+    matchMedia: () => ({ matches: false }),
+    open: () => makePopup(),
+  };
+  assert.equal(isMobileOrStandaloneWebEnv(uaDataMobile), true);
+  assert.equal(shouldUseWebAuthPopup(uaDataMobile), false);
+
+  // Android Chrome PWA (standalone, NOT iOS) uses redirect
   const androidPwa = {
     navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 15) Chrome/135.0', standalone: false },
-    matchMedia: () => ({ matches: true }),
+    matchMedia: (q: string) => ({ matches: q === '(display-mode: standalone)' }),
     open: () => makePopup(),
   };
   assert.equal(isIosStandalonePwa(androidPwa), false);
-  assert.equal(shouldUseWebAuthPopup(androidPwa), true);
+  assert.equal(isMobileOrStandaloneWebEnv(androidPwa), true);
+  assert.equal(shouldUseWebAuthPopup(androidPwa), false);
+
+  // Fullscreen & minimal-ui PWAs use redirect
+  for (const mode of ['(display-mode: fullscreen)', '(display-mode: minimal-ui)']) {
+    const pwa = {
+      navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/135.0' },
+      matchMedia: (q: string) => ({ matches: q === mode }),
+      open: () => makePopup(),
+    };
+    assert.equal(isMobileOrStandaloneWebEnv(pwa), true);
+    assert.equal(shouldUseWebAuthPopup(pwa), false);
+  }
 
   // matchMedia throws safely
   const throwingMedia = {
@@ -264,11 +343,12 @@ test('isIosStandalonePwa and shouldUseWebAuthPopup detect standalone iOS correct
     open: () => makePopup(),
   };
   assert.equal(isIosStandalonePwa(throwingMedia), false);
-  assert.equal(shouldUseWebAuthPopup(throwingMedia), true);
+  assert.equal(isMobileOrStandaloneWebEnv(throwingMedia), true);
+  assert.equal(shouldUseWebAuthPopup(throwingMedia), false);
 
-  // Same-origin vs cross-origin API check
+  // Same-origin vs cross-origin API check (Desktop UA)
   const withOrigin = {
-    navigator: { userAgent: 'Firefox' },
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0' },
     location: { origin: 'https://sheepshead.me' },
     open: () => makePopup(),
   };
@@ -399,16 +479,21 @@ test('parseWebAuthPopupResult and publishWebAuthPopupResult handle valid and inv
 
   const stored = new Map<string, string>();
   const posted: unknown[] = [];
+  const openerPosted: { msg: unknown; targetOrigin: string }[] = [];
   const ok = publishWebAuthPopupResult(
     { nonce: 'validNonce12', ok: true, returnTo: '/history' },
     {
       storage: { setItem: (k, v) => stored.set(k, v) },
       channel: { onmessage: null, postMessage: (d) => posted.push(d), close: () => {} },
+      opener: { postMessage: (msg, targetOrigin) => openerPosted.push({ msg, targetOrigin }) },
+      targetOrigin: 'https://sheepshead.me',
       nowFn: () => 5000,
     },
   );
   assert.equal(ok, true);
   assert.equal(posted.length, 1);
+  assert.equal(openerPosted.length, 1);
+  assert.equal(openerPosted[0].targetOrigin, 'https://sheepshead.me');
   assert.deepEqual(JSON.parse(stored.get(OAUTH_POPUP_STORAGE_KEY) ?? '{}'), {
     type: 'auth-popup-result',
     nonce: 'validNonce12',
@@ -611,6 +696,7 @@ test('waitForWebAuthPopup does not cancel when only visible or only focused', as
   const env = makeWaitHost();
   const popup = makePopup(true);
   let now = 1000;
+  let fetchCalls = 0;
   env.setVisible('visible');
   env.setFocused(false);
 
@@ -623,23 +709,26 @@ test('waitForWebAuthPopup does not cancel when only visible or only focused', as
     pollMs: 20,
     graceMs: 20,
     coopFocusMinElapsedMs: 100,
-    fetchSession: async () => ({
-      authenticated: true,
-      profile: makeProfile('u_vis'),
-      syncVersion: 1,
-    }),
+    fetchSession: async () => {
+      fetchCalls += 1;
+      return {
+        authenticated: false,
+      };
+    },
   });
 
   now = 2000;
   env.emitVisibility();
   await new Promise((r) => setTimeout(r, 60));
+  assert.equal(fetchCalls, 0, 'Must not probe/cancel while unfocused');
 
   env.setVisible('hidden');
   env.setFocused(true);
   env.emitFocus();
   await new Promise((r) => setTimeout(r, 60));
+  assert.equal(fetchCalls, 0, 'Must not probe/cancel while hidden');
 
-  // Complete cleanly once user actually returns with cached result
+  // Complete cleanly once user actually returns with cached error (or auth)
   env.setVisible('visible');
   env.setFocused(true);
   env.store.set(
@@ -647,7 +736,8 @@ test('waitForWebAuthPopup does not cancel when only visible or only focused', as
     JSON.stringify({
       type: 'auth-popup-result',
       nonce: 'nonce_vis_only',
-      ok: true,
+      ok: false,
+      error: 'AccessDenied',
       returnTo: '/profile',
       ts: now,
     }),
@@ -655,7 +745,80 @@ test('waitForWebAuthPopup does not cancel when only visible or only focused', as
   env.emitFocus();
 
   const outcome = await promise;
+  assert.equal(outcome.ok, false);
+  if (!outcome.ok) {
+    assert.equal(outcome.code, 'cancelled');
+  }
+  assert.equal(fetchCalls, 0);
+});
+
+test('waitForWebAuthPopup accepts same-origin window message events and rejects cross-origin ones', async () => {
+  const env = makeWaitHost();
+  const messageHost = {
+    ...env.host,
+    location: { origin: 'https://sheepshead.me' },
+  };
+  const winListeners = new Map<string, ((event: unknown) => void)[]>();
+  messageHost.addEventListener = (type, fn) => {
+    const list = winListeners.get(type) ?? [];
+    list.push(fn);
+    winListeners.set(type, list);
+  };
+  messageHost.removeEventListener = (type, fn) => {
+    winListeners.set(
+      type,
+      (winListeners.get(type) ?? []).filter((item) => item !== fn),
+    );
+  };
+
+  const promise = waitForWebAuthPopup({
+    popup: makePopup(false),
+    nonce: 'nonce_msg_1234',
+    returnTo: '/profile',
+    win: messageHost,
+    pollMs: 50,
+    fetchSession: async () => ({
+      authenticated: true,
+      profile: makeProfile('u_msg'),
+      syncVersion: 9,
+    }),
+  });
+
+  // Cross-origin message must be ignored
+  for (const fn of winListeners.get('message') ?? []) {
+    fn({
+      origin: 'https://evil.example.com',
+      data: {
+        type: 'auth-popup-result',
+        nonce: 'nonce_msg_1234',
+        ok: true,
+        returnTo: '/settings',
+        ts: Date.now(),
+      },
+    });
+  }
+  await new Promise((r) => setTimeout(r, 20));
+
+  for (const fn of winListeners.get('message') ?? []) {
+    fn({
+      origin: 'https://sheepshead.me',
+      data: {
+        type: 'auth-popup-result',
+        nonce: 'nonce_msg_1234',
+        ok: true,
+        returnTo: '/multiplayer',
+        ts: Date.now(),
+      },
+    });
+  }
+
+  const outcome = await promise;
   assert.equal(outcome.ok, true);
+  if (outcome.ok) {
+    assert.equal(outcome.returnTo, '/multiplayer');
+    assert.equal(outcome.profile.id, 'u_msg');
+  }
+  assert.equal((winListeners.get('message') ?? []).length, 0);
 });
 
 test('waitForWebAuthPopup cancels cleanly when popup closes unauthenticated after grace period', async () => {

@@ -12,7 +12,7 @@ import {
 import { useAuth } from '../../state/AuthContext';
 import type { ThemePalette } from '../../theme/colors';
 import { useTheme, useThemedStyles } from '../../theme/ThemeContext';
-import { replaceRoute } from '../../utils/appNavigation';
+import { dismissToRoute, replaceRoute } from '../../utils/appNavigation';
 import { armAuthBackGuard } from '../../utils/authBackGuard';
 import { usePageTitle } from '../../utils/usePageTitle';
 import {
@@ -74,6 +74,7 @@ export default function OAuthCallbackScreen() {
     // Immediately scrub any auth query parameters from the browser address bar & history
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
       window.history.replaceState({}, document.title, window.location.pathname);
+      armAuthBackGuard();
     }
 
     if (isWebPopupMode) {
@@ -91,13 +92,27 @@ export default function OAuthCallbackScreen() {
           // Ignore close errors if browser blocks self-close
         }
       }
-      const timer = setTimeout(() => {
-        if (!authError) {
-          setPhase('popup-done');
+      const closeRetryTimer = setTimeout(() => {
+        if (typeof window !== 'undefined') {
+          try {
+            window.close();
+          } catch {
+            // Ignore close errors
+          }
         }
-      }, 300);
+      }, 120);
+      const fallbackTimer = setTimeout(() => {
+        if (!authError) {
+          if (typeof window !== 'undefined' && window.closed) {
+            return;
+          }
+          setPhase('popup-done');
+          replaceRoute(safeReturnTo);
+        }
+      }, 350);
       return () => {
-        clearTimeout(timer);
+        clearTimeout(closeRetryTimer);
+        clearTimeout(fallbackTimer);
       };
     }
 
@@ -110,7 +125,12 @@ export default function OAuthCallbackScreen() {
       .then((res) => {
         if (!active) return;
         if (res.ok) {
-          replaceRoute(getSafeReturnRoute(res.returnTo, '/profile'));
+          const targetRoute = getSafeReturnRoute(res.returnTo, '/profile');
+          if (Platform.OS !== 'web') {
+            dismissToRoute(targetRoute);
+          } else {
+            replaceRoute(targetRoute);
+          }
           return;
         }
         setErrorMessage(res.error);

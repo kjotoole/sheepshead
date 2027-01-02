@@ -313,7 +313,9 @@ export async function startAuthJsSignIn(options: {
     )}&returnTo=${encodeURIComponent(returnTo)}&code_challenge=${encodeURIComponent(
       pkce.codeChallenge,
     )}&code_challenge_method=S256`;
-    const result = await WebBrowser.openAuthSessionAsync(startUrl, getNativeReturnUrl());
+    const result = await WebBrowser.openAuthSessionAsync(startUrl, getNativeReturnUrl(), {
+      createTask: false,
+    });
     if (result.type === 'cancel' || result.type === 'dismiss') {
       await consumeOAuthPendingRaw().catch(() => null);
       return { ok: false, code: 'cancelled', error: 'Sign-in was cancelled.' };

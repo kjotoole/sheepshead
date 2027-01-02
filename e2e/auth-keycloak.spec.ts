@@ -144,6 +144,105 @@ test.describe('Auth.js + Keycloak E2E authentication flow', () => {
     await expect(page).toHaveURL(/\/$/);
   });
 
+  test('Firefox Mobile PWA uses in-place redirect (never window.open / /auth/callback) and guards Back across replaceRoute and deep navigation', async ({
+    browser,
+    request,
+  }, testInfo) => {
+    const cfgResp = await request.get('/api/auth/config');
+    const cfg = (await cfgResp.json()) as { providers?: { keycloak?: boolean } };
+    test.skip(!cfg.providers?.keycloak, 'Keycloak test provider is disabled in this environment');
+
+    const baseURL = testInfo.project.use.baseURL || 'http://127.0.0.1:4173';
+    const context = await browser.newContext({
+      baseURL,
+      viewport: { width: 384, height: 735 },
+      userAgent: 'Mozilla/5.0 (Android 15; Mobile; rv:149.0) Gecko/149.0 Firefox/149.0',
+      hasTouch: true,
+      isMobile: testInfo.project.name !== 'firefox',
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.addInitScript(() => {
+        (window as unknown as { __windowOpenCalls: number }).__windowOpenCalls = 0;
+        const origOpen = window.open.bind(window);
+        window.open = ((...args: Parameters<typeof window.open>) => {
+          (window as unknown as { __windowOpenCalls: number }).__windowOpenCalls += 1;
+          return origOpen(...args);
+        }) as typeof window.open;
+        const origMatchMedia = window.matchMedia.bind(window);
+        window.matchMedia = ((query: string) => {
+          if (query === '(display-mode: standalone)') {
+            return {
+              matches: true,
+              media: query,
+              onchange: null,
+              addListener() {},
+              removeListener() {},
+              addEventListener() {},
+              removeEventListener() {},
+              dispatchEvent: () => false,
+            } as MediaQueryList;
+          }
+          return origMatchMedia(query);
+        }) as typeof window.matchMedia;
+      });
+
+      await page.goto('/profile');
+      await expect(page.getByTestId('profile-provider-keycloak')).toBeVisible();
+      await page.getByTestId('profile-provider-keycloak').click();
+
+      // Must navigate in-place to Keycloak — NEVER open a popup/Custom Tab or /auth/callback
+      await page.waitForURL(/\/realms\/.*\/protocol\/openid-connect\/auth/, { timeout: 15_000 });
+      await page.locator('#username').fill(KEYCLOAK_USER);
+      await page.locator('#password').fill(KEYCLOAK_PASS);
+      await page.locator('#kc-login').click();
+
+      await expect(page).not.toHaveURL(/\/realms\//, { timeout: 15_000 });
+      await expect(page).not.toHaveURL(/\/auth\/callback/);
+      await expect(page).not.toHaveURL(/authReturn=/);
+      await expect(page.getByText('KEYCLOAK VERIFIED')).toBeVisible({ timeout: 15_000 });
+      const openCalls = await page.evaluate(
+        () => (window as unknown as { __windowOpenCalls: number }).__windowOpenCalls,
+      );
+      expect(openCalls).toBe(0);
+
+      // (a) Immediate 0-tap Back from /profile lands on Lobby ('/'), never IdP
+      await page.goBack();
+      await expect(page).not.toHaveURL(/\/realms\//);
+      await expect(page).toHaveURL(/\/$/);
+
+      // (b) Second Back on Lobby stays on Lobby, never IdP
+      await page.goBack();
+      await expect(page).not.toHaveURL(/\/realms\//);
+      await expect(page).toHaveURL(/\/$/);
+
+      // (c) In-app nav (/ -> /settings [push] -> /training [replace]) pops to /, then stops at /
+      await page.getByTestId('home-bottom-nav').getByTestId('bottom-nav-tab-settings').click();
+      await expect(page).toHaveURL(/\/settings/);
+      await page.getByTestId('primary-bottom-nav').getByTestId('bottom-nav-tab-learn').click();
+      await expect(page).toHaveURL(/\/training/);
+
+      await page.goBack();
+      await expect(page).not.toHaveURL(/\/realms\//);
+      await expect(page).toHaveURL(/\/$/);
+      await page.goBack();
+      await expect(page).not.toHaveURL(/\/realms\//);
+      await expect(page).toHaveURL(/\/$/);
+
+      // (d) In-app Back button on /profile (replaceRoute('/')) preserves floor guard
+      await page.goto('/profile');
+      await expect(page.getByText('KEYCLOAK VERIFIED')).toBeVisible({ timeout: 15_000 });
+      await page.getByRole('button', { name: 'Back to Lobby' }).click();
+      await expect(page).toHaveURL(/\/$/);
+      await page.goBack();
+      await expect(page).not.toHaveURL(/\/realms\//);
+      await expect(page).toHaveURL(/\/$/);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('secondary user can delete their account permanently across Auth.js and game tables', async ({
     page,
     request,

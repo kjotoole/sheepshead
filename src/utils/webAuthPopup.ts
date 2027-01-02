@@ -69,8 +69,10 @@ export interface BrowserEnvLike {
     platform?: string;
     maxTouchPoints?: number;
     standalone?: boolean;
+    userAgentData?: { mobile?: boolean };
   };
   location?: { origin?: string };
+  opener?: { postMessage?: (data: unknown, targetOrigin: string) => void } | null;
   matchMedia?: (query: string) => { matches: boolean };
   open?: (url: string, target: string, features: string) => PopupWindowLike | null;
 }
@@ -105,10 +107,66 @@ export function isIosStandalonePwa(env?: BrowserEnvLike | null): boolean {
   }
 }
 
+const MOBILE_UA_RE =
+  /Android|iPhone|iPod|iPad|Mobile|FxiOS|CriOS|EdgiOS|OPiOS|SamsungBrowser/i;
+
+function safeMatchMedia(env: BrowserEnvLike | null, query: string): boolean {
+  try {
+    return Boolean(env?.matchMedia?.(query).matches);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true on mobile browsers (Chrome/Firefox/Safari Android & iOS, including
+ * "Request Desktop Site" coarse-pointer-only devices) and installed standalone/
+ * fullscreen/minimal-ui PWAs, where `window.open` either spawns an unclosable
+ * Custom Tab/tab or uses an isolated cookie jar.
+ */
+export function isMobileOrStandaloneWebEnv(env?: BrowserEnvLike | null): boolean {
+  const target = env === undefined ? getDefaultBrowserEnv() : env;
+  if (!target) return false;
+  if (isIosStandalonePwa(target)) return true;
+
+  const nav = target.navigator;
+  if (nav?.userAgentData?.mobile === true) return true;
+
+  const ua = nav?.userAgent || '';
+  if (MOBILE_UA_RE.test(ua)) return true;
+
+  const platform = nav?.platform || '';
+  const maxTouchPoints = nav?.maxTouchPoints ?? 0;
+  if ((/Macintosh/.test(ua) || platform === 'MacIntel') && maxTouchPoints > 1) {
+    return true;
+  }
+
+  if (
+    safeMatchMedia(target, '(display-mode: standalone)') ||
+    safeMatchMedia(target, '(display-mode: fullscreen)') ||
+    safeMatchMedia(target, '(display-mode: minimal-ui)')
+  ) {
+    return true;
+  }
+
+  if (
+    maxTouchPoints > 0 &&
+    safeMatchMedia(target, '(pointer: coarse)') &&
+    !safeMatchMedia(target, '(any-pointer: fine)')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Returns true when same-origin popup OAuth (`window.open`) should be attempted.
+ * Desktop browsers only: mobile browsers and installed PWAs always use in-place
+ * top-level redirects paired with `authBackGuard` to avoid Custom Tab / unclosable
+ * `/auth/callback` regressions.
  * Requires the API origin (when supplied) to match `window.location.origin` because
- * BroadcastChannel and localStorage completion signals are same-origin only.
+ * postMessage, BroadcastChannel, and localStorage completion signals are same-origin only.
  */
 export function shouldUseWebAuthPopup(
   env?: BrowserEnvLike | null,
@@ -116,7 +174,7 @@ export function shouldUseWebAuthPopup(
 ): boolean {
   const target = env === undefined ? getDefaultBrowserEnv() : env;
   if (!target || typeof target.open !== 'function') return false;
-  if (isIosStandalonePwa(target)) return false;
+  if (isMobileOrStandaloneWebEnv(target)) return false;
   if (apiOrigin && target.location?.origin) {
     try {
       const resolved = new URL(apiOrigin, target.location.origin).origin;
@@ -284,6 +342,7 @@ interface BroadcastLike {
 }
 
 interface WaitHostLike {
+  location?: { origin?: string };
   addEventListener: (type: string, listener: (event: unknown) => void) => void;
   removeEventListener: (type: string, listener: (event: unknown) => void) => void;
   localStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -306,8 +365,9 @@ function defaultCreateBroadcastChannel(name: string): BroadcastLike | null {
 }
 
 /**
- * Publishes the OAuth popup completion result via BroadcastChannel and localStorage
- * so the opener tab receives it even if cross-origin COOP severed `window.opener`.
+ * Publishes the OAuth popup completion result via window.opener.postMessage,
+ * BroadcastChannel, and localStorage so the opener tab receives it reliably across
+ * desktop browsers even if cross-origin COOP severed `window.opener`.
  */
 export function publishWebAuthPopupResult(
   payload: {
@@ -319,6 +379,8 @@ export function publishWebAuthPopupResult(
   deps?: {
     storage?: Pick<Storage, 'setItem'> | null;
     channel?: BroadcastLike | null;
+    opener?: { postMessage: (msg: unknown, targetOrigin: string) => void } | null;
+    targetOrigin?: string;
     nowFn?: () => number;
   },
 ): boolean {
@@ -333,6 +395,27 @@ export function publishWebAuthPopupResult(
   };
 
   let sent = false;
+  const opener =
+    deps?.opener !== undefined
+      ? deps.opener
+      : typeof window !== 'undefined'
+        ? (window.opener as { postMessage?: (msg: unknown, targetOrigin: string) => void } | null)
+        : null;
+  const targetOrigin =
+    deps?.targetOrigin !== undefined
+      ? deps.targetOrigin
+      : typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : '';
+  try {
+    if (opener && typeof opener.postMessage === 'function' && targetOrigin) {
+      opener.postMessage(message, targetOrigin);
+      sent = true;
+    }
+  } catch {
+    // Ignore cross-origin opener errors
+  }
+
   const storage =
     deps?.storage !== undefined
       ? deps.storage
@@ -431,6 +514,7 @@ export function waitForWebAuthPopup(options: {
         channel = null;
       }
       if (host) {
+        host.removeEventListener('message', onWindowMessage);
         host.removeEventListener('storage', onStorageEvent);
         host.removeEventListener('focus', onFocusOrVisible);
         host.document?.removeEventListener('visibilitychange', onFocusOrVisible);
@@ -500,6 +584,14 @@ export function waitForWebAuthPopup(options: {
       }
     };
 
+    const onWindowMessage = (event: unknown) => {
+      const ev = event as { origin?: string; data?: unknown } | null;
+      if (host?.location?.origin && ev?.origin && ev.origin !== host.location.origin) {
+        return;
+      }
+      handleMessage(ev?.data);
+    };
+
     const onStorageEvent = (event: unknown) => {
       const ev = event as { key?: string | null; newValue?: string | null } | null;
       if (ev?.key === OAUTH_POPUP_STORAGE_KEY && ev.newValue) {
@@ -567,6 +659,7 @@ export function waitForWebAuthPopup(options: {
     };
 
     if (host) {
+      host.addEventListener('message', onWindowMessage);
       host.addEventListener('storage', onStorageEvent);
       host.addEventListener('focus', onFocusOrVisible);
       host.document?.addEventListener('visibilitychange', onFocusOrVisible);

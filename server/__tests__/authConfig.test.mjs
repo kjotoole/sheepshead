@@ -96,6 +96,9 @@ test('resolveSafeAuthRedirect blocks open redirects and validates invite params'
   assert.equal(resolveSafeAuthRedirect('https://evil.example.com/phish', base), `${base}/profile`);
   assert.equal(resolveSafeAuthRedirect('//evil.example.com', base), `${base}/profile`);
   assert.equal(resolveSafeAuthRedirect('/join?code=K7P4M9TX2R&t=abcdefghijklmnop', base), `${base}/join?code=K7P4M9TX2R&t=abcdefghijklmnop`);
+  assert.equal(resolveSafeAuthRedirect('/join?code=K7P4M9TX2R&t=abcdefghijklmnop&authReturn=1', base), `${base}/join?code=K7P4M9TX2R&t=abcdefghijklmnop&authReturn=1`);
+  assert.equal(resolveSafeAuthRedirect('/join?code=K7P4M9TX2R&t=abcdefghijklmnop&authReturn=0&evil=1', base), `${base}/join?code=K7P4M9TX2R&t=abcdefghijklmnop`);
+  assert.equal(resolveSafeAuthRedirect('/room?code=K7P4M9TX2R&authReturn=1', base), `${base}/room?code=K7P4M9TX2R&authReturn=1`);
   assert.equal(resolveSafeAuthRedirect('/join?code=K7P4M9TX2RX&t=abcdefghijklmnop', base), `${base}/profile`);
   assert.equal(resolveSafeAuthRedirect('/join?code=K7P4M9TX2R&t=short', base), `${base}/profile`);
   assert.equal(resolveSafeAuthRedirect('/join?code=BAD', base), `${base}/profile`);

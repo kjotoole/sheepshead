@@ -1696,7 +1696,16 @@ export function createAuthServer(config = {}) {
       sendJson(res, 429, { error: 'Too many requests' }, corsHeaders);
       return;
     }
-    for (const [k, v] of Object.entries(buildBaseSecurityHeaders(corsHeaders))) {
+    const coopValue =
+      isOAuthRedirectFlowPath(pathname) || pathname === '/api/auth/error'
+        ? 'same-origin-allow-popups'
+        : 'same-origin';
+    for (const [k, v] of Object.entries(
+      buildBaseSecurityHeaders({
+        ...corsHeaders,
+        'Cross-Origin-Opener-Policy': coopValue,
+      }),
+    )) {
       if (k.toLowerCase() === 'cache-control') continue;
       res.setHeader(k, v);
     }

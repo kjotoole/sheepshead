@@ -1,17 +1,30 @@
 import { isAtSoloTableUrl } from './soloBackGuard';
+import { isMobileOrStandaloneWebEnv } from './webAuthPopup';
 
 export const AUTH_REDIRECT_PENDING_KEY = 'sheepshead-auth-redirect-pending';
 export const AUTH_BACK_ROOT_KEY = 'sheepshead-auth-back-root';
 export const AUTH_BACK_GUARD_KEY = 'sheepshead-auth-back-guard';
+export const AUTH_GUARD_DEPTH_KEY = 'sheepshead-auth-guard-depth';
 
 const PENDING_TTL_MS = 15 * 60_000;
-const ENSURE_GUARD_DELAYS_MS = [0, 20, 60, 150, 350, 750] as const;
+
+interface CloseWatcherLike {
+  onclose: (() => void) | null;
+  destroy: () => void;
+}
+
+type HistoryPushFn = (data: unknown, unused: string, url?: string | URL | null) => void;
 
 let armed = false;
-let armedPathname: string | null = null;
+let currentDepth = 1;
+let userGestureRefreshed = false;
+let inInternalHistoryCall = false;
 let listenerAttached = false;
 let attachedWindow: unknown = null;
-let guardTimer: ReturnType<typeof setTimeout> | null = null;
+let patchedHistory: History | null = null;
+let rawPushState: HistoryPushFn | null = null;
+let rawReplaceState: HistoryPushFn | null = null;
+let activeCloseWatcher: CloseWatcherLike | null = null;
 let redirectToLobbyHandler: (() => void) | null = null;
 
 function getNormalizedPathname(): string {
@@ -36,10 +49,194 @@ function readHistoryState(): Record<string, unknown> {
     : {};
 }
 
-function clearGuardTimer() {
-  if (guardTimer !== null) {
-    clearTimeout(guardTimer);
-    guardTimer = null;
+function getEntryDepth(st: Record<string, unknown>): number {
+  const raw = st[AUTH_GUARD_DEPTH_KEY];
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw;
+  }
+  return st[AUTH_BACK_ROOT_KEY] === true ? 0 : 1;
+}
+
+function getCloseWatcherCtor(): (new () => CloseWatcherLike) | null {
+  if (typeof window === 'undefined') return null;
+  const winCtor = (window as unknown as { CloseWatcher?: unknown }).CloseWatcher;
+  if (typeof winCtor === 'function') {
+    return winCtor as new () => CloseWatcherLike;
+  }
+  const globalCtor = (globalThis as { CloseWatcher?: unknown }).CloseWatcher;
+  if (typeof globalCtor === 'function') {
+    return globalCtor as new () => CloseWatcherLike;
+  }
+  return null;
+}
+
+function destroyCloseWatcher() {
+  if (activeCloseWatcher) {
+    const watcher = activeCloseWatcher;
+    activeCloseWatcher = null;
+    try {
+      watcher.onclose = null;
+      watcher.destroy();
+    } catch {
+      // Ignore CloseWatcher teardown errors
+    }
+  }
+}
+
+function shouldUseCloseWatcher(): boolean {
+  return (
+    armed &&
+    isWebBrowser() &&
+    !isAtSoloTableUrl() &&
+    currentDepth <= 1 &&
+    isMobileOrStandaloneWebEnv() &&
+    getCloseWatcherCtor() !== null
+  );
+}
+
+function syncCloseWatcher() {
+  if (!shouldUseCloseWatcher()) {
+    destroyCloseWatcher();
+    return;
+  }
+  if (activeCloseWatcher !== null) return;
+  const Ctor = getCloseWatcherCtor();
+  if (!Ctor) return;
+  try {
+    const watcher = new Ctor();
+    activeCloseWatcher = watcher;
+    watcher.onclose = () => {
+      if (activeCloseWatcher === watcher) {
+        activeCloseWatcher = null;
+      }
+      if (!armed || !isWebBrowser() || isAtSoloTableUrl()) return;
+      if (typeof document.querySelector === 'function' && document.querySelector('[role="dialog"]')) {
+        try {
+          if (typeof KeyboardEvent === 'function') {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          }
+        } catch {
+          // Ignore synthetic Escape errors
+        }
+        syncCloseWatcher();
+        return;
+      }
+      const normalizedPath = getNormalizedPathname();
+      if (normalizedPath !== '/' && redirectToLobbyHandler) {
+        redirectToLobbyHandler();
+      }
+      syncCloseWatcher();
+    };
+  } catch {
+    activeCloseWatcher = null;
+  }
+}
+
+function scrubAuthReturnFromUrl(url?: string | URL | null): string | URL | null | undefined {
+  if (url === undefined || url === null) return url;
+  const raw = typeof url === 'string' ? url : url.toString();
+  if (!raw.includes('authReturn=')) return url;
+  try {
+    const parsed = new URL(raw, window.location.origin || 'http://localhost');
+    if (parsed.searchParams.get('authReturn') !== '1') return url;
+    parsed.searchParams.delete('authReturn');
+    const nextSearch = parsed.searchParams.toString();
+    const cleanRel = `${parsed.pathname}${nextSearch ? `?${nextSearch}` : ''}${parsed.hash || ''}`;
+    return raw.startsWith('/') ? cleanRel : parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+function patchHistoryIfNeeded() {
+  if (!isWebBrowser()) return;
+  const hist = window.history;
+  if (patchedHistory === hist) return;
+
+  const origPush: HistoryPushFn = hist.pushState.bind(hist);
+  const origReplace: HistoryPushFn = hist.replaceState.bind(hist);
+  rawPushState = origPush;
+  rawReplaceState = origReplace;
+  patchedHistory = hist;
+
+  hist.replaceState = function patchedReplaceState(
+    data: unknown,
+    unused: string,
+    url?: string | URL | null,
+  ) {
+    if (!armed || inInternalHistoryCall) {
+      origReplace(data, unused, url);
+      return;
+    }
+    const cleanUrl = scrubAuthReturnFromUrl(url);
+    const cur = readHistoryState();
+    const hasGuardMeta =
+      typeof cur[AUTH_GUARD_DEPTH_KEY] === 'number' ||
+      cur[AUTH_BACK_ROOT_KEY] !== undefined ||
+      cur[AUTH_BACK_GUARD_KEY] !== undefined;
+    const baseData =
+      data && typeof data === 'object' ? { ...(data as Record<string, unknown>) } : {};
+    if (hasGuardMeta) {
+      if (typeof cur[AUTH_GUARD_DEPTH_KEY] === 'number') {
+        baseData[AUTH_GUARD_DEPTH_KEY] = cur[AUTH_GUARD_DEPTH_KEY];
+      }
+      if (cur[AUTH_BACK_ROOT_KEY] !== undefined) {
+        baseData[AUTH_BACK_ROOT_KEY] = cur[AUTH_BACK_ROOT_KEY];
+      }
+      if (cur[AUTH_BACK_GUARD_KEY] !== undefined) {
+        baseData[AUTH_BACK_GUARD_KEY] = cur[AUTH_BACK_GUARD_KEY];
+      }
+    }
+    origReplace(baseData, unused, cleanUrl);
+    if (typeof baseData[AUTH_GUARD_DEPTH_KEY] === 'number') {
+      currentDepth = baseData[AUTH_GUARD_DEPTH_KEY] as number;
+    }
+    syncCloseWatcher();
+  };
+
+  hist.pushState = function patchedPushState(
+    data: unknown,
+    unused: string,
+    url?: string | URL | null,
+  ) {
+    if (!armed || inInternalHistoryCall) {
+      origPush(data, unused, url);
+      return;
+    }
+    const cleanUrl = scrubAuthReturnFromUrl(url);
+    const cur = readHistoryState();
+    const prevDepth = getEntryDepth(cur);
+    const nextDepth = prevDepth + 1;
+    const nextData: Record<string, unknown> =
+      data && typeof data === 'object' ? { ...(data as Record<string, unknown>) } : {};
+    delete nextData[AUTH_BACK_ROOT_KEY];
+    delete nextData[AUTH_BACK_GUARD_KEY];
+    nextData[AUTH_GUARD_DEPTH_KEY] = nextDepth;
+    currentDepth = nextDepth;
+    origPush(nextData, unused, cleanUrl);
+    syncCloseWatcher();
+  };
+}
+
+function internalReplaceState(state: Record<string, unknown>, unused: string, url?: string | URL | null) {
+  patchHistoryIfNeeded();
+  const fn = rawReplaceState ?? window.history.replaceState.bind(window.history);
+  inInternalHistoryCall = true;
+  try {
+    fn(state, unused, url);
+  } finally {
+    inInternalHistoryCall = false;
+  }
+}
+
+function internalPushState(state: Record<string, unknown>, unused: string, url?: string | URL | null) {
+  patchHistoryIfNeeded();
+  const fn = rawPushState ?? window.history.pushState.bind(window.history);
+  inInternalHistoryCall = true;
+  try {
+    fn(state, unused, url);
+  } finally {
+    inInternalHistoryCall = false;
   }
 }
 
@@ -60,8 +257,8 @@ export function markPendingAuthRedirect(returnTo: string, now = Date.now()): voi
 }
 
 /**
- * Appends `authReturn=1` to non-invite redirect routes so post-auth history guarding
- * also works even if `sessionStorage` is unavailable or cleared across redirects.
+ * Appends `authReturn=1` to redirect return routes (including `/join` and `/room`)
+ * so post-auth history guarding works even if `sessionStorage` is unavailable or cleared.
  */
 export function appendAuthReturnParam(returnTo: string): string {
   const hashIdx = returnTo.indexOf('#');
@@ -69,9 +266,6 @@ export function appendAuthReturnParam(returnTo: string): string {
   const hash = hashIdx >= 0 ? returnTo.slice(hashIdx) : '';
   const qIdx = withoutHash.indexOf('?');
   const pathname = (qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash) || '/';
-  if (pathname === '/join' || pathname === '/room') {
-    return returnTo;
-  }
   const params = new URLSearchParams(qIdx >= 0 ? withoutHash.slice(qIdx + 1) : '');
   params.set('authReturn', '1');
   return `${pathname}?${params.toString()}${hash}`;
@@ -114,7 +308,7 @@ export function consumePendingAuthRedirect(now = Date.now()): boolean {
       params.delete('authReturn');
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
-      window.history.replaceState(readHistoryState(), '', nextUrl);
+      internalReplaceState(readHistoryState(), '', nextUrl);
     }
   } catch {
     // Ignore URL scrubbing errors
@@ -123,74 +317,129 @@ export function consumePendingAuthRedirect(now = Date.now()): boolean {
   return found;
 }
 
-function ensureGuardEntryIfMissing(): boolean {
-  if (!armed || !isWebBrowser() || isAtSoloTableUrl()) return false;
-  if (armedPathname !== null && getNormalizedPathname() !== armedPathname) {
+function ensureFloorAndGuard(): boolean {
+  if (!armed || !isWebBrowser()) return false;
+  if (isAtSoloTableUrl()) {
+    destroyCloseWatcher();
     return false;
   }
   const st = readHistoryState();
-  if (st[AUTH_BACK_GUARD_KEY]) {
+  const depth = getEntryDepth(st);
+  if (st[AUTH_BACK_GUARD_KEY] === true && depth >= 1) {
+    currentDepth = depth;
+    syncCloseWatcher();
     return true;
   }
-  const rootState: Record<string, unknown> = { ...st, [AUTH_BACK_ROOT_KEY]: true };
-  delete rootState[AUTH_BACK_GUARD_KEY];
-  window.history.replaceState(rootState, '', window.location.href);
-  window.history.pushState(
-    { ...st, [AUTH_BACK_ROOT_KEY]: false, [AUTH_BACK_GUARD_KEY]: true },
-    '',
-    window.location.href,
-  );
+  if (typeof st[AUTH_GUARD_DEPTH_KEY] === 'number' && st[AUTH_GUARD_DEPTH_KEY] >= 2) {
+    currentDepth = st[AUTH_GUARD_DEPTH_KEY];
+    syncCloseWatcher();
+    return true;
+  }
+
+  const floorState: Record<string, unknown> = {
+    ...st,
+    [AUTH_BACK_ROOT_KEY]: true,
+    [AUTH_GUARD_DEPTH_KEY]: 0,
+  };
+  delete floorState[AUTH_BACK_GUARD_KEY];
+  internalReplaceState(floorState, '', window.location.href);
+
+  const guardState: Record<string, unknown> = {
+    ...st,
+    [AUTH_BACK_ROOT_KEY]: false,
+    [AUTH_BACK_GUARD_KEY]: true,
+    [AUTH_GUARD_DEPTH_KEY]: 1,
+  };
+  internalPushState(guardState, '', window.location.href);
+  currentDepth = 1;
+  syncCloseWatcher();
   return true;
 }
 
-function scheduleEnsureGuard(attempt = 0) {
-  clearGuardTimer();
-  const delay = ENSURE_GUARD_DELAYS_MS[attempt] ?? null;
-  if (delay === null) return;
-  guardTimer = setTimeout(() => {
-    guardTimer = null;
-    if (!armed || !isWebBrowser()) return;
-    ensureGuardEntryIfMissing();
-    if (attempt + 1 < ENSURE_GUARD_DELAYS_MS.length) {
-      scheduleEnsureGuard(attempt + 1);
-    }
-  }, delay);
-}
-
 function handleUserGestureGuard() {
-  if (!armed || !isWebBrowser() || isAtSoloTableUrl()) return;
-  const st = readHistoryState();
-  if (!st[AUTH_BACK_GUARD_KEY]) {
-    ensureGuardEntryIfMissing();
+  if (!armed || !isWebBrowser()) return;
+  if (isAtSoloTableUrl()) {
+    destroyCloseWatcher();
+    return;
   }
+  patchHistoryIfNeeded();
+  const st = readHistoryState();
+  const hasAnyGuardMeta =
+    st[AUTH_BACK_GUARD_KEY] === true ||
+    typeof st[AUTH_GUARD_DEPTH_KEY] === 'number' ||
+    st[AUTH_BACK_ROOT_KEY] !== undefined;
+  if (!hasAnyGuardMeta) {
+    ensureFloorAndGuard();
+    userGestureRefreshed = true;
+    return;
+  }
+  if (!userGestureRefreshed && getEntryDepth(st) === 1) {
+    internalReplaceState(st, '', window.location.href);
+    userGestureRefreshed = true;
+  }
+  syncCloseWatcher();
 }
 
 function handleGlobalPopState(event: PopStateEvent) {
   if (!armed || !isWebBrowser()) return;
   // Always yield to soloBackGuard while actively at a solo /play table
-  if (isAtSoloTableUrl()) return;
-  const st = readHistoryState();
-  if (!st[AUTH_BACK_ROOT_KEY]) return;
-
-  // Intercept Back right before it would leave the app for Google/Apple/Keycloak
-  event.stopImmediatePropagation?.();
-  window.history.pushState(
-    { ...st, [AUTH_BACK_ROOT_KEY]: false, [AUTH_BACK_GUARD_KEY]: true },
-    '',
-    window.location.href,
-  );
-
-  const normalizedPath = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (normalizedPath !== '/' && redirectToLobbyHandler) {
-    redirectToLobbyHandler();
+  if (isAtSoloTableUrl()) {
+    destroyCloseWatcher();
+    return;
   }
+  const st = readHistoryState();
+  if (st[AUTH_BACK_ROOT_KEY] === true || st[AUTH_GUARD_DEPTH_KEY] === 0) {
+    // Intercept Back right before it would leave the app for Google/Apple/Keycloak
+    event.stopImmediatePropagation?.();
+    const normalizedPath = getNormalizedPathname();
+    const cleanBase: Record<string, unknown> = { ...st };
+    delete cleanBase[AUTH_BACK_ROOT_KEY];
+    delete cleanBase[AUTH_BACK_GUARD_KEY];
+    delete cleanBase[AUTH_GUARD_DEPTH_KEY];
+
+    if (normalizedPath !== '/' && redirectToLobbyHandler) {
+      internalReplaceState(
+        { ...cleanBase, [AUTH_BACK_ROOT_KEY]: true, [AUTH_GUARD_DEPTH_KEY]: 0 },
+        '',
+        '/',
+      );
+      internalPushState(
+        {
+          ...cleanBase,
+          [AUTH_BACK_ROOT_KEY]: false,
+          [AUTH_BACK_GUARD_KEY]: true,
+          [AUTH_GUARD_DEPTH_KEY]: 1,
+        },
+        '',
+        '/',
+      );
+      currentDepth = 1;
+      redirectToLobbyHandler();
+    } else {
+      internalPushState(
+        {
+          ...cleanBase,
+          [AUTH_BACK_ROOT_KEY]: false,
+          [AUTH_BACK_GUARD_KEY]: true,
+          [AUTH_GUARD_DEPTH_KEY]: 1,
+        },
+        '',
+        window.location.href,
+      );
+      currentDepth = 1;
+    }
+    syncCloseWatcher();
+    return;
+  }
+
+  currentDepth = getEntryDepth(st);
+  syncCloseWatcher();
 }
 
 function attachListener() {
   if (!isWebBrowser()) return;
   if (listenerAttached && attachedWindow === window) return;
   window.addEventListener('popstate', handleGlobalPopState, true);
-  document.addEventListener('pointerdown', handleUserGestureGuard, true);
   document.addEventListener('click', handleUserGestureGuard, true);
   document.addEventListener('touchend', handleUserGestureGuard, true);
   document.addEventListener('keydown', handleUserGestureGuard, true);
@@ -207,16 +456,17 @@ export function setAuthBackRedirectHandler(handler: (() => void) | null): void {
 }
 
 /**
- * Arms the post-OAuth history Back guard on the current entry so pressing Back
- * cannot bounce the user back to Google, Apple, or Keycloak.
+ * Arms the 3-layer post-OAuth history Back guard (depth-tracked floor barrier with
+ * history wrapping, user-gesture activation refresh, and mobile `CloseWatcher` shield)
+ * so pressing Back cannot bounce the user back to Google, Apple, or Keycloak.
  */
 export function armAuthBackGuard(): void {
   if (!isWebBrowser()) return;
   armed = true;
-  armedPathname = getNormalizedPathname();
+  userGestureRefreshed = false;
   attachListener();
-  ensureGuardEntryIfMissing();
-  scheduleEnsureGuard();
+  patchHistoryIfNeeded();
+  ensureFloorAndGuard();
 }
 
 /**
@@ -224,11 +474,17 @@ export function armAuthBackGuard(): void {
  */
 export function disarmAuthBackGuard(): void {
   armed = false;
-  armedPathname = null;
-  clearGuardTimer();
+  currentDepth = 1;
+  userGestureRefreshed = false;
+  destroyCloseWatcher();
 }
 
-// Auto-arm on web load when returning from a top-level OAuth redirect fallback.
-if (isWebBrowser() && consumePendingAuthRedirect()) {
-  armAuthBackGuard();
+// Register listener & history wrapper immediately at module load (before Expo Router),
+// and auto-arm when returning from a top-level OAuth redirect.
+if (isWebBrowser()) {
+  attachListener();
+  patchHistoryIfNeeded();
+  if (consumePendingAuthRedirect()) {
+    armAuthBackGuard();
+  }
 }

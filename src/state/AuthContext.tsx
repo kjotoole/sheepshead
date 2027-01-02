@@ -1072,13 +1072,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           .catch(() => {});
       };
 
+      const onMessage = (event: MessageEvent<unknown>) => {
+        if (event.origin && event.origin !== window.location.origin) return;
+        handlePopupAuthRecovery(event.data);
+      };
       const onStorage = (event: StorageEvent) => {
         if (event.key === OAUTH_POPUP_STORAGE_KEY && event.newValue) {
           handlePopupAuthRecovery(event.newValue);
         }
       };
+      window.addEventListener('message', onMessage);
       window.addEventListener('storage', onStorage);
-      cleanups.push(() => window.removeEventListener('storage', onStorage));
+      cleanups.push(() => {
+        window.removeEventListener('message', onMessage);
+        window.removeEventListener('storage', onStorage);
+      });
 
       if (typeof BroadcastChannel !== 'undefined') {
         try {
