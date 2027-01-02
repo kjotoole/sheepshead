@@ -11,6 +11,7 @@ import {
   formatBlitzDisplayName,
   formatBlitzPairLabel,
 } from '../../engine/rules';
+import { getCrackingOrderCallout } from '../../engine/tableRoles';
 import type {
   BlitzType,
   CallOption,
@@ -95,6 +96,11 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
     return null;
   }
 
+  const crackingOrder =
+    phase === 'cracking' && isMyTurn
+      ? getCrackingOrderCallout(state, activeSeat)
+      : null;
+
   return (
     <View style={styles.blindBox}>
       <Text style={styles.feltLabel}>
@@ -104,6 +110,32 @@ export const FeltPhasePrompt = React.memo(function FeltPhasePrompt({
             ? 'PARTNER CALL'
             : 'CRACKING STAKES'}
       </Text>
+      {crackingOrder && (
+        <View
+          testID="cracking-order-callout"
+          role="status"
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={crackingOrder.accessibilityLabel}
+          style={styles.crackingOrderPill}
+        >
+          <View
+            aria-hidden
+            accessible={false}
+            style={styles.crackingOrderNumBadge}
+          >
+            <Text
+              aria-hidden
+              accessible={false}
+              style={styles.crackingOrderNumText}
+            >
+              {crackingOrder.position}
+            </Text>
+          </View>
+          <Text style={styles.crackingOrderText}>
+            {crackingOrder.promptLabel}
+          </Text>
+        </View>
+      )}
       {phase === 'burying' && isMyTurn && (
         <View style={styles.buryPreviewRow}>
           {selectedBuryCards.map((c) => (
@@ -396,6 +428,44 @@ const createStyles = (THEME: ThemePalette) => StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '900',
     letterSpacing: 1.0,
+  },
+  crackingOrderPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: THEME.turnActiveSubtle,
+    borderWidth: 1,
+    borderColor: THEME.turnActiveBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    maxWidth: '100%',
+  },
+  crackingOrderNumBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 4,
+    borderRadius: 10,
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.turnActiveBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  crackingOrderNumText: {
+    color: THEME.turnActiveText,
+    fontSize: 11.5,
+    lineHeight: 14,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  crackingOrderText: {
+    color: THEME.turnActiveText,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '800',
+    flexShrink: 1,
   },
   feltSub: {
     color: THEME.textSecondary,

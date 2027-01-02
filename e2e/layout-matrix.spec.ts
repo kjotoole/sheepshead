@@ -18,6 +18,7 @@ import {
   getLegalPlays,
   startNewHand,
 } from '../src/engine/rules';
+import type { CardId } from '../src/engine/types';
 import { expect, test } from './fixtures';
 import { seedHandResultModal, seedPartnerCallScreen } from './handResultFixture';
 
@@ -1165,6 +1166,121 @@ test.describe('Visual & layout verification matrix', () => {
           expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
         }
       }
+    }
+  });
+
+  test('cracking phase preserves dealer-relative picking order badges and shows prominent accessible callout', async ({
+    page,
+  }) => {
+    const players = createDefaultPlayers(5, 'medium').map((p, seat) => ({
+      ...p,
+      name: ['You', 'Otto', 'Karl', 'Heidi', 'Loren'][seat],
+      isHuman: seat === 0,
+    }));
+    const rules = {
+      ...DEFAULT_HOUSE_RULES,
+      playerCount: 5 as const,
+      partnerRule: 'called-ace' as const,
+      allowCracking: true,
+    };
+    const hands: CardId[][] = [
+      ['Q-clubs', 'A-diamonds', '8-diamonds', '10-clubs', '7-clubs', 'A-hearts'],
+      ['Q-hearts', 'J-spades', 'K-clubs', '9-clubs', '8-clubs', 'A-clubs'],
+      ['Q-diamonds', 'J-diamonds', '10-hearts', 'K-hearts', '9-hearts', '8-hearts'],
+      ['J-hearts', '10-diamonds', 'K-diamonds', 'A-spades', '10-spades', 'K-spades'],
+      ['Q-spades', 'J-clubs', '9-diamonds', '7-diamonds', '9-spades', '8-spades'],
+    ];
+    let state = startNewHand({
+      players,
+      rules,
+      dealerSeat: 2, // forehand=3 -> 3=1, 4=2, 0=3, 1=4, 2=5
+      handNumber: 2,
+      customDeal: {
+        hands: hands.map((h) => h.map(getCard)),
+        blind: (['7-hearts', '7-spades'] as CardId[]).map(getCard),
+      },
+    });
+    // Seat 3 passes, seat 4 picks & buries & calls -> turn reaches viewer seat 0 during cracking
+    state = applyPickDecision(state, 3, false);
+    state = applyPickDecision(state, 4, true);
+    state = applyBury(state, 4, ['7-hearts', '7-spades']);
+    if (state.phase === 'calling') {
+      const callOpt = getCallableOptions(state.hands[4], state.rules, state.buried).find(
+        (o) => o.type === 'call',
+      )!;
+      state = applyCallDecision(state, 4, callOpt);
+    }
+    expect(state.phase).toBe('cracking');
+    expect(state.turnSeat).toBe(0);
+
+    const snapshot: ActiveMatchSnapshot = {
+      version: ACTIVE_MATCH_SCHEMA_VERSION,
+      matchId: 'e2e_cracking_picking_order_1',
+      mode: 'solo-bots',
+      localSeats: [0],
+      viewerSeat: 0,
+      state,
+      handReviewEntries: [],
+      lastMoveReview: null,
+      suspectsState: { handNumber: 2, byViewer: {} },
+      ratingChange: null,
+      savedAt: Date.now(),
+    };
+    expect(isValidActiveMatchSnapshot(snapshot)).toBe(true);
+
+    const settingsSeed = {
+      settingsVersion: 2,
+      rules,
+      players,
+      themeMode: 'dark',
+      showTips: false,
+      showBotBanter: false,
+    };
+
+    await page.addInitScript(
+      ({ matchKey, matchValue, settingsValue }) => {
+        localStorage.setItem(matchKey, matchValue);
+        localStorage.setItem('sheepshead_club_settings_v1', settingsValue);
+      },
+      {
+        matchKey: 'sheepshead_club_active_match_v1',
+        matchValue: JSON.stringify(snapshot),
+        settingsValue: JSON.stringify(settingsSeed),
+      },
+    );
+
+    for (const vp of [
+      { width: 360, height: 640 },
+      { width: 384, height: 735 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/play?mode=solo-bots&resume=1');
+      await expect(page.getByTestId('play-felt-oval')).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await assertHandNotBottomClipped(page);
+
+      // Dealer-relative picking order badges: dealer=2 -> 3=1, 4=2, 0=3, 1=4, 2=5
+      const expectedOrders: [number, string][] = [
+        [3, '1'],
+        [4, '2'],
+        [0, '3'],
+        [1, '4'],
+        [2, '5'],
+      ];
+      for (const [seat, text] of expectedOrders) {
+        const orderEl = page.getByTestId(`act-order-${seat}`);
+        await expect(orderEl).toBeVisible();
+        await expect(orderEl).toHaveText(text);
+      }
+
+      // Prominent accessible callout in center felt prompt
+      const callout = page.getByTestId('cracking-order-callout');
+      await expect(callout).toBeVisible();
+      await expect(callout).toHaveAttribute('role', 'status');
+      await expect(callout).toContainText('Your picking order: 3rd of 5');
+      const ariaLabel = await callout.getAttribute('aria-label');
+      expect(ariaLabel).toContain('Your picking order: 3rd of 5');
     }
   });
 

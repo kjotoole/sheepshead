@@ -10,6 +10,13 @@ export interface SeatActOrder {
   status: SeatActStatus;
 }
 
+export interface CrackingOrderCallout {
+  position: number;
+  total: number;
+  promptLabel: string;
+  accessibilityLabel: string;
+}
+
 function hasSuspectMarkingContext(state: GameState, viewerSeat: number): boolean {
   if (state.rules.playerCount !== 5) return false;
   if (state.isLeaster || canSeatSeeGoingAlone(state, viewerSeat)) return false;
@@ -142,8 +149,9 @@ function formatOrdinal(n: number): string {
 
 /**
  * Computes a seat's 1-based acting order and status for the current phase.
- * Returns `null` during single-actor phases (`burying`, `calling`, recrack),
- * `hand-over`, or when a seat is not in the active queue.
+ * During `cracking`, continues to display the dealer-relative picking / Trick-1
+ * order (`1..count`) for all seats so players can weigh position before cracking.
+ * Returns `null` during single-actor phases (`burying`, `calling`) and `hand-over`.
  */
 export function getSeatActOrder(state: GameState, seat: number): SeatActOrder | null {
   const count = state.players.length;
@@ -162,25 +170,15 @@ export function getSeatActOrder(state: GameState, seat: number): SeatActOrder | 
   }
 
   if (state.phase === 'cracking') {
-    if (state.crackedBySeat !== null || state.pickerSeat === null) return null;
-    const fullQueue: number[] = [];
-    let cursor = (state.pickerSeat + 1) % count;
-    while (cursor !== state.pickerSeat) {
-      if (!state.passedSeats.includes(cursor)) {
-        fullQueue.push(cursor);
-      }
-      cursor = (cursor + 1) % count;
-    }
-    if (fullQueue.length <= 1) return null;
-    const idx = fullQueue.indexOf(seat);
-    if (idx < 0) return null;
+    const startSeat = (state.dealerSeat + 1) % count;
+    const position = ((seat - startSeat + count) % count) + 1;
     const status: SeatActStatus =
       state.turnSeat === seat
         ? 'current'
         : state.crackingQueue.includes(seat)
           ? 'upcoming'
           : 'acted';
-    return { position: idx + 1, total: fullQueue.length, status };
+    return { position, total: count, status };
   }
 
   if (state.phase === 'playing') {
@@ -215,4 +213,45 @@ export function formatSeatActOrderLabel(order: SeatActOrder): string {
         ? 'already acted'
         : 'upcoming';
   return `Acts ${formatOrdinal(order.position)} of ${order.total}, ${statusText}`;
+}
+
+/**
+ * Builds a prominent, accessible picking-order callout for the active decision
+ * seat during the `cracking` phase. Returns `null` outside `cracking` or for
+ * invalid seats.
+ */
+export function getCrackingOrderCallout(
+  state: GameState,
+  seat: number,
+): CrackingOrderCallout | null {
+  if (state.phase !== 'cracking') return null;
+  const order = getSeatActOrder(state, seat);
+  if (!order) return null;
+
+  const ordinal = formatOrdinal(order.position);
+  if (order.position === 1) {
+    const promptLabel = `Your picking order: ${ordinal} of ${order.total} (Lead)`;
+    return {
+      position: order.position,
+      total: order.total,
+      promptLabel,
+      accessibilityLabel: `${promptLabel}. You lead the first trick.`,
+    };
+  }
+  if (order.position === order.total) {
+    const promptLabel = `Your picking order: ${ordinal} of ${order.total} (Dealer)`;
+    return {
+      position: order.position,
+      total: order.total,
+      promptLabel,
+      accessibilityLabel: `${promptLabel}. You act last on the first trick.`,
+    };
+  }
+  const promptLabel = `Your picking order: ${ordinal} of ${order.total}`;
+  return {
+    position: order.position,
+    total: order.total,
+    promptLabel,
+    accessibilityLabel: `${promptLabel}. Same order applies to the first trick.`,
+  };
 }

@@ -18,6 +18,7 @@ import {
   canMarkSeatAsSuspect,
   canUsePartnerSuspects,
   formatSeatActOrderLabel,
+  getCrackingOrderCallout,
   getSeatActOrder,
   getSeatRoleIndicator,
   isSeatKnownNotPartner,
@@ -816,27 +817,32 @@ test('getSeatActOrder handles cracking queue stability, single-cracker, and recr
     state = applyCallDecision(state, 1, opt);
   }
   assert.equal(state.phase, 'cracking');
-  assert.equal(getSeatActOrder(state, 0), null); // passed seat not in cracking queue
-  assert.equal(getSeatActOrder(state, 1), null); // picker not in initial cracking queue
-  assert.deepEqual(getSeatActOrder(state, 2), { position: 1, total: 3, status: 'current' });
-  assert.deepEqual(getSeatActOrder(state, 3), { position: 2, total: 3, status: 'upcoming' });
-  assert.deepEqual(getSeatActOrder(state, 4), { position: 3, total: 3, status: 'upcoming' });
+  // Cracking preserves dealer-relative picking order (dealer=4 -> forehand=0 -> 0=1, 1=2, 2=3, 3=4, 4=5)
+  assert.deepEqual(getSeatActOrder(state, 0), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 1), { position: 2, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 2), { position: 3, total: 5, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state, 3), { position: 4, total: 5, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state, 4), { position: 5, total: 5, status: 'upcoming' });
 
-  // Seat 2 declines -> positions stay stable 1..3
+  // Seat 2 declines -> positions stay stable 1..5
   state = applyCrackDecision(state, 2, false);
-  assert.deepEqual(getSeatActOrder(state, 2), { position: 1, total: 3, status: 'acted' });
-  assert.deepEqual(getSeatActOrder(state, 3), { position: 2, total: 3, status: 'current' });
-  assert.deepEqual(getSeatActOrder(state, 4), { position: 3, total: 3, status: 'upcoming' });
+  assert.deepEqual(getSeatActOrder(state, 0), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 1), { position: 2, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 2), { position: 3, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 3), { position: 4, total: 5, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state, 4), { position: 5, total: 5, status: 'upcoming' });
 
-  // Seat 3 cracks -> recrack phase has only picker deciding -> returns null for all seats
+  // Seat 3 cracks -> recrack phase keeps dealer-relative 1..5 with picker (seat 1) current
   state = applyCrackDecision(state, 3, true);
   assert.equal(state.phase, 'cracking');
   assert.equal(state.crackedBySeat, 3);
-  for (let s = 0; s < 5; s++) {
-    assert.equal(getSeatActOrder(state, s), null);
-  }
+  assert.deepEqual(getSeatActOrder(state, 0), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 1), { position: 2, total: 5, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state, 2), { position: 3, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 3), { position: 4, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state, 4), { position: 5, total: 5, status: 'acted' });
 
-  // Single eligible cracker -> returns null
+  // Single eligible cracker -> positions stay 1..5 with remaining cracker current
   const singleCracker: GameState = {
     ...state,
     crackedBySeat: null,
@@ -844,13 +850,25 @@ test('getSeatActOrder handles cracking queue stability, single-cracker, and recr
     crackingQueue: [4],
     turnSeat: 4,
   };
-  assert.equal(getSeatActOrder(singleCracker, 4), null);
+  assert.deepEqual(getSeatActOrder(singleCracker, 0), { position: 1, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(singleCracker, 1), { position: 2, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(singleCracker, 2), { position: 3, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(singleCracker, 3), { position: 4, total: 5, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(singleCracker, 4), { position: 5, total: 5, status: 'current' });
 
-  // Cracking with null pickerSeat -> returns null
-  assert.equal(
-    getSeatActOrder({ ...state, crackedBySeat: null, pickerSeat: null }, 0),
-    null,
-  );
+  // 3P cracking with non-zero dealer (dealer=0 -> forehand=1 -> 1=1, 2=2, 0=3)
+  const players3 = createDefaultPlayers(3, 'medium');
+  let state3 = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: true },
+    dealerSeat: 0,
+  });
+  state3 = applyPickDecision(state3, 1, true);
+  state3 = applyBury(state3, 1, [state3.hands[1][0].id, state3.hands[1][1].id]);
+  assert.equal(state3.phase, 'cracking');
+  assert.deepEqual(getSeatActOrder(state3, 1), { position: 1, total: 3, status: 'acted' });
+  assert.deepEqual(getSeatActOrder(state3, 2), { position: 2, total: 3, status: 'current' });
+  assert.deepEqual(getSeatActOrder(state3, 0), { position: 3, total: 3, status: 'upcoming' });
 });
 
 test('getSeatActOrder handles playing with non-zero leadSeat and trick-over', () => {
@@ -929,4 +947,79 @@ test('formatSeatActOrderLabel formats ordinals and statuses cleanly', () => {
     formatSeatActOrderLabel({ position: 21, total: 25, status: 'upcoming' }),
     'Acts 21st of 25, upcoming',
   );
+});
+
+test('getCrackingOrderCallout returns null outside cracking and for invalid seats', () => {
+  const players = createDefaultPlayers(5, 'medium');
+  const pickingState = startNewHand({ players, rules: DEFAULT_HOUSE_RULES, dealerSeat: 4 });
+  assert.equal(getCrackingOrderCallout(pickingState, 0), null);
+
+  const playingState = makeCalledAcePlayingState({ pickerSeat: 0 });
+  assert.equal(getCrackingOrderCallout(playingState, 0), null);
+
+  const crackingState: GameState = { ...playingState, phase: 'cracking', dealerSeat: 4 };
+  assert.equal(getCrackingOrderCallout(crackingState, -1), null);
+  assert.equal(getCrackingOrderCallout(crackingState, 5), null);
+  assert.equal(getCrackingOrderCallout({ ...crackingState, players: [] }, 0), null);
+});
+
+test('getCrackingOrderCallout formats Lead, middle, and Dealer positions for 5P and 3P with Label in Name', () => {
+  const players5 = createDefaultPlayers(5, 'medium');
+  const base5 = makeCalledAcePlayingState({ pickerSeat: 1 });
+  const cracking5: GameState = {
+    ...base5,
+    players: players5,
+    phase: 'cracking',
+    dealerSeat: 4, // forehand=0 (1st), 1 (2nd), 2 (3rd), 3 (4th), 4 (5th/Dealer)
+  };
+
+  const lead5 = getCrackingOrderCallout(cracking5, 0)!;
+  assert.equal(lead5.position, 1);
+  assert.equal(lead5.total, 5);
+  assert.equal(lead5.promptLabel, 'Your picking order: 1st of 5 (Lead)');
+  assert.equal(
+    lead5.accessibilityLabel,
+    'Your picking order: 1st of 5 (Lead). You lead the first trick.',
+  );
+  assert.ok(lead5.accessibilityLabel.startsWith(lead5.promptLabel));
+
+  const mid2 = getCrackingOrderCallout(cracking5, 1)!;
+  assert.equal(mid2.promptLabel, 'Your picking order: 2nd of 5');
+  assert.equal(
+    mid2.accessibilityLabel,
+    'Your picking order: 2nd of 5. Same order applies to the first trick.',
+  );
+  assert.ok(mid2.accessibilityLabel.startsWith(mid2.promptLabel));
+
+  const mid3 = getCrackingOrderCallout(cracking5, 2)!;
+  assert.equal(mid3.promptLabel, 'Your picking order: 3rd of 5');
+  assert.ok(mid3.accessibilityLabel.startsWith(mid3.promptLabel));
+
+  const mid4 = getCrackingOrderCallout(cracking5, 3)!;
+  assert.equal(mid4.promptLabel, 'Your picking order: 4th of 5');
+  assert.ok(mid4.accessibilityLabel.startsWith(mid4.promptLabel));
+
+  const dealer5 = getCrackingOrderCallout(cracking5, 4)!;
+  assert.equal(dealer5.position, 5);
+  assert.equal(dealer5.total, 5);
+  assert.equal(dealer5.promptLabel, 'Your picking order: 5th of 5 (Dealer)');
+  assert.equal(
+    dealer5.accessibilityLabel,
+    'Your picking order: 5th of 5 (Dealer). You act last on the first trick.',
+  );
+  assert.ok(dealer5.accessibilityLabel.startsWith(dealer5.promptLabel));
+
+  // 3-player table
+  const players3 = createDefaultPlayers(3, 'medium');
+  let state3 = startNewHand({
+    players: players3,
+    rules: { ...DEFAULT_HOUSE_RULES, playerCount: 3, allowCracking: true },
+    dealerSeat: 0, // 1=Lead, 2=2nd, 0=Dealer
+  });
+  state3 = applyPickDecision(state3, 1, true);
+  state3 = applyBury(state3, 1, [state3.hands[1][0].id, state3.hands[1][1].id]);
+  assert.equal(state3.phase, 'cracking');
+  assert.equal(getCrackingOrderCallout(state3, 1)?.promptLabel, 'Your picking order: 1st of 3 (Lead)');
+  assert.equal(getCrackingOrderCallout(state3, 2)?.promptLabel, 'Your picking order: 2nd of 3');
+  assert.equal(getCrackingOrderCallout(state3, 0)?.promptLabel, 'Your picking order: 3rd of 3 (Dealer)');
 });
